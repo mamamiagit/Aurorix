@@ -157,7 +157,7 @@ mod tests {
             let connection = Connection::open(&path).unwrap();
             connection.execute_batch(
                 "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Description TEXT, Publisher TEXT, Developer TEXT, ReleaseDate TEXT);
-                 INSERT INTO ContentItems VALUES (1297291238, 'Old title', NULL, NULL, NULL, NULL);"
+                 INSERT INTO ContentItems VALUES (1297287142, 'Old title', NULL, NULL, NULL, NULL);"
             ).unwrap();
         }
         {
