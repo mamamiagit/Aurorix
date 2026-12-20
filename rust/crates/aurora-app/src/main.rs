@@ -329,17 +329,22 @@ impl AuroraApp {
                 }
             }
             if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
-                if let (Some(database), Some(path)) = (&mut self.database, &self.database_path) {
+                if let Some(path) = self.database_path.clone() {
                     let backup_path = path.with_extension("db.bak");
-                    match database.backup_to(&backup_path) {
-                        Ok(()) => match database.apply_metadata(&self.title_id, &self.metadata) {
-                            Ok(count) => {
-                                self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
-                                self.metadata_preview.clear();
-                                self.refresh_database_page();
+                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
+                    match backup_result {
+                        Ok(()) => {
+                            let update_result = self.database.as_mut().expect("database is open")
+                                .apply_metadata(&self.title_id, &self.metadata);
+                            match update_result {
+                                Ok(count) => {
+                                    self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
+                                    self.metadata_preview.clear();
+                                    self.refresh_database_page();
+                                }
+                                Err(error) => self.db_status = format!("Database update failed. Backup remains at {}. {error}", backup_path.display()),
                             }
-                            Err(error) => self.db_status = format!("Database update failed. Backup remains at {}. {error}", backup_path.display()),
-                        },
+                        }
                         Err(error) => self.db_status = format!("Backup failed. No database changes were made: {error}"),
                     }
                 }
