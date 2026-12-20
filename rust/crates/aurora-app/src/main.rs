@@ -24,6 +24,7 @@ struct AuroraApp {
     table_names: Vec<String>,
     selected_table: String,
     table_page: Option<aurora_core::database::DatabasePage>,
+    original_table_page: Option<aurora_core::database::DatabasePage>,
     db_status: String,
     title_id: String,
     metadata: GameMetadata,
@@ -115,7 +116,7 @@ impl AuroraApp {
     fn refresh_database_page(&mut self) {
         if let Some(database) = &self.database {
             match database.page(&self.selected_table, 100, 0) {
-                Ok(page) => self.table_page = Some(page),
+                Ok(page) => { self.original_table_page = Some(page.clone()); self.table_page = Some(page); },
                 Err(error) => { self.table_page = None; self.db_status = error.to_string(); }
             }
         }
@@ -347,18 +348,36 @@ impl AuroraApp {
                 }
             });
             ui.label(&self.db_status);
-            if let Some(page) = &self.table_page {
+            if let Some(page) = &mut self.table_page {
                 ui.label(format!("{} rows · showing first {}", page.total_rows, page.rows.len()));
                 egui::ScrollArea::both().show(ui, |ui| {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
                         for column in &page.columns { ui.strong(column); }
                         ui.end_row();
-                        for row in &page.rows {
-                            for value in row { ui.label(value.as_deref().unwrap_or("NULL")); }
+                        for row in &mut page.rows {
+                            for value in row {
+                                let mut display = value.clone().unwrap_or_else(|| "NULL".into());
+                                if ui.add_sized([140.0, 24.0], egui::TextEdit::singleline(&mut display)).changed() {
+                                    *value = if display == "NULL" { None } else { Some(display) };
+                                }
+                            }
                             ui.end_row();
                         }
                     });
                 });
+                if ui.button("Save table cell edits").clicked() {
+                    if let (Some(original), Some(current)) = (self.original_table_page.clone(), self.table_page.clone()) {
+                        if let Some(database) = &mut self.database {
+                            match database.save_changes(&self.selected_table, &original, &current) {
+                                Ok(count) => {
+                                    self.db_status = format!("Saved {count} changed row(s).");
+                                    self.refresh_database_page();
+                                }
+                                Err(error) => self.db_status = format!("Save failed: {error}"),
+                            }
+                        }
+                    }
+                }
             }
             ui.separator();
             ui.heading("Update game metadata");
