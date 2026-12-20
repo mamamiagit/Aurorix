@@ -50,7 +50,9 @@ impl ContentDatabase {
         let columns = self.columns(table)?;
         if columns.is_empty() { return Err(AssetError::Database(format!("table '{table}' does not exist"))); }
         let quoted = quote_identifier(table);
-        let total_rows = self.connection.query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| row.get(0)).map_err(db_error)?;
+        let total_rows: i64 = self.connection.query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| row.get(0)).map_err(db_error)?;
+        let total_rows = u64::try_from(total_rows).map_err(|_| AssetError::Database("negative SQLite row count".into()))?;
+        let offset = i64::try_from(offset).map_err(|_| AssetError::Database("row offset is too large".into()))?;
         let names = columns.iter().map(|column| column.name.clone()).collect::<Vec<_>>();
         let mut statement = self.connection.prepare(&format!("SELECT * FROM {quoted} LIMIT ?1 OFFSET ?2")).map_err(db_error)?;
         let width = names.len();
