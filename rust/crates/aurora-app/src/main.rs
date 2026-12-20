@@ -23,6 +23,7 @@ struct AuroraApp {
     database_path: Option<PathBuf>,
     table_names: Vec<String>,
     selected_table: String,
+    table_offset: u64,
     table_page: Option<aurora_core::database::DatabasePage>,
     original_table_page: Option<aurora_core::database::DatabasePage>,
     db_status: String,
@@ -115,7 +116,7 @@ impl AuroraApp {
 
     fn refresh_database_page(&mut self) {
         if let Some(database) = &self.database {
-            match database.page(&self.selected_table, 100, 0) {
+            match database.page(&self.selected_table, 100, self.table_offset) {
                 Ok(page) => { self.original_table_page = Some(page.clone()); self.table_page = Some(page); },
                 Err(error) => { self.table_page = None; self.db_status = error.to_string(); }
             }
@@ -344,13 +345,25 @@ impl AuroraApp {
                     egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
                         for table in &self.table_names { ui.selectable_value(&mut self.selected_table, table.clone(), table); }
                     });
-                    if previous != self.selected_table { self.refresh_database_page(); }
+                    if previous != self.selected_table { self.table_offset = 0; self.refresh_database_page(); }
                 }
             });
             ui.label(&self.db_status);
             let mut save_table_clicked = false;
             if let Some(page) = &mut self.table_page {
-                ui.label(format!("{} rows · showing first {}", page.total_rows, page.rows.len()));
+                ui.horizontal(|ui| {
+                    let first = if page.rows.is_empty() { 0 } else { self.table_offset + 1 };
+                    let last = self.table_offset + page.rows.len() as u64;
+                    ui.label(format!("Rows {first}-{last} of {}", page.total_rows));
+                    if ui.add_enabled(self.table_offset > 0, egui::Button::new("Previous")).clicked() {
+                        self.table_offset = self.table_offset.saturating_sub(100);
+                        self.refresh_database_page();
+                    }
+                    if ui.add_enabled(last < page.total_rows, egui::Button::new("Next")).clicked() {
+                        self.table_offset = self.table_offset.saturating_add(100);
+                        self.refresh_database_page();
+                    }
+                });
                 egui::ScrollArea::both().show(ui, |ui| {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
                         for column in &page.columns { ui.strong(column); }
