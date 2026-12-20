@@ -37,7 +37,17 @@ struct AuroraApp {
     igdb_game_name: String,
     igdb_screenshots: Vec<String>,
     igdb_selected: usize,
+    compression: ImageCompression,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum ImageCompression { #[default] Bc3, Argb }
+
+impl ImageCompression {
+    fn texture_mode(&self) -> Compression {
+        match self { Self::Bc3 => Compression::Dxt, Self::Argb => Compression::None }
+    }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -88,7 +98,7 @@ impl AuroraApp {
             Err(error) => { self.status = format!("Image import failed: {error}"); return; }
         };
         let Some(asset) = &mut self.asset else { return };
-        match asset.replace_image(self.selected_slot, &image, Compression::Dxt) {
+        match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
                 self.status = format!("Encoded {}x{} image into slot {}", image.width(), image.height(), self.selected_slot);
                 self.refresh_preview(ctx);
@@ -225,7 +235,7 @@ impl AuroraApp {
                     Some(bytes) => match image::load_from_memory(&bytes) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
-                                match asset.replace_image(self.selected_slot, &image.to_rgba8(), Compression::Dxt) {
+                                match asset.replace_image(self.selected_slot, &image.to_rgba8(), self.compression.texture_mode()) {
                                     Ok(()) => { self.online_status = "Artwork encoded into the selected asset slot.".into(); self.refresh_preview(ctx); }
                                     Err(error) => self.online_status = format!("Could not encode artwork: {error}"),
                                 }
@@ -280,6 +290,11 @@ impl AuroraApp {
                         if ui.selectable_value(&mut self.selected_slot, index, slot_name(index)).changed() { self.refresh_preview(ctx); }
                     }
                 });
+            });
+            ui.horizontal(|ui| {
+                ui.label("Encoding:");
+                ui.selectable_value(&mut self.compression, ImageCompression::Bc3, "BC3 compressed");
+                ui.selectable_value(&mut self.compression, ImageCompression::Argb, "Uncompressed ARGB");
             });
             ui.label(&self.status);
             ui.separator();
