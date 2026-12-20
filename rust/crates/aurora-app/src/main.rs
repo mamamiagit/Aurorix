@@ -254,7 +254,8 @@ impl AuroraApp {
                     if ui.button("Download boxart").clicked() { self.start_artwork_download(ArtworkKind::Boxart); }
                     if ui.button("Download background").clicked() { self.start_artwork_download(ArtworkKind::Background); }
                     if ui.button("Download banner").clicked() { self.start_artwork_download(ArtworkKind::Banner); }
-                    if ui.button("Download x360db icon").clicked() { self.start_artwork_download(ArtworkKind::Icon); }\n                    if ui.button("Download XboxUnity icon").clicked() { self.start_xboxunity_icon_download(); }
+                    if ui.button("Download x360db icon").clicked() { self.start_artwork_download(ArtworkKind::Icon); }
+                    if ui.button("Download XboxUnity icon").clicked() { self.start_xboxunity_icon_download(); }
                 });
             }
             ui.label(&self.online_status);
