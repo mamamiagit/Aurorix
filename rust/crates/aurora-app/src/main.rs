@@ -190,8 +190,11 @@ impl AuroraApp {
     }
 
     fn poll_online(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.online_rx else { return };
-        match rx.try_recv() {
+        let received = match self.online_rx.as_ref() {
+            Some(rx) => rx.try_recv(),
+            None => return,
+        };
+        match received {
             Ok(Ok(OnlineResult::Info(info))) => {
                 self.game_info = info;
                 if let Some(info) = &self.game_info {
