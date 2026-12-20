@@ -1,0 +1,21 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum AssetError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid Aurora asset magic: expected RXEA")]
+    InvalidMagic,
+    #[error("asset header is truncated: expected at least {expected} bytes, found {actual}")]
+    TruncatedHeader { expected: usize, actual: usize },
+    #[error("asset image-data length exceeds the available file data")]
+    TruncatedImageData,
+    #[error("invalid slot index {0}; valid indices are 0..25")]
+    InvalidSlot(usize),
+    #[error("image data range for slot {slot} is outside the data section")]
+    InvalidImageRange { slot: usize },
+    #[error("replacement data is too large for the asset format")]
+    DataTooLarge,
+}
+
+pub type Result<T> = std::result::Result<T, AssetError>;
