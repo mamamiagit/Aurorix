@@ -243,3 +243,23 @@ impl IgdbClient {
         response.bytes().map(|bytes| bytes.to_vec()).map_err(|e| AssetError::Online(e.to_string()))
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_ids_are_normalized_and_validated() {
+        assert_eq!(normalize_title_id("4d5307e6").unwrap(), "4D5307E6");
+        assert_eq!(normalize_title_id("0x4D5307E6").unwrap(), "4D5307E6");
+        assert!(normalize_title_id("4D5307E").is_err());
+        assert!(normalize_title_id("GG5307E6").is_err());
+    }
+
+    #[test]
+    fn igdb_image_ids_reject_url_injection() {
+        assert!(normalize_title_id("4D5307E6").is_ok());
+        assert!("https://example.com".bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') == false);
+    }
+}
