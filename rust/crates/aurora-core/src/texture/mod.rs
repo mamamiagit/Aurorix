@@ -17,7 +17,6 @@ use image::RgbaImage;
 
 use surface_layout::SurfaceLayout;
 
-pub(crate) use block_decode::{decode_bc1_block, decode_bc3_block};
 pub use compression::Compression;
 pub use decode_error::DecodeError;
 pub use encode_error::EncodeError;
