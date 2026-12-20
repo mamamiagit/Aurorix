@@ -367,13 +367,17 @@ impl AuroraApp {
                 });
                 if ui.button("Save table cell edits").clicked() {
                     if let (Some(original), Some(current)) = (self.original_table_page.clone(), self.table_page.clone()) {
-                        if let Some(database) = &mut self.database {
-                            match database.save_changes(&self.selected_table, &original, &current) {
-                                Ok(count) => {
-                                    self.db_status = format!("Saved {count} changed row(s).");
-                                    self.refresh_database_page();
-                                }
-                                Err(error) => self.db_status = format!("Save failed: {error}"),
+                        if let (Some(database), Some(path)) = (&mut self.database, &self.database_path) {
+                            let backup_path = path.with_extension("db.bak");
+                            match database.backup_to(&backup_path) {
+                                Ok(()) => match database.save_changes(&self.selected_table, &original, &current) {
+                                    Ok(count) => {
+                                        self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
+                                        self.refresh_database_page();
+                                    }
+                                    Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
+                                },
+                                Err(error) => self.db_status = format!("Backup failed. No changes were saved: {error}"),
                             }
                         }
                     }
