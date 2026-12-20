@@ -3,6 +3,7 @@
 Versions read X.Y.Z: X = big revision, Y = smaller features/bug fixes, Z = tiny tweaks.
 
 ## 7.5.0
+- First release published from this GitHub repository.
 - Fixed wrong colors in image compression where two very different colors meet (sharp edges of
   logos/text could lose one of the colors).
 
