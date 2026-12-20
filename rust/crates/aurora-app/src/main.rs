@@ -1,6 +1,6 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
-    online::{ArtworkKind, GameInfo, XboxUnityClient, X360DbClient},
+    online::{ArtworkKind, GameInfo, IgdbClient, XboxUnityClient, X360DbClient},
     AssetFile, Compression,
 };
 use eframe::egui;
@@ -9,6 +9,7 @@ use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
 enum OnlineResult {
     Info(Option<GameInfo>),
     Artwork(Option<Vec<u8>>),
+    IgdbScreenshots(Vec<String>),
 }
 
 #[derive(Default)]
@@ -30,6 +31,11 @@ struct AuroraApp {
     metadata_preview: Vec<aurora_core::database::MetadataChange>,
     game_info: Option<GameInfo>,
     online_status: String,
+    igdb_client_id: String,
+    igdb_client_secret: String,
+    igdb_game_name: String,
+    igdb_screenshots: Vec<String>,
+    igdb_selected: usize,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
 }
 
@@ -141,6 +147,36 @@ impl AuroraApp {
         self.online_status = "Downloading artwork...".into();
     }
 
+    fn start_igdb_search(&mut self) {
+        let client_id = self.igdb_client_id.clone();
+        let client_secret = self.igdb_client_secret.clone();
+        let game_name = self.igdb_game_name.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = IgdbClient::new(client_id, client_secret)
+                .and_then(|mut client| client.search_screenshots(&game_name, 10))
+                .map(OnlineResult::IgdbScreenshots).map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        self.online_rx = Some(rx);
+        self.online_status = "Searching IGDB for Xbox 360 screenshots...".into();
+    }
+
+    fn start_igdb_download(&mut self) {
+        let Some(image_id) = self.igdb_screenshots.get(self.igdb_selected).cloned() else { return };
+        let client_id = self.igdb_client_id.clone();
+        let client_secret = self.igdb_client_secret.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = IgdbClient::new(client_id, client_secret)
+                .and_then(|client| client.download_screenshot(&image_id))
+                .map(|bytes| OnlineResult::Artwork(Some(bytes))).map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        self.online_rx = Some(rx);
+        self.online_status = "Downloading IGDB screenshot...".into();
+    }
+
     fn start_xboxunity_icon_download(&mut self) {
         let id = self.title_id.clone();
         let (tx, rx) = mpsc::channel();
@@ -168,6 +204,16 @@ impl AuroraApp {
                     };
                     self.online_status = format!("Found {}", info.title.as_deref().unwrap_or(&info.title_id));
                 } else { self.online_status = "No matching game found in x360db.".into(); }
+                self.online_rx = None;
+            }
+            Ok(Ok(OnlineResult::IgdbScreenshots(ids))) => {
+                self.igdb_screenshots = ids;
+                self.igdb_selected = 0;
+                self.online_status = if self.igdb_screenshots.is_empty() {
+                    "IGDB returned no Xbox 360 screenshots for that game.".into()
+                } else {
+                    format!("Found {} IGDB screenshot(s).", self.igdb_screenshots.len())
+                };
                 self.online_rx = None;
             }
             Ok(Ok(OnlineResult::Artwork(bytes))) => {
@@ -258,6 +304,28 @@ impl AuroraApp {
                     if ui.button("Download x360db icon").clicked() { self.start_artwork_download(ArtworkKind::Icon); }
                     if ui.button("Download XboxUnity icon").clicked() { self.start_xboxunity_icon_download(); }
                 });
+            }
+            ui.separator();
+            ui.heading("IGDB screenshots");
+            ui.horizontal(|ui| { ui.label("Game name"); ui.text_edit_singleline(&mut self.igdb_game_name); });
+            ui.horizontal(|ui| {
+                ui.label("Twitch Client ID");
+                ui.text_edit_singleline(&mut self.igdb_client_id);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Client Secret");
+                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true));
+                if ui.button("Search IGDB").clicked() { self.start_igdb_search(); }
+            });
+            if !self.igdb_screenshots.is_empty() {
+                egui::ComboBox::from_id_salt("igdb-screenshot")
+                    .selected_text(self.igdb_screenshots.get(self.igdb_selected).map(String::as_str).unwrap_or("Select screenshot"))
+                    .show_ui(ui, |ui| {
+                        for (index, image_id) in self.igdb_screenshots.iter().enumerate() {
+                            ui.selectable_value(&mut self.igdb_selected, index, image_id);
+                        }
+                    });
+                if ui.button("Download selected screenshot into asset slot").clicked() { self.start_igdb_download(); }
             }
             ui.label(&self.online_status);
         });
