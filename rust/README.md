@@ -14,7 +14,7 @@ This is the parallel Rust implementation. The C# application remains the establi
 - Screenshot slot compaction and reordering.
 - SQLite table browsing, paged data display, direct cell editing, and row-targeted updates.
 - Targeted ContentItems/DvdCache metadata preview and update by hexadecimal Title ID.
-- SQLite backup before metadata updates.
+- SQLite backup before metadata updates and direct cell edits.
 - x360db game metadata and artwork lookup.
 - XboxUnity title lookup and icon download.
 - IGDB Xbox 360 screenshot search and download using Twitch application credentials.
