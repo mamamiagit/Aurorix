@@ -326,6 +326,37 @@ mod tests {
         ));
     }
 
+
+    #[test]
+    fn encoded_image_round_trips_through_texture_preview() {
+        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
+        let source = RgbaImage::from_fn(64, 64, |x, y| image::Rgba([
+            (x * 3) as u8, (y * 3) as u8, ((x + y) * 2) as u8, 255
+        ]));
+        file.replace_image(2, &source, Compression::Dxt).expect("encode image");
+        let preview = file.preview_image(2).expect("decode preview").expect("image present");
+        assert_eq!(preview.dimensions(), (64, 64));
+        assert_eq!(file.slots()[2].texture.width, 64);
+        assert_eq!(file.slots()[2].texture.height, 64);
+        let mut saved = Vec::new();
+        file.write(&mut saved).expect("write asset");
+        let reopened = AssetFile::read(&saved[..]).expect("read saved asset");
+        assert_eq!(reopened.preview_image(2).expect("preview").expect("image").dimensions(), (64, 64));
+    }
+
+    #[test]
+    fn uncompressed_image_round_trips_through_preview() {
+        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
+        let source = RgbaImage::from_pixel(32, 32, image::Rgba([20, 80, 160, 255]));
+        file.replace_image(0, &source, Compression::None).expect("encode image");
+        let preview = file.preview_image(0).expect("decode preview").expect("image present");
+        assert_eq!(preview.get_pixel(4, 4).0, [20, 80, 160, 255]);
+    }
+
     #[test]
     fn replacement_updates_slot_and_round_trips() {
         let mut bytes = vec![0; ASSET_HEADER_SIZE];
