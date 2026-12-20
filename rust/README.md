@@ -17,11 +17,11 @@ This is the parallel Rust implementation. The C# application remains the establi
 - SQLite backup before metadata updates.
 - x360db game metadata and artwork lookup.
 - XboxUnity title lookup and icon download.
+- IGDB Xbox 360 screenshot search and download using Twitch application credentials.
 - Cross-platform CI configuration for Windows, Linux, and macOS.
 
 ## Current limitations
 
-- IGDB screenshot search and credential settings have not yet been ported.
 - The database editor currently browses tables and edits supported game metadata. It does not yet provide arbitrary cell editing or schema changes.
 - The online providers depend on third-party services and may be unavailable.
 - The XboxUnity icon endpoint currently uses its public HTTP endpoint.
