@@ -22,6 +22,13 @@ impl ContentDatabase {
         Ok(Self { connection })
     }
 
+    /// Creates a consistent SQLite backup, including committed WAL contents.
+    pub fn backup_to(&self, path: impl AsRef<Path>) -> Result<()> {
+        let mut destination = Connection::open(path).map_err(db_error)?;
+        let backup = rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
+        backup.run_to_completion(8, std::time::Duration::from_millis(100), None).map_err(db_error)
+    }
+
     pub fn table_names(&self) -> Result<Vec<String>> {
         let mut statement = self.connection.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map_err(db_error)?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(db_error)?;
