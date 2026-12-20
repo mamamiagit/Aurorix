@@ -17,6 +17,10 @@ public sealed class AssetFile
     private readonly AssetPackEntry?[] _entries = new AssetPackEntry?[PackEntryCount];
     private byte[] _imageData = Array.Empty<byte>();
 
+    /// <summary>True if Load() found this file cut short or otherwise damaged (e.g. the drive
+    /// was pulled mid-save) and had to drop one or more images that were not fully there.</summary>
+    public bool HadDamage { get; private set; }
+
     private static int IndexForType(AssetType type) => type switch
     {
         AssetType.Icon => 0,
@@ -41,7 +45,30 @@ public sealed class AssetFile
     public static AssetFile CreateNew() => new();
 
     /// <summary>Loads an existing asset file, or returns a new empty one if it doesn't exist yet.</summary>
-    public static AssetFile LoadOrCreate(string path) => File.Exists(path) ? Load(path) : CreateNew();
+    public static AssetFile LoadOrCreate(string path) => LoadOrCreate(path, out _);
+
+    /// <summary>
+    /// Same, but a file whose header is unreadable (empty, cut short, not an asset file) is
+    /// treated as empty instead of throwing - otherwise one damaged file could never be
+    /// replaced from inside the app. wasDamaged reports whether that (or a partial loss) happened.
+    /// Real read errors (drive gone, access denied) still throw - those must not be mistaken for damage.
+    /// </summary>
+    public static AssetFile LoadOrCreate(string path, out bool wasDamaged)
+    {
+        wasDamaged = false;
+        if (!File.Exists(path)) return CreateNew();
+        try
+        {
+            var file = Load(path);
+            wasDamaged = file.HadDamage;
+            return file;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+        {
+            wasDamaged = true;
+            return CreateNew();
+        }
+    }
 
     public static AssetFile Load(string path)
     {
@@ -69,7 +96,22 @@ public sealed class AssetFile
         }
 
         stream.Position = HeaderSize;
-        file._imageData = reader.ReadBytes((int)imageDataLength);
+        // Read only what is really there: a file cut short (drive pulled mid-save) holds less
+        // data than its header promises. Images saved before the cut are still complete;
+        // any image that runs past the end is dropped instead of crashing later in GetImage().
+        long available = Math.Max(0, stream.Length - HeaderSize);
+        file._imageData = reader.ReadBytes((int)Math.Min(Math.Min((long)imageDataLength, available), int.MaxValue));
+        if (file._imageData.Length < imageDataLength) file.HadDamage = true;
+
+        for (int i = 0; i < PackEntryCount; i++)
+        {
+            var e = file._entries[i];
+            if (e is { HasImage: true } && (long)e.ImageDataIndex + e.ImageDataLength > file._imageData.Length)
+            {
+                file._entries[i] = null;
+                file.HadDamage = true;
+            }
+        }
 
         return file;
     }
@@ -123,6 +165,14 @@ public sealed class AssetFile
     /// </summary>
     public void ReplaceImage(AssetType type, Bitmap image, bool useCompression = true)
     {
+        // The texture header stores width and height in 13 bits each, so 8192 is the most it can
+        // describe. A bigger image would be saved with a wrong size and come back garbled.
+        const int MaxTextureSize = 8192;
+        if (image.Width > MaxTextureSize || image.Height > MaxTextureSize)
+            throw new InvalidOperationException(
+                $"This image is {image.Width}x{image.Height}, but Xbox 360 artwork can be at most " +
+                $"{MaxTextureSize}x{MaxTextureSize} pixels. Shrink it first and try again.");
+
         byte[] rgba = BitmapToRgba8(image);
         int pitch = AssetPackEntry.ComputePitch(image.Width);
         int strideTexels = pitch * 32;
@@ -206,7 +256,27 @@ public sealed class AssetFile
         }
     }
 
+    /// <summary>
+    /// Saves safely: everything is written to a temporary file next to the real one first, and
+    /// only once that is completely written does it replace the real file. If the drive is
+    /// pulled mid-save, the original file is left as it was instead of half-overwritten.
+    /// </summary>
     public void Save(string path)
+    {
+        string tempPath = path + ".tmp";
+        try
+        {
+            WriteTo(tempPath);
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tempPath); } catch { /* best effort */ }
+            throw;
+        }
+    }
+
+    private void WriteTo(string path)
     {
         using var stream = File.Create(path);
         using var writer = new BinaryWriter(stream);

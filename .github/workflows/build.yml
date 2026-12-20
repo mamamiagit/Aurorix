@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version, e.g. 7.5.0. Leave empty to just build (no release)."
+        description: "Release version, e.g. 0.6.0. Leave empty to just build (no release)."
         required: false
         type: string
 
@@ -59,7 +59,7 @@ jobs:
             $tag = $env:REF_NAME
           } elseif ($env:VERSION) {
             if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') {
-              throw "Version must look like 7.5.0, got '$($env:VERSION)'"
+              throw "Version must look like 0.6.0, got '$($env:VERSION)'"
             }
             $tag = "v$($env:VERSION)"
           }
