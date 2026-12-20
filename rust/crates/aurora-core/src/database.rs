@@ -139,3 +139,49 @@ fn validate_identifier(value: &str) -> Result<()> {
 }
 fn quote_identifier(value: &str) -> String { format!("\"{}\"", value.replace('"', "\"\"")) }
 fn db_error(error: rusqlite::Error) -> AssetError { AssetError::Database(error.to_string()) }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_path() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("aurora-content-db-{}-{}.sqlite", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+    }
+
+    #[test]
+    fn browses_tables_and_applies_metadata_transactionally() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(
+                "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Description TEXT, Publisher TEXT, Developer TEXT, ReleaseDate TEXT);
+                 INSERT INTO ContentItems VALUES (1297291238, 'Old title', NULL, NULL, NULL, NULL);"
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            assert_eq!(database.table_names().unwrap(), vec!["ContentItems"]);
+            assert_eq!(database.page("ContentItems", 10, 0).unwrap().total_rows, 1);
+            let metadata = GameMetadata {
+                title_name: Some("New title".into()),
+                publisher: Some("Publisher".into()),
+                ..GameMetadata::default()
+            };
+            let changes = database.preview_metadata("4D5307E6", &metadata).unwrap();
+            assert_eq!(changes.len(), 2);
+            assert_eq!(database.apply_metadata("4D5307E6", &metadata).unwrap(), 1);
+            let page = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(page.rows[0][1].as_deref(), Some("New title"));
+            assert_eq!(page.rows[0][3].as_deref(), Some("Publisher"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_malformed_title_ids() {
+        assert!(parse_title_id("4D5307E").is_err());
+        assert!(parse_title_id("not-a-hex").is_err());
+    }
+}
