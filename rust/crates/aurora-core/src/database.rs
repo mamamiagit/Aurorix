@@ -94,8 +94,9 @@ impl ContentDatabase {
             }
             if sets.is_empty() { continue; }
             let sql = format!("UPDATE {} SET {} WHERE rowid = ?", quote_identifier(table), sets.join(", "));
-            let refs = values.iter().map(|value| value as &dyn rusqlite::ToSql).collect::<Vec<_>>();
-            updated += tx.execute(&sql, rusqlite::params_from_iter(refs).chain(std::iter::once(row_id as &dyn rusqlite::ToSql))).map_err(db_error)?;
+            let mut refs = values.iter().map(|value| value as &dyn rusqlite::ToSql).collect::<Vec<_>>();
+            refs.push(row_id as &dyn rusqlite::ToSql);
+            updated += tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
         }
         tx.commit().map_err(db_error)?;
         Ok(updated)
