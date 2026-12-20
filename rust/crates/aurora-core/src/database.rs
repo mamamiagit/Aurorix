@@ -171,9 +171,27 @@ fn metadata_value<'a>(m: &'a GameMetadata, field: &str) -> Option<&'a str> {
     match field {
         "TitleName" => m.title_name.as_deref(), "Description" => m.description.as_deref(),
         "Publisher" => m.publisher.as_deref(), "Developer" => m.developer.as_deref(),
-        "ReleaseDate" => m.release_date.as_deref(), _ => None,
+        "ReleaseDate" => m.release_date.as_deref().filter(|value| valid_iso_date(value)), _ => None,
     }
 }
+fn valid_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' { return false; }
+    if !bytes.iter().enumerate().all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit()) { return false; }
+    let year = value[0..4].parse::<u32>().unwrap_or(0);
+    let month = value[5..7].parse::<u32>().unwrap_or(0);
+    let day = value[8..10].parse::<u32>().unwrap_or(0);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year > 0 && (1..=days).contains(&day)
+}
+
 fn parse_title_id(value: &str) -> Result<i64> {
     let value = value.trim().trim_start_matches("0x");
     if value.len() != 8 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
