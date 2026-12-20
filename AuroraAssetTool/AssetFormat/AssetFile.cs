@@ -91,8 +91,9 @@ public sealed class AssetFile
             AssetType type = TypeForIndex(i);
             long entryOffset = PackArrayOffset + (long)i * AssetPackEntry.EntrySize;
             var entry = AssetPackEntry.Read(reader, type, entryOffset);
-            if (entry.HasImage)
-                file._entries[i] = entry;
+            // Keep empty entries too: upstream preserves their stored offsets and texture-header
+            // residue when a file is parsed and written again.
+            file._entries[i] = entry;
         }
 
         stream.Position = HeaderSize;
