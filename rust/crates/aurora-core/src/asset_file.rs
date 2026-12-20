@@ -197,7 +197,7 @@ impl AssetFile {
     }
 
     /// Replaces the encoded bytes for one slot. Texture encoding is deliberately separate.
-    pub fn replace_encoded(&mut self, index: usize, bytes: &[u8], texture: TextureDescriptor) -> Result<()> {
+    fn replace_encoded(&mut self, index: usize, bytes: &[u8], texture: TextureDescriptor) -> Result<()> {
         if index >= ASSET_SLOT_COUNT { return Err(AssetError::InvalidSlot(index)); }
         let old = &self.slots[index];
         let mut next = Vec::with_capacity(self.image_data.len().saturating_add(bytes.len()));
