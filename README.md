@@ -28,7 +28,9 @@ dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release
 ```
 
 Every push to `main` is built by GitHub Actions and the Windows build is attached to the run as an
-artifact. Pushing a tag such as `v7.5.0` also publishes a GitHub Release with the zip.
+artifact. To publish a release, open the **Actions** tab, choose **Build → Run workflow** and enter
+a version such as `7.5.0`. GitHub creates the `v7.5.0` tag and a Release with the zip attached.
+Pushing a `v*` tag does the same.
 Running the app needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
 
 ## Settings and credentials

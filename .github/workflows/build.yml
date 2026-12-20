@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, e.g. 7.5.0. Leave empty to just build (no release)."
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -38,10 +43,34 @@ jobs:
           name: AuroraAssetStudio-win-x64
           path: AuroraAssetStudio-win-x64.zip
 
-      # Pushing a tag like v7.5.0 also creates a GitHub Release with the zip attached.
+      # A release is made when a v* tag is pushed, or when this workflow is started by hand
+      # (Actions tab -> Run workflow) with a version filled in. In the manual case the tag is
+      # created by GitHub itself, so no tag push is needed from outside.
+      - name: Resolve release tag
+        id: tag
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $tag = ""
+          if ($env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
+          } elseif ($env:VERSION) {
+            if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') {
+              throw "Version must look like 7.5.0, got '$($env:VERSION)'"
+            }
+            $tag = "v$($env:VERSION)"
+          }
+          "name=$tag" >> $env:GITHUB_OUTPUT
+
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.tag.outputs.name != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: Aurora Asset Studio ${{ steps.tag.outputs.name }}
           files: AuroraAssetStudio-win-x64.zip
           generate_release_notes: true
