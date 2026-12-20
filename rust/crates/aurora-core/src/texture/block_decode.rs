@@ -137,7 +137,6 @@ fn divide_by_alpha(channel: f32, alpha: f32) -> f32 {
     ((1.0 / alpha) * channel).min(OPAQUE)
 }
 
-#[cfg(test)]
 fn texel_to_bytes(values: FloatTexel) -> Texel {
     values.map(channel_to_byte)
 }
