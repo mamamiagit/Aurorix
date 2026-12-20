@@ -224,6 +224,11 @@ mod tests {
             let page = database.page("ContentItems", 10, 0).unwrap();
             assert_eq!(page.rows[0][1].as_deref(), Some("New title"));
             assert_eq!(page.rows[0][3].as_deref(), Some("Publisher"));
+            let mut edited = page.clone();
+            edited.rows[0][2] = Some("Edited description".into());
+            assert_eq!(database.save_changes("ContentItems", &page, &edited).unwrap(), 1);
+            assert_eq!(database.page("ContentItems", 10, 0).unwrap().rows[0][2].as_deref(), Some("Edited description"));
+            assert!(database.preview_metadata("00000001", &metadata).unwrap().is_empty());
         }
         let _ = std::fs::remove_file(path);
     }
