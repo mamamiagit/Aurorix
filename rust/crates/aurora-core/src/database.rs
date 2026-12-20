@@ -1,0 +1,141 @@
+use rusqlite::{params, Connection, OptionalExtension, types::ValueRef};
+use std::path::Path;
+use crate::{AssetError, Result};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabaseColumn { pub name: String, pub data_type: String, pub not_null: bool, pub primary_key: bool }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabasePage { pub columns: Vec<String>, pub rows: Vec<Vec<Option<String>>>, pub total_rows: u64 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetadataChange { pub table: String, pub field: String, pub old_value: Option<String>, pub new_value: String }
+#[derive(Clone, Debug, Default)]
+pub struct GameMetadata {
+    pub title_name: Option<String>, pub description: Option<String>, pub publisher: Option<String>,
+    pub developer: Option<String>, pub release_date: Option<String>,
+}
+pub struct ContentDatabase { connection: Connection }
+
+impl ContentDatabase {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let connection = Connection::open(path).map_err(db_error)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_error)?;
+        Ok(Self { connection })
+    }
+
+    pub fn table_names(&self) -> Result<Vec<String>> {
+        let mut statement = self.connection.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map_err(db_error)?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+    }
+
+    pub fn columns(&self, table: &str) -> Result<Vec<DatabaseColumn>> {
+        validate_identifier(table)?;
+        let mut statement = self.connection.prepare(&format!("PRAGMA table_info({})", quote_identifier(table))).map_err(db_error)?;
+        let rows = statement.query_map([], |row| Ok(DatabaseColumn {
+            name: row.get(1)?, data_type: row.get(2)?, not_null: row.get::<_, i64>(3)? != 0,
+            primary_key: row.get::<_, i64>(5)? != 0,
+        })).map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+    }
+
+    pub fn page(&self, table: &str, limit: u32, offset: u64) -> Result<DatabasePage> {
+        validate_identifier(table)?;
+        let columns = self.columns(table)?;
+        if columns.is_empty() { return Err(AssetError::Database(format!("table '{table}' does not exist"))); }
+        let quoted = quote_identifier(table);
+        let total_rows = self.connection.query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| row.get(0)).map_err(db_error)?;
+        let names = columns.iter().map(|column| column.name.clone()).collect::<Vec<_>>();
+        let mut statement = self.connection.prepare(&format!("SELECT * FROM {quoted} LIMIT ?1 OFFSET ?2")).map_err(db_error)?;
+        let width = names.len();
+        let rows = statement.query_map(params![limit.clamp(1, 500), offset], |row| {
+            let mut values = Vec::with_capacity(width);
+            for index in 0..width {
+                values.push(match row.get_ref(index)? {
+                    ValueRef::Null => None,
+                    ValueRef::Integer(v) => Some(v.to_string()),
+                    ValueRef::Real(v) => Some(v.to_string()),
+                    ValueRef::Text(v) => Some(String::from_utf8_lossy(v).into_owned()),
+                    ValueRef::Blob(v) => Some(format!("<{} bytes of binary data>", v.len())),
+                });
+            }
+            Ok(values)
+        }).map_err(db_error)?;
+        Ok(DatabasePage { columns: names, rows: rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?, total_rows })
+    }
+
+    pub fn preview_metadata(&self, title_id_hex: &str, metadata: &GameMetadata) -> Result<Vec<MetadataChange>> {
+        let title_id = parse_title_id(title_id_hex)?;
+        let mut changes = Vec::new();
+        for table in ["ContentItems", "DvdCache"] {
+            if !self.table_names()?.iter().any(|name| name == table) { continue; }
+            let columns = self.columns(table)?;
+            let available = columns.iter().map(|c| c.name.as_str()).collect::<std::collections::HashSet<_>>();
+            if !available.contains("TitleId") { continue; }
+            let mut found = false;
+            for field in ["TitleName", "Description", "Publisher", "Developer", "ReleaseDate"] {
+                if !available.contains(field) { continue; }
+                let Some(new_value) = metadata_value(metadata, field).filter(|v| !v.trim().is_empty()) else { continue };
+                let sql = format!("SELECT {} FROM {} WHERE \"TitleId\"=?1 LIMIT 1", quote_identifier(field), quote_identifier(table));
+                let old: Option<String> = self.connection.query_row(&sql, [title_id], |row| row.get(0)).optional().map_err(db_error)?.flatten();
+                found = true;
+                if old.as_deref().map(str::trim) != Some(new_value.trim()) {
+                    changes.push(MetadataChange { table: table.to_owned(), field: field.to_owned(), old_value: old, new_value: new_value.to_owned() });
+                }
+            }
+            if found { break; }
+        }
+        Ok(changes)
+    }
+
+    pub fn apply_metadata(&mut self, title_id_hex: &str, metadata: &GameMetadata) -> Result<usize> {
+        let title_id = parse_title_id(title_id_hex)?;
+        let tx = self.connection.transaction().map_err(db_error)?;
+        let mut updated = 0;
+        for table in ["ContentItems", "DvdCache"] {
+            let table_columns = {
+                let mut statement = tx.prepare(&format!("PRAGMA table_info({})", quote_identifier(table))).map_err(db_error)?;
+                statement.query_map([], |row| row.get::<_, String>(1)).map_err(db_error)?
+                    .collect::<rusqlite::Result<std::collections::HashSet<_>>>().map_err(db_error)?
+            };
+            if !table_columns.contains("TitleId") { continue; }
+            let mut sets = Vec::new();
+            let mut values = Vec::<String>::new();
+            for field in ["TitleName", "Description", "Publisher", "Developer", "ReleaseDate"] {
+                if !table_columns.contains(field) { continue; }
+                if let Some(value) = metadata_value(metadata, field).filter(|v| !v.trim().is_empty()) {
+                    sets.push(format!("{} = ?", quote_identifier(field)));
+                    values.push(value.to_owned());
+                }
+            }
+            if sets.is_empty() { continue; }
+            values.push(title_id.to_string());
+            let sql = format!("UPDATE {} SET {} WHERE \"TitleId\" = ?", quote_identifier(table), sets.join(", "));
+            let refs = values.iter().map(|v| v as &dyn rusqlite::ToSql).collect::<Vec<_>>();
+            updated += tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+        }
+        tx.commit().map_err(db_error)?;
+        Ok(updated)
+    }
+}
+
+fn metadata_value<'a>(m: &'a GameMetadata, field: &str) -> Option<&'a str> {
+    match field {
+        "TitleName" => m.title_name.as_deref(), "Description" => m.description.as_deref(),
+        "Publisher" => m.publisher.as_deref(), "Developer" => m.developer.as_deref(),
+        "ReleaseDate" => m.release_date.as_deref(), _ => None,
+    }
+}
+fn parse_title_id(value: &str) -> Result<i64> {
+    let value = value.trim().trim_start_matches("0x");
+    if value.len() != 8 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AssetError::Database("Title ID must contain exactly eight hexadecimal characters".into()));
+    }
+    let parsed = u32::from_str_radix(value, 16).map_err(|e| AssetError::Database(e.to_string()))?;
+    Ok(i64::from(parsed))
+}
+fn validate_identifier(value: &str) -> Result<()> {
+    if value.is_empty() || value.contains('\0') { return Err(AssetError::Database("invalid SQLite identifier".into())); }
+    Ok(())
+}
+fn quote_identifier(value: &str) -> String { format!("\"{}\"", value.replace('"', "\"\"")) }
+fn db_error(error: rusqlite::Error) -> AssetError { AssetError::Database(error.to_string()) }
