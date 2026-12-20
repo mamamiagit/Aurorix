@@ -349,21 +349,27 @@ impl AuroraApp {
                 }
             });
             ui.label(&self.db_status);
-            let mut save_table_clicked = false;
-            if let Some(page) = &mut self.table_page {
+            let page_total = self.table_page.as_ref().map(|page| page.total_rows).unwrap_or(0);
+            let page_len = self.table_page.as_ref().map(|page| page.rows.len()).unwrap_or(0);
+            let last_row = self.table_offset + page_len as u64;
+            let mut page_changed = false;
+            if self.table_page.is_some() {
                 ui.horizontal(|ui| {
-                    let first = if page.rows.is_empty() { 0 } else { self.table_offset + 1 };
-                    let last = self.table_offset + page.rows.len() as u64;
-                    ui.label(format!("Rows {first}-{last} of {}", page.total_rows));
+                    let first = if page_len == 0 { 0 } else { self.table_offset + 1 };
+                    ui.label(format!("Rows {first}-{last_row} of {page_total}"));
                     if ui.add_enabled(self.table_offset > 0, egui::Button::new("Previous")).clicked() {
                         self.table_offset = self.table_offset.saturating_sub(100);
-                        self.refresh_database_page();
+                        page_changed = true;
                     }
-                    if ui.add_enabled(last < page.total_rows, egui::Button::new("Next")).clicked() {
+                    if ui.add_enabled(last_row < page_total, egui::Button::new("Next")).clicked() {
                         self.table_offset = self.table_offset.saturating_add(100);
-                        self.refresh_database_page();
+                        page_changed = true;
                     }
                 });
+            }
+            if page_changed { self.refresh_database_page(); }
+            let mut save_table_clicked = false;
+            if let Some(page) = &mut self.table_page {
                 egui::ScrollArea::both().show(ui, |ui| {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
                         for column in &page.columns { ui.strong(column); }
