@@ -259,6 +259,14 @@ mod tests {
     }
 
     #[test]
+    fn release_dates_must_be_valid_iso_dates() {
+        assert!(valid_iso_date("2024-02-29"));
+        assert!(!valid_iso_date("2025-02-29"));
+        assert!(!valid_iso_date("2025-13-01"));
+        assert!(!valid_iso_date("11/22/2005"));
+    }
+
+    #[test]
     fn rejects_malformed_title_ids() {
         assert!(parse_title_id("4D5307E").is_err());
         assert!(parse_title_id("not-a-hex").is_err());
