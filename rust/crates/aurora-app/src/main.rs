@@ -1,75 +1,323 @@
+use aurora_core::{
+    database::{ContentDatabase, GameMetadata},
+    online::{ArtworkKind, GameInfo, X360DbClient},
+    AssetFile, Compression,
+};
 use eframe::egui;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
+
+enum OnlineResult {
+    Info(Option<GameInfo>),
+    Artwork(Option<Vec<u8>>),
+}
 
 #[derive(Default)]
 struct AuroraApp {
+    active_tab: AppTab,
     selected_file: Option<PathBuf>,
+    asset: Option<AssetFile>,
+    selected_slot: usize,
+    preview: Option<egui::TextureHandle>,
     status: String,
-    slot_summary: Vec<String>,
+    database: Option<ContentDatabase>,
+    database_path: Option<PathBuf>,
+    table_names: Vec<String>,
+    selected_table: String,
+    table_page: Option<aurora_core::database::DatabasePage>,
+    db_status: String,
+    title_id: String,
+    metadata: GameMetadata,
+    game_info: Option<GameInfo>,
+    online_status: String,
+    online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum AppTab { #[default] Assets, Database }
+
+impl AuroraApp {
+    fn refresh_preview(&mut self, ctx: &egui::Context) {
+        self.preview = self.asset.as_ref().and_then(|asset| {
+            asset.preview_image(self.selected_slot).ok().flatten().map(|image| {
+                let size = [image.width() as usize, image.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+                ctx.load_texture("asset-preview", color, egui::TextureOptions::LINEAR)
+            })
+        });
+    }
+
+    fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
+        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(AssetFile::read) {
+            Ok(asset) => {
+                self.asset = Some(asset);
+                self.selected_file = Some(path.clone());
+                self.status = format!("Loaded {}", path.display());
+                self.refresh_preview(ctx);
+            }
+            Err(error) => self.status = format!("Could not open asset: {error}"),
+        }
+    }
+
+    fn save_asset_copy(&mut self) {
+        let Some(asset) = &self.asset else { return };
+        let Some(path) = rfd::FileDialog::new().add_filter("Aurora asset", &["asset"]).set_file_name("asset-copy.asset").save_file() else { return };
+        let temp = path.with_extension("asset.tmp");
+        let result = std::fs::File::create(&temp)
+            .map_err(aurora_core::AssetError::from)
+            .and_then(|file| asset.write(file));
+        match result {
+            Ok(()) => match std::fs::rename(&temp, &path) {
+                Ok(()) => self.status = format!("Saved {}", path.display()),
+                Err(error) => { let _ = std::fs::remove_file(&temp); self.status = format!("Save failed: {error}"); }
+            },
+            Err(error) => { let _ = std::fs::remove_file(&temp); self.status = format!("Save failed: {error}"); }
+        }
+    }
+
+    fn import_image(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "bmp", "gif", "webp"]).pick_file() else { return };
+        let image = match image::open(&path) {
+            Ok(image) => image.to_rgba8(),
+            Err(error) => { self.status = format!("Image import failed: {error}"); return; }
+        };
+        let Some(asset) = &mut self.asset else { return };
+        match asset.replace_image(self.selected_slot, &image, Compression::Dxt) {
+            Ok(()) => {
+                self.status = format!("Encoded {}x{} image into slot {}", image.width(), image.height(), self.selected_slot);
+                self.refresh_preview(ctx);
+            }
+            Err(error) => self.status = format!("Image replacement failed: {error}"),
+        }
+    }
+
+    fn open_database(&mut self, path: PathBuf) {
+        match ContentDatabase::open(&path) {
+            Ok(database) => match database.table_names() {
+                Ok(tables) => {
+                    self.selected_table = tables.first().cloned().unwrap_or_default();
+                    self.table_names = tables;
+                    self.database = Some(database);
+                    self.database_path = Some(path.clone());
+                    self.db_status = format!("Opened {}", path.display());
+                    self.refresh_database_page();
+                }
+                Err(error) => self.db_status = format!("Could not list tables: {error}"),
+            },
+            Err(error) => self.db_status = format!("Could not open database: {error}"),
+        }
+    }
+
+    fn refresh_database_page(&mut self) {
+        if let Some(database) = &self.database {
+            match database.page(&self.selected_table, 100, 0) {
+                Ok(page) => self.table_page = Some(page),
+                Err(error) => { self.table_page = None; self.db_status = error.to_string(); }
+            }
+        }
+    }
+
+    fn start_online_lookup(&mut self) {
+        let id = self.title_id.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = X360DbClient::new().and_then(|client| client.get_game_info(&id))
+                .map(OnlineResult::Info).map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        self.online_rx = Some(rx);
+        self.online_status = "Searching x360db...".into();
+    }
+
+    fn start_artwork_download(&mut self, kind: ArtworkKind) {
+        let id = self.title_id.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = X360DbClient::new().and_then(|client| client.download_artwork(&id, kind))
+                .map(OnlineResult::Artwork).map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        self.online_rx = Some(rx);
+        self.online_status = "Downloading artwork...".into();
+    }
+
+    fn poll_online(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.online_rx else { return };
+        match rx.try_recv() {
+            Ok(Ok(OnlineResult::Info(info))) => {
+                self.game_info = info;
+                if let Some(info) = &self.game_info {
+                    self.metadata = GameMetadata {
+                        title_name: info.title.clone(),
+                        description: info.description.clone(),
+                        publisher: info.publisher.clone(),
+                        developer: info.developer.clone(),
+                        release_date: info.release_date.clone(),
+                    };
+                    self.online_status = format!("Found {}", info.title.as_deref().unwrap_or(&info.title_id));
+                } else { self.online_status = "No matching game found in x360db.".into(); }
+                self.online_rx = None;
+            }
+            Ok(Ok(OnlineResult::Artwork(bytes))) => {
+                self.online_rx = None;
+                match bytes {
+                    Some(bytes) => match image::load_from_memory(&bytes) {
+                        Ok(image) => {
+                            if let Some(asset) = &mut self.asset {
+                                match asset.replace_image(self.selected_slot, &image.to_rgba8(), Compression::Dxt) {
+                                    Ok(()) => { self.online_status = "Artwork encoded into the selected asset slot.".into(); self.refresh_preview(ctx); }
+                                    Err(error) => self.online_status = format!("Could not encode artwork: {error}"),
+                                }
+                            } else { self.online_status = "Open an asset file before importing artwork.".into(); }
+                        }
+                        Err(error) => self.online_status = format!("Downloaded data was not a supported image: {error}"),
+                    },
+                    None => self.online_status = "No artwork was available for that title.".into(),
+                }
+            }
+            Ok(Err(error)) => { self.online_status = error; self.online_rx = None; }
+            Err(mpsc::TryRecvError::Disconnected) => { self.online_status = "Online request stopped unexpectedly.".into(); self.online_rx = None; }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
 }
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_online(ctx);
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.heading("Aurora Asset Tool");
-            ui.label("Rust edition · Beta");
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Open .asset file").clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Aurora asset", &["asset"])
-                        .pick_file()
-                    {
-                        match std::fs::File::open(&path)
-                            .map_err(aurora_core::AssetError::from)
-                            .and_then(aurora_core::AssetFile::read)
-                        {
-                            Ok(asset) => {
-                                self.slot_summary = asset.slots().iter().map(|slot| {
-                                    format!("Slot {:02}: {}", slot.index, if slot.has_image {
-                                        format!("{}x{} · format 0x{:02X}", slot.texture.width, slot.texture.height, slot.texture.format)
-                                    } else { "Empty".to_owned() })
-                                }).collect();
-                                self.status = format!("Loaded {}", path.display());
-                                self.selected_file = Some(path);
-                            }
-                            Err(error) => self.status = format!("Could not open file: {error}"),
-                        }
-                    }
+                ui.heading("Aurora Asset Tool");
+                ui.separator();
+                ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
+                ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
+            });
+        });
+
+        match self.active_tab {
+            AppTab::Assets => self.asset_ui(ctx),
+            AppTab::Database => self.database_ui(ctx),
+        }
+    }
+}
+
+impl AuroraApp {
+    fn asset_ui(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Open .asset").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Aurora asset", &["asset"]).pick_file() { self.open_asset(path, ctx); }
                 }
-                if ui.button("Save copy").clicked() {
-                    if let Some(source) = &self.selected_file {
-                        if let Some(destination) = rfd::FileDialog::new()
-                            .set_file_name(source.file_name().unwrap_or_default())
-                            .save_file()
-                        {
-                            match std::fs::copy(source, &destination) {
-                                Ok(_) => self.status = format!("Saved copy to {}", destination.display()),
-                                Err(error) => self.status = format!("Save failed: {error}"),
-                            }
-                        }
-                    }
-                }
+                if ui.add_enabled(self.asset.is_some(), egui::Button::new("Import image")).clicked() { self.import_image(ctx); }
+                if ui.add_enabled(self.asset.is_some(), egui::Button::new("Save copy")).clicked() { self.save_asset_copy(); }
             });
             ui.separator();
-            ui.label(&self.status);
-            if !self.slot_summary.is_empty() {
-                ui.heading("Asset slots");
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for line in &self.slot_summary { ui.label(line); }
+            ui.horizontal(|ui| {
+                ui.label("Asset slot:");
+                egui::ComboBox::from_id_salt("asset-slot").selected_text(slot_name(self.selected_slot)).show_ui(ui, |ui| {
+                    for index in 0..25 {
+                        if ui.selectable_value(&mut self.selected_slot, index, slot_name(index)).changed() { self.refresh_preview(ctx); }
+                    }
                 });
+            });
+            ui.label(&self.status);
+            ui.separator();
+            if let Some(preview) = &self.preview {
+                let available = ui.available_size();
+                let image_size = preview.size_vec2();
+                let scale = (available.x / image_size.x).min((available.y - 32.0).max(1.0) / image_size.y).min(1.0);
+                ui.image((preview.id(), image_size * scale));
             } else {
-                ui.label("Open an Aurora .asset file to inspect its 25 slots.");
+                ui.centered_and_justified(|ui| ui.label("Select an asset slot containing an image to preview it."));
+            }
+            ui.separator();
+            ui.heading("Online artwork");
+            ui.horizontal(|ui| {
+                ui.label("Title ID");
+                ui.text_edit_singleline(&mut self.title_id);
+                if ui.button("Look up x360db").clicked() { self.start_online_lookup(); }
+            });
+            if let Some(info) = &self.game_info {
+                ui.label(format!("{} · {}", info.title.as_deref().unwrap_or("Unknown title"), info.title_id));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Download boxart").clicked() { self.start_artwork_download(ArtworkKind::Boxart); }
+                    if ui.button("Download background").clicked() { self.start_artwork_download(ArtworkKind::Background); }
+                    if ui.button("Download banner").clicked() { self.start_artwork_download(ArtworkKind::Banner); }
+                    if ui.button("Download icon").clicked() { self.start_artwork_download(ArtworkKind::Icon); }
+                });
+            }
+            ui.label(&self.online_status);
+        });
+    }
+
+    fn database_ui(&mut self, _ctx: &egui::Context) {
+        egui::CentralPanel::default().show(_ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Open content.db").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("SQLite database", &["db", "sqlite", "sqlite3"]).pick_file() { self.open_database(path); }
+                }
+                if !self.table_names.is_empty() {
+                    let previous = self.selected_table.clone();
+                    egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
+                        for table in &self.table_names { ui.selectable_value(&mut self.selected_table, table.clone(), table); }
+                    });
+                    if previous != self.selected_table { self.refresh_database_page(); }
+                }
+            });
+            ui.label(&self.db_status);
+            if let Some(page) = &self.table_page {
+                ui.label(format!("{} rows · showing first {}", page.total_rows, page.rows.len()));
+                egui::ScrollArea::both().show(ui, |ui| {
+                    egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
+                        for column in &page.columns { ui.strong(column); }
+                        ui.end_row();
+                        for row in &page.rows {
+                            for value in row { ui.label(value.as_deref().unwrap_or("NULL")); }
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
+            ui.separator();
+            ui.heading("Update game metadata");
+            ui.horizontal(|ui| { ui.label("Title ID"); ui.text_edit_singleline(&mut self.title_id); });
+            ui.horizontal(|ui| { ui.label("Title"); ui.text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new)); });
+            ui.horizontal(|ui| { ui.label("Publisher"); ui.text_edit_singleline(self.metadata.publisher.get_or_insert_with(String::new)); });
+            ui.horizontal(|ui| { ui.label("Developer"); ui.text_edit_singleline(self.metadata.developer.get_or_insert_with(String::new)); });
+            ui.horizontal(|ui| { ui.label("Release date"); ui.text_edit_singleline(self.metadata.release_date.get_or_insert_with(String::new)); });
+            ui.label("Description");
+            ui.text_edit_multiline(self.metadata.description.get_or_insert_with(String::new));
+            if ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes")).clicked() {
+                if let Some(database) = &self.database {
+                    match database.preview_metadata(&self.title_id, &self.metadata) {
+                        Ok(changes) => self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{}: {:?} → {}", c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) },
+                        Err(error) => self.db_status = error.to_string(),
+                    }
+                }
+            }
+            if ui.add_enabled(self.database.is_some(), egui::Button::new("Apply metadata changes")).clicked() {
+                if let Some(database) = &mut self.database {
+                    match database.apply_metadata(&self.title_id, &self.metadata) {
+                        Ok(count) => { self.db_status = format!("Updated {count} database row(s)."); self.refresh_database_page(); }
+                        Err(error) => self.db_status = format!("Database update failed: {error}"),
+                    }
+                }
             }
         });
     }
 }
 
+fn slot_name(index: usize) -> &'static str {
+    match index {
+        0 => "Icon", 1 => "Banner", 2 => "Boxart", 3 => "Slot", 4 => "Background",
+        5 => "Screenshot 1", 6 => "Screenshot 2", 7 => "Screenshot 3", 8 => "Screenshot 4",
+        9 => "Screenshot 5", 10 => "Screenshot 6", 11 => "Screenshot 7", 12 => "Screenshot 8",
+        13 => "Screenshot 9", 14 => "Screenshot 10", 15 => "Screenshot 11", 16 => "Screenshot 12",
+        17 => "Screenshot 13", 18 => "Screenshot 14", 19 => "Screenshot 15", 20 => "Screenshot 16",
+        21 => "Screenshot 17", 22 => "Screenshot 18", 23 => "Screenshot 19", _ => "Screenshot 20",
+    }
+}
+
 fn main() -> eframe::Result<()> {
-    eframe::run_native(
-        "Aurora Asset Tool",
-        eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
-    )
+    eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
 }
