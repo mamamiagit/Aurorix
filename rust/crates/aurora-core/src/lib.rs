@@ -3,6 +3,7 @@
 mod asset_file;
 mod bytes;
 pub mod database;
+pub mod online;
 mod error;
 pub mod texture;
 
