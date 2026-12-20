@@ -18,7 +18,3 @@ pub(crate) fn block_array<const LEN: usize>(bytes: &[u8]) -> [u8; LEN] {
 pub(crate) fn read_u32_be(bytes: &[u8], offset: usize) -> u32 {
     u32::from_be_bytes(block_array::<U32_BYTES>(&bytes[offset..]))
 }
-
-pub(crate) fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(block_array::<U32_BYTES>(&bytes[offset..]))
-}
