@@ -100,7 +100,7 @@ impl ContentDatabase {
     pub fn apply_metadata(&mut self, title_id_hex: &str, metadata: &GameMetadata) -> Result<usize> {
         let title_id = parse_title_id(title_id_hex)?;
         let tx = self.connection.transaction().map_err(db_error)?;
-        let mut updated = 0;
+        let mut updated = 0usize;
         for table in ["ContentItems", "DvdCache"] {
             let table_columns = {
                 let mut statement = tx.prepare(&format!("PRAGMA table_info({})", quote_identifier(table))).map_err(db_error)?;
@@ -108,6 +108,11 @@ impl ContentDatabase {
                 mapped.collect::<rusqlite::Result<std::collections::HashSet<_>>>().map_err(db_error)?
             };
             if !table_columns.contains("TitleId") { continue; }
+            let exists: bool = tx.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {} WHERE \"TitleId\"=?1)", quote_identifier(table)),
+                [title_id], |row| row.get(0)
+            ).map_err(db_error)?;
+            if !exists { continue; }
             let mut sets = Vec::new();
             let mut values = Vec::<String>::new();
             for field in ["TitleName", "Description", "Publisher", "Developer", "ReleaseDate"] {
@@ -117,11 +122,13 @@ impl ContentDatabase {
                     values.push(value.to_owned());
                 }
             }
-            if sets.is_empty() { continue; }
-            values.push(title_id.to_string());
-            let sql = format!("UPDATE {} SET {} WHERE \"TitleId\" = ?", quote_identifier(table), sets.join(", "));
-            let refs = values.iter().map(|v| v as &dyn rusqlite::ToSql).collect::<Vec<_>>();
-            updated += tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+            if !sets.is_empty() {
+                values.push(title_id.to_string());
+                let sql = format!("UPDATE {} SET {} WHERE \"TitleId\" = ?", quote_identifier(table), sets.join(", "));
+                let refs = values.iter().map(|v| v as &dyn rusqlite::ToSql).collect::<Vec<_>>();
+                updated = tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+            }
+            break;
         }
         tx.commit().map_err(db_error)?;
         Ok(updated)
