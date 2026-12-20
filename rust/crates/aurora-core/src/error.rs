@@ -2,6 +2,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AssetError {
+    #[error("Online provider error: {0}")]
+    Online(String),
     #[error("Texture error: {0}")]
     Texture(String),
     #[error("SQLite error: {0}")]
