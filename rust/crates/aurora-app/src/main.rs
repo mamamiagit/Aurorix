@@ -1,6 +1,6 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
-    online::{ArtworkKind, GameInfo, X360DbClient},
+    online::{ArtworkKind, GameInfo, XboxUnityClient, X360DbClient},
     AssetFile, Compression,
 };
 use eframe::egui;
@@ -140,6 +140,18 @@ impl AuroraApp {
         self.online_status = "Downloading artwork...".into();
     }
 
+    fn start_xboxunity_icon_download(&mut self) {
+        let id = self.title_id.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = XboxUnityClient::new().and_then(|client| client.download_icon(&id))
+                .map(OnlineResult::Artwork).map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        self.online_rx = Some(rx);
+        self.online_status = "Downloading icon from XboxUnity...".into();
+    }
+
     fn poll_online(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.online_rx else { return };
         match rx.try_recv() {
@@ -242,7 +254,7 @@ impl AuroraApp {
                     if ui.button("Download boxart").clicked() { self.start_artwork_download(ArtworkKind::Boxart); }
                     if ui.button("Download background").clicked() { self.start_artwork_download(ArtworkKind::Background); }
                     if ui.button("Download banner").clicked() { self.start_artwork_download(ArtworkKind::Banner); }
-                    if ui.button("Download icon").clicked() { self.start_artwork_download(ArtworkKind::Icon); }
+                    if ui.button("Download x360db icon").clicked() { self.start_artwork_download(ArtworkKind::Icon); }\n                    if ui.button("Download XboxUnity icon").clicked() { self.start_xboxunity_icon_download(); }
                 });
             }
             ui.label(&self.online_status);
