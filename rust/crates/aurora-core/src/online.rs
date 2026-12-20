@@ -205,7 +205,7 @@ impl IgdbClient {
     pub fn search_screenshots(&mut self, game_name: &str, max_results: usize) -> Result<Vec<String>> {
         let token = self.access_token()?;
         let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
-        let body = format!("search \\"{escaped}\\"; fields screenshots.image_id; where platforms = (12); limit 10;");
+        let body = format!("search \"{escaped}\"; fields screenshots.image_id; where platforms = (12); limit 10;");
         let response = self.http.post("https://api.igdb.com/v4/games")
             .header("Client-ID", &self.client_id)
             .bearer_auth(token)
