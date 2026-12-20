@@ -5,7 +5,7 @@ use crate::{AssetError, Result};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn { pub name: String, pub data_type: String, pub not_null: bool, pub primary_key: bool }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DatabasePage { pub columns: Vec<String>, pub rows: Vec<Vec<Option<String>>>, pub total_rows: u64 }
+pub struct DatabasePage { pub columns: Vec<String>, pub row_ids: Vec<i64>, pub rows: Vec<Vec<Option<String>>>, pub total_rows: u64 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetadataChange { pub table: String, pub field: String, pub old_value: Option<String>, pub new_value: String }
 #[derive(Clone, Debug, Default)]
@@ -54,12 +54,13 @@ impl ContentDatabase {
         let total_rows = u64::try_from(total_rows).map_err(|_| AssetError::Database("negative SQLite row count".into()))?;
         let offset = i64::try_from(offset).map_err(|_| AssetError::Database("row offset is too large".into()))?;
         let names = columns.iter().map(|column| column.name.clone()).collect::<Vec<_>>();
-        let mut statement = self.connection.prepare(&format!("SELECT * FROM {quoted} LIMIT ?1 OFFSET ?2")).map_err(db_error)?;
+        let mut statement = self.connection.prepare(&format!("SELECT rowid, * FROM {quoted} LIMIT ?1 OFFSET ?2")).map_err(db_error)?;
         let width = names.len();
-        let rows = statement.query_map(params![limit.clamp(1, 500), offset], |row| {
+        let records = statement.query_map(params![limit.clamp(1, 500), offset], |row| {
+            let row_id = row.get::<_, i64>(0)?;
             let mut values = Vec::with_capacity(width);
             for index in 0..width {
-                values.push(match row.get_ref(index)? {
+                values.push(match row.get_ref(index + 1)? {
                     ValueRef::Null => None,
                     ValueRef::Integer(v) => Some(v.to_string()),
                     ValueRef::Real(v) => Some(v.to_string()),
@@ -67,9 +68,37 @@ impl ContentDatabase {
                     ValueRef::Blob(v) => Some(format!("<{} bytes of binary data>", v.len())),
                 });
             }
-            Ok(values)
+            Ok((row_id, values))
         }).map_err(db_error)?;
-        Ok(DatabasePage { columns: names, rows: rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?, total_rows })
+        let records = records.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?;
+        let (row_ids, rows): (Vec<_>, Vec<_>) = records.into_iter().unzip();
+        Ok(DatabasePage { columns: names, row_ids, rows, total_rows })
+    }
+
+    /// Saves edited cell values for rows loaded by page(). Only changed cells are updated.
+    pub fn save_changes(&mut self, table: &str, original: &DatabasePage, current: &DatabasePage) -> Result<usize> {
+        validate_identifier(table)?;
+        if original.columns != current.columns || original.row_ids != current.row_ids || original.rows.len() != current.rows.len() {
+            return Err(AssetError::Database("table snapshot does not match the loaded table".into()));
+        }
+        let tx = self.connection.transaction().map_err(db_error)?;
+        let mut updated = 0usize;
+        for (row_index, row_id) in current.row_ids.iter().enumerate() {
+            let mut sets = Vec::new();
+            let mut values = Vec::<Option<String>>::new();
+            for (column_index, column) in current.columns.iter().enumerate() {
+                if original.rows[row_index][column_index] != current.rows[row_index][column_index] {
+                    sets.push(format!("{} = ?", quote_identifier(column)));
+                    values.push(current.rows[row_index][column_index].clone());
+                }
+            }
+            if sets.is_empty() { continue; }
+            let sql = format!("UPDATE {} SET {} WHERE rowid = ?", quote_identifier(table), sets.join(", "));
+            let refs = values.iter().map(|value| value as &dyn rusqlite::ToSql).collect::<Vec<_>>();
+            updated += tx.execute(&sql, rusqlite::params_from_iter(refs).chain(std::iter::once(row_id as &dyn rusqlite::ToSql))).map_err(db_error)?;
+        }
+        tx.commit().map_err(db_error)?;
+        Ok(updated)
     }
 
     pub fn preview_metadata(&self, title_id_hex: &str, metadata: &GameMetadata) -> Result<Vec<MetadataChange>> {
