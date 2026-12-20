@@ -1,0 +1,220 @@
+use std::io::{Read, Write};
+
+use crate::{endian::{read_u32_be, write_u32_be}, AssetError, Result};
+
+pub const ASSET_HEADER_SIZE: usize = 2048;
+pub const ASSET_SLOT_COUNT: usize = 25;
+const PACK_ARRAY_OFFSET: usize = 0x14;
+const ENTRY_SIZE: usize = 0x40;
+const MAGIC: u32 = 0x5258_4541; // RXEA
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextureDescriptor {
+    pub endian: u8,
+    pub format: u8,
+    pub width: u16,
+    pub height: u16,
+    pub pitch: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetSlot {
+    /// The original 64-byte entry is retained so unknown fields survive round-trips.
+    raw: [u8; ENTRY_SIZE],
+    pub index: usize,
+    pub has_image: bool,
+    pub image_data_index: u32,
+    pub image_data_length: u32,
+    pub texture: TextureDescriptor,
+}
+
+impl AssetSlot {
+    pub fn raw_entry(&self) -> &[u8; ENTRY_SIZE] { &self.raw }
+}
+
+#[derive(Clone, Debug)]
+pub struct AssetFile {
+    header: [u8; ASSET_HEADER_SIZE],
+    slots: Vec<AssetSlot>,
+    image_data: Vec<u8>,
+}
+
+impl AssetFile {
+    pub fn read<R: Read>(mut reader: R) -> Result<Self> {
+        let mut header = [0u8; ASSET_HEADER_SIZE];
+        reader.read_exact(&mut header).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                AssetError::TruncatedHeader { expected: ASSET_HEADER_SIZE, actual: 0 }
+            } else { AssetError::Io(e) }
+        })?;
+
+        let magic = u32::from_be_bytes(header[0..4].try_into().expect("fixed header range"));
+        if magic != MAGIC { return Err(AssetError::InvalidMagic); }
+        let image_len = u32::from_be_bytes(header[8..12].try_into().expect("fixed header range")) as usize;
+
+        let mut image_data = Vec::new();
+        reader.read_to_end(&mut image_data)?;
+        if image_data.len() < image_len { return Err(AssetError::TruncatedImageData); }
+        image_data.truncate(image_len);
+
+        let mut slots = Vec::with_capacity(ASSET_SLOT_COUNT);
+        for index in 0..ASSET_SLOT_COUNT {
+            let start = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+            let raw: [u8; ENTRY_SIZE] = header[start..start + ENTRY_SIZE]
+                .try_into().expect("entry lies within fixed header");
+            let image_data_index = u32::from_be_bytes(raw[0..4].try_into().expect("entry field"));
+            let image_data_length = u32::from_be_bytes(raw[4..8].try_into().expect("entry field"));
+            let reference_count = u32::from_be_bytes(raw[16..20].try_into().expect("entry field"));
+            let c0 = u32::from_be_bytes(raw[44..48].try_into().expect("texture field"));
+            let c1 = u32::from_be_bytes(raw[48..52].try_into().expect("texture field"));
+            let c2 = u32::from_be_bytes(raw[52..56].try_into().expect("texture field"));
+            let stacked = c1 & 0x400 != 0;
+            let width = if stacked { 0 } else { ((c2 & 0x1fff) + 1) as u16 };
+            let height = if stacked { 0 } else { (((c2 >> 13) & 0x1fff) + 1) as u16 };
+            let slot = AssetSlot {
+                raw,
+                index,
+                has_image: reference_count != 0,
+                image_data_index,
+                image_data_length,
+                texture: TextureDescriptor {
+                    endian: ((c1 >> 6) & 3) as u8,
+                    format: (c1 & 0x3f) as u8,
+                    width,
+                    height,
+                    pitch: ((c0 >> 22) & 0x1ff) as u16,
+                },
+            };
+            if slot.has_image {
+                let end = (slot.image_data_index as u64) + (slot.image_data_length as u64);
+                if end > image_data.len() as u64 {
+                    return Err(AssetError::InvalidImageRange { slot: index });
+                }
+            }
+            slots.push(slot);
+        }
+
+        Ok(Self { header, slots, image_data })
+    }
+
+    pub fn slots(&self) -> &[AssetSlot] { &self.slots }
+    pub fn image_data(&self) -> &[u8] { &self.image_data }
+
+    pub fn image_bytes(&self, index: usize) -> Result<Option<&[u8]>> {
+        let slot = self.slots.get(index).ok_or(AssetError::InvalidSlot(index))?;
+        if !slot.has_image { return Ok(None); }
+        let start = slot.image_data_index as usize;
+        let end = start.checked_add(slot.image_data_length as usize)
+            .ok_or(AssetError::InvalidImageRange { slot: index })?;
+        Ok(Some(&self.image_data[start..end]))
+    }
+
+    /// Replaces the encoded bytes for one slot. Texture encoding is deliberately separate.
+    pub fn replace_encoded(&mut self, index: usize, bytes: &[u8], texture: TextureDescriptor) -> Result<()> {
+        if index >= ASSET_SLOT_COUNT { return Err(AssetError::InvalidSlot(index)); }
+        let old = &self.slots[index];
+        let mut next = Vec::with_capacity(self.image_data.len().saturating_add(bytes.len()));
+        let new_offset;
+        if old.has_image {
+            let start = old.image_data_index as usize;
+            let end = start.checked_add(old.image_data_length as usize)
+                .ok_or(AssetError::InvalidImageRange { slot: index })?;
+            next.extend_from_slice(&self.image_data[..start]);
+            new_offset = u32::try_from(start).map_err(|_| AssetError::DataTooLarge)?;
+            next.extend_from_slice(bytes);
+            next.extend_from_slice(&self.image_data[end..]);
+            let delta = bytes.len() as i64 - old.image_data_length as i64;
+            for (i, slot) in self.slots.iter_mut().enumerate() {
+                if i != index && slot.has_image && slot.image_data_index as usize >= end {
+                    slot.image_data_index = u32::try_from(slot.image_data_index as i64 + delta)
+                        .map_err(|_| AssetError::DataTooLarge)?;
+                    let p = PACK_ARRAY_OFFSET + i * ENTRY_SIZE;
+                    self.header[p..p + 4].copy_from_slice(&slot.image_data_index.to_be_bytes());
+                    slot.raw[0..4].copy_from_slice(&slot.image_data_index.to_be_bytes());
+                }
+            }
+        } else {
+            new_offset = u32::try_from(self.image_data.len()).map_err(|_| AssetError::DataTooLarge)?;
+            next.extend_from_slice(&self.image_data);
+            next.extend_from_slice(bytes);
+        }
+        self.image_data = next;
+        let slot = &mut self.slots[index];
+        slot.has_image = true;
+        slot.image_data_index = new_offset;
+        slot.image_data_length = u32::try_from(bytes.len()).map_err(|_| AssetError::DataTooLarge)?;
+        slot.texture = texture;
+        let p = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+        slot.raw[0..4].copy_from_slice(&new_offset.to_be_bytes());
+        slot.raw[4..8].copy_from_slice(&slot.image_data_length.to_be_bytes());
+        slot.raw[16..20].copy_from_slice(&1u32.to_be_bytes());
+        let c0 = (u32::from(texture.pitch) << 22) | 2;
+        let c1 = (u32::from(texture.endian) << 6) | u32::from(texture.format);
+        let c2 = (u32::from(texture.height.saturating_sub(1)) << 13) | u32::from(texture.width.saturating_sub(1));
+        slot.raw[44..48].copy_from_slice(&c0.to_be_bytes());
+        slot.raw[48..52].copy_from_slice(&c1.to_be_bytes());
+        slot.raw[52..56].copy_from_slice(&c2.to_be_bytes());
+        self.header[p..p + ENTRY_SIZE].copy_from_slice(&slot.raw);
+        self.refresh_header_counts();
+        Ok(())
+    }
+
+    pub fn write<W: Write>(&self, mut writer: W) -> Result<()> {
+        let mut header = self.header;
+        header[8..12].copy_from_slice(&(u32::try_from(self.image_data.len()).map_err(|_| AssetError::DataTooLarge)?).to_be_bytes());
+        writer.write_all(&header)?;
+        writer.write_all(&self.image_data)?;
+        Ok(())
+    }
+
+    fn refresh_header_counts(&mut self) {
+        let mut flags = 0u32;
+        let mut screenshots = 0u32;
+        for slot in &self.slots {
+            if slot.has_image {
+                flags |= 1u32 << slot.index;
+                if slot.index >= 5 { screenshots += 1; }
+            }
+        }
+        self.header[12..16].copy_from_slice(&flags.to_be_bytes());
+        self.header[16..20].copy_from_slice(&screenshots.to_be_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_asset_input() {
+        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        assert!(matches!(AssetFile::read(&mut bytes[..]), Err(AssetError::InvalidMagic)));
+    }
+
+    #[test]
+    fn preserves_empty_asset_header_byte_for_byte() {
+        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[20..84].fill(0xA5);
+        let file = AssetFile::read(&bytes[..]).expect("valid empty asset");
+        let mut output = Vec::new();
+        file.write(&mut output).expect("write succeeds");
+        assert_eq!(output, bytes);
+    }
+
+    #[test]
+    fn replacement_updates_slot_and_round_trips() {
+        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
+        file.replace_encoded(2, &[1, 2, 3, 4], TextureDescriptor {
+            endian: 1, format: 0x52, width: 64, height: 32, pitch: 2,
+        }).expect("replacement");
+        let mut output = Vec::new();
+        file.write(&mut output).expect("write");
+        let parsed = AssetFile::read(&output[..]).expect("parse written asset");
+        assert_eq!(parsed.image_bytes(2).expect("slot").expect("image"), &[1,2,3,4]);
+        assert_eq!(parsed.slots()[2].texture.width, 64);
+    }
+}
