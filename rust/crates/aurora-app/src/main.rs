@@ -15,7 +15,6 @@ enum OnlineResult {
 #[derive(Default)]
 struct AuroraApp {
     active_tab: AppTab,
-    selected_file: Option<PathBuf>,
     asset: Option<AssetFile>,
     selected_slot: usize,
     preview: Option<egui::TextureHandle>,
@@ -57,7 +56,6 @@ impl AuroraApp {
         match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(AssetFile::read) {
             Ok(asset) => {
                 self.asset = Some(asset);
-                self.selected_file = Some(path.clone());
                 self.status = format!("Loaded {}", path.display());
                 self.refresh_preview(ctx);
             }
