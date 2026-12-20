@@ -12,7 +12,7 @@ This is the parallel Rust implementation. The C# application remains the establi
 - Asset-slot image previews, image import, and BC3 replacement.
 - PNG, JPEG, BMP, GIF, and WebP image import.
 - Screenshot slot compaction and reordering.
-- SQLite table browsing and paged data display.
+- SQLite table browsing, paged data display, direct cell editing, and row-targeted updates.
 - Targeted ContentItems/DvdCache metadata preview and update by hexadecimal Title ID.
 - SQLite backup before metadata updates.
 - x360db game metadata and artwork lookup.
@@ -22,7 +22,7 @@ This is the parallel Rust implementation. The C# application remains the establi
 
 ## Current limitations
 
-- The database editor currently browses tables and edits supported game metadata. It does not yet provide arbitrary cell editing or schema changes.
+- The database editor does not yet provide schema changes, row insertion, or row deletion.
 - The online providers depend on third-party services and may be unavailable.
 - The XboxUnity icon endpoint currently uses its public HTTP endpoint.
 - Full UI parity with the C# version, including all artwork tabs, batch downloads, folder scanning, and every provider workflow, is not complete.
