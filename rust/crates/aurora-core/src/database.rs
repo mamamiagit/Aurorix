@@ -25,7 +25,7 @@ impl ContentDatabase {
     /// Creates a consistent SQLite backup, including committed WAL contents.
     pub fn backup_to(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut destination = Connection::open(path).map_err(db_error)?;
-        let backup = rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
+        let mut backup = rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
         backup.run_to_completion(8, std::time::Duration::from_millis(100), None).map_err(db_error)
     }
 
@@ -104,8 +104,8 @@ impl ContentDatabase {
         for table in ["ContentItems", "DvdCache"] {
             let table_columns = {
                 let mut statement = tx.prepare(&format!("PRAGMA table_info({})", quote_identifier(table))).map_err(db_error)?;
-                statement.query_map([], |row| row.get::<_, String>(1)).map_err(db_error)?
-                    .collect::<rusqlite::Result<std::collections::HashSet<_>>>().map_err(db_error)?
+                let mapped = statement.query_map([], |row| row.get::<_, String>(1)).map_err(db_error)?;
+                mapped.collect::<rusqlite::Result<std::collections::HashSet<_>>>().map_err(db_error)?
             };
             if !table_columns.contains("TitleId") { continue; }
             let mut sets = Vec::new();
