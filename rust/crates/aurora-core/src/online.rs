@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn igdb_image_ids_reject_url_injection() {
-        assert!(normalize_title_id("4D5307E6").is_ok());
-        assert!("https://example.com".bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') == false);
+        let client = IgdbClient::new("test-client", "test-secret").unwrap();
+        assert!(client.download_screenshot("https://example.com").is_err());
     }
 }
