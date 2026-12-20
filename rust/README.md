@@ -2,25 +2,41 @@
 
 This is the parallel Rust implementation. The C# application remains the established Windows version and is not replaced by this project.
 
-## Current scope
+## Implemented in this branch
 
-- Workspace with a reusable `aurora-core` library and an egui desktop application.
-- Big-endian Aurora asset header parsing.
-- Preservation of all 2048 header bytes and opaque 64-byte slot records.
-- Validation of image-data ranges.
-- Encoded-image replacement while updating affected offsets and header counts.
-- Desktop file opening and slot inspection.
+- Rust workspace with an egui desktop application and reusable asset core.
+- Aurora .asset parsing and writing with opaque header and slot-header preservation.
+- Upstream Aurora texture header construction and BC3 encode/decode implementation.
+- Uncompressed ARGB texture encode/decode.
+- Xbox 360 GPU endian handling, padded surface layout, and texture pitch handling.
+- Asset-slot image previews, image import, and BC3 replacement.
+- PNG, JPEG, BMP, GIF, and WebP image import.
+- Screenshot slot compaction and reordering.
+- SQLite table browsing and paged data display.
+- Targeted ContentItems/DvdCache metadata preview and update by hexadecimal Title ID.
+- SQLite backup before metadata updates.
+- x360db game metadata and artwork lookup.
+- XboxUnity title lookup and icon download.
+- Cross-platform CI configuration for Windows, Linux, and macOS.
 
-Image decoding/encoding, BC3 parity, screenshot operations, online providers, and database editing are not yet implemented. This branch is experimental and must not be used to overwrite a working GameData folder.
+## Current limitations
+
+- IGDB screenshot search and credential settings have not yet been ported.
+- The database editor currently browses tables and edits supported game metadata. It does not yet provide arbitrary cell editing or schema changes.
+- The online providers depend on third-party services and may be unavailable.
+- The XboxUnity icon endpoint currently uses its public HTTP endpoint.
+- Full UI parity with the C# version, including all artwork tabs, batch downloads, folder scanning, and every provider workflow, is not complete.
+
+Do not use this beta build to overwrite a working GameData folder. Keep backups of original asset files and content.db.
 
 ## Build
 
-Install a current stable Rust toolchain, then run:
+Install the stable Rust toolchain, then run:
 
 ```sh
 cd rust
-cargo fmt --check
+cargo fmt --all -- --check
 cargo test --workspace
-cargo check --workspace
+cargo clippy --workspace --all-targets
 cargo build --release -p aurora-app
 ```
