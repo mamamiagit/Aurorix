@@ -1,6 +1,8 @@
 use std::io::{Read, Write};
 
-use crate::{endian::{read_u32_be, write_u32_be}, AssetError, Result};
+use crate::{AssetError, Result};
+use image::RgbaImage;
+use crate::texture::{self, Compression, EncodedTexture, TextureHeader};
 
 pub const ASSET_HEADER_SIZE: usize = 2048;
 pub const ASSET_SLOT_COUNT: usize = 25;
@@ -99,6 +101,42 @@ impl AssetFile {
 
     pub fn slots(&self) -> &[AssetSlot] { &self.slots }
     pub fn image_data(&self) -> &[u8] { &self.image_data }
+
+    /// Decodes a populated slot using its complete original Xbox 360 texture header.
+    pub fn preview_image(&self, index: usize) -> Result<Option<RgbaImage>> {
+        let slot = self.slots.get(index).ok_or(AssetError::InvalidSlot(index))?;
+        let Some(data) = self.image_bytes(index)? else { return Ok(None) };
+        let header_bytes: [u8; 52] = slot.raw[12..64].try_into().expect("fixed texture header");
+        let texture = EncodedTexture { header: TextureHeader::from_bytes(header_bytes), data: data.to_vec() };
+        texture::decode(&texture).map(Some).map_err(|error| AssetError::Texture(error.to_string()))
+    }
+
+    /// Encodes and replaces one slot using Aurora's upstream-compatible texture encoder.
+    pub fn replace_image(&mut self, index: usize, image: &RgbaImage, compression: Compression) -> Result<()> {
+        let encoded = texture::encode(image, compression).map_err(|error| AssetError::Texture(error.to_string()))?;
+        self.replace_texture(index, encoded)
+    }
+
+    /// Replaces a slot with an already encoded texture, preserving the complete 52-byte GPU header.
+    pub fn replace_texture(&mut self, index: usize, encoded: EncodedTexture) -> Result<()> {
+        if index >= ASSET_SLOT_COUNT { return Err(AssetError::InvalidSlot(index)); }
+        let header_bytes = encoded.header.to_bytes();
+        let c0 = u32::from_be_bytes(header_bytes[28..32].try_into().expect("header field"));
+        let c1 = u32::from_be_bytes(header_bytes[32..36].try_into().expect("header field"));
+        let descriptor = TextureDescriptor {
+            endian: ((c1 >> 6) & 3) as u8,
+            format: (c1 & 0x3f) as u8,
+            width: encoded.header.width() as u16,
+            height: encoded.header.height() as u16,
+            pitch: ((c0 >> 22) & 0x1ff) as u16,
+        };
+        self.replace_encoded(index, &encoded.data, descriptor)?;
+        let slot = &mut self.slots[index];
+        slot.raw[12..64].copy_from_slice(&header_bytes);
+        let entry_start = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+        self.header[entry_start..entry_start + ENTRY_SIZE].copy_from_slice(&slot.raw);
+        Ok(())
+    }
 
     /// Moves a populated screenshot (1-20) to another screenshot position.
     /// Intervening slots shift by one. Encoded image bytes are not recompressed.
