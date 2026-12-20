@@ -39,7 +39,7 @@ impl ContentDatabase {
         validate_identifier(table)?;
         let mut statement = self.connection.prepare(&format!("PRAGMA table_info({})", quote_identifier(table))).map_err(db_error)?;
         let rows = statement.query_map([], |row| Ok(DatabaseColumn {
-            name: row.get(1)?, data_type: row.get(2)?, not_null: row.get::<_, i64>(3)? != 0,
+            name: row.get(1)?, data_type: row.get::<_, Option<String>>(2)?.unwrap_or_default(), not_null: row.get::<_, i64>(3)? != 0,
             primary_key: row.get::<_, i64>(5)? != 0,
         })).map_err(db_error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
@@ -78,18 +78,21 @@ impl ContentDatabase {
             let columns = self.columns(table)?;
             let available = columns.iter().map(|c| c.name.as_str()).collect::<std::collections::HashSet<_>>();
             if !available.contains("TitleId") { continue; }
-            let mut found = false;
+            let exists: bool = self.connection.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {} WHERE \"TitleId\"=?1)", quote_identifier(table)),
+                [title_id], |row| row.get(0)
+            ).map_err(db_error)?;
+            if !exists { continue; }
             for field in ["TitleName", "Description", "Publisher", "Developer", "ReleaseDate"] {
                 if !available.contains(field) { continue; }
                 let Some(new_value) = metadata_value(metadata, field).filter(|v| !v.trim().is_empty()) else { continue };
                 let sql = format!("SELECT {} FROM {} WHERE \"TitleId\"=?1 LIMIT 1", quote_identifier(field), quote_identifier(table));
                 let old: Option<String> = self.connection.query_row(&sql, [title_id], |row| row.get(0)).optional().map_err(db_error)?.flatten();
-                found = true;
                 if old.as_deref().map(str::trim) != Some(new_value.trim()) {
                     changes.push(MetadataChange { table: table.to_owned(), field: field.to_owned(), old_value: old, new_value: new_value.to_owned() });
                 }
             }
-            if found { break; }
+            break;
         }
         Ok(changes)
     }
