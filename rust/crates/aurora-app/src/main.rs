@@ -65,7 +65,7 @@ impl AuroraApp {
     }
 
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
-        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(AssetFile::read) {
+        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(|file| AssetFile::read(file)) {
             Ok(asset) => {
                 self.asset = Some(asset);
                 self.status = format!("Loaded {}", path.display());
