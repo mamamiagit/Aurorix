@@ -1,0 +1,114 @@
+use reqwest::blocking::Client;
+use serde_json::Value;
+use std::time::Duration;
+use crate::{AssetError, Result};
+
+#[derive(Clone, Debug, Default)]
+pub struct GameInfo {
+    pub title_id: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub developer: Option<String>,
+    pub publisher: Option<String>,
+    pub release_date: Option<String>,
+    pub genre: Vec<String>,
+    pub background_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub boxart_url: Option<String>,
+    pub icon_url: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtworkKind { Background, Banner, Boxart, Icon }
+
+impl ArtworkKind {
+    fn file_name(self) -> &'static str {
+        match self { Self::Background => "background.jpg", Self::Banner => "banner.png", Self::Boxart => "boxart.jpg", Self::Icon => "icon.png" }
+    }
+    fn marketplace_url(self, info: &GameInfo) -> Option<&str> {
+        match self { Self::Background => info.background_url.as_deref(), Self::Banner => info.banner_url.as_deref(), Self::Boxart => info.boxart_url.as_deref(), Self::Icon => info.icon_url.as_deref() }
+    }
+}
+
+pub struct X360DbClient {
+    http: Client,
+}
+
+impl Default for X360DbClient {
+    fn default() -> Self { Self::new().expect("valid HTTP client defaults") }
+}
+
+impl X360DbClient {
+    pub fn new() -> Result<Self> {
+        let http = Client::builder().timeout(Duration::from_secs(15))
+            .user_agent("AuroraAssetTool-Rust/0.1").build()
+            .map_err(|e| AssetError::Online(e.to_string()))?;
+        Ok(Self { http })
+    }
+
+    pub fn get_game_info(&self, title_id: &str) -> Result<Option<GameInfo>> {
+        let id = normalize_title_id(title_id)?;
+        let path = format!("titles/{id}/info.json");
+        let Some(body) = self.get_text_fallback(&path)? else { return Ok(None) };
+        let json: Value = serde_json::from_str(&body).map_err(|e| AssetError::Online(format!("invalid x360db JSON: {e}")))?;
+        let title = json.get("title").and_then(|v| v.get("full")).and_then(Value::as_str).map(str::to_owned);
+        let description = json.get("description").and_then(|v| v.get("full")).and_then(Value::as_str).map(str::to_owned);
+        let genre = json.get("genre").and_then(Value::as_array).map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
+        let artwork = json.get("artwork");
+        let art = |key: &str| artwork.and_then(|v| v.get(key)).and_then(Value::as_str).map(str::to_owned);
+        Ok(Some(GameInfo {
+            title_id: id,
+            title,
+            description,
+            developer: json.get("developer").and_then(Value::as_str).map(str::to_owned),
+            publisher: json.get("publisher").and_then(Value::as_str).map(str::to_owned),
+            release_date: json.get("release_date").and_then(Value::as_str).map(str::to_owned),
+            genre,
+            background_url: art("background"), banner_url: art("banner"),
+            boxart_url: art("boxart"), icon_url: art("icon"),
+        }))
+    }
+
+    pub fn download_artwork(&self, title_id: &str, kind: ArtworkKind) -> Result<Option<Vec<u8>>> {
+        let id = normalize_title_id(title_id)?;
+        let path = format!("titles/{id}/artwork/{}", kind.file_name());
+        if let Some(bytes) = self.get_bytes_fallback(&path)? { return Ok(Some(bytes)); }
+        let Some(info) = self.get_game_info(&id)? else { return Ok(None) };
+        let Some(url) = kind.marketplace_url(&info) else { return Ok(None) };
+        let parsed = reqwest::Url::parse(url).map_err(|e| AssetError::Online(e.to_string()))?;
+        if !matches!(parsed.scheme(), "https" | "http") { return Err(AssetError::Online("unsupported artwork URL scheme".into())); }
+        match self.http.get(parsed).send() {
+            Ok(response) if response.status().is_success() => response.bytes().map(|b| Some(b.to_vec())).map_err(|e| AssetError::Online(e.to_string())),
+            Ok(_) => Ok(None),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn get_text_fallback(&self, path: &str) -> Result<Option<String>> {
+        for base in ["https://xenia-manager.github.io/x360db", "https://raw.githubusercontent.com/xenia-manager/x360db/main"] {
+            match self.http.get(format!("{base}/{path}")).send() {
+                Ok(response) if response.status().is_success() => return response.text().map(Some).map_err(|e| AssetError::Online(e.to_string())),
+                Ok(_) | Err(_) => {}
+            }
+        }
+        Ok(None)
+    }
+
+    fn get_bytes_fallback(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        for base in ["https://xenia-manager.github.io/x360db", "https://raw.githubusercontent.com/xenia-manager/x360db/main"] {
+            match self.http.get(format!("{base}/{path}")).send() {
+                Ok(response) if response.status().is_success() => return response.bytes().map(|b| Some(b.to_vec())).map_err(|e| AssetError::Online(e.to_string())),
+                Ok(_) | Err(_) => {}
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn normalize_title_id(value: &str) -> Result<String> {
+    let id = value.trim().trim_start_matches("0x").to_ascii_uppercase();
+    if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AssetError::Online("Title ID must contain exactly eight hexadecimal characters".into()));
+    }
+    Ok(id)
+}
