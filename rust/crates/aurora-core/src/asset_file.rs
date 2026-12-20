@@ -100,6 +100,55 @@ impl AssetFile {
     pub fn slots(&self) -> &[AssetSlot] { &self.slots }
     pub fn image_data(&self) -> &[u8] { &self.image_data }
 
+    /// Moves a populated screenshot (1-20) to another screenshot position.
+    /// Intervening slots shift by one. Encoded image bytes are not recompressed.
+    pub fn move_screenshot(&mut self, from_number: usize, to_number: usize) -> Result<()> {
+        if !(1..=20).contains(&from_number) { return Err(AssetError::InvalidSlot(from_number + 4)); }
+        if !(1..=20).contains(&to_number) { return Err(AssetError::InvalidSlot(to_number + 4)); }
+        if from_number == to_number { return Ok(()); }
+
+        let from = from_number + 4;
+        let to = to_number + 4;
+        if !self.slots[from].has_image { return Ok(()); }
+        let moving = self.slots[from].clone();
+        if from < to {
+            for index in from..to { self.slots[index] = self.slots[index + 1].clone(); }
+        } else {
+            for index in (to + 1..=from).rev() { self.slots[index] = self.slots[index - 1].clone(); }
+        }
+        self.slots[to] = moving;
+
+        for index in 5..ASSET_SLOT_COUNT {
+            self.slots[index].index = index;
+            let start = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+            self.header[start..start + ENTRY_SIZE].copy_from_slice(&self.slots[index].raw);
+        }
+        self.refresh_header_counts();
+        Ok(())
+    }
+
+    /// Packs populated screenshots into the first available screenshot positions.
+    pub fn compact_screenshots(&mut self) {
+        let populated: Vec<AssetSlot> = self.slots[5..]
+            .iter().filter(|slot| slot.has_image).cloned().collect();
+        for offset in 0..20 {
+            let index = offset + 5;
+            if let Some(source) = populated.get(offset) {
+                self.slots[index] = source.clone();
+                self.slots[index].index = index;
+            } else {
+                self.slots[index].has_image = false;
+                self.slots[index].image_data_index = 0;
+                self.slots[index].image_data_length = 0;
+                self.slots[index].raw[0..8].fill(0);
+                self.slots[index].raw[16..20].fill(0);
+            }
+            let start = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+            self.header[start..start + ENTRY_SIZE].copy_from_slice(&self.slots[index].raw);
+        }
+        self.refresh_header_counts();
+    }
+
     pub fn image_bytes(&self, index: usize) -> Result<Option<&[u8]>> {
         let slot = self.slots.get(index).ok_or(AssetError::InvalidSlot(index))?;
         if !slot.has_image { return Ok(None); }
