@@ -1,0 +1,30 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+[Pp]ublish/
+artifacts/
+
+# IDE / editor
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userprefs
+
+# NuGet
+*.nupkg
+packages/
+
+# Local settings / secrets (the app keeps its own settings in %AppData%, but just in case)
+settings.json
+*.local.json
+.env
+
+# OS junk
+Thumbs.db
+.DS_Store
+
+# Test data - never commit real Xbox/Aurora files
+*.asset
+content.db

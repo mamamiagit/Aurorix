@@ -1,0 +1,110 @@
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace AuroraAssetTool.AssetFormat;
+
+public sealed record IgdbScreenshot(string ImageId);
+
+/// <summary>
+/// Talks to IGDB (api.igdb.com), the video-game database owned/run by Twitch. Unlike XboxUnity
+/// and x360db, this one genuinely needs credentials: a free Twitch developer account gets you a
+/// Client ID + Client Secret (self-service, instant - no waiting on anyone's approval, unlike
+/// some other scraper APIs). Screenshots are searched by game NAME rather than Title ID, since
+/// IGDB has no concept of Xbox Title IDs - filtered to platform ID 12 (Xbox 360, verified
+/// against IGDB's own platform list) so results don't leak in ports/remasters on other systems.
+/// </summary>
+public sealed class IgdbClient : IDisposable
+{
+    private const int Xbox360PlatformId = 12;
+    private const string TwitchTokenUrl = "https://id.twitch.tv/oauth2/token";
+    private const string IgdbBaseUrl = "https://api.igdb.com/v4";
+
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly string _clientId;
+    private readonly string _clientSecret;
+
+    private string? _accessToken;
+    private DateTime _tokenExpiresAtUtc = DateTime.MinValue;
+
+    public IgdbClient(string clientId, string clientSecret)
+    {
+        _clientId = clientId;
+        _clientSecret = clientSecret;
+    }
+
+    public bool HasCredentials => !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_clientSecret);
+
+    private async Task<string> GetAccessTokenAsync()
+    {
+        // Tokens last ~60 days per IGDB's docs; cache in memory and only re-fetch once actually
+        // expired (with a minute of slack) rather than on every call.
+        if (_accessToken != null && DateTime.UtcNow < _tokenExpiresAtUtc)
+            return _accessToken;
+
+        string url = $"{TwitchTokenUrl}?client_id={Uri.EscapeDataString(_clientId)}" +
+                      $"&client_secret={Uri.EscapeDataString(_clientSecret)}&grant_type=client_credentials";
+        using var response = await _http.PostAsync(url, null);
+        response.EnsureSuccessStatusCode();
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        _accessToken = doc.RootElement.GetProperty("access_token").GetString()
+            ?? throw new InvalidOperationException("Twitch token response had no access_token.");
+        int expiresInSeconds = doc.RootElement.GetProperty("expires_in").GetInt32();
+        _tokenExpiresAtUtc = DateTime.UtcNow.AddSeconds(expiresInSeconds - 60);
+
+        return _accessToken;
+    }
+
+    private async Task<JsonDocument> QueryAsync(string endpoint, string apicalypseBody)
+    {
+        string token = await GetAccessTokenAsync();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{IgdbBaseUrl}/{endpoint}")
+        {
+            Content = new StringContent(apicalypseBody, Encoding.UTF8, "text/plain"),
+        };
+        request.Headers.Add("Client-ID", _clientId);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await _http.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        return JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+    }
+
+    /// <summary>
+    /// Searches for screenshots of the Xbox 360 release of a game by name. Returns up to
+    /// maxResults screenshot image IDs (use BuildImageUrl to turn one into a downloadable URL).
+    /// </summary>
+    public async Task<List<IgdbScreenshot>> SearchScreenshotsAsync(string gameName, int maxResults = 10)
+    {
+        string escapedName = gameName.Replace("\"", "\\\"");
+        string body = $"search \"{escapedName}\"; fields screenshots.image_id; " +
+                       $"where platforms = ({Xbox360PlatformId}); limit 5;";
+
+        using var doc = await QueryAsync("games", body);
+
+        var results = new List<IgdbScreenshot>();
+        foreach (var game in doc.RootElement.EnumerateArray())
+        {
+            if (!game.TryGetProperty("screenshots", out var screenshotsEl)) continue;
+            foreach (var shot in screenshotsEl.EnumerateArray())
+            {
+                if (shot.TryGetProperty("image_id", out var idEl) && idEl.GetString() is { } imageId)
+                    results.Add(new IgdbScreenshot(imageId));
+                if (results.Count >= maxResults) return results;
+            }
+        }
+        return results;
+    }
+
+    /// <summary>Downloads one screenshot image at a given IGDB size (e.g. "screenshot_huge").</summary>
+    public async Task<byte[]> DownloadImageAsync(string imageId, string size = "screenshot_huge")
+    {
+        string url = $"https://images.igdb.com/igdb/image/upload/t_{size}/{imageId}.jpg";
+        return await _http.GetByteArrayAsync(url);
+    }
+
+    public void Dispose() => _http.Dispose();
+}
