@@ -2,6 +2,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AssetError {
+    #[error("SQLite error: {0}")]
+    Database(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid Aurora asset magic: expected RXEA")]
