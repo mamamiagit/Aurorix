@@ -27,6 +27,7 @@ struct AuroraApp {
     db_status: String,
     title_id: String,
     metadata: GameMetadata,
+    metadata_preview: Vec<aurora_core::database::MetadataChange>,
     game_info: Option<GameInfo>,
     online_status: String,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
@@ -292,26 +293,39 @@ impl AuroraApp {
             }
             ui.separator();
             ui.heading("Update game metadata");
-            ui.horizontal(|ui| { ui.label("Title ID"); ui.text_edit_singleline(&mut self.title_id); });
-            ui.horizontal(|ui| { ui.label("Title"); ui.text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new)); });
-            ui.horizontal(|ui| { ui.label("Publisher"); ui.text_edit_singleline(self.metadata.publisher.get_or_insert_with(String::new)); });
-            ui.horizontal(|ui| { ui.label("Developer"); ui.text_edit_singleline(self.metadata.developer.get_or_insert_with(String::new)); });
-            ui.horizontal(|ui| { ui.label("Release date"); ui.text_edit_singleline(self.metadata.release_date.get_or_insert_with(String::new)); });
+            let mut metadata_changed = false;
+            ui.horizontal(|ui| { ui.label("Title ID"); metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed(); });
+            ui.horizontal(|ui| { ui.label("Title"); metadata_changed |= ui.text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new)).changed(); });
+            ui.horizontal(|ui| { ui.label("Publisher"); metadata_changed |= ui.text_edit_singleline(self.metadata.publisher.get_or_insert_with(String::new)).changed(); });
+            ui.horizontal(|ui| { ui.label("Developer"); metadata_changed |= ui.text_edit_singleline(self.metadata.developer.get_or_insert_with(String::new)).changed(); });
+            ui.horizontal(|ui| { ui.label("Release date"); metadata_changed |= ui.text_edit_singleline(self.metadata.release_date.get_or_insert_with(String::new)).changed(); });
             ui.label("Description");
-            ui.text_edit_multiline(self.metadata.description.get_or_insert_with(String::new));
+            metadata_changed |= ui.text_edit_multiline(self.metadata.description.get_or_insert_with(String::new)).changed();
+            if metadata_changed { self.metadata_preview.clear(); }
             if ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes")).clicked() {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
-                        Ok(changes) => self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{}: {:?} → {}", c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) },
-                        Err(error) => self.db_status = error.to_string(),
+                        Ok(changes) => {
+                            self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{}: {:?} → {}", c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) };
+                            self.metadata_preview = changes;
+                        }
+                        Err(error) => { self.metadata_preview.clear(); self.db_status = error.to_string(); }
                     }
                 }
             }
-            if ui.add_enabled(self.database.is_some(), egui::Button::new("Apply metadata changes")).clicked() {
-                if let Some(database) = &mut self.database {
-                    match database.apply_metadata(&self.title_id, &self.metadata) {
-                        Ok(count) => { self.db_status = format!("Updated {count} database row(s)."); self.refresh_database_page(); }
-                        Err(error) => self.db_status = format!("Database update failed: {error}"),
+            if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
+                if let (Some(database), Some(path)) = (&mut self.database, &self.database_path) {
+                    let backup_path = path.with_extension("db.bak");
+                    match database.backup_to(&backup_path) {
+                        Ok(()) => match database.apply_metadata(&self.title_id, &self.metadata) {
+                            Ok(count) => {
+                                self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
+                                self.metadata_preview.clear();
+                                self.refresh_database_page();
+                            }
+                            Err(error) => self.db_status = format!("Database update failed. Backup remains at {}. {error}", backup_path.display()),
+                        },
+                        Err(error) => self.db_status = format!("Backup failed. No database changes were made: {error}"),
                     }
                 }
             }
