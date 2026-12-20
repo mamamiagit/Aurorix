@@ -65,9 +65,9 @@ impl AssetFile {
             let image_data_index = u32::from_be_bytes(raw[0..4].try_into().expect("entry field"));
             let image_data_length = u32::from_be_bytes(raw[4..8].try_into().expect("entry field"));
             let reference_count = u32::from_be_bytes(raw[16..20].try_into().expect("entry field"));
-            let c0 = u32::from_be_bytes(raw[44..48].try_into().expect("texture field"));
-            let c1 = u32::from_be_bytes(raw[48..52].try_into().expect("texture field"));
-            let c2 = u32::from_be_bytes(raw[52..56].try_into().expect("texture field"));
+            let c0 = u32::from_be_bytes(raw[40..44].try_into().expect("texture field"));
+            let c1 = u32::from_be_bytes(raw[44..48].try_into().expect("texture field"));
+            let c2 = u32::from_be_bytes(raw[48..52].try_into().expect("texture field"));
             let stacked = c1 & 0x400 != 0;
             let width = if stacked { 0 } else { ((c2 & 0x1fff) + 1) as u16 };
             let height = if stacked { 0 } else { (((c2 >> 13) & 0x1fff) + 1) as u16 };
@@ -151,9 +151,9 @@ impl AssetFile {
         let c0 = (u32::from(texture.pitch) << 22) | 2;
         let c1 = (u32::from(texture.endian) << 6) | u32::from(texture.format);
         let c2 = (u32::from(texture.height.saturating_sub(1)) << 13) | u32::from(texture.width.saturating_sub(1));
-        slot.raw[44..48].copy_from_slice(&c0.to_be_bytes());
-        slot.raw[48..52].copy_from_slice(&c1.to_be_bytes());
-        slot.raw[52..56].copy_from_slice(&c2.to_be_bytes());
+        slot.raw[40..44].copy_from_slice(&c0.to_be_bytes());
+        slot.raw[44..48].copy_from_slice(&c1.to_be_bytes());
+        slot.raw[48..52].copy_from_slice(&c2.to_be_bytes());
         self.header[p..p + ENTRY_SIZE].copy_from_slice(&slot.raw);
         self.refresh_header_counts();
         Ok(())
@@ -196,7 +196,7 @@ mod tests {
         let mut bytes = vec![0; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
-        bytes[20..84].fill(0xA5);
+        bytes[32..84].fill(0xA5);
         let file = AssetFile::read(&bytes[..]).expect("valid empty asset");
         let mut output = Vec::new();
         file.write(&mut output).expect("write succeeds");
