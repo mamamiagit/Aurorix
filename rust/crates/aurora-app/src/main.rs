@@ -348,6 +348,7 @@ impl AuroraApp {
                 }
             });
             ui.label(&self.db_status);
+            let mut save_table_clicked = false;
             if let Some(page) = &mut self.table_page {
                 ui.label(format!("{} rows · showing first {}", page.total_rows, page.rows.len()));
                 egui::ScrollArea::both().show(ui, |ui| {
@@ -365,26 +366,27 @@ impl AuroraApp {
                         }
                     });
                 });
-                if ui.button("Save table cell edits").clicked() {
-                    if let (Some(original), Some(current)) = (self.original_table_page.clone(), self.table_page.clone()) {
-                        if let Some(path) = self.database_path.clone() {
-                            let backup_path = path.with_extension("db.bak");
-                            let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
-                            match backup_result {
-                                Ok(()) => {
-                                    let save_result = self.database.as_mut().expect("database is open")
-                                        .save_changes(&self.selected_table, &original, &current);
-                                    match save_result {
-                                        Ok(count) => {
-                                            self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
-                                            self.refresh_database_page();
-                                        }
-                                        Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
-                                    }
+                save_table_clicked = ui.button("Save table cell edits").clicked();
+            }
+            if save_table_clicked {
+                if let (Some(original), Some(current), Some(path)) = (
+                    self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
+                ) {
+                    let backup_path = path.with_extension("db.bak");
+                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
+                    match backup_result {
+                        Ok(()) => {
+                            let save_result = self.database.as_mut().expect("database is open")
+                                .save_changes(&self.selected_table, &original, &current);
+                            match save_result {
+                                Ok(count) => {
+                                    self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
+                                    self.refresh_database_page();
                                 }
-                                Err(error) => self.db_status = format!("Backup failed. No changes were saved: {error}"),
+                                Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
                             }
                         }
+                        Err(error) => self.db_status = format!("Backup failed. No changes were saved: {error}"),
                     }
                 }
             }
