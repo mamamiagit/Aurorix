@@ -213,6 +213,13 @@ mod tests {
             let mut database = ContentDatabase::open(&path).unwrap();
             assert_eq!(database.table_names().unwrap(), vec!["ContentItems"]);
             assert_eq!(database.page("ContentItems", 10, 0).unwrap().total_rows, 1);
+            let backup = path.with_extension("backup.sqlite");
+            database.backup_to(&backup).unwrap();
+            let backup_connection = Connection::open(&backup).unwrap();
+            let backup_rows: i64 = backup_connection.query_row("SELECT COUNT(*) FROM ContentItems", [], |row| row.get(0)).unwrap();
+            assert_eq!(backup_rows, 1);
+            drop(backup_connection);
+            let _ = std::fs::remove_file(backup);
             let metadata = GameMetadata {
                 title_name: Some("New title".into()),
                 publisher: Some("Publisher".into()),
