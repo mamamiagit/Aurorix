@@ -294,7 +294,22 @@ impl AuroraApp {
             ui.separator();
             ui.heading("Update game metadata");
             let mut metadata_changed = false;
-            ui.horizontal(|ui| { ui.label("Title ID"); metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed(); });
+            ui.horizontal(|ui| {
+                ui.label("Title ID");
+                metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed();
+                if ui.button("Look up online metadata").clicked() { self.start_online_lookup(); }
+            });
+            if let Some(info) = &self.game_info {
+                ui.label(format!("Online result: {}", info.title.as_deref().unwrap_or(&info.title_id)));
+                if ui.button("Load online result into fields").clicked() {
+                    self.metadata = GameMetadata {
+                        title_name: info.title.clone(), description: info.description.clone(),
+                        publisher: info.publisher.clone(), developer: info.developer.clone(),
+                        release_date: info.release_date.clone(),
+                    };
+                    self.metadata_preview.clear();
+                }
+            }
             ui.horizontal(|ui| { ui.label("Title"); metadata_changed |= ui.text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new)).changed(); });
             ui.horizontal(|ui| { ui.label("Publisher"); metadata_changed |= ui.text_edit_singleline(self.metadata.publisher.get_or_insert_with(String::new)).changed(); });
             ui.horizontal(|ui| { ui.label("Developer"); metadata_changed |= ui.text_edit_singleline(self.metadata.developer.get_or_insert_with(String::new)).changed(); });
