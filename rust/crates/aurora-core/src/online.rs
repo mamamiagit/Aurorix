@@ -156,3 +156,90 @@ impl XboxUnityClient {
         Ok(first.filter(|value| !value.is_empty()))
     }
 }
+
+
+/// IGDB screenshot search. Requires a Twitch application Client ID and Client Secret.
+pub struct IgdbClient {
+    http: Client,
+    client_id: String,
+    client_secret: String,
+    token: Option<(String, std::time::Instant)>,
+}
+
+impl IgdbClient {
+    pub fn new(client_id: impl Into<String>, client_secret: impl Into<String>) -> Result<Self> {
+        let client_id = client_id.into();
+        let client_secret = client_secret.into();
+        if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+            return Err(AssetError::Online("IGDB requires a Twitch Client ID and Client Secret".into()));
+        }
+        let http = Client::builder().timeout(Duration::from_secs(20))
+            .user_agent("AuroraAssetTool-Rust/0.1").build()
+            .map_err(|e| AssetError::Online(e.to_string()))?;
+        Ok(Self { http, client_id, client_secret, token: None })
+    }
+
+    fn access_token(&mut self) -> Result<String> {
+        if let Some((token, expires)) = &self.token {
+            if std::time::Instant::now() < *expires { return Ok(token.clone()); }
+        }
+        let response = self.http.post("https://id.twitch.tv/oauth2/token")
+            .query(&[
+                ("client_id", self.client_id.as_str()),
+                ("client_secret", self.client_secret.as_str()),
+                ("grant_type", "client_credentials"),
+            ]).send().map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))?;
+        if !response.status().is_success() {
+            return Err(AssetError::Online(format!("Twitch token request returned {}", response.status())));
+        }
+        let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid Twitch token response: {e}")))?;
+        let token = json.get("access_token").and_then(Value::as_str)
+            .ok_or_else(|| AssetError::Online("Twitch token response did not contain access_token".into()))?.to_owned();
+        let expires_in = json.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
+        let safe_lifetime = expires_in.saturating_sub(60).max(1);
+        self.token = Some((token.clone(), std::time::Instant::now() + Duration::from_secs(safe_lifetime)));
+        Ok(token)
+    }
+
+    /// Returns IGDB screenshot image IDs for Xbox 360 releases (platform ID 12).
+    pub fn search_screenshots(&mut self, game_name: &str, max_results: usize) -> Result<Vec<String>> {
+        let token = self.access_token()?;
+        let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
+        let body = format!("search \\"{escaped}\\"; fields screenshots.image_id; where platforms = (12); limit 10;");
+        let response = self.http.post("https://api.igdb.com/v4/games")
+            .header("Client-ID", &self.client_id)
+            .bearer_auth(token)
+            .header(reqwest::header::CONTENT_TYPE, "text/plain")
+            .body(body).send().map_err(|e| AssetError::Online(format!("IGDB search failed: {e}")))?;
+        if !response.status().is_success() {
+            return Err(AssetError::Online(format!("IGDB search returned {}", response.status())));
+        }
+        let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
+        let mut ids = Vec::new();
+        if let Some(games) = json.as_array() {
+            for game in games {
+                if let Some(shots) = game.get("screenshots").and_then(Value::as_array) {
+                    for shot in shots {
+                        if let Some(id) = shot.get("image_id").and_then(Value::as_str) {
+                            ids.push(id.to_owned());
+                            if ids.len() >= max_results.max(1) { return Ok(ids); }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    pub fn download_screenshot(&self, image_id: &str) -> Result<Vec<u8>> {
+        if image_id.is_empty() || !image_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(AssetError::Online("invalid IGDB image ID".into()));
+        }
+        let url = format!("https://images.igdb.com/igdb/image/upload/t_screenshot_huge/{image_id}.jpg");
+        let response = self.http.get(url).send().map_err(|e| AssetError::Online(format!("IGDB image download failed: {e}")))?;
+        if !response.status().is_success() {
+            return Err(AssetError::Online(format!("IGDB image download returned {}", response.status())));
+        }
+        response.bytes().map(|bytes| bytes.to_vec()).map_err(|e| AssetError::Online(e.to_string()))
+    }
+}
