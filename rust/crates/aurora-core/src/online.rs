@@ -112,3 +112,47 @@ fn normalize_title_id(value: &str) -> Result<String> {
     }
     Ok(id)
 }
+
+
+/// XboxUnity's public artwork endpoints. These endpoints are community-operated and may be unavailable.
+pub struct XboxUnityClient { http: Client }
+
+impl XboxUnityClient {
+    pub fn new() -> Result<Self> {
+        let http = Client::builder().timeout(Duration::from_secs(15))
+            .user_agent("AuroraAssetTool-Rust/0.1").build()
+            .map_err(|e| AssetError::Online(e.to_string()))?;
+        Ok(Self { http })
+    }
+
+    /// Downloads the public 64x64 PNG icon for a Title ID, if the service has one.
+    pub fn download_icon(&self, title_id: &str) -> Result<Option<Vec<u8>>> {
+        let id = normalize_title_id(title_id)?;
+        let url = format!("http://xboxunity.net/Resources/Lib/Icon.php?tid={id}");
+        match self.http.get(url).send() {
+            Ok(response) if response.status().is_success() => response.bytes()
+                .map(|bytes| Some(bytes.to_vec())).map_err(|e| AssetError::Online(e.to_string())),
+            Ok(_) => Ok(None),
+            Err(error) => Err(AssetError::Online(format!("XboxUnity request failed: {error}"))),
+        }
+    }
+
+    /// Resolves the display name for a Title ID, preferring an exact ID match.
+    pub fn lookup_title_name(&self, title_id: &str) -> Result<Option<String>> {
+        let id = normalize_title_id(title_id)?;
+        let url = format!("http://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0");
+        let response = self.http.get(url).send().map_err(|e| AssetError::Online(format!("XboxUnity request failed: {e}")))?;
+        if !response.status().is_success() { return Ok(None); }
+        let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid XboxUnity JSON: {e}")))?;
+        let Some(items) = json.get("Items").and_then(Value::as_array) else { return Ok(None) };
+        let mut first = None;
+        for item in items {
+            let name = item.get("Name").and_then(Value::as_str).map(str::to_owned);
+            first.get_or_insert(name.clone().unwrap_or_default());
+            if item.get("TitleID").and_then(Value::as_str).is_some_and(|value| value.eq_ignore_ascii_case(&id)) {
+                return Ok(name);
+            }
+        }
+        Ok(first.filter(|value| !value.is_empty()))
+    }
+}
