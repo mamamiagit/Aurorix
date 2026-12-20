@@ -204,6 +204,41 @@ mod tests {
     }
 
     #[test]
+    fn replacing_earlier_slot_shifts_later_slot_offsets() {
+        let mut bytes = vec![0; ASSET_HEADER_SIZE + 6];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[8..12].copy_from_slice(&6u32.to_be_bytes());
+        // Two valid image entries, each with a one-byte texture payload.
+        for (index, offset, value) in [(0usize, 0u32, 0x11u8), (1usize, 3u32, 0x22u8)] {
+            let start = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+            bytes[start..start + 4].copy_from_slice(&offset.to_be_bytes());
+            bytes[start + 4..start + 8].copy_from_slice(&3u32.to_be_bytes());
+            bytes[start + 16..start + 20].copy_from_slice(&1u32.to_be_bytes());
+            bytes[ASSET_HEADER_SIZE + offset as usize..ASSET_HEADER_SIZE + offset as usize + 3].fill(value);
+        }
+        let mut file = AssetFile::read(&bytes[..]).expect("parse fixture");
+        file.replace_encoded(0, &[0x33; 5], TextureDescriptor {
+            endian: 0, format: 0x52, width: 32, height: 32, pitch: 1,
+        }).expect("replace first slot");
+        assert_eq!(file.slots()[1].image_data_index, 5);
+        assert_eq!(file.image_bytes(1).expect("slot").expect("image"), &[0x22; 3]);
+    }
+
+    #[test]
+    fn rejects_out_of_bounds_image_ranges() {
+        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        let start = PACK_ARRAY_OFFSET + 4 * ENTRY_SIZE;
+        bytes[start..start + 4].copy_from_slice(&0u32.to_be_bytes());
+        bytes[start + 4..start + 8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[start + 16..start + 20].copy_from_slice(&1u32.to_be_bytes());
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::InvalidImageRange { slot: 4 })
+        ));
+    }
+
+    #[test]
     fn replacement_updates_slot_and_round_trips() {
         let mut bytes = vec![0; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
