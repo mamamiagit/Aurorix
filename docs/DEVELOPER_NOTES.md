@@ -68,24 +68,37 @@ widely-used library, picked specifically to avoid a repeat of the earlier API-dr
 Note: the hand-rolled BC3 encoder uses a simple min/max-luminance endpoint selection rather than
 an exhaustive best-fit search, so compressed cover art will look correct but not quite as sharp
 as what a production-grade encoder (like the one in Aurora Asset Editor itself) would produce.
-It's a fine starting point; let me know if you want a higher-quality encoder later.
+A higher-quality endpoint search is a possible future improvement.
 
-## Fixed: corrupted cover art on real hardware
+## Texture descriptor: corrupted cover art, and the pitch field
 
-If you built an earlier version of this project, covers may have shown up on the actual Xbox as
-diagonal streaky/torn corruption. This was a genuine bug (not a wrong-file-format issue) in the
-GPU texture descriptor written into each `.asset` entry, found and fixed by checking the code
-byte-for-byte against the documented spec:
+Early builds produced covers on the real Xbox with diagonal streaky/torn corruption. The cause
+was in the GPU texture descriptor written into each `.asset` entry (`AssetPackEntry.cs`):
 
-1. **Pitch was computed wrong.** The spec's formula is `width / 32` (plain division). The code
-   was doing a "round up" calculation instead, which wrote the wrong value for any width not
-   already a multiple of 32.
-2. **A required field was missing.** The texture descriptor has a 2-bit tag that must equal `2`
-   ("this is a texture fetch constant"). It was being left at `0`, which likely made the hardware
-   treat the whole descriptor as invalid.
+1. **A required tag was missing.** Bits 0-1 of fetch constant 0 must equal `2` ("this is a
+   texture fetch constant"). They were left at `0`. This is fixed and must stay `2`.
+2. **The pitch did not match the data.** The pitch field is the length of one stored row,
+   counted in units of 32 texels (for BC3 or uncompressed 32-bit pixels, one unit is 128
+   bytes). The header's pitch and the real row layout of the image data must always agree.
 
-Both are fixed in `AssetFormat/AssetPackEntry.cs`. If you're updating from an older build, cover
-art written by the old code may need to be re-saved to pick up the fix.
+How the code handles pitch today: `ComputePitch(width)` rounds up, `(width + 31) / 32`, and the
+encoder pads every row out to `pitch * 32` texels. On decode the entry's own pitch from the
+file is used, so files written by other tools (including wider padding) read correctly. For a
+900-wide cover that is a pitch of 29 (3,712 bytes per BC3 row).
+
+**Open question, needs hardware validation.** The Aurora format documentation describes the pitch
+as "width divided by 32", and earlier versions of this file said plain division was the fix.
+Plain division gives 28 for a 900-wide cover, i.e. 3,584-byte rows, which cannot hold a
+3,600-byte row of BC3 blocks; the independent Aurora Asset Editor project
+(`XboxUnity/auroraasseteditor`) rejects such a pitch, and its notes say the original Aurora
+library pads rows wider than this (pitch 32 for 900-wide BC3, by our reading of its code, not
+verified by running it). The current code is self-consistent, and the project owner reports cover
+art working on a real console, but it was not recorded which pitch value that build wrote, and
+the value Aurora itself writes has not been confirmed against an Aurora-made `GC{TitleId}.asset`. If you have one, read the pitch from bits 22-30 of the
+descriptor's first constant (big-endian) and compare.
+
+If you're updating from a much older build, cover art written by the old code may need to be
+re-saved to pick up the fixes.
 
 ## Settings menu: resize + compression toggles
 
@@ -100,9 +113,10 @@ and on by default:
 
 ## View menu: Dark Mode
 
-**View → Dark Mode** re-colors the window - backgrounds, text, buttons, inputs, and the database
-grid. It's a straightforward palette swap rather than a fully custom-drawn theme, so a couple of
-native Windows chrome bits (like the tab strip itself) stay system-colored.
+**View → Dark Mode** re-colors the whole window: backgrounds, text, buttons, inputs and the
+database grid. The `TabControl` is custom owner-drawn (`UserPaint = true`, and `OnPaint` repaints
+every tab at once), which is what makes the tab strip follow the theme. Keep that in mind when
+adding controls: a plain `TabControl` brings back white tab headers.
 
 ## Auto-detect GameData folder (USB)
 
@@ -141,14 +155,25 @@ equivalent using `Microsoft.Data.Sqlite` directly:
 
 This is a plain table editor, not a full SQL client - no custom queries, joins, or schema editing.
 
-## Multi-source artwork (IGDB, MobyGames, LaunchBox) - not yet wired in
+Rules to keep: connections are opened with `Pooling=False` (a pooled connection kept pointing at
+a removed USB drive and caused "SQLite Error 10: disk I/O error"). `TitleId` in `content.db` is a
+decimal integer. The tool does not write `GenreFlag` or `LiveRating`, because their encodings are
+not verified. Saving looks columns up by name and writes only the cells that changed.
 
-You asked for these as additional artwork sources alongside XboxUnity. I'm holding off on
-implementing them in this same pass rather than guessing at their APIs the way I did (and got
-wrong) with an image-compression library earlier - IGDB and MobyGames both require creating a
-free developer account for an API key, and I haven't yet verified LaunchBox's actual image-access
-requirements closely enough to commit to a working integration. Happy to do that properly as a
-follow-up if you want - just say which source(s) to prioritize.
+The Database tab also has a metadata writer that can fill title info from x360db; it shows
+exactly what will change before anything is written.
+
+## Artwork and metadata sources
+
+- **XboxUnity** (`XboxUnityClient.cs`): covers, icons and the title list. Free, no sign-up, but
+  has a history of downtime.
+- **x360db** (`X360DbClient.cs`, `xenia-manager.github.io/x360db`): backgrounds, banners, icons
+  and per-title metadata (`titles/{TitleID}/info.json`, `titles/{TitleID}/artwork/{type}.{ext}`).
+  It has no screenshots.
+- **IGDB** (`IgdbClient.cs`): screenshots. Needs a free Twitch Client ID/Secret entered under
+  Settings, and searches by game name, not Title ID.
+- Not usable: MobyGames (now paid) and ScreenScraper (needs manual approval). LaunchBox has not
+  been investigated.
 
 ## File menu / upload from anywhere
 
@@ -193,13 +218,9 @@ The "Online Assets" tab hits XboxUnity.net's free, no-account-required endpoints
 - `Cover.php?cid=...&size=...` — downloads a specific cover (small/medium/large)
 - `Icon.php?tid=...` — downloads the title's icon
 
-**Heads up:** XboxUnity has a history of intermittent downtime (multiple community reports of it
-going down and coming back over the past year), so treat search failures as "try again later,"
-not necessarily a bug. There's no free, no-signup source I could verify for *background art* or
-*screenshots* by Title ID — those two tabs are local-file-only (browse + replace + save), same
-as how you'd do it manually in Aurora Asset Editor. MobyGames has the most complete official
-screenshot archive if you're ever open to their free (but signup-required) API key — let me know
-if you want that wired in later.
+**Heads up:** XboxUnity has a history of intermittent downtime, so treat search failures as
+"try again later", not necessarily a bug. Backgrounds and banners come from x360db and
+screenshots from IGDB (see "Artwork and metadata sources" above).
 
 ## Drag and drop
 
@@ -221,7 +242,8 @@ forget. The status label next to each Replace button confirms once it's written.
   ratio beyond the built-in 900x600 auto-resize — worth adding if your skin needs something
   different.
 - The Database tab is a plain table editor, not a full SQL client (see above).
-- IGDB/MobyGames/LaunchBox sources aren't wired in yet (see above).
+- Screenshots need an IGDB key (free Twitch credentials) and match by game name, so results can
+  be wrong for similarly named games.
 
 ## Source for the file format
 
@@ -230,13 +252,4 @@ Aurora 0.7b.2 r1655 assets developer documentation (community-maintained, GitHub
 
 ## Version history
 
-Version numbers read X.Y.Z - X = big revision, Y = smaller features/bug fixes, Z = tiny tweaks.
-
-- **7.5.0** - Fixed wrong colors in image compression where two very different colors meet
-  (sharp edges of logos/text could lose one of the colors).
-- **7.4.0** - Fixed "SQLite Error 10: disk I/O error" when loading content.db after removing and
-  re-inserting the USB drive (the app was reusing a stale connection to the old drive).
-- **7.3.0** - Fixed the Database tab's "Save Changes" failing with "Column 'Id' does not belong
-  to table ..." (it never worked before this). Saving now also writes only the cells you edited,
-  not the whole row.
-- **7.2.1 and earlier** - see previous zips.
+See [`CHANGELOG.md`](../CHANGELOG.md). The project is in beta: versions read 0.Y.Z until 1.0.0.

@@ -26,6 +26,9 @@ public sealed class MainForm : Form
     private bool _autoResizeCoverArt;
     private bool _useCompression;
 
+    private const string DamagedFileNote =
+        "That file was damaged (maybe the drive was unplugged mid-save), so unreadable parts were treated as empty. Replacing will repair it.";
+
     // Boxart/Cover tab
     private readonly PictureBox _coverPreview = new();
     private readonly Label _coverStatusLabel = new();
@@ -1006,10 +1009,10 @@ public sealed class MainForm : Form
 
         try
         {
-            _loadedCoverFile = AssetFile.LoadOrCreate(assetPath);
+            _loadedCoverFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedCoverPath = assetPath;
             _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
-            _coverStatusLabel.Text = _coverPreview.Image is null ? "No boxart set yet." : "Loaded.";
+            _coverStatusLabel.Text = damaged ? DamagedFileNote : _coverPreview.Image is null ? "No boxart set yet." : "Loaded.";
         }
         catch (Exception ex)
         {
@@ -1107,10 +1110,10 @@ public sealed class MainForm : Form
 
         try
         {
-            _loadedBackgroundFile = AssetFile.LoadOrCreate(assetPath);
+            _loadedBackgroundFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedBackgroundPath = assetPath;
             _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
-            _backgroundStatusLabel.Text = _backgroundPreview.Image is null ? "No background set yet." : "Loaded.";
+            _backgroundStatusLabel.Text = damaged ? DamagedFileNote : _backgroundPreview.Image is null ? "No background set yet." : "Loaded.";
         }
         catch (Exception ex)
         {
@@ -1220,12 +1223,12 @@ public sealed class MainForm : Form
 
         try
         {
-            _loadedIconBannerFile = AssetFile.LoadOrCreate(assetPath);
+            _loadedIconBannerFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedIconBannerPath = assetPath;
             _iconPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Icon);
             _bannerPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Banner);
             SelectIconOrBanner(AssetType.Icon);
-            _iconBannerStatusLabel.Text = "Loaded.";
+            _iconBannerStatusLabel.Text = damaged ? DamagedFileNote : "Loaded.";
         }
         catch (Exception ex)
         {
@@ -1242,11 +1245,13 @@ public sealed class MainForm : Form
 
     private void ApplyIconOrBannerFile(AssetType type, string path)
     {
-        if (_loadedIconBannerFile is null)
-        {
-            LoadIconBannerAsset();
-            if (_loadedIconBannerFile is null) return;
-        }
+        // Always re-read the file from disk for the CURRENT Title ID before changing it. Reusing
+        // a copy loaded earlier could belong to a different game (or be out of date) and would
+        // write that other game's artwork into this one.
+        _loadedIconBannerFile = null;
+        LoadIconBannerAsset();
+        if (_loadedIconBannerFile is null) return; // LoadIconBannerAsset already showed the error
+        SelectIconOrBanner(type); // loading resets the selection to Icon
 
         var preview = type == AssetType.Icon ? _iconPreview : _bannerPreview;
 
@@ -1327,13 +1332,14 @@ public sealed class MainForm : Form
 
         try
         {
-            _loadedScreenshotsFile = AssetFile.LoadOrCreate(assetPath);
+            _loadedScreenshotsFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedScreenshotsPath = assetPath;
             _screenshotStatusLabel.Text = "Loaded.";
             if (_screenshotSelector.SelectedIndex < 0)
                 _screenshotSelector.SelectedIndex = 0;
             else
                 ShowSelectedScreenshot();
+            if (damaged) _screenshotStatusLabel.Text = DamagedFileNote;
         }
         catch (Exception ex)
         {
@@ -1358,11 +1364,10 @@ public sealed class MainForm : Form
 
     private void ApplyScreenshotFile(string path)
     {
-        if (_loadedScreenshotsFile is null)
-        {
-            LoadScreenshotsAsset();
-            if (_loadedScreenshotsFile is null) return;
-        }
+        // Always re-read from disk for the CURRENT Title ID (see ApplyIconOrBannerFile).
+        _loadedScreenshotsFile = null;
+        LoadScreenshotsAsset();
+        if (_loadedScreenshotsFile is null) return; // LoadScreenshotsAsset already showed the error
         if (_screenshotSelector.SelectedIndex < 0)
             _screenshotSelector.SelectedIndex = 0;
 
