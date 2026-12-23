@@ -97,7 +97,7 @@ public sealed class MainForm : Form
         _autoResizeCoverArt = settings.AutoResizeCoverArt;
         _useCompression = settings.UseCompression;
 
-        Text = "Aurora Asset Studio";
+        Text = "Aurorix";
         Width = 950;
         Height = 750;
 
