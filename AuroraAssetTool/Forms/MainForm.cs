@@ -497,8 +497,7 @@ public sealed class MainForm : Form
         _gameSelector.DropDownStyle = ComboBoxStyle.DropDownList;
         _gameSelector.Width = 320;
         _gameSelector.SelectedIndexChanged += (_, _) =>
-        {
-            if (_gameSelector.SelectedItem is GameEntry entry)
+        {            if (_gameSelector.SelectedItem is GameEntry entry)
                 _titleIdBox.Text = entry.TitleId;
         };
         gamesRow.Controls.Add(_gameSelector);
@@ -997,8 +996,7 @@ public sealed class MainForm : Form
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var replaceButton = new Button { Text = "Replace Cover from file...", AutoSize = true };
-        replaceButton.Click += (_, _) => ReplaceCoverFromFile();
-        buttonRow.Controls.Add(replaceButton);
+        replaceButton.Click += (_, _) => ReplaceCoverFromFile();        buttonRow.Controls.Add(replaceButton);
 
         buttonRow.Controls.Add(_coverStatusLabel);
         _coverStatusLabel.Margin = new Padding(12, 8, 0, 0);
@@ -1497,8 +1495,7 @@ public sealed class MainForm : Form
 
         // --- Screenshots (IGDB) ---
         var igdbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
-        igdbRow.Controls.Add(Heading("Screenshots (IGDB)"));
-        var screenshotsButton = new Button { Text = "Get Screenshots", AutoSize = true };
+        igdbRow.Controls.Add(Heading("Screenshots (IGDB)"));        var screenshotsButton = new Button { Text = "Get Screenshots", AutoSize = true };
         screenshotsButton.Click += async (_, _) => await FetchIgdbScreenshotsAsync();
         tips.SetToolTip(screenshotsButton, "Downloads screenshots from IGDB. Needs a free Twitch Client ID/Secret (Settings > IGDB API Credentials...) " +
             "and works best after \"Scan For Games\", so IGDB has a real game name to search for.");
@@ -1997,8 +1994,7 @@ public sealed class MainForm : Form
     private async Task<byte[]?> TryDownloadX360DbAsync(string titleId, string type)
     {
         try { return await _x360Db.DownloadArtworkAsync(titleId, type); }
-        catch { return null; }
-    }
+        catch { return null; }    }
 
     /// <summary>Decodes downloaded image bytes and puts them into the given slot. False if the bytes aren't a usable image.</summary>
     private bool TryReplaceImage(AssetFile file, AssetType type, byte[] imageBytes)
@@ -2284,7 +2280,105 @@ public sealed class MainForm : Form
                 return;
             }
 
-            _toolsStatusLabel.Text = "Comparing metadata with content.db...";
+            // Let users choose which metadata fields the batch operation is allowed to update.
+            // All fields default to selected to preserve the previous one-click workflow.
+            using var fieldDialog = new Form
+            {
+                Text = "Choose metadata fields",
+                Width = 390,
+                Height = 390,
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+            };
+            var fieldLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Padding = new Padding(12),
+            };
+            fieldLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            fieldLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            fieldLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            fieldLayout.Controls.Add(new Label
+            {
+                Text = "Select the fields batch metadata is allowed to update. Unchecked fields will be left unchanged.",
+                AutoSize = true,
+                MaximumSize = new Size(340, 0),
+                Margin = new Padding(0, 0, 0, 10),
+            }, 0, 0);
+            var fieldChecks = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                AutoScroll = true,
+            };
+            CheckBox AddField(string caption)
+            {
+                var check = new CheckBox { Text = caption, Checked = true, AutoSize = true, Margin = new Padding(3, 5, 3, 5) };
+                fieldChecks.Controls.Add(check);
+                return check;
+            }
+            var titleNameCheck = AddField("Title name");
+            var descriptionCheck = AddField("Description");
+            var publisherCheck = AddField("Publisher");
+            var developerCheck = AddField("Developer");
+            var releaseDateCheck = AddField("Release date");
+            var liveRatingCheck = AddField("Live rating");
+            var liveRatersCheck = AddField("Live raters");
+            fieldLayout.Controls.Add(fieldChecks, 0, 1);
+            var fieldButtons = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.RightToLeft,
+                AutoSize = true,
+                WrapContents = false,
+                Margin = new Padding(0, 10, 0, 0),
+            };
+            var fieldCancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 90 };
+            var fieldContinue = new Button { Text = "Continue", DialogResult = DialogResult.OK, Width = 90 };
+            fieldButtons.Controls.Add(fieldCancel);
+            fieldButtons.Controls.Add(fieldContinue);
+            fieldLayout.Controls.Add(fieldButtons, 0, 2);
+            fieldDialog.Controls.Add(fieldLayout);
+            fieldDialog.CancelButton = fieldCancel;
+            fieldDialog.AcceptButton = fieldContinue;
+            if (_darkMode)
+            {
+                fieldDialog.BackColor = Color.FromArgb(16, 16, 18);
+                ApplyThemeToControls(fieldDialog.Controls, Color.FromArgb(16, 16, 18), Color.Gainsboro,
+                    Color.FromArgb(26, 26, 30), Color.FromArgb(10, 10, 11), Color.FromArgb(55, 55, 92), Color.White, true);
+            }
+            if (fieldDialog.ShowDialog(this) != DialogResult.OK)
+            {
+                _toolsStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                return;
+            }
+            if (!titleNameCheck.Checked && !descriptionCheck.Checked && !publisherCheck.Checked &&
+                !developerCheck.Checked && !releaseDateCheck.Checked && !liveRatingCheck.Checked && !liveRatersCheck.Checked)
+            {
+                MessageBox.Show(this, "Select at least one metadata field to continue.", "No fields selected",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _toolsStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                return;
+            }
+
+            items = items.Select(item => item with
+            {
+                Metadata = new ContentDbMetadata(
+                    titleNameCheck.Checked ? item.Metadata.TitleName : null,
+                    descriptionCheck.Checked ? item.Metadata.Description : null,
+                    publisherCheck.Checked ? item.Metadata.Publisher : null,
+                    developerCheck.Checked ? item.Metadata.Developer : null,
+                    releaseDateCheck.Checked ? item.Metadata.ReleaseDate : null,
+                    liveRatingCheck.Checked ? item.Metadata.LiveRating : null,
+                    liveRatersCheck.Checked ? item.Metadata.LiveRaters : null)
+            }).ToList();
+
+            _toolsStatusLabel.Text = "Comparing selected metadata fields with content.db...";
             List<ContentDbBatchChange> changes = await Task.Run(() => ContentDbUpdater.PreviewBatch(dbPath, items));
 
             if (changes.Count == 0)
@@ -2497,8 +2591,7 @@ public sealed class MainForm : Form
             System.Globalization.CultureInfo.InvariantCulture, out double rating) ||
             !double.IsFinite(rating) || rating < 0 || rating > 5)
             return null;
-        return rating;
-    }
+        return rating;    }
 
     private static string? NormalizeReleaseDate(string? raw)
     {
