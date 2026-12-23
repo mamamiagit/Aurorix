@@ -166,31 +166,35 @@ exactly what will change before anything is written.
 ## Original Xbox metadata source
 
 The Online Assets tab has a separate **Apply OG Xbox Metadata to content.db** action. Do not route
-OG Xbox Title IDs through x360db: that archive is for Xbox 360 titles and uses a different title
-catalog.
+OG Xbox Title IDs through x360db: that archive is for Xbox 360 titles and uses a different catalog.
 
 The provider combines two external datasets:
 
-- MobCat's `MobCatsOGXboxTitleIDs.db`, downloaded from the upstream repository. The provider
-  reads the `TitleIDs` table and uses `Title_ID` plus `ENG_Name` to map an eight-digit
-  hexadecimal Original Xbox Title ID to its English title.
+- MobCat's live SQLite database at `https://www.mobcat.zip/XboxIDs/titleIDs.db`. It reads the
+  `TitleIDs` table and uses `Title_ID`, `Full_Name`, and `Publisher`. A Title ID can have
+  multiple rows for regional discs, demos, and bonus discs, so the provider groups rows by the
+  cleaned `Full_Name` and selects the most frequently represented title. The publisher is
+  resolved from the same most-common group.
 - The XBMC4Gamers worldwide synopsis workbook, downloaded from its upstream repository. The
-  provider searches all worksheet XML files and joins on an exact normalized game title. It
-  extracts description/synopsis, publisher, developer, release date and genre when those columns
-  are present.
+  provider searches every worksheet XML file and joins on an exact normalized title name. It
+  extracts description/synopsis, developer, release date, and genre when those columns are present.
+  Publisher from the workbook takes precedence, with MobCat's publisher as a fallback.
 
 Both files are cached for seven days under
 `%LocalAppData%\\AuroraAssetTool\\MetadataCache`. They are downloaded at runtime rather than
-committed to this repository. The synopsis workbook is title-based, not Title-ID-based, so the
-join intentionally requires an exact normalized title match. If no synopsis row matches, the
-provider still returns the MobCat title but leaves the other fields empty. Empty source values
-are never proposed as replacements.
+committed to this repository. The synopsis workbook is title-based rather than Title-ID-based, so
+the join intentionally requires an exact normalized title match. If no synopsis row matches, the
+provider still returns the MobCat title and publisher but leaves the other fields empty. Empty
+source values are never proposed as replacements.
 
 The UI previews every proposed change before writing. It creates a timestamped copy of
-`content.db` beside the original before applying the changes. The existing content updater is
-used so only the relevant Title ID rows and metadata columns are touched. Genre is displayed by
-the provider's data model but is not written to `GenreFlag`, whose Aurora bit encoding is not
-verified.
+`content.db` beside the original before applying changes. The existing targeted content updater
+writes only the matching Title ID rows and supported metadata columns. Genre is exposed by the
+provider but is not written to `GenreFlag`, whose Aurora bit encoding is not verified.
+
+The integration smoke test uses Halo: Combat Evolved (Title ID `4D530004`) against the live
+upstream databases and verifies title, description, publisher, developer, release date, genre,
+plus a temporary `content.db` preview/write/read-back cycle.
 
 ## Artwork and metadata sources
 
