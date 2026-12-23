@@ -31,6 +31,9 @@ jobs:
       - name: Build
         run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
 
+      - name: Run Original Xbox integration tests
+        run: dotnet run --project AuroraAssetTool.IntegrationTests/AuroraAssetTool.IntegrationTests.csproj -c Release
+
       - name: Publish (framework-dependent, win-x64)
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish
 
