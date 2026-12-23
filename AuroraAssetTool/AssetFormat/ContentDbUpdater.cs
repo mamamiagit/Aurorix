@@ -4,6 +4,15 @@ namespace AuroraAssetTool.AssetFormat;
 
 public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue);
 
+/// <summary>The five metadata fields this tool writes. Any of them can be null/empty, meaning "no value to offer".</summary>
+public sealed record ContentDbMetadata(string? TitleName, string? Description, string? Publisher, string? Developer, string? ReleaseDate);
+
+/// <summary>One game (by 8-character hex Title ID) and the metadata to apply to it.</summary>
+public sealed record ContentDbBatchItem(string HexTitleId, ContentDbMetadata Metadata);
+
+/// <summary>What would change for one game in a batch: its current name plus the changed fields.</summary>
+public sealed record ContentDbBatchChange(string HexTitleId, string? CurrentTitleName, List<ContentDbFieldChange> Changes);
+
 /// <summary>
 /// Targeted updater for Aurora's content.db - specifically for filling in game metadata
 /// (title, description, publisher, developer, release date) the way Aurora's own online
@@ -106,5 +115,148 @@ public static class ContentDbUpdater
 
         transaction.Commit();
         return totalUpdated;
+    }
+
+    // ---------------- Batch (all games at once) ----------------
+    // These follow exactly the same rules as PreviewChanges/ApplyChanges above (only existing
+    // rows, only non-empty incoming values, never blank a field) - they just do many games on
+    // one connection, and ApplyBatch writes everything in ONE transaction so a failure part-way
+    // through leaves content.db exactly as it was.
+
+    private static bool TableExists(SqliteConnection connection, string table)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name LIMIT 1";
+        cmd.Parameters.AddWithValue("@name", table);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+    /// <summary>Every distinct Title ID present in ContentItems or DvdCache, as 8-character hex
+    /// (the form x360db and the GameData folders use). Title ID 0 and NULLs are skipped.</summary>
+    public static List<string> GetAllTitleIdsHex(string databasePath)
+    {
+        var ids = new SortedSet<uint>();
+
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+
+        foreach (string table in TablesWithMetadata)
+        {
+            if (!TableExists(connection, table)) continue;
+
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = $"SELECT DISTINCT TitleId FROM \"{table}\" WHERE TitleId IS NOT NULL";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                long value = reader.GetInt64(0);
+                if (value <= 0 || value > uint.MaxValue) continue;
+                ids.Add((uint)value);
+            }
+        }
+
+        return ids.Select(id => id.ToString("X8")).ToList();
+    }
+
+    /// <summary>Compares proposed metadata for many games against content.db and returns only
+    /// the games that would actually change (with just their changed fields).</summary>
+    public static List<ContentDbBatchChange> PreviewBatch(string databasePath, IEnumerable<ContentDbBatchItem> items)
+    {
+        var results = new List<ContentDbBatchChange>();
+
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        var tables = TablesWithMetadata.Where(t => TableExists(connection, t)).ToList();
+
+        foreach (var item in items)
+        {
+            long titleId = HexTitleIdToDecimal(item.HexTitleId);
+
+            foreach (string table in tables)
+            {
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
+                cmd.Parameters.AddWithValue("@titleId", titleId);
+                using var reader = cmd.ExecuteReader();
+                if (!reader.Read()) continue;
+
+                string? currentName = reader.IsDBNull(0) ? null : reader.GetString(0);
+                var changes = new List<ContentDbFieldChange>();
+                AddIfChanged(changes, "TitleName", currentName, item.Metadata.TitleName);
+                AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), item.Metadata.Description);
+                AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), item.Metadata.Publisher);
+                AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), item.Metadata.Developer);
+                AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), item.Metadata.ReleaseDate);
+
+                if (changes.Count > 0)
+                    results.Add(new ContentDbBatchChange(item.HexTitleId, currentName, changes));
+                break; // same rule as PreviewChanges: the first table that has the game decides
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>Applies metadata to every row (in both tables) of every listed game, in a single
+    /// transaction. Returns the total number of rows updated.</summary>
+    public static int ApplyBatch(string databasePath, IEnumerable<ContentDbBatchItem> items)
+    {
+        int totalUpdated = 0;
+
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        var tables = TablesWithMetadata.Where(t => TableExists(connection, t)).ToList();
+        using var transaction = connection.BeginTransaction();
+
+        foreach (var item in items)
+        {
+            long titleId = HexTitleIdToDecimal(item.HexTitleId);
+
+            foreach (string table in tables)
+            {
+                using var cmd = connection.CreateCommand();
+                cmd.Transaction = transaction;
+
+                var setClauses = new List<string>();
+                void AddSet(string column, string? value)
+                {
+                    if (string.IsNullOrWhiteSpace(value)) return;
+                    setClauses.Add($"{column} = @{column}");
+                    cmd.Parameters.AddWithValue($"@{column}", value);
+                }
+
+                AddSet("TitleName", item.Metadata.TitleName);
+                AddSet("Description", item.Metadata.Description);
+                AddSet("Publisher", item.Metadata.Publisher);
+                AddSet("Developer", item.Metadata.Developer);
+                AddSet("ReleaseDate", item.Metadata.ReleaseDate);
+
+                if (setClauses.Count == 0) continue;
+
+                cmd.CommandText = $"UPDATE \"{table}\" SET {string.Join(", ", setClauses)} WHERE TitleId = @titleId";
+                cmd.Parameters.AddWithValue("@titleId", titleId);
+                totalUpdated += cmd.ExecuteNonQuery();
+            }
+        }
+
+        transaction.Commit();
+        return totalUpdated;
+    }
+
+    /// <summary>Saves a full copy of the database next to it (content.backup-yyyyMMdd-HHmmss.db)
+    /// using SQLite's own backup routine, so the copy is consistent even if the file is in use.
+    /// Returns the path of the copy.</summary>
+    public static string BackupDatabase(string databasePath)
+    {
+        string directory = Path.GetDirectoryName(databasePath) ?? ".";
+        string baseName = Path.GetFileNameWithoutExtension(databasePath);
+        string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}.db");
+
+        using var source = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var destination = new SqliteConnection($"Data Source={backupPath};Pooling=False");
+        source.Open();
+        destination.Open();
+        source.BackupDatabase(destination);
+        return backupPath;
     }
 }

@@ -3,11 +3,15 @@
 Aurora Asset Studio is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
 release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
 
-## Unreleased
-
-- Added an Original Xbox metadata provider using MobCat's Title ID database and the XBMC4Gamers
-  worldwide synopsis workbook. The Online Assets tab can preview and apply available metadata
-  to existing Aurora content.db entries without overwriting fields with blank source values.
+## 0.7.0
+- New **Batch Apply Metadata (All Games)** button (next to Batch Download All Artwork). It looks
+  up every game in your content.db on x360db and shows one list of everything that would change
+  (title, description, publisher, developer, release date). Nothing is written until you click
+  Apply. Before writing, the app saves a backup copy of content.db next to it
+  (`content.backup-<date>-<time>.db`), then writes all changes in one go, so a failure part-way
+  leaves the database untouched. Same rules as the single-game version: only existing games,
+  never blanks a field, never touches GenreFlag or LiveRating.
+- Added automated tests for the new database code; GitHub runs them on every build.
 
 ## 0.6.0
 - Fixed artwork from one game ending up in another: on the Icon/Banner and Screenshots tabs the

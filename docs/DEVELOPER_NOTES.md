@@ -160,8 +160,21 @@ a removed USB drive and caused "SQLite Error 10: disk I/O error"). `TitleId` in 
 decimal integer. The tool does not write `GenreFlag` or `LiveRating`, because their encodings are
 not verified. Saving looks columns up by name and writes only the cells that changed.
 
-The Database tab also has a metadata writer that can fill title info from x360db; it shows
-exactly what will change before anything is written.
+The Online Assets tab has a metadata writer that fills title info from x360db for the current
+game; it shows exactly what will change before anything is written.
+
+**Batch Apply Metadata (All Games)** (tools row, next to Batch Download All Artwork) does the same
+for every game in content.db: it lists the Title IDs from ContentItems/DvdCache (skipping 0 and
+NULL), looks each up on x360db (5 at a time), shows one scrollable review list with Apply/Cancel
+(Cancel is the default), then saves `content.backup-yyyyMMdd-HHmmss.db` next to content.db using
+SQLite's backup routine and applies everything in a single transaction. The logic lives in
+`ContentDbUpdater` (`GetAllTitleIdsHex`, `PreviewBatch`, `ApplyBatch`, `BackupDatabase`) and
+follows the single-game rules exactly (existing rows only, non-empty values only). Existing
+values that differ from x360db, including names you edited by hand, are overwritten when you
+click Apply, which is why the review list and the backup exist.
+
+Tests for this code are in `tests/AuroraAssetTool.Tests` (xUnit, run with `dotnet test`; the
+GitHub Build workflow runs them before publishing).
 
 ## Original Xbox metadata source
 

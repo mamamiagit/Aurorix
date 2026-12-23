@@ -18,6 +18,7 @@ public sealed class MainForm : Form
     private readonly Button _detectGameDataButton = new();
     private readonly Button _checkMissingArtworkButton = new();
     private readonly Button _batchDownloadButton = new();
+    private readonly Button _batchMetadataButton = new();
     private readonly Label _toolsStatusLabel = new();
 
     // Settings toggles (Settings menu) - persisted via AppSettings, loaded from Program.cs
@@ -517,6 +518,12 @@ public sealed class MainForm : Form
         _batchDownloadButton.Margin = new Padding(8, 0, 0, 0);
         _batchDownloadButton.Click += async (_, _) => await BatchDownloadAllArtworkAsync();
         toolsRow.Controls.Add(_batchDownloadButton);
+
+        _batchMetadataButton.Text = "Batch Apply Metadata (All Games)";
+        _batchMetadataButton.AutoSize = true;
+        _batchMetadataButton.Margin = new Padding(8, 0, 0, 0);
+        _batchMetadataButton.Click += async (_, _) => await BatchApplyX360DbMetadataAsync();
+        toolsRow.Controls.Add(_batchMetadataButton);
 
         _toolsStatusLabel.AutoSize = true;
         _toolsStatusLabel.Margin = new Padding(12, 5, 0, 0);
@@ -2013,6 +2020,183 @@ public sealed class MainForm : Form
         {
             _x360DbStatusLabel.Text = $"Failed to update content.db: {ex.Message}";
         }
+    }
+
+    /// <summary>
+    /// "Apply to all games": looks up every game found in content.db on x360db, shows one list of
+    /// everything that would change, and - only if confirmed - saves a backup copy of content.db
+    /// and writes all the changes in a single transaction. Same rules as the single-game
+    /// version: existing rows only, non-empty values only, GenreFlag/LiveRating never touched.
+    /// </summary>
+    private async Task BatchApplyX360DbMetadataAsync()
+    {
+        string? dbPath = LocateContentDb();
+        if (dbPath is null) return;
+
+        _batchMetadataButton.Enabled = false;
+        try
+        {
+            List<string> titleIds;
+            try
+            {
+                titleIds = await Task.Run(() => ContentDbUpdater.GetAllTitleIdsHex(dbPath));
+            }
+            catch (Exception readEx)
+            {
+                MessageBox.Show(this, $"Failed to read content.db: {readEx.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (titleIds.Count == 0)
+            {
+                MessageBox.Show(this, "No games were found in content.db yet. Aurora adds them itself when it scans your drive.",
+                    "Nothing to update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            // Look every game up on x360db (static file host - 5 at a time is polite enough).
+            var infos = new X360DbGameInfo?[titleIds.Count];
+            int completed = 0;
+            using var throttle = new SemaphoreSlim(5);
+            var lookups = titleIds.Select(async (titleId, index) =>
+            {
+                await throttle.WaitAsync();
+                try
+                {
+                    infos[index] = await _x360Db.GetGameInfoAsync(titleId);
+                }
+                catch
+                {
+                    // leave null: counted as "not found" below
+                }
+                finally
+                {
+                    throttle.Release();
+                    int done = Interlocked.Increment(ref completed);
+                    if (IsHandleCreated)
+                        BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text = $"Looking up games on x360db... {done}/{titleIds.Count}"));
+                }
+            });
+            await Task.WhenAll(lookups);
+
+            var items = new List<ContentDbBatchItem>();
+            for (int i = 0; i < titleIds.Count; i++)
+            {
+                var info = infos[i];
+                if (info is null) continue;
+                items.Add(new ContentDbBatchItem(titleIds[i], new ContentDbMetadata(
+                    info.TitleFull, info.DescriptionFull, info.Publisher, info.Developer, NormalizeReleaseDate(info.ReleaseDate))));
+            }
+            int notFound = titleIds.Count - items.Count;
+
+            if (items.Count == 0)
+            {
+                _toolsStatusLabel.Text = "x360db had nothing for these games. If you're sure you're online, try again later.";
+                return;
+            }
+
+            _toolsStatusLabel.Text = "Comparing with content.db...";
+            List<ContentDbBatchChange> changes = await Task.Run(() => ContentDbUpdater.PreviewBatch(dbPath, items));
+
+            if (changes.Count == 0)
+            {
+                _toolsStatusLabel.Text = $"No changes to make - content.db already matches x360db for the {items.Count} game(s) it knows.";
+                return;
+            }
+
+            int fieldCount = changes.Sum(c => c.Changes.Count);
+            var report = new System.Text.StringBuilder();
+            report.AppendLine($"x360db knows {items.Count} of the {titleIds.Count} item(s) in content.db" +
+                (notFound > 0 ? $" ({notFound} not found there - those are left alone)." : "."));
+            report.AppendLine($"{changes.Count} game(s) would change, {fieldCount} field(s) in total.");
+            report.AppendLine("A backup copy of content.db is saved next to it before anything is written.");
+            report.AppendLine();
+            foreach (var game in changes.OrderBy(c => c.CurrentTitleName ?? c.HexTitleId, StringComparer.OrdinalIgnoreCase))
+            {
+                report.AppendLine($"{game.CurrentTitleName ?? "(no name)"} ({game.HexTitleId})");
+                foreach (var change in game.Changes)
+                    report.AppendLine($"  {change.Field}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
+                report.AppendLine();
+            }
+
+            if (!ConfirmReportDialog("Apply metadata to all games", report.ToString(), $"Apply to {changes.Count} game(s)"))
+            {
+                _toolsStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                return;
+            }
+
+            var changedIds = new HashSet<string>(changes.Select(c => c.HexTitleId));
+            var changedItems = items.Where(i => changedIds.Contains(i.HexTitleId)).ToList();
+
+            _toolsStatusLabel.Text = "Saving a backup of content.db...";
+            string backupPath = await Task.Run(() => ContentDbUpdater.BackupDatabase(dbPath));
+
+            _toolsStatusLabel.Text = "Writing changes...";
+            int rows = await Task.Run(() => ContentDbUpdater.ApplyBatch(dbPath, changedItems));
+
+            _toolsStatusLabel.Text = $"Updated {changes.Count} game(s) ({rows} row(s)) in content.db.";
+            MessageBox.Show(this,
+                $"Updated {changes.Count} game(s) in content.db.\n\nA backup of the old database was saved as:\n{Path.GetFileName(backupPath)}\n(in the same folder as content.db). Delete it whenever you're happy with the result.",
+                "Metadata applied", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            _toolsStatusLabel.Text = $"Batch metadata update failed: {ex.Message}";
+        }
+        finally
+        {
+            _batchMetadataButton.Enabled = true;
+        }
+    }
+
+    /// <summary>Scrollable read-only report with an Apply/Cancel pair underneath. Returns true
+    /// only if the user clicks Apply. Cancel is the default, so Enter/Esc never apply.</summary>
+    private bool ConfirmReportDialog(string title, string text, string confirmText)
+    {
+        using var dialog = new Form
+        {
+            Text = title,
+            Width = 700,
+            Height = 560,
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false,
+        };
+        var textBox = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Dock = DockStyle.Fill,
+            Text = text.Replace("\n", "\r\n"),
+            Font = new Font("Consolas", 9),
+        };
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 46,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8, 7, 8, 7),
+        };
+        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 90, Height = 30 };
+        var applyButton = new Button { Text = confirmText, DialogResult = DialogResult.Yes, AutoSize = true, MinimumSize = new Size(90, 30) };
+        buttons.Controls.Add(cancelButton); // right-to-left: the first one added sits at the far right
+        buttons.Controls.Add(applyButton);
+
+        dialog.Controls.Add(textBox);
+        dialog.Controls.Add(buttons);
+        dialog.CancelButton = cancelButton;
+        dialog.AcceptButton = cancelButton;
+        dialog.ActiveControl = cancelButton;
+
+        if (_darkMode)
+        {
+            Color back = Color.FromArgb(16, 16, 18);
+            dialog.BackColor = back;
+            ApplyThemeToControls(dialog.Controls, back, Color.Gainsboro, Color.FromArgb(26, 26, 30),
+                Color.FromArgb(10, 10, 11), Color.FromArgb(55, 55, 92), Color.White, true);
+        }
+
+        return dialog.ShowDialog(this) == DialogResult.Yes;
     }
 
     /// <summary>content.db stores ReleaseDate as YYYY-MM-DD; x360db's format isn't independently

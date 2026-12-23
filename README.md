@@ -17,7 +17,8 @@ reading, replacing and fetching the `.asset` files in Aurora's `GameData` folder
 - Online sources: XboxUnity (covers, icons), x360db (backgrounds, banners, icons, metadata),
   IGDB (screenshots; needs a free Twitch developer Client ID/Secret entered under Settings).
 - Batch artwork download and missing-artwork detection.
-- `content.db` table editor and metadata writer.
+- `content.db` table editor and metadata writer, for one game or for all games at once (with a
+  review list and an automatic backup before anything is written).
 - Auto-detect the Aurora `GameData` folder on a connected USB drive.
 - Splash screen with connectivity check; full dark mode.
 
