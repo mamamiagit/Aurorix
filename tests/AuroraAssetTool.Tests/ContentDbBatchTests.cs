@@ -144,6 +144,23 @@ public sealed class ContentDbBatchTests : IDisposable
     }
 
     [Fact]
+    public void PreviewAndApplyChanges_UpdateLiveRatingAndRatersWhenSupplied()
+    {
+        var preview = ContentDbUpdater.PreviewChanges(_dbPath, "4D5307E6",
+            null, null, null, null, null, liveRating: 4.75, liveRaters: 321);
+
+        Assert.Contains(preview, c => c is { Field: "LiveRating", NewValue: "4.75" });
+        Assert.Contains(preview, c => c is { Field: "LiveRaters", NewValue: "321" });
+
+        int rows = ContentDbUpdater.ApplyChanges(_dbPath, "4D5307E6",
+            null, null, null, null, null, metadataLiveRating: 4.75, metadataLiveRaters: 321);
+
+        Assert.Equal(2, rows);
+        Assert.Equal(4.75, Scalar<double>(_dbPath, $"SELECT LiveRating FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+        Assert.Equal(321, Scalar<int>(_dbPath, $"SELECT LiveRaters FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+    }
+
+    [Fact]
     public void ApplyBatch_AfterwardsPreviewShowsNothingLeftToChange()
     {
         var items = new[] { new ContentDbBatchItem("4D5307E6", HaloMeta()) };
