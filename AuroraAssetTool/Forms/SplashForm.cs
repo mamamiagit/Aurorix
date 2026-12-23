@@ -29,7 +29,7 @@ public sealed class SplashForm : Form
     {
         _darkMode = darkMode;
 
-        Text = "Aurora Asset Studio";
+        Text = "Aurorix";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
@@ -48,7 +48,7 @@ public sealed class SplashForm : Form
 
         var title = new Label
         {
-            Text = "Aurora Asset Studio",
+            Text = "Aurorix",
             Font = new Font("Segoe UI", 20, FontStyle.Bold),
             ForeColor = fore,
             AutoSize = true,
