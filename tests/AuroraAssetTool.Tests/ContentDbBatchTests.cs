@@ -1,0 +1,174 @@
+using AuroraAssetTool.AssetFormat;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace AuroraAssetTool.Tests;
+
+/// <summary>Tests for the "apply metadata to all games" code, run against a throwaway SQLite
+/// file that mimics the parts of Aurora's content.db this tool touches.</summary>
+public sealed class ContentDbBatchTests : IDisposable
+{
+    // Title IDs as the decimal integers content.db stores, and as the hex the app uses.
+    private const long HaloDecimal = 0x4D5307E6;   // 4D5307E6
+    private const long ForzaDecimal = 0x4D530910;  // 4D530910
+    private const long OtherDecimal = 0x41560817;  // 41560817 (never found on x360db in these tests)
+
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"aurora-test-{Guid.NewGuid():N}.db");
+    private readonly List<string> _extraFiles = new();
+
+    public ContentDbBatchTests()
+    {
+        using var connection = Open(_dbPath);
+        foreach (string table in new[] { "ContentItems", "DvdCache" })
+        {
+            Exec(connection, $"CREATE TABLE \"{table}\" (Id INTEGER PRIMARY KEY, TitleId INTEGER, TitleName TEXT, " +
+                             "Description TEXT, Publisher TEXT, Developer TEXT, ReleaseDate TEXT, GenreFlag INTEGER, LiveRating REAL)");
+        }
+
+        // Halo: in both tables, wrong name, no publisher.
+        Exec(connection, $"INSERT INTO ContentItems (TitleId, TitleName, Description, GenreFlag, LiveRating) VALUES ({HaloDecimal}, 'halo 3 (my name)', 'old text', 7, 4.5)");
+        Exec(connection, $"INSERT INTO DvdCache (TitleId, TitleName) VALUES ({HaloDecimal}, 'halo 3 (my name)')");
+        // Forza: already matches what we will offer.
+        Exec(connection, $"INSERT INTO ContentItems (TitleId, TitleName, Publisher) VALUES ({ForzaDecimal}, 'Forza Motorsport 3', 'Microsoft Game Studios')");
+        // A game x360db will not know, plus junk rows that must be ignored.
+        Exec(connection, $"INSERT INTO ContentItems (TitleId, TitleName) VALUES ({OtherDecimal}, 'Mystery Homebrew')");
+        Exec(connection, "INSERT INTO ContentItems (TitleId, TitleName) VALUES (0, 'zero id')");
+        Exec(connection, "INSERT INTO ContentItems (TitleId, TitleName) VALUES (NULL, 'null id')");
+    }
+
+    public void Dispose()
+    {
+        foreach (string path in _extraFiles.Append(_dbPath))
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { /* best effort */ }
+        }
+    }
+
+    private static SqliteConnection Open(string path)
+    {
+        var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        return connection;
+    }
+
+    private static void Exec(SqliteConnection connection, string sql)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static T? Scalar<T>(string path, string sql)
+    {
+        using var connection = Open(path);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = sql;
+        object? value = cmd.ExecuteScalar();
+        return value is null or DBNull ? default : (T)Convert.ChangeType(value, typeof(T));
+    }
+
+    private static ContentDbMetadata HaloMeta() => new("Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
+    private static ContentDbMetadata ForzaMeta() => new("Forza Motorsport 3", "", "Microsoft Game Studios", null, null);
+
+    [Fact]
+    public void GetAllTitleIdsHex_ListsEachGameOnce_AndSkipsZeroAndNull()
+    {
+        var ids = ContentDbUpdater.GetAllTitleIdsHex(_dbPath);
+
+        Assert.Equal(new[] { "41560817", "4D5307E6", "4D530910" }, ids);
+    }
+
+    [Fact]
+    public void PreviewBatch_ListsOnlyGamesThatWouldChange()
+    {
+        var items = new[]
+        {
+            new ContentDbBatchItem("4D5307E6", HaloMeta()),
+            new ContentDbBatchItem("4D530910", ForzaMeta()),   // already matches (blank fields are ignored)
+            new ContentDbBatchItem("FFFFFFFF", HaloMeta()),    // not in content.db at all
+        };
+
+        var changes = ContentDbUpdater.PreviewBatch(_dbPath, items);
+
+        var halo = Assert.Single(changes);
+        Assert.Equal("4D5307E6", halo.HexTitleId);
+        Assert.Equal("halo 3 (my name)", halo.CurrentTitleName);
+        Assert.Contains(halo.Changes, c => c is { Field: "TitleName", NewValue: "Halo 3" });
+        Assert.Contains(halo.Changes, c => c.Field == "Publisher");
+        Assert.Equal(5, halo.Changes.Count);
+    }
+
+    [Fact]
+    public void ApplyBatch_UpdatesBothTables_AndNeverTouchesOtherColumnsOrGames()
+    {
+        int rows = ContentDbUpdater.ApplyBatch(_dbPath, new[]
+        {
+            new ContentDbBatchItem("4D5307E6", HaloMeta()),
+            new ContentDbBatchItem("4D530910", ForzaMeta()),
+        });
+
+        // Halo: 1 row in ContentItems + 1 in DvdCache; Forza: 1 row (Publisher only matches anyway).
+        Assert.Equal(3, rows);
+        Assert.Equal("Halo 3", Scalar<string>(_dbPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+        Assert.Equal("Halo 3", Scalar<string>(_dbPath, $"SELECT TitleName FROM DvdCache WHERE TitleId = {HaloDecimal}"));
+        Assert.Equal("Bungie", Scalar<string>(_dbPath, $"SELECT Developer FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+        Assert.Equal("2007-09-25", Scalar<string>(_dbPath, $"SELECT ReleaseDate FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+
+        // GenreFlag/LiveRating are never written.
+        Assert.Equal(7, Scalar<int>(_dbPath, $"SELECT GenreFlag FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+        Assert.Equal(4.5, Scalar<double>(_dbPath, $"SELECT LiveRating FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+
+        // A blank incoming value never blanks an existing one; other games are untouched.
+        Assert.Equal("Microsoft Game Studios", Scalar<string>(_dbPath, $"SELECT Publisher FROM ContentItems WHERE TitleId = {ForzaDecimal}"));
+        Assert.Equal("Mystery Homebrew", Scalar<string>(_dbPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {OtherDecimal}"));
+    }
+
+    [Fact]
+    public void ApplyBatch_AfterwardsPreviewShowsNothingLeftToChange()
+    {
+        var items = new[] { new ContentDbBatchItem("4D5307E6", HaloMeta()) };
+
+        ContentDbUpdater.ApplyBatch(_dbPath, items);
+
+        Assert.Empty(ContentDbUpdater.PreviewBatch(_dbPath, items));
+    }
+
+    [Fact]
+    public void ApplyBatch_FailsAsAWhole_AndLeavesTheDatabaseUnchanged()
+    {
+        // "ZZZZ" is not a valid hex Title ID, so the second item throws part-way through.
+        var items = new[]
+        {
+            new ContentDbBatchItem("4D5307E6", HaloMeta()),
+            new ContentDbBatchItem("ZZZZ", HaloMeta()),
+        };
+
+        Assert.ThrowsAny<Exception>(() => { ContentDbUpdater.ApplyBatch(_dbPath, items); });
+
+        Assert.Equal("halo 3 (my name)", Scalar<string>(_dbPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+    }
+
+    [Fact]
+    public void BackupDatabase_MakesAnIdenticalCopyNextToTheOriginal()
+    {
+        string backupPath = ContentDbUpdater.BackupDatabase(_dbPath);
+        _extraFiles.Add(backupPath);
+
+        Assert.True(File.Exists(backupPath));
+        Assert.Equal(Path.GetDirectoryName(_dbPath), Path.GetDirectoryName(backupPath));
+        Assert.Equal(5, Scalar<int>(backupPath, "SELECT COUNT(*) FROM ContentItems"));
+        Assert.Equal("halo 3 (my name)", Scalar<string>(backupPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+    }
+
+    [Fact]
+    public void SingleGameAndBatchPreview_AgreeOnTheSameGame()
+    {
+        var meta = HaloMeta();
+
+        var single = ContentDbUpdater.PreviewChanges(_dbPath, "4D5307E6",
+            meta.TitleName, meta.Description, meta.Publisher, meta.Developer, meta.ReleaseDate);
+        var batch = ContentDbUpdater.PreviewBatch(_dbPath, new[] { new ContentDbBatchItem("4D5307E6", meta) });
+
+        Assert.Equal(single, Assert.Single(batch).Changes);
+    }
+}
