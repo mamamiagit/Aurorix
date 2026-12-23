@@ -1,72 +1,158 @@
 # Aurora Asset Tool
 
-> **Beta software.** Version numbers stay below 1.0.0 until the project is declared stable. Back up
-> your `GameData` folder and `content.db` before big operations such as batch downloads.
+**A Windows desktop tool for managing artwork and metadata in the Aurora dashboard on modded Xbox 360 consoles.**
 
-A Windows (C# / .NET 8 WinForms) asset manager for the [Aurora](https://phoenix.xboxunity.net/)
-dashboard on modded Xbox 360s. It started as a cover-art swapper and grew into a full tool for
-reading, replacing and fetching the `.asset` files in Aurora's `GameData` folder.
+Aurora Asset Tool works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
+
+> [!WARNING]
+> This is beta software. Back up your Aurora `GameData` folder and `content.db` before using batch operations or editing assets. Metadata updates create a database backup before writing, but you should still keep your own copy.
+
+[**Download the latest release**](https://github.com/mamamiagit/aurora-asset-tool/releases/latest) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/mamamiagit/aurora-asset-tool/issues)
+
+## Quick start
+
+1. Download a Windows x64 package from [Releases](https://github.com/mamamiagit/aurora-asset-tool/releases/latest).
+2. Choose the package that matches your setup:
+   - **Framework-dependent:** smaller download. Requires the .NET 8 Desktop Runtime.
+   - **Self-contained:** includes the runtime and does not require a separate .NET installation.
+3. Extract the ZIP file to a folder.
+4. Run `AuroraAssetTool.exe`.
+5. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
+
+> [!TIP]
+> The usual USB path is `\Apps\Aurora\Data\GameData`. The tool can scan connected drives for this layout.
 
 ## Features
 
-- **Tabs:** Boxart/Cover, Background, Icon/Banner, Screenshots, Online Assets, Database
-- Drag-and-drop images (PNG, JPG, BMP, WebP, GIF). Replacing saves straight to the `.asset` file.
-- Auto-resize covers to 900x600 and BC3 (DXT5) compression, both toggleable. The BC3 codec is
-  hand-written, with no native dependency.
-- Game browser: scans `GameData` and resolves Title IDs to names via XboxUnity.
-- Online sources: XboxUnity (covers, icons), x360db (backgrounds, banners, icons, metadata),
-  IGDB (screenshots; needs a free Twitch developer Client ID/Secret entered under Settings).
-- Batch artwork download and missing-artwork detection.
-- `content.db` table editor and metadata writer, for one game or for all games at once (with a
-  review list and an automatic backup before anything is written).
-- Auto-detect the Aurora `GameData` folder on a connected USB drive.
-- Splash screen with connectivity check; full dark mode.
+### Artwork editing
 
-## Build
+- Browse and replace Boxart/Cover, Background, Icon, Banner, and Screenshot assets.
+- Drag and drop PNG, JPG, BMP, WebP, or GIF images onto the matching preview.
+- Changes are written directly to the relevant `.asset` file. There is no separate Save button.
+- Cover art can be resized to 900 × 600 automatically.
+- BC3/DXT5 compression can be enabled or disabled. The encoder is implemented in the project and does not require a native codec.
 
-Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) on Windows.
+### Online artwork
 
-```
+- **XboxUnity:** search and download cover art and icons.
+- **x360db:** retrieve backgrounds, icons, and banners.
+- **IGDB:** retrieve screenshots by game name. Requires a free Twitch developer Client ID and Client Secret configured in Settings.
+- Browse cover results before choosing which one to save.
+- Download artwork for all detected games and check which assets are missing.
+
+### Game browser
+
+Scan the selected `GameData` folder and resolve Title IDs to game names. Select a game from the list to load its Title ID into the editor.
+
+### Database editor
+
+Open Aurora's `content.db`, browse its tables, and edit individual cells. The editor writes only the rows and cells you changed.
+
+### Metadata updates
+
+- Look up Original Xbox titles using MobCat's Title ID database and the XBMC4Gamers synopsis workbook.
+- Use x360db as a supplemental source for missing metadata.
+- Apply metadata to the selected game or run a batch lookup across the database.
+- Review proposed changes before applying them.
+- Batch metadata updates let you choose which fields to update using individual checkboxes.
+- Create a timestamped backup of `content.db` before metadata changes are written.
+
+**Rating fields:** x360db's average user rating can populate Aurora's `LiveRating` field. The current provider does not supply a rating count, so `LiveRaters` is preserved. The tool does not write to `GenreFlag`, whose Aurora bit encoding has not been verified.
+
+## Requirements
+
+| Use | Requirement |
+|---|---|
+| Run the framework-dependent package | Windows and .NET 8 Desktop Runtime |
+| Run the self-contained package | Windows x64 |
+| Build from source | Windows and .NET 8 SDK |
+| Retrieve IGDB screenshots | Twitch developer Client ID and Client Secret |
+
+Internet access is needed for online artwork and metadata lookups. Local asset editing and database editing do not require the online providers.
+
+## Build from source
+
+Clone the repository, then run these commands from its root:
+
+```powershell
 dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
 dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release
+dotnet test tests/AuroraAssetTool.Tests/AuroraAssetTool.Tests.csproj -c Release
 ```
 
-GitHub Actions builds two Windows x64 packages: a smaller framework-dependent zip (requires the
-[.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)) and a self-contained zip
-that includes the runtime. Each release also includes `SHA256SUMS.txt` for integrity checks.
-To publish a release, open the **Actions** tab, choose **Build → Run workflow** and enter a version
-such as `0.6.1`. GitHub creates the corresponding tag and attaches all three release files.
-Pushing a `v*` tag does the same.
+The project targets .NET 8 WinForms. GitHub Actions runs the test suite and builds framework-dependent and self-contained Windows x64 packages.
 
-## Original Xbox metadata
+## Online providers and credentials
 
-The Online Assets tab includes **Apply OG Xbox Metadata to content.db**. It uses MobCat's live
-Original Xbox Title ID database to resolve the eight-character Title ID to a canonical game name
-and publisher, then joins that name to the XBMC4Gamers worldwide synopsis workbook for description,
-developer, release date, and genre data. The app previews proposed
-changes before writing and reuses the existing targeted content.db updater. Source files are
-downloaded on first use and cached for seven days under
-`%LocalAppData%\\AuroraAssetTool\\MetadataCache`.
+| Provider | Used for | Setup |
+|---|---|---|
+| [XboxUnity](https://phoenix.xboxunity.net/) | Cover art, icons, and title lookups | No account required |
+| [x360db](https://xenia-manager.github.io/x360db/) | Backgrounds, banners, icons, and supplemental metadata | No account required |
+| [IGDB](https://www.igdb.com/) | Screenshots | Twitch developer Client ID and Client Secret |
 
-The synopsis workbook is title-based rather than Title-ID-based, so this integration accepts
-exact normalized title-name matches only. If a game has no exact workbook match, its Title ID
-and title can still be resolved, but missing descriptive fields are left unchanged.
+IGDB credentials are entered under **Settings** and stored locally in:
 
-Sources:
-- [MobCat's Original Xbox Title ID Database](https://www.mobcat.zip/XboxIDs/)
-- [XBMC4Gamers Synopsis Information](https://github.com/jazzycian/XBMC4Gamers-Synopsis-Information)
+```
+%AppData%\AuroraAssetTool\settings.json
+```
 
-## Settings and credentials
+Other preferences, including dark mode and image-processing options, are stored in the same settings file. Credentials and settings are not committed to this repository.
 
-Preferences (dark mode, resize/compression toggles) and your IGDB credentials are stored in
-`%AppData%\AuroraAssetTool\settings.json`. That's outside this repo, so nothing sensitive is
-committed.
+> [!NOTE]
+> XboxUnity can experience intermittent downtime. If a lookup fails, try again later. A failed online request does not necessarily mean the local asset or database is damaged.
 
-## More
+## Original Xbox metadata sources
 
-- [`docs/DEVELOPER_NOTES.md`](docs/DEVELOPER_NOTES.md): file format notes (big-endian header, GPU
-  texture descriptor), per-feature details and known limitations.
-- [`CHANGELOG.md`](CHANGELOG.md)
+The Original Xbox metadata lookup uses two datasets:
 
-File format reference: Aurora 0.7b.2 assets developer documentation
-([jrobiche/xbox360-aurora-developer-documentation](https://github.com/jrobiche/xbox360-aurora-developer-documentation)).
+- [MobCat's Original Xbox Title ID database](https://www.mobcat.zip/XboxIDs/) resolves Title IDs to game names and publisher information.
+- [XBMC4Gamers Synopsis Information](https://github.com/jazzycian/XBMC4Gamers-Synopsis-Information) provides descriptions, developers, release dates, and genre information.
+
+The workbook is matched by normalized game title rather than Title ID. If no matching synopsis entry is found, the tool can still identify the game from MobCat, but unavailable descriptive fields are left unchanged. Regional workbook entries are combined so a partial row does not hide fields available in another region.
+
+Source data is downloaded when needed and cached locally for seven days under:
+
+```
+%LocalAppData%\AuroraAssetTool\MetadataCache
+```
+
+## Troubleshooting
+
+**The tool cannot find my GameData folder.**  
+Use **Browse** to select the folder manually. For a USB drive, check that it contains the expected Aurora folder structure and that Windows has mounted it.
+
+**An online search returns no results.**  
+Check your internet connection and try again later. XboxUnity may be temporarily unavailable. Also confirm that the selected game has the correct Title ID.
+
+**IGDB screenshots do not load.**  
+Add a valid Twitch developer Client ID and Client Secret under Settings. IGDB searches by game name, so similarly named games can return unrelated results.
+
+**A metadata field was not filled.**  
+The providers do not have complete records for every title. The tool does not replace a field with an empty value. Original Xbox synopsis matching also depends on finding a normalized title match in the workbook.
+
+**The database editor reports an error.**  
+Close other applications that may be using `content.db`, confirm the USB drive is connected, and make a separate copy of the database before trying again.
+
+## Testing
+
+Automated tests are in `tests/AuroraAssetTool.Tests`. Run them with:
+
+```powershell
+dotnet test tests/AuroraAssetTool.Tests/AuroraAssetTool.Tests.csproj -c Release
+```
+
+The tests cover asset/database behavior and metadata update logic. The GitHub Actions build workflow runs the tests before packaging the Windows builds.
+
+## Project documentation
+
+- [Changelog](CHANGELOG.md)
+- [Developer notes](docs/DEVELOPER_NOTES.md): asset format details, implementation notes, provider behavior, and known limitations.
+- [Aurora asset format reference](https://github.com/jrobiche/xbox360-aurora-developer-documentation)
+
+## Contributing
+
+Bug reports and feature requests can be submitted through [GitHub Issues](https://github.com/mamamiagit/aurora-asset-tool/issues). Include your Windows version, the app version, relevant Title IDs, and the steps needed to reproduce the issue. Do not upload personal credentials or an unredacted database containing private information.
+
+## License
+
+See the repository's [LICENSE](LICENSE) file.
