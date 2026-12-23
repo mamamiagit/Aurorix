@@ -256,9 +256,24 @@ as `"Unknown Title (TitleID)"` instead of being dropped, so you can still select
 it manually. Lookups run with limited concurrency (5 at a time) to avoid hammering the API, so a
 folder with many games will take a few seconds.
 
-## Online Assets (cover/icon search)
+## Online Assets
 
-The "Online Assets" tab hits XboxUnity.net's free, no-account-required endpoints:
+The tab has three sections and one status line:
+
+- **Covers (XboxUnity):** Search Covers, browse, Use this cover.
+- **Artwork and info (x360db):** *Get Background, Icon + Banner* downloads all three for the
+  current Title ID and saves them (BK file for the background; Icon and Banner share the GL
+  file). Each matching GameData folder's existing GL file is loaded and updated separately,
+  preserving any other slot already stored there. If x360db has no icon, XboxUnity's icon is used.
+  The Title ID and matching folders are captured before downloading so changing the game selector
+  during a download cannot redirect the files to a different game.
+  x360db **boxart is intentionally not offered** (poor quality); use the XboxUnity covers.
+  *Apply Metadata (this game)* writes title info to content.db after showing the changes; the
+  all-games version is the Batch Apply Metadata button at the top.
+- **Screenshots (IGDB):** Get Screenshots. Credentials are set once under Settings > IGDB API
+  Credentials...
+
+The XboxUnity cover search uses these free, no-account-required endpoints:
 
 - `CoverInfo.php?titleid=...` — lists available covers for a Title ID
 - `Cover.php?cid=...&size=...` — downloads a specific cover (small/medium/large)
@@ -267,6 +282,7 @@ The "Online Assets" tab hits XboxUnity.net's free, no-account-required endpoints
 **Heads up:** XboxUnity has a history of intermittent downtime, so treat search failures as
 "try again later", not necessarily a bug. Backgrounds and banners come from x360db and
 screenshots from IGDB (see "Artwork and metadata sources" above).
+
 
 ## Drag and drop
 

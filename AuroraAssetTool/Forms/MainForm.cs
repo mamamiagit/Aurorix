@@ -67,11 +67,14 @@ public sealed class MainForm : Form
     private readonly Button _slideNextButton = new();
     private readonly Button _useThisCoverButton = new();
     private readonly Label _onlineStatusLabel = new();
-    private readonly Label _x360DbStatusLabel = new();
+    private readonly Button _getArtworkButton = new();
+    private readonly ToolTip _tooltips = new();
+    // The Online Assets tab has ONE status line; these two names just point at it.
+    private Label _x360DbStatusLabel => _onlineStatusLabel;
     private readonly XboxUnityClient _xboxUnity = new();
     private readonly X360DbClient _x360Db = new();
     private readonly OriginalXboxMetadataClient _originalXbox = new();
-    private readonly Label _igdbStatusLabel = new();
+    private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
     private int _currentCoverIndex = -1;
@@ -912,7 +915,7 @@ public sealed class MainForm : Form
             error = "Set a valid GameData folder first.";
             return new List<string>();
         }
-        if (titleId.Length != 8)
+        if (titleId.Length != 8 || !IsHex8(titleId))
         {
             error = "Title ID must be 8 hex characters (e.g. 4B4D0800).";
             return new List<string>();
@@ -1398,25 +1401,25 @@ public sealed class MainForm : Form
     {
         var page = new TabPage("Online Assets");
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10) };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 0: covers heading + search
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // 1: cover viewer
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 2: prev / next / use
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 3: x360db
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 4: IGDB
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));      // 5: the one status line
 
+        var tips = _tooltips;
+        var headingFont = new Font(Font, FontStyle.Bold);
+        Label Heading(string text) => new Label { Text = text, Font = headingFont, AutoSize = true, Margin = new Padding(0, 7, 12, 0) };
+
+        // --- Covers (XboxUnity) ---
         var searchRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var searchButton = new Button { Text = "Search Covers for current Title ID", AutoSize = true };
+        searchRow.Controls.Add(Heading("Covers (XboxUnity)"));
+        var searchButton = new Button { Text = "Search Covers", AutoSize = true };
         searchButton.Click += async (_, _) => await SearchCoversAsync();
+        tips.SetToolTip(searchButton, "Finds covers for the Title ID above. Browse them below, then click \"Use this cover\".");
         searchRow.Controls.Add(searchButton);
-
-        var iconButton = new Button { Text = "Fetch + Save Icon", AutoSize = true };
-        iconButton.Click += async (_, _) => await FetchAndSaveIconAsync();
-        searchRow.Controls.Add(iconButton);
         layout.Controls.Add(searchRow, 0, 0);
-
-        _onlineStatusLabel.AutoSize = true;
-        _onlineStatusLabel.Text = "Enter a Title ID above. XboxUnity (below) provides Boxart + Icon. " +
-            "x360db (further down) adds Background, alternate Boxart/Icon/Banner, and metadata preview.";
-        layout.Controls.Add(_onlineStatusLabel, 0, 1);
 
         // --- slideshow ---
         var slideArea = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
@@ -1438,7 +1441,7 @@ public sealed class MainForm : Form
         _coverSidebar.BackColor = Color.Gainsboro;
         slideArea.Controls.Add(_coverSidebar);
 
-        layout.Controls.Add(slideArea, 0, 2);
+        layout.Controls.Add(slideArea, 0, 1);
 
         var navRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
 
@@ -1470,69 +1473,43 @@ public sealed class MainForm : Form
         _useThisCoverButton.Click += async (_, _) => await UseCurrentSlideAsync();
         navRow.Controls.Add(_useThisCoverButton);
 
-        layout.Controls.Add(navRow, 0, 3);
+        layout.Controls.Add(navRow, 0, 2);
 
-        // --- x360db: metadata + backgrounds (XboxUnity doesn't have either) ---
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var x360DbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
 
-        var bgButton = new Button { Text = "Fetch Background (x360db)", AutoSize = true };
-        bgButton.Click += async (_, _) => await FetchX360DbArtworkAsync("background", AssetType.Background, "BK");
-        x360DbRow.Controls.Add(bgButton);
+        // --- x360db: Background + Icon + Banner in one click, and game info ---
+        var x360DbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 10, 0, 0) };
+        x360DbRow.Controls.Add(Heading("Artwork and info (x360db)"));
 
-        var boxartButton = new Button { Text = "Fetch Boxart (x360db)", AutoSize = true };
-        boxartButton.Click += async (_, _) => await FetchX360DbArtworkAsync("boxart", AssetType.Boxart, "GC");
-        x360DbRow.Controls.Add(boxartButton);
+        _getArtworkButton.Text = "Get Background, Icon + Banner";
+        _getArtworkButton.AutoSize = true;
+        _getArtworkButton.Click += async (_, _) => await FetchAllX360DbArtworkAsync();
+        tips.SetToolTip(_getArtworkButton, "Downloads the Background, Icon and Banner for the Title ID above from x360db and saves them. " +
+            "If x360db has no icon, XboxUnity's icon is used.");
+        x360DbRow.Controls.Add(_getArtworkButton);
 
-        var iconButton2 = new Button { Text = "Fetch Icon (x360db)", AutoSize = true };
-        iconButton2.Click += async (_, _) => await FetchX360DbArtworkAsync("icon", AssetType.Icon, "GL");
-        x360DbRow.Controls.Add(iconButton2);
-
-        var bannerButton = new Button { Text = "Fetch Banner (x360db)", AutoSize = true };
-        bannerButton.Click += async (_, _) => await FetchX360DbArtworkAsync("banner", AssetType.Banner, "GL");
-        x360DbRow.Controls.Add(bannerButton);
-
-        var metadataButton = new Button { Text = "Preview Metadata (x360db)", AutoSize = true };
-        metadataButton.Click += async (_, _) => await PreviewX360DbMetadataAsync();
-        x360DbRow.Controls.Add(metadataButton);
-
-        var applyMetadataButton = new Button { Text = "Apply Metadata to content.db (x360db)", AutoSize = true };
+        var applyMetadataButton = new Button { Text = "Apply Metadata (this game)", AutoSize = true };
         applyMetadataButton.Click += async (_, _) => await ApplyX360DbMetadataToContentDbAsync();
+        tips.SetToolTip(applyMetadataButton, "Fills in title, description, publisher, developer and release date in content.db. " +
+            "Shows exactly what will change and asks first. For every game at once, use \"Batch Apply Metadata\" at the top.");
         x360DbRow.Controls.Add(applyMetadataButton);
+        layout.Controls.Add(x360DbRow, 0, 3);
 
-        var ogXboxMetadataButton = new Button { Text = "Apply OG Xbox Metadata to content.db", AutoSize = true };
-        ogXboxMetadataButton.Click += async (_, _) => await ApplyOriginalXboxMetadataToContentDbAsync();
-        x360DbRow.Controls.Add(ogXboxMetadataButton);
-        layout.Controls.Add(x360DbRow, 0, 4);
-        _x360DbStatusLabel.AutoSize = true;
-        _x360DbStatusLabel.Margin = new Padding(0, 4, 0, 0);
-        _x360DbStatusLabel.Text = "x360db is a free, no-signup community metadata/artwork archive (~6,000 titles). " +
-            "\"Apply Metadata to content.db\" fills in Title/Description/Publisher/Developer/ReleaseDate for the " +
-            "matching game already in your library - shows exactly what will change before writing anything.";
-        layout.Controls.Add(_x360DbStatusLabel, 0, 5);
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-        // --- IGDB: screenshots (the one source that actually has them) ---
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var igdbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
-
-        var screenshotsButton = new Button { Text = "Fetch Screenshots (IGDB)", AutoSize = true };
+        // --- Screenshots (IGDB) ---
+        var igdbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+        igdbRow.Controls.Add(Heading("Screenshots (IGDB)"));
+        var screenshotsButton = new Button { Text = "Get Screenshots", AutoSize = true };
         screenshotsButton.Click += async (_, _) => await FetchIgdbScreenshotsAsync();
+        tips.SetToolTip(screenshotsButton, "Downloads screenshots from IGDB. Needs a free Twitch Client ID/Secret (Settings > IGDB API Credentials...) " +
+            "and works best after \"Scan For Games\", so IGDB has a real game name to search for.");
         igdbRow.Controls.Add(screenshotsButton);
+        layout.Controls.Add(igdbRow, 0, 4);
 
-        var igdbCredsButton = new Button { Text = "IGDB Credentials...", AutoSize = true };
-        igdbCredsButton.Click += (_, _) => ShowIgdbCredentialsDialog();
-        igdbRow.Controls.Add(igdbCredsButton);
-
-        layout.Controls.Add(igdbRow, 0, 6);
-
-        _igdbStatusLabel.AutoSize = true;
-        _igdbStatusLabel.Margin = new Padding(0, 4, 0, 0);
-        _igdbStatusLabel.Text = "IGDB is the actual screenshot source (x360db and XboxUnity don't have screenshots). " +
-            "Needs a free Twitch developer Client ID/Secret (Settings, or the button above) - " +
-            "and works best after using \"Scan GameData for games\" so IGDB has a real name to search on.";
-        layout.Controls.Add(_igdbStatusLabel, 0, 7);
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        // --- The one status line for this whole tab: always says what just happened ---
+        _onlineStatusLabel.AutoSize = false;
+        _onlineStatusLabel.Dock = DockStyle.Fill;
+        _onlineStatusLabel.Margin = new Padding(0, 8, 0, 0);
+        _onlineStatusLabel.Text = "Pick a game at the top, then use a button above.";
+        layout.Controls.Add(_onlineStatusLabel, 0, 5);
 
         page.Controls.Add(layout);
         return page;
@@ -1808,132 +1785,171 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task FetchAndSaveIconAsync()
+    private async Task FetchAllX360DbArtworkAsync()
     {
-        string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-
-        string titleId = _titleIdBox.Text.Trim();
-        _onlineStatusLabel.Text = "Fetching icon...";
-        try
+        // Capture the matching folders before any network awaits. The Title ID or selected
+        // game can change while downloads are running, so never re-read the shared controls later.
+        var targetFolders = FindAllGameFolders(out string error);
+        if (targetFolders.Count == 0)
         {
-            byte[] bytes = await _xboxUnity.DownloadIconAsync(titleId);
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
-
-            // GL{TitleId}.asset holds both Icon and Banner - load existing so we don't
-            // clobber a banner that's already there.
-            string assetPath = Path.Combine(folder, $"GL{titleId}.asset");
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
-            assetFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
-            int savedCount = SaveToAllGameFolders(assetFile, $"GL{titleId}.asset");
-
-            _onlineStatusLabel.Text = savedCount > 1
-                ? $"Icon saved to {savedCount} matching folders (Title ID {titleId})."
-                : $"Icon saved to {assetPath}";
-        }
-        catch (Exception ex)
-        {
-            _onlineStatusLabel.Text = $"Failed to fetch/save icon: {ex.Message}";
-        }
-    }
-
-    /// <summary>Fetches one artwork type from x360db and saves it into the given asset slot,
-    /// across every GameData folder matching the current Title ID.</summary>
-    private async Task FetchX360DbArtworkAsync(string x360DbType, AssetType assetType, string filePrefix)
-    {
-        string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-
-        string titleId = _titleIdBox.Text.Trim();
-        _x360DbStatusLabel.Text = $"Fetching {x360DbType} from x360db...";
-        try
-        {
-            byte[]? bytes = await _x360Db.DownloadArtworkAsync(titleId, x360DbType);
-            if (bytes is null)
-            {
-                _x360DbStatusLabel.Text = $"x360db has no {x360DbType} for Title ID {titleId} (or this title isn't in its database).";
-                return;
-            }
-
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
-            Bitmap final = assetType == AssetType.Boxart && _autoResizeCoverArt
-                ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
-                : bitmap;
-
-            string fileName = $"{filePrefix}{titleId}.asset";
-            string assetPath = Path.Combine(folder, fileName);
-            // GL holds both Icon and Banner - load existing so fetching one doesn't clobber the other.
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
-            try
-            {
-                assetFile.ReplaceImage(assetType, final, _useCompression);
-            }
-            finally
-            {
-                if (!ReferenceEquals(final, bitmap)) final.Dispose();
-            }
-            int savedCount = SaveToAllGameFolders(assetFile, fileName);
-
-            _x360DbStatusLabel.Text = savedCount > 1
-                ? $"{x360DbType} saved to {savedCount} matching folders (Title ID {titleId})."
-                : $"{x360DbType} saved to {assetPath}";
-        }
-        catch (Exception ex)
-        {
-            _x360DbStatusLabel.Text = $"Failed to fetch {x360DbType} from x360db: {ex.Message}";
-        }
-    }
-
-    /// <summary>Shows x360db's metadata for the current Title ID in a read-only report dialog -
-    /// preview only for now, since writing it into content.db needs that database's real schema
-    /// first.</summary>
-    private async Task PreviewX360DbMetadataAsync()
-    {
-        string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
-        {
-            MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        _x360DbStatusLabel.Text = "Fetching metadata from x360db...";
+        string titleId = _titleIdBox.Text.Trim();
+        _getArtworkButton.Enabled = false;
+        _onlineStatusLabel.Text = $"Downloading Background, Icon and Banner for {titleId} from x360db...";
         try
         {
-            var info = await _x360Db.GetGameInfoAsync(titleId);
-            if (info is null)
+            var backgroundTask = TryDownloadX360DbAsync(titleId, "background");
+            var iconTask = TryDownloadX360DbAsync(titleId, "icon");
+            var bannerTask = TryDownloadX360DbAsync(titleId, "banner");
+            byte[]? background = await backgroundTask;
+            byte[]? icon = await iconTask;
+            byte[]? banner = await bannerTask;
+
+            bool iconFromXboxUnity = false;
+            if (icon is null)
             {
-                _x360DbStatusLabel.Text = $"Title ID {titleId} isn't in x360db's database.";
-                return;
+                try
+                {
+                    icon = await _xboxUnity.DownloadIconAsync(titleId);
+                    iconFromXboxUnity = icon is not null;
+                }
+                catch
+                {
+                    // XboxUnity has no icon either
+                }
             }
 
-            var text = new System.Text.StringBuilder();
-            text.AppendLine($"Title ID: {info.TitleId}");
-            text.AppendLine($"Title: {info.TitleFull ?? "(unknown)"}");
-            text.AppendLine($"Genre: {(info.Genre is { Count: > 0 } g ? string.Join(", ", g) : "(none listed)")}");
-            text.AppendLine($"Developer: {info.Developer ?? "(unknown)"}");
-            text.AppendLine($"Publisher: {info.Publisher ?? "(unknown)"}");
-            text.AppendLine($"Release date: {info.ReleaseDate ?? "(unknown)"}");
-            text.AppendLine($"User rating: {info.UserRating ?? "(unknown)"}");
-            text.AppendLine();
-            text.AppendLine("Description:");
-            text.AppendLine(info.DescriptionFull ?? "(none)");
-            text.AppendLine();
-            text.AppendLine("Artwork available: " + string.Join(", ", new[]
-            {
-                info.Artwork?.Boxart != null ? "boxart" : null,
-                info.Artwork?.Background != null ? "background" : null,
-                info.Artwork?.Icon != null ? "icon" : null,
-                info.Artwork?.Banner != null ? "banner" : null,
-            }.Where(s => s != null)));
+            _onlineStatusLabel.Text = "Saving...";
+            int backgroundSaved = 0;
+            int iconSaved = 0;
+            int bannerSaved = 0;
+            var failures = new List<string>();
 
-            ShowReportDialog($"x360db metadata - {titleId}", text.ToString());
-            _x360DbStatusLabel.Text = "Metadata preview shown. Not written to content.db yet.";
+            // Each GameData folder can contain different existing GL slots. Load and update
+            // each folder's own file instead of copying the first folder's GL file everywhere.
+            foreach (string targetFolder in targetFolders)
+            {
+                if (background is not null)
+                {
+                    try
+                    {
+                        string path = Path.Combine(targetFolder, $"BK{titleId}.asset");
+                        var file = AssetFile.LoadOrCreate(path);
+                        if (TryReplaceImage(file, AssetType.Background, background))
+                        {
+                            file.Save(path);
+                            backgroundSaved++;
+                        }
+                        else
+                        {
+                            failures.Add($"Background in {Path.GetFileName(targetFolder)} (invalid image)");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add($"Background in {Path.GetFileName(targetFolder)} ({ex.Message})");
+                    }
+                }
+
+                if (icon is not null || banner is not null)
+                {
+                    try
+                    {
+                        string path = Path.Combine(targetFolder, $"GL{titleId}.asset");
+                        var file = AssetFile.LoadOrCreate(path);
+                        bool changed = false;
+                        bool iconChanged = false;
+                        bool bannerChanged = false;
+
+                        if (icon is not null)
+                        {
+                            iconChanged = TryReplaceImage(file, AssetType.Icon, icon);
+                            changed |= iconChanged;
+                            if (!iconChanged)
+                                failures.Add($"Icon in {Path.GetFileName(targetFolder)} (invalid image)");
+                        }
+
+                        if (banner is not null)
+                        {
+                            bannerChanged = TryReplaceImage(file, AssetType.Banner, banner);
+                            changed |= bannerChanged;
+                            if (!bannerChanged)
+                                failures.Add($"Banner in {Path.GetFileName(targetFolder)} (invalid image)");
+                        }
+
+                        if (changed)
+                        {
+                            file.Save(path);
+                            if (iconChanged) iconSaved++;
+                            if (bannerChanged) bannerSaved++;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add($"Icon/Banner in {Path.GetFileName(targetFolder)} ({ex.Message})");
+                    }
+                }
+            }
+
+            var saved = new List<string>();
+            var unavailable = new List<string>();
+            if (background is null) unavailable.Add("Background (not found or download failed)");
+            else if (backgroundSaved > 0) saved.Add($"Background ({backgroundSaved}/{targetFolders.Count} folders)");
+            else unavailable.Add("Background (couldn't be saved)");
+
+            if (icon is null) unavailable.Add("Icon (not found or download failed)");
+            else if (iconSaved > 0)
+                saved.Add(iconFromXboxUnity
+                    ? $"Icon from XboxUnity ({iconSaved}/{targetFolders.Count} folders)"
+                    : $"Icon ({iconSaved}/{targetFolders.Count} folders)");
+            else unavailable.Add("Icon (couldn't be saved)");
+
+            if (banner is null) unavailable.Add("Banner (not found or download failed)");
+            else if (bannerSaved > 0) saved.Add($"Banner ({bannerSaved}/{targetFolders.Count} folders)");
+            else unavailable.Add("Banner (couldn't be saved)");
+
+            if (failures.Count > 0)
+                unavailable.Add($"Folder errors: {string.Join("; ", failures.Take(3))}" +
+                    (failures.Count > 3 ? $" and {failures.Count - 3} more" : ""));
+
+            _onlineStatusLabel.Text = saved.Count == 0
+                ? $"Nothing saved for {titleId}. {string.Join(". ", unavailable)}"
+                : $"Done for {titleId}. Saved: {string.Join(", ", saved)}." +
+                    (unavailable.Count > 0 ? $" Not available: {string.Join(". ", unavailable)}." : "");
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
+            _onlineStatusLabel.Text = $"Couldn't get artwork for {titleId}: {ex.Message}";
+        }
+        finally
+        {
+            _getArtworkButton.Enabled = true;
+        }
+    }
+
+    /// <summary>Downloads one x360db artwork type; returns null if x360db doesn't have it or the download fails.</summary>
+    private async Task<byte[]?> TryDownloadX360DbAsync(string titleId, string type)
+    {
+        try { return await _x360Db.DownloadArtworkAsync(titleId, type); }
+        catch { return null; }
+    }
+
+    /// <summary>Decodes downloaded image bytes and puts them into the given slot. False if the bytes aren't a usable image.</summary>
+    private bool TryReplaceImage(AssetFile file, AssetType type, byte[] imageBytes)
+    {
+        try
+        {
+            using var ms = new MemoryStream(imageBytes);
+            using var bitmap = new Bitmap(ms);
+            file.ReplaceImage(type, bitmap, _useCompression);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -2626,6 +2642,7 @@ public sealed class MainForm : Form
         {
             _xboxUnity.Dispose();
             _x360Db.Dispose();
+            _tooltips.Dispose();
             _igdb?.Dispose();
             _dbEditor?.Dispose();
         }
