@@ -82,6 +82,7 @@ try
     Require(reader.GetString(4) == "2001-11-15", "ReleaseDate was not saved.");
 
     await reader.DisposeAsync();
+    await read.DisposeAsync();
     await verify.DisposeAsync();
     Console.WriteLine("content.db preview, write, and read-back tests passed.");
 }
