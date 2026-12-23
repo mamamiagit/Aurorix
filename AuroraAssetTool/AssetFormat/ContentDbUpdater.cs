@@ -105,9 +105,9 @@ public static class ContentDbUpdater
             cmd.Transaction = transaction;
 
             var setClauses = new List<string>();
-            void AddSet(string column, string? value)
+            void AddSet(string column, object? value)
             {
-                if (string.IsNullOrWhiteSpace(value)) return;
+                if (value is null || value is string text && string.IsNullOrWhiteSpace(text)) return;
                 setClauses.Add($"{column} = @{column}");
                 cmd.Parameters.AddWithValue($"@{column}", value);
             }
@@ -278,9 +278,9 @@ public static class ContentDbUpdater
                 cmd.Transaction = transaction;
 
                 var setClauses = new List<string>();
-                void AddSet(string column, string? value)
+                void AddSet(string column, object? value)
                 {
-                    if (string.IsNullOrWhiteSpace(value)) return;
+                    if (value is null || value is string text && string.IsNullOrWhiteSpace(text)) return;
                     setClauses.Add($"{column} = @{column}");
                     cmd.Parameters.AddWithValue($"@{column}", value);
                 }
