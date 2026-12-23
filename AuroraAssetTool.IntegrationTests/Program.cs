@@ -14,6 +14,12 @@ using (var client = new OriginalXboxMetadataClient())
     OriginalXboxGameInfo? game = await client.GetGameInfoAsync("4D530004");
     Require(game is not null, "MobCat database did not resolve Title ID 4D530004.");
     Require(!string.IsNullOrWhiteSpace(game!.TitleName), "Resolved game title is empty.");
+    Require(game.TitleName.Contains("Halo", StringComparison.OrdinalIgnoreCase), "The wrong game was selected for Title ID 4D530004.");
+    Require(!string.IsNullOrWhiteSpace(game.Description), "The synopsis workbook did not provide a description.");
+    Require(!string.IsNullOrWhiteSpace(game.Publisher), "No publisher was resolved.");
+    Require(!string.IsNullOrWhiteSpace(game.Developer), "The synopsis workbook did not provide a developer.");
+    Require(!string.IsNullOrWhiteSpace(game.ReleaseDate), "The synopsis workbook did not provide a release date.");
+    Require(!string.IsNullOrWhiteSpace(game.Genre), "The synopsis workbook did not provide a genre.");
 
     Console.WriteLine($"Title: {game.TitleName}");
     Console.WriteLine($"Description: {(string.IsNullOrWhiteSpace(game.Description) ? "not matched" : "matched")}");
@@ -75,6 +81,8 @@ try
     Require(reader.GetString(3) == "Bungie", "Developer was not saved.");
     Require(reader.GetString(4) == "2001-11-15", "ReleaseDate was not saved.");
 
+    await reader.DisposeAsync();
+    await verify.DisposeAsync();
     Console.WriteLine("content.db preview, write, and read-back tests passed.");
 }
 finally
