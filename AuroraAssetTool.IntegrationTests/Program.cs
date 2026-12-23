@@ -32,7 +32,7 @@ using (var client = new OriginalXboxMetadataClient())
 string tempDb = Path.Combine(Path.GetTempPath(), $"aurora-ogxbox-test-{Guid.NewGuid():N}.db");
 try
 {
-    await using (var connection = new SqliteConnection($"Data Source={tempDb}"))
+    await using (var connection = new SqliteConnection($"Data Source={tempDb};Pooling=False"))
     {
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -68,7 +68,7 @@ try
         "Halo: Combat Evolved", "Test description", "Microsoft", "Bungie", "2001-11-15");
     Require(updated == 1, $"Expected one updated row, got {updated}.");
 
-    await using var verify = new SqliteConnection($"Data Source={tempDb}");
+    await using var verify = new SqliteConnection($"Data Source={tempDb};Pooling=False");
     await verify.OpenAsync();
     await using var read = verify.CreateCommand();
     read.CommandText = "SELECT TitleName, Description, Publisher, Developer, ReleaseDate FROM ContentItems WHERE TitleId = @id";
