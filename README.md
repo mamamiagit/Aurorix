@@ -1,4 +1,4 @@
-# Aurora Asset Studio
+# Aurora Asset Tool
 
 > **Beta software.** Version numbers stay below 1.0.0 until the project is declared stable. Back up
 > your `GameData` folder and `content.db` before big operations such as batch downloads.
