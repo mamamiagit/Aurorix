@@ -2116,6 +2116,16 @@ public sealed class MainForm : Form
     private static string? NormalizeReleaseDate(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
+
+        // Excel stores dates as OLE Automation serial numbers in worksheet XML.
+        if (double.TryParse(raw, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double serial) &&
+            serial >= 1 && serial <= 100000)
+        {
+            try { return DateTime.FromOADate(serial).ToString("yyyy-MM-dd"); }
+            catch (ArgumentException) { return null; }
+        }
+
         return DateTime.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None, out var date)
             ? date.ToString("yyyy-MM-dd")
