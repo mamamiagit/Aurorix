@@ -44,7 +44,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
         string gameName = CleanDisplayName(title.Name);
         string workbookPath = await GetCachedFileAsync("XboxWorldwideGameInfo.xlsx", SynopsisUrl, cancellationToken);
-        var metadata = await Task.Run(() => FindSynopsis(workbookPath, title.Name), cancellationToken);
+        var metadata = await Task.Run(() => FindSynopsis(workbookPath, gameName), cancellationToken);
 
         return new OriginalXboxGameInfo(id, gameName, metadata.Description,
             metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
