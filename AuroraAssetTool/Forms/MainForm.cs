@@ -916,7 +916,7 @@ public sealed class MainForm : Form
             error = "Set a valid GameData folder first.";
             return new List<string>();
         }
-        if (titleId.Length != 8)
+        if (titleId.Length != 8 || !IsHex8(titleId))
         {
             error = "Title ID must be 8 hex characters (e.g. 4B4D0800).";
             return new List<string>();
@@ -1796,8 +1796,14 @@ public sealed class MainForm : Form
     /// </summary>
     private async Task FetchAllX360DbArtworkAsync()
     {
-        string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        // Capture the matching folders before any network awaits. The Title ID or selected
+        // game can change while downloads are running, so never re-read the shared controls later.
+        var targetFolders = FindAllGameFolders(out string error);
+        if (targetFolders.Count == 0)
+        {
+            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         string titleId = _titleIdBox.Text.Trim();
         _getArtworkButton.Enabled = false;
@@ -1826,75 +1832,102 @@ public sealed class MainForm : Form
             }
 
             _onlineStatusLabel.Text = "Saving...";
+            int backgroundSaved = 0;
+            int iconSaved = 0;
+            int bannerSaved = 0;
+            var failures = new List<string>();
+
+            // Each GameData folder can contain different existing GL slots. Load and update
+            // each folder's own file instead of copying the first folder's GL file everywhere.
+            foreach (string targetFolder in targetFolders)
+            {
+                if (background is not null)
+                {
+                    try
+                    {
+                        string path = Path.Combine(targetFolder, $"BK{titleId}.asset");
+                        var file = AssetFile.LoadOrCreate(path);
+                        if (TryReplaceImage(file, AssetType.Background, background))
+                        {
+                            file.Save(path);
+                            backgroundSaved++;
+                        }
+                        else
+                        {
+                            failures.Add($"Background in {Path.GetFileName(targetFolder)} (invalid image)");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add($"Background in {Path.GetFileName(targetFolder)} ({ex.Message})");
+                    }
+                }
+
+                if (icon is not null || banner is not null)
+                {
+                    try
+                    {
+                        string path = Path.Combine(targetFolder, $"GL{titleId}.asset");
+                        var file = AssetFile.LoadOrCreate(path);
+                        bool changed = false;
+                        bool iconChanged = false;
+                        bool bannerChanged = false;
+
+                        if (icon is not null)
+                        {
+                            iconChanged = TryReplaceImage(file, AssetType.Icon, icon);
+                            changed |= iconChanged;
+                            if (!iconChanged)
+                                failures.Add($"Icon in {Path.GetFileName(targetFolder)} (invalid image)");
+                        }
+
+                        if (banner is not null)
+                        {
+                            bannerChanged = TryReplaceImage(file, AssetType.Banner, banner);
+                            changed |= bannerChanged;
+                            if (!bannerChanged)
+                                failures.Add($"Banner in {Path.GetFileName(targetFolder)} (invalid image)");
+                        }
+
+                        if (changed)
+                        {
+                            file.Save(path);
+                            if (iconChanged) iconSaved++;
+                            if (bannerChanged) bannerSaved++;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add($"Icon/Banner in {Path.GetFileName(targetFolder)} ({ex.Message})");
+                    }
+                }
+            }
+
             var saved = new List<string>();
-            var skipped = new List<string>();
-            int folderCount = 1;
+            var unavailable = new List<string>();
+            if (background is null) unavailable.Add("Background (not found or download failed)");
+            else if (backgroundSaved > 0) saved.Add($"Background ({backgroundSaved}/{targetFolders.Count} folders)");
+            else unavailable.Add("Background (couldn't be saved)");
 
-            if (background is null)
-            {
-                skipped.Add("Background (none found)");
-            }
-            else
-            {
-                string fileName = $"BK{titleId}.asset";
-                var bkFile = AssetFile.LoadOrCreate(Path.Combine(folder, fileName));
-                if (TryReplaceImage(bkFile, AssetType.Background, background))
-                {
-                    folderCount = Math.Max(folderCount, SaveToAllGameFolders(bkFile, fileName));
-                    saved.Add("Background");
-                }
-                else
-                {
-                    skipped.Add("Background (couldn't read the image)");
-                }
-            }
+            if (icon is null) unavailable.Add("Icon (not found or download failed)");
+            else if (iconSaved > 0)
+                saved.Add(iconFromXboxUnity
+                    ? $"Icon from XboxUnity ({iconSaved}/{targetFolders.Count} folders)"
+                    : $"Icon ({iconSaved}/{targetFolders.Count} folders)");
+            else unavailable.Add("Icon (couldn't be saved)");
 
-            // Icon and Banner live in the same GL file: change both, then save once.
-            string glName = $"GL{titleId}.asset";
-            var glFile = AssetFile.LoadOrCreate(Path.Combine(folder, glName));
-            bool glChanged = false;
+            if (banner is null) unavailable.Add("Banner (not found or download failed)");
+            else if (bannerSaved > 0) saved.Add($"Banner ({bannerSaved}/{targetFolders.Count} folders)");
+            else unavailable.Add("Banner (couldn't be saved)");
 
-            if (icon is null)
-            {
-                skipped.Add("Icon (none found)");
-            }
-            else if (TryReplaceImage(glFile, AssetType.Icon, icon))
-            {
-                glChanged = true;
-                saved.Add(iconFromXboxUnity ? "Icon (from XboxUnity)" : "Icon");
-            }
-            else
-            {
-                skipped.Add("Icon (couldn't read the image)");
-            }
+            if (failures.Count > 0)
+                unavailable.Add($"Folder errors: {string.Join("; ", failures.Take(3))}" +
+                    (failures.Count > 3 ? $" and {failures.Count - 3} more" : ""));
 
-            if (banner is null)
-            {
-                skipped.Add("Banner (none found)");
-            }
-            else if (TryReplaceImage(glFile, AssetType.Banner, banner))
-            {
-                glChanged = true;
-                saved.Add("Banner");
-            }
-            else
-            {
-                skipped.Add("Banner (couldn't read the image)");
-            }
-
-            if (glChanged)
-                folderCount = Math.Max(folderCount, SaveToAllGameFolders(glFile, glName));
-
-            if (saved.Count == 0)
-            {
-                _onlineStatusLabel.Text = $"Nothing saved for {titleId}: x360db has no artwork for it, or x360db couldn't be reached " +
-                    "(check your internet connection).";
-                return;
-            }
-
-            string where = folderCount > 1 ? $" Saved to {folderCount} matching folders." : "";
-            string left = skipped.Count > 0 ? $" Not available: {string.Join(", ", skipped)}." : "";
-            _onlineStatusLabel.Text = $"Done for {titleId}. Saved: {string.Join(", ", saved)}.{where}{left}";
+            _onlineStatusLabel.Text = saved.Count == 0
+                ? $"Nothing saved for {titleId}. {string.Join(". ", unavailable)}"
+                : $"Done for {titleId}. Saved: {string.Join(", ", saved)}." +
+                    (unavailable.Count > 0 ? $" Not available: {string.Join(". ", unavailable)}." : "");
         }
         catch (Exception ex)
         {
