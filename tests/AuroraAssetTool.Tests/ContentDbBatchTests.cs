@@ -22,11 +22,11 @@ public sealed class ContentDbBatchTests : IDisposable
         foreach (string table in new[] { "ContentItems", "DvdCache" })
         {
             Exec(connection, $"CREATE TABLE \"{table}\" (Id INTEGER PRIMARY KEY, TitleId INTEGER, TitleName TEXT, " +
-                             "Description TEXT, Publisher TEXT, Developer TEXT, ReleaseDate TEXT, GenreFlag INTEGER, LiveRating REAL)");
+                             "Description TEXT, Publisher TEXT, Developer TEXT, ReleaseDate TEXT, GenreFlag INTEGER, LiveRating REAL, LiveRaters INTEGER)");
         }
 
         // Halo: in both tables, wrong name, no publisher.
-        Exec(connection, $"INSERT INTO ContentItems (TitleId, TitleName, Description, GenreFlag, LiveRating) VALUES ({HaloDecimal}, 'halo 3 (my name)', 'old text', 7, 4.5)");
+        Exec(connection, $"INSERT INTO ContentItems (TitleId, TitleName, Description, GenreFlag, LiveRating, LiveRaters) VALUES ({HaloDecimal}, 'halo 3 (my name)', 'old text', 7, 4.5, 120)");
         Exec(connection, $"INSERT INTO DvdCache (TitleId, TitleName) VALUES ({HaloDecimal}, 'halo 3 (my name)')");
         // Forza: already matches what we will offer.
         Exec(connection, $"INSERT INTO ContentItems (TitleId, TitleName, Publisher) VALUES ({ForzaDecimal}, 'Forza Motorsport 3', 'Microsoft Game Studios')");
@@ -117,10 +117,30 @@ public sealed class ContentDbBatchTests : IDisposable
         // GenreFlag/LiveRating are never written.
         Assert.Equal(7, Scalar<int>(_dbPath, $"SELECT GenreFlag FROM ContentItems WHERE TitleId = {HaloDecimal}"));
         Assert.Equal(4.5, Scalar<double>(_dbPath, $"SELECT LiveRating FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+        Assert.Equal(120, Scalar<int>(_dbPath, $"SELECT LiveRaters FROM ContentItems WHERE TitleId = {HaloDecimal}"));
 
         // A blank incoming value never blanks an existing one; other games are untouched.
         Assert.Equal("Microsoft Game Studios", Scalar<string>(_dbPath, $"SELECT Publisher FROM ContentItems WHERE TitleId = {ForzaDecimal}"));
         Assert.Equal("Mystery Homebrew", Scalar<string>(_dbPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {OtherDecimal}"));
+    }
+
+    [Fact]
+    public void PreviewAndApplyBatch_UpdateLiveRatingAndRatersWhenSupplied()
+    {
+        var metadata = new ContentDbMetadata(
+            "Halo 3", null, null, null, null, LiveRating: 4.25, LiveRaters: 987);
+
+        var items = new[] { new ContentDbBatchItem("4D5307E6", metadata) };
+        var preview = ContentDbUpdater.PreviewBatch(_dbPath, items);
+        var changes = Assert.Single(preview).Changes;
+
+        Assert.Contains(changes, c => c is { Field: "LiveRating", NewValue: "4.25" });
+        Assert.Contains(changes, c => c is { Field: "LiveRaters", NewValue: "987" });
+
+        ContentDbUpdater.ApplyBatch(_dbPath, items);
+
+        Assert.Equal(4.25, Scalar<double>(_dbPath, $"SELECT LiveRating FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+        Assert.Equal(987, Scalar<int>(_dbPath, $"SELECT LiveRaters FROM ContentItems WHERE TitleId = {HaloDecimal}"));
     }
 
     [Fact]
