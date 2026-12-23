@@ -1,0 +1,85 @@
+using AuroraAssetTool.AssetFormat;
+using Microsoft.Data.Sqlite;
+
+static void Require(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException(message);
+}
+
+Console.WriteLine("Original Xbox metadata integration smoke test");
+Console.WriteLine("Fetching Halo: Combat Evolved (Title ID 4D530004) from live upstream datasets...");
+
+using (var client = new OriginalXboxMetadataClient())
+{
+    OriginalXboxGameInfo? game = await client.GetGameInfoAsync("4D530004");
+    Require(game is not null, "MobCat database did not resolve Title ID 4D530004.");
+    Require(!string.IsNullOrWhiteSpace(game!.TitleName), "Resolved game title is empty.");
+
+    Console.WriteLine($"Title: {game.TitleName}");
+    Console.WriteLine($"Description: {(string.IsNullOrWhiteSpace(game.Description) ? "not matched" : "matched")}");
+    Console.WriteLine($"Publisher: {game.Publisher ?? "(not supplied)"}");
+    Console.WriteLine($"Developer: {game.Developer ?? "(not supplied)"}");
+    Console.WriteLine($"Release date: {game.ReleaseDate ?? "(not supplied)"}");
+    Console.WriteLine($"Genre: {game.Genre ?? "(not supplied)"}");
+}
+
+string tempDb = Path.Combine(Path.GetTempPath(), $"aurora-ogxbox-test-{Guid.NewGuid():N}.db");
+try
+{
+    await using (var connection = new SqliteConnection($"Data Source={tempDb}"))
+    {
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE ContentItems (
+                TitleId INTEGER PRIMARY KEY,
+                TitleName TEXT,
+                Description TEXT,
+                Publisher TEXT,
+                Developer TEXT,
+                ReleaseDate TEXT
+            );
+            CREATE TABLE DvdCache (
+                TitleId INTEGER PRIMARY KEY,
+                TitleName TEXT,
+                Description TEXT,
+                Publisher TEXT,
+                Developer TEXT,
+                ReleaseDate TEXT
+            );
+            """;
+        await command.ExecuteNonQueryAsync();
+        command.CommandText = "INSERT INTO ContentItems (TitleId, TitleName) VALUES (@id, 'Halo')";
+        command.Parameters.AddWithValue("@id", ContentDbUpdater.HexTitleIdToDecimal("4D530004"));
+        await command.ExecuteNonQueryAsync();
+    }
+
+    var changes = ContentDbUpdater.PreviewChanges(tempDb, "4D530004",
+        "Halo: Combat Evolved", "Test description", "Microsoft", "Bungie", "2001-11-15");
+    Require(changes.Count == 5, $"Expected five proposed metadata changes, got {changes.Count}.");
+
+    int updated = ContentDbUpdater.ApplyChanges(tempDb, "4D530004",
+        "Halo: Combat Evolved", "Test description", "Microsoft", "Bungie", "2001-11-15");
+    Require(updated == 1, $"Expected one updated row, got {updated}.");
+
+    await using var verify = new SqliteConnection($"Data Source={tempDb}");
+    await verify.OpenAsync();
+    await using var read = verify.CreateCommand();
+    read.CommandText = "SELECT TitleName, Description, Publisher, Developer, ReleaseDate FROM ContentItems WHERE TitleId = @id";
+    read.Parameters.AddWithValue("@id", ContentDbUpdater.HexTitleIdToDecimal("4D530004"));
+    await using var reader = await read.ExecuteReaderAsync();
+    Require(await reader.ReadAsync(), "Updated ContentItems row was not found.");
+    Require(reader.GetString(0) == "Halo: Combat Evolved", "TitleName was not saved.");
+    Require(reader.GetString(1) == "Test description", "Description was not saved.");
+    Require(reader.GetString(2) == "Microsoft", "Publisher was not saved.");
+    Require(reader.GetString(3) == "Bungie", "Developer was not saved.");
+    Require(reader.GetString(4) == "2001-11-15", "ReleaseDate was not saved.");
+
+    Console.WriteLine("content.db preview, write, and read-back tests passed.");
+}
+finally
+{
+    if (File.Exists(tempDb)) File.Delete(tempDb);
+}
+
+Console.WriteLine("All Original Xbox integration smoke tests passed.");
