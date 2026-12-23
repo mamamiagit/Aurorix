@@ -1,8 +1,8 @@
-# Aurora Asset Tool
+# Aurora Asset Studio
 
 **A Windows desktop tool for managing artwork and metadata in the Aurora dashboard on modded Xbox 360 consoles.**
 
-Aurora Asset Tool works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
+Aurora Asset Studio works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
 
 > [!WARNING]
 > This is beta software. Back up your Aurora `GameData` folder and `content.db` before using batch operations or editing assets. Metadata updates create a database backup before writing, but you should still keep your own copy.
@@ -13,14 +13,14 @@ Aurora Asset Tool works with the `GameData` folder and `content.db`. It can repl
 
 1. Download a Windows x64 package from [Releases](https://github.com/mamamiagit/aurora-asset-tool/releases/latest).
 2. Choose the package that matches your setup:
-   - **Framework-dependent:** smaller download. Requires the .NET 8 Desktop Runtime.
+   - **Framework-dependent:** smaller download. Requires the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
    - **Self-contained:** includes the runtime and does not require a separate .NET installation.
 3. Extract the ZIP file to a folder.
-4. Run `AuroraAssetTool.exe`.
+4. Run `Aurora Asset Studio.exe`.
 5. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
 
 > [!TIP]
-> The usual USB path is `\Apps\Aurora\Data\GameData`. The tool can scan connected drives for this layout.
+> The usual USB path is `\\Apps\\Aurora\\Data\\GameData`. The tool can scan connected drives for this layout.
 
 ## Features
 
@@ -63,7 +63,7 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 | Use | Requirement |
 |---|---|
-| Run the framework-dependent package | Windows and .NET 8 Desktop Runtime |
+| Run the framework-dependent package | Windows and [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) |
 | Run the self-contained package | Windows x64 |
 | Build from source | Windows and .NET 8 SDK |
 | Retrieve IGDB screenshots | Twitch developer Client ID and Client Secret |
@@ -93,7 +93,7 @@ The project targets .NET 8 WinForms. GitHub Actions runs the test suite and buil
 IGDB credentials are entered under **Settings** and stored locally in:
 
 ```
-%AppData%\AuroraAssetTool\settings.json
+%AppData%\\AuroraAssetTool\\settings.json
 ```
 
 Other preferences, including dark mode and image-processing options, are stored in the same settings file. Credentials and settings are not committed to this repository.
@@ -113,7 +113,7 @@ The workbook is matched by normalized game title rather than Title ID. If no mat
 Source data is downloaded when needed and cached locally for seven days under:
 
 ```
-%LocalAppData%\AuroraAssetTool\MetadataCache
+%LocalAppData%\\AuroraAssetTool\\MetadataCache
 ```
 
 ## Troubleshooting
@@ -152,7 +152,3 @@ The tests cover asset/database behavior and metadata update logic. The GitHub Ac
 ## Contributing
 
 Bug reports and feature requests can be submitted through [GitHub Issues](https://github.com/mamamiagit/aurora-asset-tool/issues). Include your Windows version, the app version, relevant Title IDs, and the steps needed to reproduce the issue. Do not upload personal credentials or an unredacted database containing private information.
-
-## License
-
-See the repository's [LICENSE](LICENSE) file.
