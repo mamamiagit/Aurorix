@@ -163,6 +163,35 @@ not verified. Saving looks columns up by name and writes only the cells that cha
 The Database tab also has a metadata writer that can fill title info from x360db; it shows
 exactly what will change before anything is written.
 
+## Original Xbox metadata source
+
+The Online Assets tab has a separate **Apply OG Xbox Metadata to content.db** action. Do not route
+OG Xbox Title IDs through x360db: that archive is for Xbox 360 titles and uses a different title
+catalog.
+
+The provider combines two external datasets:
+
+- MobCat's `MobCatsOGXboxTitleIDs.db`, downloaded from the upstream repository. The provider
+  reads the `TitleIDs` table and uses `Title_ID` plus `ENG_Name` to map an eight-digit
+  hexadecimal Original Xbox Title ID to its English title.
+- The XBMC4Gamers worldwide synopsis workbook, downloaded from its upstream repository. The
+  provider searches all worksheet XML files and joins on an exact normalized game title. It
+  extracts description/synopsis, publisher, developer, release date and genre when those columns
+  are present.
+
+Both files are cached for seven days under
+`%LocalAppData%\\AuroraAssetTool\\MetadataCache`. They are downloaded at runtime rather than
+committed to this repository. The synopsis workbook is title-based, not Title-ID-based, so the
+join intentionally requires an exact normalized title match. If no synopsis row matches, the
+provider still returns the MobCat title but leaves the other fields empty. Empty source values
+are never proposed as replacements.
+
+The UI previews every proposed change before writing. It creates a timestamped copy of
+`content.db` beside the original before applying the changes. The existing content updater is
+used so only the relevant Title ID rows and metadata columns are touched. Genre is displayed by
+the provider's data model but is not written to `GenreFlag`, whose Aurora bit encoding is not
+verified.
+
 ## Artwork and metadata sources
 
 - **XboxUnity** (`XboxUnityClient.cs`): covers, icons and the title list. Free, no sign-up, but

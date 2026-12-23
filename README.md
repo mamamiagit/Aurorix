@@ -36,6 +36,24 @@ a version such as `0.6.0`. GitHub creates the `v0.6.0` tag and a Release with th
 Pushing a `v*` tag does the same.
 Running the app needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
 
+## Original Xbox metadata
+
+The Online Assets tab includes **Apply OG Xbox Metadata to content.db**. It uses MobCat's
+Original Xbox Title ID SQLite database to resolve the eight-character Title ID to its English
+game name, then joins that name to the XBMC4Gamers worldwide synopsis workbook for available
+description, publisher, developer, release date, and genre data. The app previews proposed
+changes before writing and reuses the existing targeted content.db updater. Source files are
+downloaded on first use and cached for seven days under
+`%LocalAppData%\\AuroraAssetTool\\MetadataCache`.
+
+The synopsis workbook is title-based rather than Title-ID-based, so this integration accepts
+exact normalized title-name matches only. If a game has no exact workbook match, its Title ID
+and title can still be resolved, but missing descriptive fields are left unchanged.
+
+Sources:
+- [MobCat's Original Xbox Title ID Database](https://github.com/MobCat/MobCats-original-xbox-game-list)
+- [XBMC4Gamers Synopsis Information](https://github.com/jazzycian/XBMC4Gamers-Synopsis-Information)
+
 ## Settings and credentials
 
 Preferences (dark mode, resize/compression toggles) and your IGDB credentials are stored in
