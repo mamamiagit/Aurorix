@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 
@@ -19,7 +20,7 @@ public sealed record OriginalXboxGameInfo(
 /// </summary>
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
-    private const string MobCatUrl = "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
+    private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
     private readonly string _cache = Path.Combine(
@@ -37,15 +38,16 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         string id = NormalizeTitleId(titleId);
         if (id.Length != 8) throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs.db", MobCatUrl, cancellationToken);
-        string? gameName = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
-        if (string.IsNullOrWhiteSpace(gameName)) return null;
+        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
+        if (string.IsNullOrWhiteSpace(title?.Name)) return null;
 
+        string gameName = CleanDisplayName(title.Name);
         string workbookPath = await GetCachedFileAsync("XboxWorldwideGameInfo.xlsx", SynopsisUrl, cancellationToken);
         var metadata = await Task.Run(() => FindSynopsis(workbookPath, gameName), cancellationToken);
 
-        return new OriginalXboxGameInfo(id, gameName, metadata.Description, metadata.Publisher,
-            metadata.Developer, metadata.ReleaseDate, metadata.Genre);
+        return new OriginalXboxGameInfo(id, gameName, metadata.Description,
+            metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
     }
 
     private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
@@ -63,30 +65,85 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         return path;
     }
 
-    private static async Task<string?> LookupEnglishNameAsync(string databasePath, string titleId, CancellationToken cancellationToken)
+    private sealed record MobCatTitle(string Name, string? Publisher);
+
+    private static async Task<MobCatTitle?> LookupEnglishNameAsync(string databasePath, string titleId, CancellationToken cancellationToken)
     {
         await using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
         await connection.OpenAsync(cancellationToken);
 
+        var tables = new List<string>();
+        await using (var tableCommand = connection.CreateCommand())
+        {
+            tableCommand.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name";
+            await using var tableReader = await tableCommand.ExecuteReaderAsync(cancellationToken);
+            while (await tableReader.ReadAsync(cancellationToken))
+                tables.Add(tableReader.GetString(0));
+        }
+
+        string? tableName = tables.FirstOrDefault(t => NormalizeHeader(t) is "titleids" or "titleid");
+        if (tableName is null)
+            throw new InvalidDataException($"MobCat database has no TitleIDs table. Found: {string.Join(", ", tables)}");
+
         var columns = new List<string>();
         await using (var schema = connection.CreateCommand())
         {
-            schema.CommandText = "PRAGMA table_info('TitleIDs')";
+            schema.CommandText = $"PRAGMA table_info(\"{tableName.Replace("\"", "\"\"")}\")";
             await using var reader = await schema.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
                 columns.Add(reader.GetString(1));
         }
 
-        string? idColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "titleid" or "title_id");
-        string? nameColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "engname" or "englishname");
+        string? idColumn = columns.FirstOrDefault(c => NormalizeHeader(c) == "titleid");
+        string? nameColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "fullname" or "engname" or "englishname" or "gamename")
+            ?? columns.FirstOrDefault(c => NormalizeHeader(c) == "titlename");
+        string? publisherColumn = columns.FirstOrDefault(c => NormalizeHeader(c) == "publisher");
         if (idColumn is null || nameColumn is null)
-            throw new InvalidDataException("MobCat's database schema changed. Expected Title_ID and ENG_Name columns.");
+            throw new InvalidDataException(
+                $"MobCat database table '{tableName}' has unexpected columns. Found: {string.Join(", ", columns)}");
 
+        string quotedTable = tableName.Replace("\"", "\"\"");
+        string quotedId = idColumn.Replace("\"", "\"\"");
+        string quotedName = nameColumn.Replace("\"", "\"\"");
+        string publisherExpression = publisherColumn is null ? "NULL" : $"\"{publisherColumn.Replace("\"", "\"\"")}\"";
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT \"{nameColumn}\" FROM \"TitleIDs\" WHERE UPPER(REPLACE(REPLACE(\"{idColumn}\", '0x', ''), ' ', '')) = @id LIMIT 1";
+        command.CommandText = $"SELECT \"{quotedName}\", {publisherExpression} FROM \"{quotedTable}\" WHERE REPLACE(REPLACE(UPPER(\"{quotedId}\"), '0X', ''), ' ', '') = @id";
         command.Parameters.AddWithValue("@id", titleId);
-        object? value = await command.ExecuteScalarAsync(cancellationToken);
-        return value is null or DBNull ? null : Convert.ToString(value);
+        await using var result = await command.ExecuteReaderAsync(cancellationToken);
+
+        // A Title ID can be shared by regional discs, demos, and bonus discs. Choose the
+        // most frequently represented cleaned Full_Name rather than whichever row SQLite
+        // happens to return first.
+        var candidates = new List<MobCatTitle>();
+        while (await result.ReadAsync(cancellationToken))
+        {
+            string? name = result.IsDBNull(0) ? null : result.GetString(0);
+            string? publisher = result.IsDBNull(1) ? null : result.GetString(1);
+            if (!string.IsNullOrWhiteSpace(name))
+                candidates.Add(new MobCatTitle(name, publisher));
+        }
+
+        return candidates
+            .GroupBy(candidate => NormalizeGameName(CleanDisplayName(candidate.Name)))
+            .Where(group => group.Key.Length > 0)
+            .OrderByDescending(group => group.Count())
+            .ThenBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => group
+                .GroupBy(candidate => candidate.Publisher ?? "")
+                .OrderByDescending(publisherGroup => publisherGroup.Count())
+                .Select(publisherGroup => publisherGroup.First())
+                .First())
+            .FirstOrDefault();
+    }
+
+    private static string CleanDisplayName(string name)
+    {
+        string cleaned = Regex.Replace(name, @"\s*\((?:En|Ja|Fr|De|Es|It|Zh|Ko|Nl|Sv|No|Da|Fi|Pt|Ru|Pl|Cs|Hu|El|He|Ar)(?:,[A-Za-z]+)*\)\s*$",
+            "", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s*\(Rev(?:ision)?\s*\d+\)\s*$", "", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s*\((USA|US|World|Europe|PAL|NTSC|Japan|JPN|Asia|Korea|Australia|Germany|France|Italy|Spain)(?:\s+[^()]*)?\)\s*$",
+            "", RegexOptions.IgnoreCase);
+        return cleaned.Trim();
     }
 
     private sealed record SynopsisFields(string? Description, string? Publisher, string? Developer, string? ReleaseDate, string? Genre);

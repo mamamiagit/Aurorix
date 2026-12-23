@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, upstream-desktop-upgrades]
+    branches: [main, upstream-desktop-upgrades, feature/original-xbox-metadata]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -31,17 +31,34 @@ jobs:
       - name: Build
         run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
 
-      - name: Publish (framework-dependent, win-x64)
-        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish
+      - name: Run Original Xbox integration tests
+        run: dotnet run --project AuroraAssetTool.IntegrationTests/AuroraAssetTool.IntegrationTests.csproj -c Release
 
-      - name: Zip
+      - name: Publish (framework-dependent, win-x64)
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish-framework
+
+      - name: Publish (self-contained, win-x64)
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -o publish-self-contained
+
+      - name: Package release files and checksums
         shell: pwsh
-        run: Compress-Archive -Path publish/* -DestinationPath AuroraAssetStudio-win-x64.zip
+        run: |
+          Compress-Archive -Path publish-framework/* -DestinationPath AuroraAssetStudio-win-x64.zip
+          Compress-Archive -Path publish-self-contained/* -DestinationPath AuroraAssetStudio-win-x64-self-contained.zip
+          $files = @("AuroraAssetStudio-win-x64.zip", "AuroraAssetStudio-win-x64-self-contained.zip")
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AuroraAssetStudio-win-x64
-          path: AuroraAssetStudio-win-x64.zip
+          name: AuroraAssetStudio-win-x64-release
+          path: |
+            AuroraAssetStudio-win-x64.zip
+            AuroraAssetStudio-win-x64-self-contained.zip
+            SHA256SUMS.txt
 
       # A release is made when a v* tag is pushed, or when this workflow is started by hand
       # (Actions tab -> Run workflow) with a version filled in. In the manual case the tag is
@@ -72,5 +89,8 @@ jobs:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
           name: Aurora Asset Studio ${{ steps.tag.outputs.name }}
-          files: AuroraAssetStudio-win-x64.zip
+          files: |
+            AuroraAssetStudio-win-x64.zip
+            AuroraAssetStudio-win-x64-self-contained.zip
+            SHA256SUMS.txt
           generate_release_notes: true

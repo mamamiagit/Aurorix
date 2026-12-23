@@ -30,18 +30,19 @@ dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
 dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release
 ```
 
-Every push to `main` is built by GitHub Actions and the Windows build is attached to the run as an
-artifact. To publish a release, open the **Actions** tab, choose **Build → Run workflow** and enter
-a version such as `0.6.0`. GitHub creates the `v0.6.0` tag and a Release with the zip attached.
+GitHub Actions builds two Windows x64 packages: a smaller framework-dependent zip (requires the
+[.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)) and a self-contained zip
+that includes the runtime. Each release also includes `SHA256SUMS.txt` for integrity checks.
+To publish a release, open the **Actions** tab, choose **Build → Run workflow** and enter a version
+such as `0.6.1`. GitHub creates the corresponding tag and attaches all three release files.
 Pushing a `v*` tag does the same.
-Running the app needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
 
 ## Original Xbox metadata
 
-The Online Assets tab includes **Apply OG Xbox Metadata to content.db**. It uses MobCat's
-Original Xbox Title ID SQLite database to resolve the eight-character Title ID to its English
-game name, then joins that name to the XBMC4Gamers worldwide synopsis workbook for available
-description, publisher, developer, release date, and genre data. The app previews proposed
+The Online Assets tab includes **Apply OG Xbox Metadata to content.db**. It uses MobCat's live
+Original Xbox Title ID database to resolve the eight-character Title ID to a canonical game name
+and publisher, then joins that name to the XBMC4Gamers worldwide synopsis workbook for description,
+developer, release date, and genre data. The app previews proposed
 changes before writing and reuses the existing targeted content.db updater. Source files are
 downloaded on first use and cached for seven days under
 `%LocalAppData%\\AuroraAssetTool\\MetadataCache`.
@@ -51,7 +52,7 @@ exact normalized title-name matches only. If a game has no exact workbook match,
 and title can still be resolved, but missing descriptive fields are left unchanged.
 
 Sources:
-- [MobCat's Original Xbox Title ID Database](https://github.com/MobCat/MobCats-original-xbox-game-list)
+- [MobCat's Original Xbox Title ID Database](https://www.mobcat.zip/XboxIDs/)
 - [XBMC4Gamers Synopsis Information](https://github.com/jazzycian/XBMC4Gamers-Synopsis-Information)
 
 ## Settings and credentials
