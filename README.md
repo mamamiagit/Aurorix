@@ -1,13 +1,13 @@
-# Aurora Asset Studio
+# Aurorix
 
 **A Windows desktop tool for managing artwork and metadata in the Aurora dashboard on modded Xbox 360 consoles.**
 
-Aurora Asset Studio works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
+Aurorix works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
 
 > [!WARNING]
 > This is beta software. Back up your Aurora `GameData` folder and `content.db` before using batch operations or editing assets. Metadata updates create a database backup before writing, but you should still keep your own copy.
 
-[**Download the latest release**](https://github.com/mamamiagit/aurora-asset-tool/releases/latest) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/mamamiagit/aurora-asset-tool/issues)
+[**Download the latest release**](https://github.com/mamamiagit/aurora-asset-tool/releases/latest) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE) · [Report a bug](https://github.com/mamamiagit/aurora-asset-tool/issues)
 
 ## Quick start
 
@@ -16,7 +16,7 @@ Aurora Asset Studio works with the `GameData` folder and `content.db`. It can re
    - **Framework-dependent:** smaller download. Requires the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
    - **Self-contained:** includes the runtime and does not require a separate .NET installation.
 3. Extract the ZIP file to a folder.
-4. Run `Aurora Asset Studio.exe`.
+4. Run `Aurorix.exe`.
 5. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
 
 > [!TIP]

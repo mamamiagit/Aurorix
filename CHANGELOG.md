@@ -1,6 +1,6 @@
 # Changelog
 
-Aurora Asset Studio is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
+Aurorix is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
 release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
 
 ## 0.8.1
