@@ -232,7 +232,10 @@ The tab has three sections and one status line:
 - **Covers (XboxUnity):** Search Covers, browse, Use this cover.
 - **Artwork and info (x360db):** *Get Background, Icon + Banner* downloads all three for the
   current Title ID and saves them (BK file for the background; Icon and Banner share the GL
-  file, which is loaded once and saved once). If x360db has no icon, XboxUnity's icon is used.
+  file). Each matching GameData folder's existing GL file is loaded and updated separately,
+  preserving any other slot already stored there. If x360db has no icon, XboxUnity's icon is used.
+  The Title ID and matching folders are captured before downloading so changing the game selector
+  during a download cannot redirect the files to a different game.
   x360db **boxart is intentionally not offered** (poor quality); use the XboxUnity covers.
   *Apply Metadata (this game)* writes title info to content.db after showing the changes; the
   all-games version is the Batch Apply Metadata button at the top.
