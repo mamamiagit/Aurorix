@@ -4,7 +4,7 @@ namespace AuroraAssetTool.AssetFormat;
 
 public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue);
 
-/// <summary>The five metadata fields this tool writes. Any of them can be null/empty, meaning "no value to offer".</summary>
+/// <summary>Metadata fields this tool can write. Null/empty values mean "no value to offer". LiveRating is a 0-5 average; LiveRaters is a count when a provider supplies one.</summary>
 public sealed record ContentDbMetadata(
     string? TitleName, string? Description, string? Publisher, string? Developer, string? ReleaseDate,
     double? LiveRating = null, int? LiveRaters = null);
@@ -16,14 +16,11 @@ public sealed record ContentDbBatchItem(string HexTitleId, ContentDbMetadata Met
 public sealed record ContentDbBatchChange(string HexTitleId, string? CurrentTitleName, List<ContentDbFieldChange> Changes);
 
 /// <summary>
-/// Targeted updater for Aurora's content.db - specifically for filling in game metadata
-/// (title, description, publisher, developer, release date) the way Aurora's own online
-/// metadata download would. Only touches ContentItems and DvdCache - the two tables confirmed,
-/// from a real content.db, to hold this per-game metadata - and only UPDATEs rows that already
-/// exist there (matched by TitleId). It never creates rows: Aurora itself owns discovering
-/// content and creating those rows via its own directory scan, and this only fills in blanks
-/// on top of that. Fields are only overwritten when the incoming value is non-empty, so a
-/// source with partial data can never blank out something already there.
+/// Targeted updater for Aurora's content.db. It updates existing ContentItems and DvdCache
+/// rows by TitleId and never creates rows. Text fields and optional LiveRating/LiveRaters values
+/// are only written when a provider supplies a non-empty value. Optional rating columns are
+/// checked by name so older or customized database schemas remain usable. GenreFlag is not
+/// written because its Aurora bit encoding is not verified.
 /// </summary>
 public static class ContentDbUpdater
 {
