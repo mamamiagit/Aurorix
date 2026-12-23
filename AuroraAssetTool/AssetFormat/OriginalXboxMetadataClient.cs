@@ -107,20 +107,42 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         string quotedName = nameColumn.Replace("\"", "\"\"");
         string publisherExpression = publisherColumn is null ? "NULL" : $"\"{publisherColumn.Replace("\"", "\"\"")}\"";
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT \"{quotedName}\", {publisherExpression} FROM \"{quotedTable}\" WHERE REPLACE(REPLACE(UPPER(\"{quotedId}\"), '0X', ''), ' ', '') = @id LIMIT 1";
+        command.CommandText = $"SELECT \"{quotedName}\", {publisherExpression} FROM \"{quotedTable}\" WHERE REPLACE(REPLACE(UPPER(\"{quotedId}\"), '0X', ''), ' ', '') = @id";
         command.Parameters.AddWithValue("@id", titleId);
         await using var result = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await result.ReadAsync(cancellationToken)) return null;
-        string? name = result.IsDBNull(0) ? null : result.GetString(0);
-        string? publisher = result.IsDBNull(1) ? null : result.GetString(1);
-        return string.IsNullOrWhiteSpace(name) ? null : new MobCatTitle(name, publisher);
+
+        // A Title ID can be shared by regional discs, demos, and bonus discs. Choose the
+        // most frequently represented cleaned Full_Name rather than whichever row SQLite
+        // happens to return first.
+        var candidates = new List<MobCatTitle>();
+        while (await result.ReadAsync(cancellationToken))
+        {
+            string? name = result.IsDBNull(0) ? null : result.GetString(0);
+            string? publisher = result.IsDBNull(1) ? null : result.GetString(1);
+            if (!string.IsNullOrWhiteSpace(name))
+                candidates.Add(new MobCatTitle(name, publisher));
+        }
+
+        return candidates
+            .GroupBy(candidate => NormalizeGameName(CleanDisplayName(candidate.Name)))
+            .Where(group => group.Key.Length > 0)
+            .OrderByDescending(group => group.Count())
+            .ThenBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => group
+                .GroupBy(candidate => candidate.Publisher ?? "")
+                .OrderByDescending(publisherGroup => publisherGroup.Count())
+                .Select(publisherGroup => publisherGroup.First())
+                .First())
+            .FirstOrDefault();
     }
 
     private static string CleanDisplayName(string name)
     {
-        string cleaned = Regex.Replace(name, @"\s*\((USA|US|World|Europe|PAL|NTSC|Japan|JPN|Asia|Korea|Australia|Germany|France|Italy|Spain)(?:\s+[^()]*)?\)\s*$",
+        string cleaned = Regex.Replace(name, @"\s*\((?:En|Ja|Fr|De|Es|It|Zh|Ko|Nl|Sv|No|Da|Fi|Pt|Ru|Pl|Cs|Hu|El|He|Ar)(?:,[A-Za-z]+)*\)\s*$",
             "", RegexOptions.IgnoreCase);
         cleaned = Regex.Replace(cleaned, @"\s*\(Rev(?:ision)?\s*\d+\)\s*$", "", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s*\((USA|US|World|Europe|PAL|NTSC|Japan|JPN|Asia|Korea|Australia|Germany|France|Italy|Spain)(?:\s+[^()]*)?\)\s*$",
+            "", RegexOptions.IgnoreCase);
         return cleaned.Trim();
     }
 
