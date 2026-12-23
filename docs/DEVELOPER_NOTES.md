@@ -157,15 +157,19 @@ This is a plain table editor, not a full SQL client - no custom queries, joins, 
 
 Rules to keep: connections are opened with `Pooling=False` (a pooled connection kept pointing at
 a removed USB drive and caused "SQLite Error 10: disk I/O error"). `TitleId` in `content.db` is a
-decimal integer. The tool does not write `GenreFlag` or `LiveRating`, because their encodings are
-not verified. Saving looks columns up by name and writes only the cells that changed.
+decimal integer. The metadata updater does not write `GenreFlag`, whose Aurora bit encoding is not verified.
+It can write `LiveRating` when x360db supplies its 0-5 average `user_rating`. It supports
+`LiveRaters` when a provider supplies a rating count, but current x360db data has no count
+field, so the updater preserves that column rather than inventing a value. Optional rating
+columns are detected by name before use.
 
 The Online Assets tab has a metadata writer that fills title info from x360db for the current
 game; it shows exactly what will change before anything is written.
 
 **Batch Apply Metadata (All Games)** (tools row, next to Batch Download All Artwork) does the same
 for every game in content.db: it lists the Title IDs from ContentItems/DvdCache (skipping 0 and
-NULL), looks each up on x360db (5 at a time), shows one scrollable review list with Apply/Cancel
+NULL), checks the Original Xbox index first, then uses x360db to fill missing fields (5 at a time).
+It also imports x360db's average user rating where available. It shows one scrollable review list with Apply/Cancel
 (Cancel is the default), then saves `content.backup-yyyyMMdd-HHmmss.db` next to content.db using
 SQLite's backup routine and applies everything in a single transaction. The logic lives in
 `ContentDbUpdater` (`GetAllTitleIdsHex`, `PreviewBatch`, `ApplyBatch`, `BackupDatabase`) and
@@ -178,8 +182,10 @@ GitHub Build workflow runs them before publishing).
 
 ## Original Xbox metadata source
 
-The Online Assets tab has a separate **Apply OG Xbox Metadata to content.db** action. Do not route
-OG Xbox Title IDs through x360db: that archive is for Xbox 360 titles and uses a different catalog.
+Original Xbox IDs are checked against MobCat first. x360db is only queried as a supplemental source
+when the Original Xbox result is missing description, developer, or release date, or when no
+Original Xbox match exists. This preserves OG Xbox title identity while allowing overlapping
+marketplace entries to fill gaps.
 
 The provider combines two external datasets:
 
@@ -195,15 +201,19 @@ The provider combines two external datasets:
 
 Both files are cached for seven days under
 `%LocalAppData%\\AuroraAssetTool\\MetadataCache`. They are downloaded at runtime rather than
-committed to this repository. The synopsis workbook is title-based rather than Title-ID-based, so
-the join intentionally requires an exact normalized title match. If no synopsis row matches, the
+committed to this repository. The synopsis workbook is title-based rather than Title-ID-based, so the join uses normalized title
+matching after removing known region/revision suffixes. Matching rows across worksheets are merged
+field by field instead of stopping at the first regional match. If no synopsis row matches, the
 provider still returns the MobCat title and publisher but leaves the other fields empty. Empty
 source values are never proposed as replacements.
 
 The UI previews every proposed change before writing. It creates a timestamped copy of
 `content.db` beside the original before applying changes. The existing targeted content updater
 writes only the matching Title ID rows and supported metadata columns. Genre is exposed by the
-provider but is not written to `GenreFlag`, whose Aurora bit encoding is not verified.
+provider but is not written to `GenreFlag`, whose Aurora bit encoding is not verified. x360db's
+`user_rating` is written to `LiveRating` as a 0-5 average. The current x360db schema does not
+provide the number of ratings, so `LiveRaters` remains unchanged. The Original Xbox synopsis
+workbook does not provide either Xbox Live rating field.
 
 The integration smoke test uses Halo: Combat Evolved (Title ID `4D530004`) against the live
 upstream databases and verifies title, description, publisher, developer, release date, genre,
