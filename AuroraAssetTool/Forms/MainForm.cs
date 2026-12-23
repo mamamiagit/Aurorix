@@ -69,6 +69,7 @@ public sealed class MainForm : Form
     private readonly Label _x360DbStatusLabel = new();
     private readonly XboxUnityClient _xboxUnity = new();
     private readonly X360DbClient _x360Db = new();
+    private readonly OriginalXboxMetadataClient _originalXbox = new();
     private readonly Label _igdbStatusLabel = new();
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
@@ -497,8 +498,7 @@ public sealed class MainForm : Form
         };
         gamesRow.Controls.Add(_gameSelector);
 
-        _scanGamesButton.Text = "Scan For Games";
-        _scanGamesButton.AutoSize = true;
+        _scanGamesButton.Text = "Scan For Games";        _scanGamesButton.AutoSize = true;
         _scanGamesButton.Margin = new Padding(8, 3, 0, 0);
         _scanGamesButton.Click += async (_, _) => await ScanGamesAsync();
         gamesRow.Controls.Add(_scanGamesButton);
@@ -998,7 +998,6 @@ public sealed class MainForm : Form
         page.Controls.Add(layout);
         return page;
     }
-
     private void LoadCoverAsset()
     {
         string? folder = FindGameFolder(out string error);
@@ -1496,8 +1495,11 @@ public sealed class MainForm : Form
         applyMetadataButton.Click += async (_, _) => await ApplyX360DbMetadataToContentDbAsync();
         x360DbRow.Controls.Add(applyMetadataButton);
 
-        layout.Controls.Add(x360DbRow, 0, 4);
+        var ogXboxMetadataButton = new Button { Text = "Apply OG Xbox Metadata to content.db", AutoSize = true };
+        ogXboxMetadataButton.Click += async (_, _) => await ApplyOriginalXboxMetadataToContentDbAsync();
+        x360DbRow.Controls.Add(ogXboxMetadataButton);
 
+        layout.Controls.Add(x360DbRow, 0, 4);
         _x360DbStatusLabel.AutoSize = true;
         _x360DbStatusLabel.Margin = new Padding(0, 4, 0, 0);
         _x360DbStatusLabel.Text = "x360db is a free, no-signup community metadata/artwork archive (~6,000 titles). " +
@@ -1997,8 +1999,7 @@ public sealed class MainForm : Form
         {
             preview.AppendLine($"{change.Field}:");
             preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
-            preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
-            preview.AppendLine();
+            preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");            preview.AppendLine();
         }
         preview.AppendLine("Apply these changes to content.db now?");
 
@@ -2022,6 +2023,95 @@ public sealed class MainForm : Form
     /// verified, so this parses generously but only returns a value in the exact format
     /// content.db expects - anything that doesn't parse cleanly is dropped rather than risking
     /// a malformed date written into a real library database.</summary>
+    /// <summary>
+    /// Uses MobCat's Original Xbox Title ID database to resolve the exact game name, then
+    /// enriches it from the XBMC4Gamers worldwide synopsis workbook. The existing content.db
+    /// preview/backup-safe writer is reused, and only non-empty fields are proposed.
+    /// </summary>
+    private async Task ApplyOriginalXboxMetadataToContentDbAsync()
+    {
+        string titleId = _titleIdBox.Text.Trim();
+        if (titleId.Length != 8 || !titleId.All(Uri.IsHexDigit))
+        {
+            MessageBox.Show(this, "Enter an 8-character hexadecimal Original Xbox Title ID first.",
+                "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        string? dbPath = LocateContentDb();
+        if (dbPath is null) return;
+
+        _x360DbStatusLabel.Text = "Fetching Original Xbox metadata (first run downloads the source databases)...";
+        OriginalXboxGameInfo? info;
+        try
+        {
+            info = await _originalXbox.GetGameInfoAsync(titleId);
+        }
+        catch (Exception ex)
+        {
+            _x360DbStatusLabel.Text = $"Original Xbox metadata lookup failed: {ex.Message}";
+            return;
+        }
+
+        if (info is null)
+        {
+            _x360DbStatusLabel.Text = $"MobCat's Original Xbox database has no entry for Title ID {titleId}.";
+            return;
+        }
+
+        string? normalizedDate = NormalizeReleaseDate(info.ReleaseDate);
+        List<ContentDbFieldChange> changes;
+        try
+        {
+            changes = ContentDbUpdater.PreviewChanges(dbPath, titleId,
+                info.TitleName, info.Description, info.Publisher, info.Developer, normalizedDate);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Failed to read content.db: {ex.Message}", "Error",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (changes.Count == 0)
+        {
+            _x360DbStatusLabel.Text = $"No changes for {info.TitleName ?? titleId}. The game may already be populated, " +
+                "or the synopsis workbook may not have a matching entry.";
+            return;
+        }
+
+        var preview = new System.Text.StringBuilder();
+        preview.AppendLine($"Original Xbox metadata for {info.TitleName ?? titleId}");
+        preview.AppendLine($"Title ID: {titleId}");
+        preview.AppendLine();
+        foreach (var change in changes)
+        {
+            preview.AppendLine($"{change.Field}:");
+            preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
+            preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
+            preview.AppendLine();
+        }
+        preview.AppendLine("Apply these changes to content.db?");
+
+        if (MessageBox.Show(this, preview.ToString(), "Confirm Original Xbox metadata update",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            _x360DbStatusLabel.Text = "Original Xbox metadata update cancelled.";
+            return;
+        }
+
+        try
+        {
+            int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
+                info.TitleName, info.Description, info.Publisher, info.Developer, normalizedDate);
+            _x360DbStatusLabel.Text = $"Updated {updated} content.db row(s) using Original Xbox sources.";
+        }
+        catch (Exception ex)
+        {
+            _x360DbStatusLabel.Text = $"Failed to update content.db: {ex.Message}";
+        }
+    }
+
     private static string? NormalizeReleaseDate(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
