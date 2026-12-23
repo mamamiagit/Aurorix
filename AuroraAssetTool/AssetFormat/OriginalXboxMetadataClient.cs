@@ -68,22 +68,39 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         await using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
         await connection.OpenAsync(cancellationToken);
 
+        var tables = new List<string>();
+        await using (var tableCommand = connection.CreateCommand())
+        {
+            tableCommand.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name";
+            await using var tableReader = await tableCommand.ExecuteReaderAsync(cancellationToken);
+            while (await tableReader.ReadAsync(cancellationToken))
+                tables.Add(tableReader.GetString(0));
+        }
+
+        string? tableName = tables.FirstOrDefault(t => NormalizeHeader(t) is "titleids" or "titleid");
+        if (tableName is null)
+            throw new InvalidDataException($"MobCat database has no TitleIDs table. Found: {string.Join(", ", tables)}");
+
         var columns = new List<string>();
         await using (var schema = connection.CreateCommand())
         {
-            schema.CommandText = "PRAGMA table_info('TitleIDs')";
+            schema.CommandText = $"PRAGMA table_info(\"{tableName.Replace("\"", "\"\"")}\")";
             await using var reader = await schema.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
                 columns.Add(reader.GetString(1));
         }
 
-        string? idColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "titleid" or "title_id");
-        string? nameColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "engname" or "englishname");
+        string? idColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "titleid" or "xbeid");
+        string? nameColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "engname" or "englishname" or "gamename");
         if (idColumn is null || nameColumn is null)
-            throw new InvalidDataException("MobCat's database schema changed. Expected Title_ID and ENG_Name columns.");
+            throw new InvalidDataException(
+                $"MobCat database table '{tableName}' has unexpected columns. Found: {string.Join(", ", columns)}");
 
+        string quotedTable = tableName.Replace("\"", "\"\"");
+        string quotedId = idColumn.Replace("\"", "\"\"");
+        string quotedName = nameColumn.Replace("\"", "\"\"");
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT \"{nameColumn}\" FROM \"TitleIDs\" WHERE REPLACE(REPLACE(UPPER(\"{idColumn}\"), '0X', ''), ' ', '') = @id LIMIT 1";
+        command.CommandText = $"SELECT \"{quotedName}\" FROM \"{quotedTable}\" WHERE REPLACE(REPLACE(UPPER(\"{quotedId}\"), '0X', ''), ' ', '') = @id LIMIT 1";
         command.Parameters.AddWithValue("@id", titleId);
         object? value = await command.ExecuteScalarAsync(cancellationToken);
         return value is null or DBNull ? null : Convert.ToString(value);
