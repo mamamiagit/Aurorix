@@ -152,10 +152,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         using var archive = ZipFile.OpenRead(workbookPath);
         var shared = ReadSharedStrings(archive);
-        string target = NormalizeGameName(gameName);
+        string target = NormalizeSynopsisTitle(gameName);
+        SynopsisFields? best = null;
 
-        // The workbook is regional. Search every worksheet so PAL/Japanese-only releases are
-        // not silently missed just because the first sheet happens to be NTSC.
+        // The workbook is regional. Search every worksheet and merge non-empty values.
+        // Returning the first match loses metadata when that region's row is incomplete.
         foreach (var sheetEntry in archive.Entries
             .Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
                      && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
@@ -168,8 +169,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 row.Elements(ns + "c").ToDictionary(c => ColumnIndex((string?)c.Attribute("r") ?? ""),
                     c => ReadCell(c, ns, shared))).ToList();
 
-            int headerIndex = rows.FindIndex(row => row.Values.Any(v =>
-                NormalizeHeader(v) is "title" or "gametitle" or "xboxgametitle" or "name"));
+            bool IsTitleHeader(string? value) => NormalizeHeader(value) is
+                "title" or "titlename" or "gametitle" or "gamename" or "xboxgametitle" or
+                "name" or "engname" or "englishname" or "englishtitle" or "fulltitle";
+
+            int headerIndex = rows.FindIndex(row => row.Values.Any(IsTitleHeader));
             if (headerIndex < 0) continue;
 
             var headers = rows[headerIndex];
@@ -181,25 +185,39 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 return -1;
             }
 
-            int titleCol = FindColumn("title", "gametitle", "xboxgametitle", "name", "engname", "englishname");
+            int titleCol = FindColumn("title", "titlename", "gametitle", "gamename", "xboxgametitle",
+                "name", "engname", "englishname", "englishtitle", "fulltitle");
             int descriptionCol = FindColumn("synopsis", "description", "plot", "overview", "summary");
             int publisherCol = FindColumn("publisher", "publishedby");
             int developerCol = FindColumn("developer", "developedby");
             int releaseCol = FindColumn("releasedate", "released", "date");
             int genreCol = FindColumn("genre", "genres");
 
+            if (titleCol < 0) continue;
+
             foreach (var row in rows.Skip(headerIndex + 1))
             {
                 if (!row.TryGetValue(titleCol, out string? candidate) ||
-                    !string.Equals(NormalizeGameName(candidate), target, StringComparison.Ordinal))
+                    !string.Equals(NormalizeSynopsisTitle(candidate), target, StringComparison.Ordinal))
                     continue;
 
-                return new SynopsisFields(Get(row, descriptionCol), Get(row, publisherCol),
+                var found = new SynopsisFields(Get(row, descriptionCol), Get(row, publisherCol),
                     Get(row, developerCol), Get(row, releaseCol), Get(row, genreCol));
+
+                best = new SynopsisFields(
+                    best?.Description ?? found.Description,
+                    best?.Publisher ?? found.Publisher,
+                    best?.Developer ?? found.Developer,
+                    best?.ReleaseDate ?? found.ReleaseDate,
+                    best?.Genre ?? found.Genre);
+
+                if (best.Description is not null && best.Publisher is not null &&
+                    best.Developer is not null && best.ReleaseDate is not null && best.Genre is not null)
+                    return best;
             }
         }
 
-        return new SynopsisFields(null, null, null, null, null);
+        return best ?? new SynopsisFields(null, null, null, null, null);
     }
 
     private static string? Get(Dictionary<int, string?> row, int column) =>
@@ -240,6 +258,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     private static string NormalizeHeader(string? value) =>
         new((value ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    private static string NormalizeSynopsisTitle(string? value) =>
+        NormalizeGameName(CleanDisplayName(value ?? ""));
 
     private static string NormalizeGameName(string? value)
     {
