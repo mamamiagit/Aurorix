@@ -23,6 +23,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private readonly SemaphoreSlim _cacheGate = new(1, 1);
     private readonly string _cache = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "AuroraAssetTool", "MetadataCache");
@@ -52,17 +53,27 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
     {
-        string path = Path.Combine(_cache, fileName);
-        if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
-            return path;
+        // Multiple Title ID lookups can request the same cache file at once. Serialize the
+        // download so they cannot truncate or overwrite the shared .download temp file.
+        await _cacheGate.WaitAsync(cancellationToken);
+        try
+        {
+            string path = Path.Combine(_cache, fileName);
+            if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+                return path;
 
-        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        string temp = path + ".download";
-        await using (var output = File.Create(temp))
-            await response.Content.CopyToAsync(output, cancellationToken);
-        File.Move(temp, path, true);
-        return path;
+            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            string temp = path + ".download";
+            await using (var output = File.Create(temp))
+                await response.Content.CopyToAsync(output, cancellationToken);
+            File.Move(temp, path, true);
+            return path;
+        }
+        finally
+        {
+            _cacheGate.Release();
+        }
     }
 
     private sealed record MobCatTitle(string Name, string? Publisher);
@@ -272,5 +283,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private static string NormalizeTitleId(string value) =>
         value.Trim().Replace("0x", "", StringComparison.OrdinalIgnoreCase).ToUpperInvariant();
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _http.Dispose();
+        _cacheGate.Dispose();
+    }
 }
