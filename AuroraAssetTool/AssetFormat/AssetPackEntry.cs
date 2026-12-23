@@ -9,7 +9,10 @@ public sealed class AssetPackEntry
 {
     public const int EntrySize = 0x40; // 64 bytes: 0x14 header fields + 52-byte texture header
 
-    public AssetType Type { get; init; }
+    public AssetType Type { get; set; }
+
+    /// <summary>Original 52-byte texture header for an empty slot, preserved on round-trip.</summary>
+    public byte[]? PreservedEmptyTextureHeader { get; set; }
 
     public bool HasImage { get; set; }
     public uint ImageDataIndex { get; set; }
@@ -43,6 +46,7 @@ public sealed class AssetPackEntry
         reader.ReadUInt32BE(); // extendedInfo - ignored on read
 
         // textureHeader (52 bytes) starting at entryOffset + 0x0C
+        long textureHeaderStart = reader.BaseStream.Position;
         reader.ReadUInt32BE(); // common (always 3)
         uint referenceCount = reader.ReadUInt32BE();
         reader.ReadUInt32BE(); // fence
@@ -80,9 +84,14 @@ public sealed class AssetPackEntry
             width = (int)(constant2 & 0x00001FFF) + 1;
         }
 
+        reader.BaseStream.Position = textureHeaderStart;
+        byte[] originalTextureHeader = reader.ReadBytes(52);
+        reader.BaseStream.Position = textureHeaderStart + 52;
+
         return new AssetPackEntry
         {
             Type = type,
+            PreservedEmptyTextureHeader = referenceCount == 0 ? originalTextureHeader : null,
             HasImage = referenceCount != 0,
             ImageDataIndex = imageDataIndex,
             ImageDataLength = imageDataLength,
@@ -112,6 +121,12 @@ public sealed class AssetPackEntry
         writer.WriteUInt32BE(ImageDataIndex);
         writer.WriteUInt32BE(ImageDataLength);
         writer.WriteUInt32BE(0u); // extendedInfo - 0 is fine when creating a file
+
+        if (!HasImage && PreservedEmptyTextureHeader is { Length: 52 } originalHeader)
+        {
+            writer.Write(originalHeader);
+            return;
+        }
 
         writer.WriteUInt32BE(3u); // common
         writer.WriteUInt32BE(HasImage ? 1u : 0u); // referenceCount

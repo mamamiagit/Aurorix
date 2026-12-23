@@ -91,8 +91,9 @@ public sealed class AssetFile
             AssetType type = TypeForIndex(i);
             long entryOffset = PackArrayOffset + (long)i * AssetPackEntry.EntrySize;
             var entry = AssetPackEntry.Read(reader, type, entryOffset);
-            if (entry.HasImage)
-                file._entries[i] = entry;
+            // Keep empty entries too: upstream preserves their stored offsets and texture-header
+            // residue when a file is parsed and written again.
+            file._entries[i] = entry;
         }
 
         stream.Position = HeaderSize;
@@ -124,6 +125,87 @@ public sealed class AssetFile
         3 => AssetType.Slot,
         4 => AssetType.Background,
         _ => (AssetType)(1u << (index - 5 + 5)), // Screenshot(index-4)
+    };
+
+    /// <summary>
+    /// Packs screenshots into Screenshot1, Screenshot2, ... while preserving each image's
+    /// encoded bytes and texture metadata. Non-screenshot slots are not changed.
+    /// </summary>
+    public void CompactScreenshots()
+    {
+        var screenshots = new List<AssetPackEntry>();
+        for (int i = 5; i < PackEntryCount; i++)
+        {
+            if (_entries[i] is { HasImage: true } entry)
+                screenshots.Add(entry);
+        }
+
+        for (int i = 5; i < PackEntryCount; i++)
+        {
+            if (i - 5 < screenshots.Count)
+            {
+                var source = screenshots[i - 5];
+                _entries[i] = CopyEntryForSlot(source, TypeForIndex(i));
+            }
+            else
+            {
+                _entries[i] = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Moves a populated screenshot to another screenshot slot, shifting the intervening
+    /// screenshots by one position. Empty source slots are ignored.
+    /// </summary>
+    public void MoveScreenshot(int fromNumber, int toNumber)
+    {
+        if (fromNumber is < 1 or > 20)
+            throw new ArgumentOutOfRangeException(nameof(fromNumber));
+        if (toNumber is < 1 or > 20)
+            throw new ArgumentOutOfRangeException(nameof(toNumber));
+        if (fromNumber == toNumber)
+            return;
+
+        int from = 4 + fromNumber;
+        int to = 4 + toNumber;
+        if (_entries[from] is not { HasImage: true })
+            return;
+
+        var screenshots = new AssetPackEntry?[20];
+        for (int i = 0; i < screenshots.Length; i++)
+            screenshots[i] = _entries[i + 5];
+
+        var moving = screenshots[fromNumber - 1];
+        if (fromNumber < toNumber)
+        {
+            for (int i = fromNumber - 1; i < toNumber - 1; i++)
+                screenshots[i] = screenshots[i + 1];
+        }
+        else
+        {
+            for (int i = fromNumber - 1; i > toNumber - 1; i--)
+                screenshots[i] = screenshots[i - 1];
+        }
+        screenshots[toNumber - 1] = moving;
+
+        for (int i = 0; i < screenshots.Length; i++)
+            _entries[i + 5] = screenshots[i] is { HasImage: true } entry
+                ? CopyEntryForSlot(entry, TypeForIndex(i + 5))
+                : null;
+    }
+
+    private static AssetPackEntry CopyEntryForSlot(AssetPackEntry source, AssetType targetType) => new()
+    {
+        Type = targetType,
+        HasImage = source.HasImage,
+        ImageDataIndex = source.ImageDataIndex,
+        ImageDataLength = source.ImageDataLength,
+        Endian = source.Endian,
+        Format = source.Format,
+        Width = source.Width,
+        Height = source.Height,
+        Pitch = source.Pitch,
     };
 
     /// <summary>Returns true if this asset file contains image data for the given slot.</summary>

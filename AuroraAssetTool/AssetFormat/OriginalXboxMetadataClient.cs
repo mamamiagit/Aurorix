@@ -1,0 +1,255 @@
+using System.IO.Compression;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Microsoft.Data.Sqlite;
+
+namespace AuroraAssetTool.AssetFormat;
+
+public sealed record OriginalXboxGameInfo(
+    string TitleId, string? TitleName, string? Description, string? Publisher,
+    string? Developer, string? ReleaseDate, string? Genre);
+
+/// <summary>
+/// Combines MobCat's Title ID SQLite index with the XBMC4Gamers worldwide synopsis workbook.
+/// MobCat provides the reliable Title ID to English title mapping. The workbook adds descriptive
+/// and publication metadata, which it indexes by title rather than by executable Title ID.
+/// Only exact normalized title matches are accepted to avoid silently assigning metadata to
+/// similarly named games.
+/// </summary>
+public sealed class OriginalXboxMetadataClient : IDisposable
+{
+    private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
+    private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private readonly string _cache = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "AuroraAssetTool", "MetadataCache");
+
+    public OriginalXboxMetadataClient()
+    {
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
+        Directory.CreateDirectory(_cache);
+    }
+
+    public async Task<OriginalXboxGameInfo?> GetGameInfoAsync(string titleId, CancellationToken cancellationToken = default)
+    {
+        string id = NormalizeTitleId(titleId);
+        if (id.Length != 8) throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
+
+        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
+        if (string.IsNullOrWhiteSpace(title?.Name)) return null;
+
+        string gameName = CleanDisplayName(title.Name);
+        string workbookPath = await GetCachedFileAsync("XboxWorldwideGameInfo.xlsx", SynopsisUrl, cancellationToken);
+        var metadata = await Task.Run(() => FindSynopsis(workbookPath, gameName), cancellationToken);
+
+        return new OriginalXboxGameInfo(id, gameName, metadata.Description,
+            metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
+    }
+
+    private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
+    {
+        string path = Path.Combine(_cache, fileName);
+        if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+            return path;
+
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        string temp = path + ".download";
+        await using (var output = File.Create(temp))
+            await response.Content.CopyToAsync(output, cancellationToken);
+        File.Move(temp, path, true);
+        return path;
+    }
+
+    private sealed record MobCatTitle(string Name, string? Publisher);
+
+    private static async Task<MobCatTitle?> LookupEnglishNameAsync(string databasePath, string titleId, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+        await connection.OpenAsync(cancellationToken);
+
+        var tables = new List<string>();
+        await using (var tableCommand = connection.CreateCommand())
+        {
+            tableCommand.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name";
+            await using var tableReader = await tableCommand.ExecuteReaderAsync(cancellationToken);
+            while (await tableReader.ReadAsync(cancellationToken))
+                tables.Add(tableReader.GetString(0));
+        }
+
+        string? tableName = tables.FirstOrDefault(t => NormalizeHeader(t) is "titleids" or "titleid");
+        if (tableName is null)
+            throw new InvalidDataException($"MobCat database has no TitleIDs table. Found: {string.Join(", ", tables)}");
+
+        var columns = new List<string>();
+        await using (var schema = connection.CreateCommand())
+        {
+            schema.CommandText = $"PRAGMA table_info(\"{tableName.Replace("\"", "\"\"")}\")";
+            await using var reader = await schema.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                columns.Add(reader.GetString(1));
+        }
+
+        string? idColumn = columns.FirstOrDefault(c => NormalizeHeader(c) == "titleid");
+        string? nameColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "fullname" or "engname" or "englishname" or "gamename")
+            ?? columns.FirstOrDefault(c => NormalizeHeader(c) == "titlename");
+        string? publisherColumn = columns.FirstOrDefault(c => NormalizeHeader(c) == "publisher");
+        if (idColumn is null || nameColumn is null)
+            throw new InvalidDataException(
+                $"MobCat database table '{tableName}' has unexpected columns. Found: {string.Join(", ", columns)}");
+
+        string quotedTable = tableName.Replace("\"", "\"\"");
+        string quotedId = idColumn.Replace("\"", "\"\"");
+        string quotedName = nameColumn.Replace("\"", "\"\"");
+        string publisherExpression = publisherColumn is null ? "NULL" : $"\"{publisherColumn.Replace("\"", "\"\"")}\"";
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT \"{quotedName}\", {publisherExpression} FROM \"{quotedTable}\" WHERE REPLACE(REPLACE(UPPER(\"{quotedId}\"), '0X', ''), ' ', '') = @id";
+        command.Parameters.AddWithValue("@id", titleId);
+        await using var result = await command.ExecuteReaderAsync(cancellationToken);
+
+        // A Title ID can be shared by regional discs, demos, and bonus discs. Choose the
+        // most frequently represented cleaned Full_Name rather than whichever row SQLite
+        // happens to return first.
+        var candidates = new List<MobCatTitle>();
+        while (await result.ReadAsync(cancellationToken))
+        {
+            string? name = result.IsDBNull(0) ? null : result.GetString(0);
+            string? publisher = result.IsDBNull(1) ? null : result.GetString(1);
+            if (!string.IsNullOrWhiteSpace(name))
+                candidates.Add(new MobCatTitle(name, publisher));
+        }
+
+        return candidates
+            .GroupBy(candidate => NormalizeGameName(CleanDisplayName(candidate.Name)))
+            .Where(group => group.Key.Length > 0)
+            .OrderByDescending(group => group.Count())
+            .ThenBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => group
+                .GroupBy(candidate => candidate.Publisher ?? "")
+                .OrderByDescending(publisherGroup => publisherGroup.Count())
+                .Select(publisherGroup => publisherGroup.First())
+                .First())
+            .FirstOrDefault();
+    }
+
+    private static string CleanDisplayName(string name)
+    {
+        string cleaned = Regex.Replace(name, @"\s*\((?:En|Ja|Fr|De|Es|It|Zh|Ko|Nl|Sv|No|Da|Fi|Pt|Ru|Pl|Cs|Hu|El|He|Ar)(?:,[A-Za-z]+)*\)\s*$",
+            "", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s*\(Rev(?:ision)?\s*\d+\)\s*$", "", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s*\((USA|US|World|Europe|PAL|NTSC|Japan|JPN|Asia|Korea|Australia|Germany|France|Italy|Spain)(?:\s+[^()]*)?\)\s*$",
+            "", RegexOptions.IgnoreCase);
+        return cleaned.Trim();
+    }
+
+    private sealed record SynopsisFields(string? Description, string? Publisher, string? Developer, string? ReleaseDate, string? Genre);
+
+    private static SynopsisFields FindSynopsis(string workbookPath, string gameName)
+    {
+        using var archive = ZipFile.OpenRead(workbookPath);
+        var shared = ReadSharedStrings(archive);
+        string target = NormalizeGameName(gameName);
+
+        // The workbook is regional. Search every worksheet so PAL/Japanese-only releases are
+        // not silently missed just because the first sheet happens to be NTSC.
+        foreach (var sheetEntry in archive.Entries
+            .Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
+                     && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.FullName, StringComparer.OrdinalIgnoreCase))
+        {
+            using var stream = sheetEntry.Open();
+            var document = XDocument.Load(stream);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            var rows = document.Descendants(ns + "row").Select(row =>
+                row.Elements(ns + "c").ToDictionary(c => ColumnIndex((string?)c.Attribute("r") ?? ""),
+                    c => ReadCell(c, ns, shared))).ToList();
+
+            int headerIndex = rows.FindIndex(row => row.Values.Any(v =>
+                NormalizeHeader(v) is "title" or "gametitle" or "xboxgametitle" or "name"));
+            if (headerIndex < 0) continue;
+
+            var headers = rows[headerIndex];
+            int FindColumn(params string[] aliases)
+            {
+                foreach (var pair in headers)
+                    if (aliases.Contains(NormalizeHeader(pair.Value), StringComparer.Ordinal))
+                        return pair.Key;
+                return -1;
+            }
+
+            int titleCol = FindColumn("title", "gametitle", "xboxgametitle", "name", "engname", "englishname");
+            int descriptionCol = FindColumn("synopsis", "description", "plot", "overview", "summary");
+            int publisherCol = FindColumn("publisher", "publishedby");
+            int developerCol = FindColumn("developer", "developedby");
+            int releaseCol = FindColumn("releasedate", "released", "date");
+            int genreCol = FindColumn("genre", "genres");
+
+            foreach (var row in rows.Skip(headerIndex + 1))
+            {
+                if (!row.TryGetValue(titleCol, out string? candidate) ||
+                    !string.Equals(NormalizeGameName(candidate), target, StringComparison.Ordinal))
+                    continue;
+
+                return new SynopsisFields(Get(row, descriptionCol), Get(row, publisherCol),
+                    Get(row, developerCol), Get(row, releaseCol), Get(row, genreCol));
+            }
+        }
+
+        return new SynopsisFields(null, null, null, null, null);
+    }
+
+    private static string? Get(Dictionary<int, string?> row, int column) =>
+        column >= 0 && row.TryGetValue(column, out var value) && !string.IsNullOrWhiteSpace(value)
+            ? value.Trim() : null;
+
+    private static List<string> ReadSharedStrings(ZipArchive archive)
+    {
+        var entry = archive.GetEntry("xl/sharedStrings.xml");
+        if (entry is null) return new List<string>();
+        using var stream = entry.Open();
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        return XDocument.Load(stream).Descendants(ns + "si")
+            .Select(si => string.Concat(si.Descendants(ns + "t").Select(t => t.Value))).ToList();
+    }
+
+    private static string? ReadCell(XElement cell, XNamespace ns, List<string> shared)
+    {
+        string? type = (string?)cell.Attribute("t");
+        if (type == "inlineStr")
+            return string.Concat(cell.Descendants(ns + "t").Select(t => t.Value));
+        string? value = cell.Element(ns + "v")?.Value;
+        if (type == "s" && int.TryParse(value, out int index) && index >= 0 && index < shared.Count)
+            return shared[index];
+        return value;
+    }
+
+    private static int ColumnIndex(string cellReference)
+    {
+        int result = 0;
+        foreach (char ch in cellReference)
+        {
+            if (!char.IsLetter(ch)) break;
+            result = result * 26 + char.ToUpperInvariant(ch) - 'A' + 1;
+        }
+        return result - 1;
+    }
+
+    private static string NormalizeHeader(string? value) =>
+        new((value ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    private static string NormalizeGameName(string? value)
+    {
+        string cleaned = new((value ?? "").ToLowerInvariant()
+            .Where(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c)).ToArray());
+        return string.Join(" ", cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static string NormalizeTitleId(string value) =>
+        value.Trim().Replace("0x", "", StringComparison.OrdinalIgnoreCase).ToUpperInvariant();
+
+    public void Dispose() => _http.Dispose();
+}
