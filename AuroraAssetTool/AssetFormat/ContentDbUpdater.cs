@@ -98,6 +98,7 @@ public static class ContentDbUpdater
 
         foreach (string table in TablesWithMetadata)
         {
+            if (!TableExists(connection, table)) continue;
             using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
 
@@ -171,14 +172,22 @@ public static class ContentDbUpdater
         {
             string? oldValue = reader.IsDBNull(index) ? null :
                 Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture);
-            AddIfChanged(changes, "LiveRating", oldValue, metadata.LiveRating is null ? null : FormatNumber(metadata.LiveRating.Value));
+            if (metadata.LiveRating is double rating &&
+                (!double.TryParse(oldValue, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double oldRating) ||
+                 Math.Abs(oldRating - rating) > 0.0000001))
+                changes.Add(new ContentDbFieldChange("LiveRating", oldValue, FormatNumber(rating)));
             index++;
         }
         if (columns.Contains("LiveRaters"))
         {
             string? oldValue = reader.IsDBNull(index) ? null :
                 Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture);
-            AddIfChanged(changes, "LiveRaters", oldValue, metadata.LiveRaters is null ? null : FormatNumber(metadata.LiveRaters.Value));
+            if (metadata.LiveRaters is int raters &&
+                (!int.TryParse(oldValue, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int oldRaters) ||
+                 oldRaters != raters))
+                changes.Add(new ContentDbFieldChange("LiveRaters", oldValue, FormatNumber(raters)));
         }
     }
 
