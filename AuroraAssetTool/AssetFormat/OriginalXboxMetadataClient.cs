@@ -104,7 +104,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             row.Elements(ns + "c").ToDictionary(c => ColumnIndex((string?)c.Attribute("r") ?? ""),
                 c => ReadCell(c, ns, shared))).ToList();
 
-        int headerIndex = rows.FindIndex(row => row.Values.Any(v => NormalizeHeader(v) is "title" or "gametitle" or "name"));
+        int headerIndex = rows.FindIndex(row => row.Values.Any(v => NormalizeHeader(v) is "title" or "gametitle" or "xboxgametitle" or "name"));
         if (headerIndex < 0) throw new InvalidDataException("Could not identify the title column in the synopsis workbook.");
 
         var headers = rows[headerIndex];
@@ -116,7 +116,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             return -1;
         }
 
-        int titleCol = FindColumn("title", "gametitle", "name", "engname", "englishname");
+        int titleCol = FindColumn("title", "gametitle", "xboxgametitle", "name", "engname", "englishname");
         int descriptionCol = FindColumn("synopsis", "description", "plot", "overview", "summary");
         int publisherCol = FindColumn("publisher", "publishedby");
         int developerCol = FindColumn("developer", "developedby");
