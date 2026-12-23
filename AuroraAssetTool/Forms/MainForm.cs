@@ -2027,40 +2027,68 @@ public sealed class MainForm : Form
     private async Task ApplyX360DbMetadataToContentDbAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
-            MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Enter an 8-character hexadecimal Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
         string? dbPath = LocateContentDb();
         if (dbPath is null) return;
 
-        _x360DbStatusLabel.Text = "Fetching metadata from x360db...";
-        X360DbGameInfo? info;
+        _x360DbStatusLabel.Text = "Checking Original Xbox metadata...";
+        OriginalXboxGameInfo? originalInfo = null;
+        X360DbGameInfo? x360Info = null;
+        string? originalError = null;
         try
         {
-            info = await _x360Db.GetGameInfoAsync(titleId);
+            originalInfo = await _originalXbox.GetGameInfoAsync(titleId);
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
-            return;
+            originalError = ex.Message;
         }
 
-        if (info is null)
+        // A Title ID match alone is not enough. The Original Xbox index may only have a title
+        // and publisher, so ask x360db for any missing fields and merge the best available data.
+        bool needsFallback = originalInfo is null ||
+            string.IsNullOrWhiteSpace(originalInfo.Description) ||
+            string.IsNullOrWhiteSpace(originalInfo.Developer) ||
+            string.IsNullOrWhiteSpace(originalInfo.ReleaseDate);
+        if (needsFallback)
         {
-            _x360DbStatusLabel.Text = $"Title ID {titleId} isn't in x360db's database.";
+            _x360DbStatusLabel.Text = "Checking x360db for missing metadata and ratings...";
+            try { x360Info = await _x360Db.GetGameInfoAsync(titleId); }
+            catch (Exception ex)
+            {
+                if (originalInfo is null)
+                {
+                    _x360DbStatusLabel.Text = $"Metadata lookup failed: {ex.Message}";
+                    return;
+                }
+            }
+        }
+
+        if (originalInfo is null && x360Info is null)
+        {
+            _x360DbStatusLabel.Text = originalError is null
+                ? $"Title ID {titleId} wasn't found by either metadata source."
+                : $"Original Xbox lookup failed ({originalError}) and x360db had no match.";
             return;
         }
 
-        string? normalizedReleaseDate = NormalizeReleaseDate(info.ReleaseDate);
+        string? titleName = originalInfo?.TitleName ?? x360Info?.TitleFull;
+        string? description = originalInfo?.Description ?? x360Info?.DescriptionFull;
+        string? publisher = originalInfo?.Publisher ?? x360Info?.Publisher;
+        string? developer = originalInfo?.Developer ?? x360Info?.Developer;
+        string? releaseDate = NormalizeReleaseDate(originalInfo?.ReleaseDate ?? x360Info?.ReleaseDate);
+        double? liveRating = ParseLiveRating(x360Info?.UserRating);
 
         List<ContentDbFieldChange> changes;
         try
         {
             changes = ContentDbUpdater.PreviewChanges(dbPath, titleId,
-                info.TitleFull, info.DescriptionFull, info.Publisher, info.Developer, normalizedReleaseDate);
+                titleName, description, publisher, developer, releaseDate, liveRating);
         }
         catch (Exception ex)
         {
@@ -2070,8 +2098,7 @@ public sealed class MainForm : Form
 
         if (changes.Count == 0)
         {
-            _x360DbStatusLabel.Text = $"No changes to make - either content.db already matches, or Title ID {titleId} " +
-                "isn't in ContentItems/DvdCache yet (Aurora creates that entry itself when it first scans the game).";
+            _x360DbStatusLabel.Text = $"No changes to make for {titleId}. The available sources had no additional fields to apply, or the game isn't in ContentItems/DvdCache yet.";
             return;
         }
 
@@ -2080,9 +2107,13 @@ public sealed class MainForm : Form
         preview.AppendLine();
         foreach (var change in changes)
         {
-            preview.AppendLine($"{change.Field}:");            preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
-            preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");            preview.AppendLine();
+            preview.AppendLine($"{change.Field}:");
+            preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
+            preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
+            preview.AppendLine();
         }
+        if (x360Info is not null && liveRating is not null)
+            preview.AppendLine("LiveRating uses x360db's average user rating. The current x360db schema does not provide a LiveRaters count, so that column will be left unchanged.");
         preview.AppendLine("Apply these changes to content.db now?");
 
         var confirm = MessageBox.Show(this, preview.ToString(), "Confirm content.db update",
@@ -2092,7 +2123,7 @@ public sealed class MainForm : Form
         try
         {
             int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
-                info.TitleFull, info.DescriptionFull, info.Publisher, info.Developer, normalizedReleaseDate);
+                titleName, description, publisher, developer, releaseDate, liveRating);
             _x360DbStatusLabel.Text = $"Updated {updated} row(s) in content.db.";
         }
         catch (Exception ex)
@@ -2172,7 +2203,11 @@ public sealed class MainForm : Form
             }
 
             var x360Indexes = Enumerable.Range(0, titleIds.Count)
-                .Where(i => originalInfos[i] is null).ToList();
+                .Where(i => originalInfos[i] is null ||
+                    string.IsNullOrWhiteSpace(originalInfos[i]!.Description) ||
+                    string.IsNullOrWhiteSpace(originalInfos[i]!.Developer) ||
+                    string.IsNullOrWhiteSpace(originalInfos[i]!.ReleaseDate))
+                .ToList();
             var x360Infos = new X360DbGameInfo?[titleIds.Count];
             int x360Completed = 0;
             using (var throttle = new SemaphoreSlim(5))
@@ -2204,25 +2239,40 @@ public sealed class MainForm : Form
             var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             int originalCount = 0;
             int x360Count = 0;
+            int x360SupplementCount = 0;
+            int ratedCount = 0;
             for (int i = 0; i < titleIds.Count; i++)
             {
-                if (originalInfos[i] is { } originalInfo)
-                {
-                    items.Add(new ContentDbBatchItem(titleIds[i], new ContentDbMetadata(
-                        originalInfo.TitleName, originalInfo.Description, originalInfo.Publisher,
-                        originalInfo.Developer, NormalizeReleaseDate(originalInfo.ReleaseDate))));
-                    sources[titleIds[i]] = "Original Xbox";
-                    originalCount++;
-                    continue;
-                }
+                var originalInfo = originalInfos[i];
+                var x360Info = x360Infos[i];
+                if (originalInfo is null && x360Info is null) continue;
 
-                if (x360Infos[i] is { } x360Info)
+                // Prefer Original Xbox values, then fill any gaps from x360db. x360db's
+                // user_rating is an average score, not a rating count.
+                double? liveRating = ParseLiveRating(x360Info?.UserRating);
+                if (liveRating is not null) ratedCount++;
+
+                var metadata = new ContentDbMetadata(
+                    originalInfo?.TitleName ?? x360Info?.TitleFull,
+                    originalInfo?.Description ?? x360Info?.DescriptionFull,
+                    originalInfo?.Publisher ?? x360Info?.Publisher,
+                    originalInfo?.Developer ?? x360Info?.Developer,
+                    NormalizeReleaseDate(originalInfo?.ReleaseDate ?? x360Info?.ReleaseDate),
+                    liveRating,
+                    LiveRaters: null);
+
+                items.Add(new ContentDbBatchItem(titleIds[i], metadata));
+
+                if (originalInfo is not null)
                 {
-                    items.Add(new ContentDbBatchItem(titleIds[i], new ContentDbMetadata(
-                        x360Info.TitleFull, x360Info.DescriptionFull, x360Info.Publisher,
-                        x360Info.Developer, NormalizeReleaseDate(x360Info.ReleaseDate))));
-                    sources[titleIds[i]] = "Xbox 360";
+                    originalCount++;
+                    sources[titleIds[i]] = x360Info is null ? "Original Xbox" : "Original Xbox + x360db";
+                    if (x360Info is not null) x360SupplementCount++;
+                }
+                else
+                {
                     x360Count++;
+                    sources[titleIds[i]] = "Xbox 360";
                 }
             }
 
@@ -2246,7 +2296,9 @@ public sealed class MainForm : Form
             int fieldCount = changes.Sum(c => c.Changes.Count);
             var report = new System.Text.StringBuilder();
             report.AppendLine($"Original Xbox database matched {originalCount} game(s).");
-            report.AppendLine($"x360db matched {x360Count} additional Xbox 360 game(s).");
+            report.AppendLine($"x360db matched {x360Count} additional Xbox 360 game(s) and supplemented {x360SupplementCount} Original Xbox match(es).");
+            report.AppendLine($"x360db supplied an average LiveRating for {ratedCount} game(s).");
+            report.AppendLine("LiveRaters is left unchanged because the current x360db data provides no rating-count field.");
             report.AppendLine($"{notFound} of {titleIds.Count} game(s) were not found by either source and will be left alone.");
             if (originalErrors > 0)
                 report.AppendLine($"Original Xbox lookup errors: {originalErrors}. Those IDs were also checked against x360db.");
@@ -2437,6 +2489,15 @@ public sealed class MainForm : Form
         {
             _x360DbStatusLabel.Text = $"Failed to update content.db: {ex.Message}";
         }
+    }
+
+    private static double? ParseLiveRating(string? raw)
+    {
+        if (!double.TryParse(raw, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double rating) ||
+            !double.IsFinite(rating) || rating < 0 || rating > 5)
+            return null;
+        return rating;
     }
 
     private static string? NormalizeReleaseDate(string? raw)
