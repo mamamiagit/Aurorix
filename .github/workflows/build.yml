@@ -43,9 +43,9 @@ jobs:
       - name: Package release files and checksums
         shell: pwsh
         run: |
-          Compress-Archive -Path publish-framework/* -DestinationPath AuroraAssetStudio-win-x64.zip
-          Compress-Archive -Path publish-self-contained/* -DestinationPath AuroraAssetStudio-win-x64-self-contained.zip
-          $files = @("AuroraAssetStudio-win-x64.zip", "AuroraAssetStudio-win-x64-self-contained.zip")
+          Compress-Archive -Path publish-framework/* -DestinationPath Aurorix-win-x64.zip
+          Compress-Archive -Path publish-self-contained/* -DestinationPath Aurorix-win-x64-self-contained.zip
+          $files = @("Aurorix-win-x64.zip", "Aurorix-win-x64-self-contained.zip")
           $lines = foreach ($file in $files) {
             $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $file"
@@ -54,10 +54,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AuroraAssetStudio-win-x64-release
+          name: Aurorix-win-x64-release
           path: |
-            AuroraAssetStudio-win-x64.zip
-            AuroraAssetStudio-win-x64-self-contained.zip
+            Aurorix-win-x64.zip
+            Aurorix-win-x64-self-contained.zip
             SHA256SUMS.txt
 
       # A release is made when a v* tag is pushed, or when this workflow is started by hand
@@ -88,9 +88,9 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
-          name: Aurora Asset Studio ${{ steps.tag.outputs.name }}
+          name: Aurorix ${{ steps.tag.outputs.name }}
           files: |
-            AuroraAssetStudio-win-x64.zip
-            AuroraAssetStudio-win-x64-self-contained.zip
+            Aurorix-win-x64.zip
+            Aurorix-win-x64-self-contained.zip
             SHA256SUMS.txt
           generate_release_notes: true
