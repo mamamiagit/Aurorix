@@ -497,7 +497,6 @@ public sealed class MainForm : Form
                 _titleIdBox.Text = entry.TitleId;
         };
         gamesRow.Controls.Add(_gameSelector);
-
         _scanGamesButton.Text = "Scan For Games";        _scanGamesButton.AutoSize = true;
         _scanGamesButton.Margin = new Padding(8, 3, 0, 0);
         _scanGamesButton.Click += async (_, _) => await ScanGamesAsync();
@@ -997,8 +996,7 @@ public sealed class MainForm : Form
 
         page.Controls.Add(layout);
         return page;
-    }
-    private void LoadCoverAsset()
+    }    private void LoadCoverAsset()
     {
         string? folder = FindGameFolder(out string error);
         if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
@@ -1498,7 +1496,6 @@ public sealed class MainForm : Form
         var ogXboxMetadataButton = new Button { Text = "Apply OG Xbox Metadata to content.db", AutoSize = true };
         ogXboxMetadataButton.Click += async (_, _) => await ApplyOriginalXboxMetadataToContentDbAsync();
         x360DbRow.Controls.Add(ogXboxMetadataButton);
-
         layout.Controls.Add(x360DbRow, 0, 4);
         _x360DbStatusLabel.AutoSize = true;
         _x360DbStatusLabel.Margin = new Padding(0, 4, 0, 0);
@@ -1997,8 +1994,7 @@ public sealed class MainForm : Form
         preview.AppendLine();
         foreach (var change in changes)
         {
-            preview.AppendLine($"{change.Field}:");
-            preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
+            preview.AppendLine($"{change.Field}:");            preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
             preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");            preview.AppendLine();
         }
         preview.AppendLine("Apply these changes to content.db now?");
@@ -2102,9 +2098,14 @@ public sealed class MainForm : Form
 
         try
         {
+            // Take a timestamped copy before touching the USB database. The connection used
+            // for PreviewChanges is already closed at this point.
+            string backupPath = $"{dbPath}.{DateTime.UtcNow:yyyyMMdd_HHmmss}.bak";
+            File.Copy(dbPath, backupPath, overwrite: false);
+
             int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
                 info.TitleName, info.Description, info.Publisher, info.Developer, normalizedDate);
-            _x360DbStatusLabel.Text = $"Updated {updated} content.db row(s) using Original Xbox sources.";
+            _x360DbStatusLabel.Text = $"Updated {updated} content.db row(s). Backup: {Path.GetFileName(backupPath)}";
         }
         catch (Exception ex)
         {
