@@ -3,6 +3,17 @@
 Aurora Asset Studio is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
 release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
 
+## 0.8.1
+- Fix Original Xbox synopsis matching for regional title suffixes and alternate title/name headers.
+  Matching entries across workbook worksheets are merged so a sparse regional row cannot hide
+  description, developer, or release-date data from another region.
+- Batch and single-game metadata now merge partial Original Xbox results with x360db fallbacks.
+- Map x360db's average `user_rating` to Aurora's `LiveRating` field when valid. Add guarded
+  support for `LiveRaters` when a future provider supplies a count. Current x360db data does not
+  include that count, so existing `LiveRaters` values are preserved.
+- Detect optional rating columns before querying or updating them, and add SQLite tests for both
+  single-game and batch rating updates.
+
 ## 0.8.0
 - Online Assets tab simplified: fewer buttons, shorter labels, and one status line that says what
   just happened (and wraps instead of getting cut off). Sections are now labelled Covers
