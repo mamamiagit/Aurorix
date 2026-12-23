@@ -5,7 +5,9 @@ namespace AuroraAssetTool.AssetFormat;
 public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue);
 
 /// <summary>The five metadata fields this tool writes. Any of them can be null/empty, meaning "no value to offer".</summary>
-public sealed record ContentDbMetadata(string? TitleName, string? Description, string? Publisher, string? Developer, string? ReleaseDate);
+public sealed record ContentDbMetadata(
+    string? TitleName, string? Description, string? Publisher, string? Developer, string? ReleaseDate,
+    double? LiveRating = null, int? LiveRaters = null);
 
 /// <summary>One game (by 8-character hex Title ID) and the metadata to apply to it.</summary>
 public sealed record ContentDbBatchItem(string HexTitleId, ContentDbMetadata Metadata);
@@ -48,8 +50,14 @@ public static class ContentDbUpdater
 
         foreach (string table in TablesWithMetadata)
         {
+            if (!TableExists(connection, table)) continue;
+            var columns = GetTableColumns(connection, table);
+            bool hasLiveRating = columns.Contains("LiveRating");
+            bool hasLiveRaters = columns.Contains("LiveRaters");
+            string optional = (hasLiveRating ? ", LiveRating" : "") + (hasLiveRaters ? ", LiveRaters" : "");
+
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
+            cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
             cmd.Parameters.AddWithValue("@titleId", titleId);
             using var reader = cmd.ExecuteReader();
             if (!reader.Read()) continue;
@@ -59,6 +67,8 @@ public static class ContentDbUpdater
             AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), publisher);
             AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer);
             AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate);
+            if (hasLiveRating || hasLiveRaters)
+                AddRatingChanges(changes, reader, columns, 5, new ContentDbMetadata(null, null, null, null, null));
             break; // ContentItems and DvdCache should already agree with each other where both exist
         }
 
@@ -77,7 +87,8 @@ public static class ContentDbUpdater
     /// Title ID. Only non-empty fields are written. Returns the total number of rows updated.
     /// </summary>
     public static int ApplyChanges(string databasePath, string hexTitleId,
-        string? titleName, string? description, string? publisher, string? developer, string? releaseDate)
+        string? titleName, string? description, string? publisher, string? developer, string? releaseDate,
+        double? metadataLiveRating = null, int? metadataLiveRaters = null)
     {
         long titleId = HexTitleIdToDecimal(hexTitleId);
         int totalUpdated = 0;
@@ -104,6 +115,11 @@ public static class ContentDbUpdater
             AddSet("Publisher", publisher);
             AddSet("Developer", developer);
             AddSet("ReleaseDate", releaseDate);
+            var columns = GetTableColumns(connection, table);
+            if (columns.Contains("LiveRating") && metadataLiveRating is not null)
+                AddSet("LiveRating", metadataLiveRating.Value);
+            if (columns.Contains("LiveRaters") && metadataLiveRaters is not null)
+                AddSet("LiveRaters", metadataLiveRaters.Value);
 
             if (setClauses.Count == 0) continue;
 
@@ -129,6 +145,42 @@ public static class ContentDbUpdater
         cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name LIMIT 1";
         cmd.Parameters.AddWithValue("@name", table);
         return cmd.ExecuteScalar() is not null;
+    }
+
+    private static HashSet<string> GetTableColumns(SqliteConnection connection, string table)
+    {
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"PRAGMA table_info(\"{table.Replace("\"", "\"\"")}\")";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            columns.Add(reader.GetString(1));
+        return columns;
+    }
+
+    private static string FormatNumber(double value) =>
+        value.ToString("0.################", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string FormatNumber(int value) =>
+        value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static void AddRatingChanges(List<ContentDbFieldChange> changes, SqliteDataReader reader,
+        HashSet<string> columns, int firstOptionalIndex, ContentDbMetadata metadata)
+    {
+        int index = firstOptionalIndex;
+        if (columns.Contains("LiveRating"))
+        {
+            string? oldValue = reader.IsDBNull(index) ? null :
+                Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture);
+            AddIfChanged(changes, "LiveRating", oldValue, metadata.LiveRating is null ? null : FormatNumber(metadata.LiveRating.Value));
+            index++;
+        }
+        if (columns.Contains("LiveRaters"))
+        {
+            string? oldValue = reader.IsDBNull(index) ? null :
+                Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture);
+            AddIfChanged(changes, "LiveRaters", oldValue, metadata.LiveRaters is null ? null : FormatNumber(metadata.LiveRaters.Value));
+        }
     }
 
     /// <summary>Every distinct Title ID present in ContentItems or DvdCache, as 8-character hex
@@ -175,7 +227,11 @@ public static class ContentDbUpdater
             foreach (string table in tables)
             {
                 using var cmd = connection.CreateCommand();
-                cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
+                var columns = GetTableColumns(connection, table);
+                bool hasLiveRating = columns.Contains("LiveRating");
+                bool hasLiveRaters = columns.Contains("LiveRaters");
+                string optional = (hasLiveRating ? ", LiveRating" : "") + (hasLiveRaters ? ", LiveRaters" : "");
+                cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
                 cmd.Parameters.AddWithValue("@titleId", titleId);
                 using var reader = cmd.ExecuteReader();
                 if (!reader.Read()) continue;
@@ -187,6 +243,8 @@ public static class ContentDbUpdater
                 AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), item.Metadata.Publisher);
                 AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), item.Metadata.Developer);
                 AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), item.Metadata.ReleaseDate);
+                if (hasLiveRating || hasLiveRaters)
+                    AddRatingChanges(changes, reader, columns, 5, item.Metadata);
 
                 if (changes.Count > 0)
                     results.Add(new ContentDbBatchChange(item.HexTitleId, currentName, changes));
@@ -230,6 +288,11 @@ public static class ContentDbUpdater
                 AddSet("Publisher", item.Metadata.Publisher);
                 AddSet("Developer", item.Metadata.Developer);
                 AddSet("ReleaseDate", item.Metadata.ReleaseDate);
+                var columns = GetTableColumns(connection, table);
+                if (columns.Contains("LiveRating") && item.Metadata.LiveRating is not null)
+                    AddSet("LiveRating", item.Metadata.LiveRating.Value);
+                if (columns.Contains("LiveRaters") && item.Metadata.LiveRaters is not null)
+                    AddSet("LiveRaters", item.Metadata.LiveRaters.Value);
 
                 if (setClauses.Count == 0) continue;
 
