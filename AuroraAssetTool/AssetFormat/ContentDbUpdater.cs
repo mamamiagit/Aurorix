@@ -40,7 +40,8 @@ public static class ContentDbUpdater
     /// either table, or if nothing would change.
     /// </summary>
     public static List<ContentDbFieldChange> PreviewChanges(string databasePath, string hexTitleId,
-        string? titleName, string? description, string? publisher, string? developer, string? releaseDate)
+        string? titleName, string? description, string? publisher, string? developer, string? releaseDate,
+        double? liveRating = null, int? liveRaters = null)
     {
         long titleId = HexTitleIdToDecimal(hexTitleId);
         var changes = new List<ContentDbFieldChange>();
@@ -68,7 +69,8 @@ public static class ContentDbUpdater
             AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer);
             AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate);
             if (hasLiveRating || hasLiveRaters)
-                AddRatingChanges(changes, reader, columns, 5, new ContentDbMetadata(null, null, null, null, null));
+                AddRatingChanges(changes, reader, columns, 5,
+                    new ContentDbMetadata(null, null, null, null, null, liveRating, liveRaters));
             break; // ContentItems and DvdCache should already agree with each other where both exist
         }
 
