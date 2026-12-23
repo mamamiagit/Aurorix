@@ -3,6 +3,12 @@
 Aurora Asset Studio is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
 release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
 
+## Unreleased
+
+- Added an Original Xbox metadata provider using MobCat's Title ID database and the XBMC4Gamers
+  worldwide synopsis workbook. The Online Assets tab can preview and apply available metadata
+  to existing Aurora content.db entries without overwriting fields with blank source values.
+
 ## 0.6.0
 - Fixed artwork from one game ending up in another: on the Icon/Banner and Screenshots tabs the
   app now re-reads the file for the currently selected game before every replace.
