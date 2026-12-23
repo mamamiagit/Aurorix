@@ -95,43 +95,51 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         using var archive = ZipFile.OpenRead(workbookPath);
         var shared = ReadSharedStrings(archive);
-        var sheetEntry = archive.GetEntry("xl/worksheets/sheet1.xml")
-            ?? throw new InvalidDataException("The synopsis workbook has no first worksheet.");
-        using var stream = sheetEntry.Open();
-        var document = XDocument.Load(stream);
-        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-        var rows = document.Descendants(ns + "row").Select(row =>
-            row.Elements(ns + "c").ToDictionary(c => ColumnIndex((string?)c.Attribute("r") ?? ""),
-                c => ReadCell(c, ns, shared))).ToList();
-
-        int headerIndex = rows.FindIndex(row => row.Values.Any(v => NormalizeHeader(v) is "title" or "gametitle" or "xboxgametitle" or "name"));
-        if (headerIndex < 0) throw new InvalidDataException("Could not identify the title column in the synopsis workbook.");
-
-        var headers = rows[headerIndex];
-        int FindColumn(params string[] aliases)
-        {
-            foreach (var pair in headers)
-                if (aliases.Contains(NormalizeHeader(pair.Value), StringComparer.Ordinal))
-                    return pair.Key;
-            return -1;
-        }
-
-        int titleCol = FindColumn("title", "gametitle", "xboxgametitle", "name", "engname", "englishname");
-        int descriptionCol = FindColumn("synopsis", "description", "plot", "overview", "summary");
-        int publisherCol = FindColumn("publisher", "publishedby");
-        int developerCol = FindColumn("developer", "developedby");
-        int releaseCol = FindColumn("releasedate", "released", "date");
-        int genreCol = FindColumn("genre", "genres");
-
         string target = NormalizeGameName(gameName);
-        foreach (var row in rows.Skip(headerIndex + 1))
-        {
-            if (!row.TryGetValue(titleCol, out string? candidate) ||
-                !string.Equals(NormalizeGameName(candidate), target, StringComparison.Ordinal))
-                continue;
 
-            return new SynopsisFields(Get(row, descriptionCol), Get(row, publisherCol),
-                Get(row, developerCol), Get(row, releaseCol), Get(row, genreCol));
+        // The workbook is regional. Search every worksheet so PAL/Japanese-only releases are
+        // not silently missed just because the first sheet happens to be NTSC.
+        foreach (var sheetEntry in archive.Entries
+            .Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
+                     && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.FullName, StringComparer.OrdinalIgnoreCase))
+        {
+            using var stream = sheetEntry.Open();
+            var document = XDocument.Load(stream);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            var rows = document.Descendants(ns + "row").Select(row =>
+                row.Elements(ns + "c").ToDictionary(c => ColumnIndex((string?)c.Attribute("r") ?? ""),
+                    c => ReadCell(c, ns, shared))).ToList();
+
+            int headerIndex = rows.FindIndex(row => row.Values.Any(v =>
+                NormalizeHeader(v) is "title" or "gametitle" or "xboxgametitle" or "name"));
+            if (headerIndex < 0) continue;
+
+            var headers = rows[headerIndex];
+            int FindColumn(params string[] aliases)
+            {
+                foreach (var pair in headers)
+                    if (aliases.Contains(NormalizeHeader(pair.Value), StringComparer.Ordinal))
+                        return pair.Key;
+                return -1;
+            }
+
+            int titleCol = FindColumn("title", "gametitle", "xboxgametitle", "name", "engname", "englishname");
+            int descriptionCol = FindColumn("synopsis", "description", "plot", "overview", "summary");
+            int publisherCol = FindColumn("publisher", "publishedby");
+            int developerCol = FindColumn("developer", "developedby");
+            int releaseCol = FindColumn("releasedate", "released", "date");
+            int genreCol = FindColumn("genre", "genres");
+
+            foreach (var row in rows.Skip(headerIndex + 1))
+            {
+                if (!row.TryGetValue(titleCol, out string? candidate) ||
+                    !string.Equals(NormalizeGameName(candidate), target, StringComparison.Ordinal))
+                    continue;
+
+                return new SynopsisFields(Get(row, descriptionCol), Get(row, publisherCol),
+                    Get(row, developerCol), Get(row, releaseCol), Get(row, genreCol));
+            }
         }
 
         return new SynopsisFields(null, null, null, null, null);
