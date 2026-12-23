@@ -114,7 +114,7 @@ public sealed class ContentDbBatchTests : IDisposable
         Assert.Equal("Bungie", Scalar<string>(_dbPath, $"SELECT Developer FROM ContentItems WHERE TitleId = {HaloDecimal}"));
         Assert.Equal("2007-09-25", Scalar<string>(_dbPath, $"SELECT ReleaseDate FROM ContentItems WHERE TitleId = {HaloDecimal}"));
 
-        // GenreFlag/LiveRating are never written.
+        // With no incoming rating data, existing rating values and GenreFlag are preserved.
         Assert.Equal(7, Scalar<int>(_dbPath, $"SELECT GenreFlag FROM ContentItems WHERE TitleId = {HaloDecimal}"));
         Assert.Equal(4.5, Scalar<double>(_dbPath, $"SELECT LiveRating FROM ContentItems WHERE TitleId = {HaloDecimal}"));
         Assert.Equal(120, Scalar<int>(_dbPath, $"SELECT LiveRaters FROM ContentItems WHERE TitleId = {HaloDecimal}"));
