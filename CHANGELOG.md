@@ -3,6 +3,18 @@
 Aurora Asset Studio is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
 release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
 
+## 0.8.0
+- Online Assets tab simplified: fewer buttons, shorter labels, and one status line that says what
+  just happened (and wraps instead of getting cut off). Sections are now labelled Covers
+  (XboxUnity), Artwork and info (x360db) and Screenshots (IGDB); hover a button for a short
+  explanation.
+- New one-click **Get Background, Icon + Banner**: downloads all three from x360db for the
+  current game and saves them. If x360db has no icon, XboxUnity's icon is used.
+- Removed the x360db Boxart option (its covers are poor; use the XboxUnity covers).
+- Removed buttons that duplicated other features: "Fetch + Save Icon" (now part of the one-click
+  button), "Preview Metadata" (Apply Metadata already shows every change before writing) and
+  the "IGDB Credentials..." button (still available under Settings).
+
 ## 0.7.0
 - New **Batch Apply Metadata (All Games)** button (next to Batch Download All Artwork). It looks
   up every game in your content.db on x360db and shows one list of everything that would change

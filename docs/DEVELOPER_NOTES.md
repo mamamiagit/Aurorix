@@ -30,7 +30,9 @@ an Aurora dashboard `GameData` folder, similar to the "Boxart/Cover" tab of Auro
     screenshot slots you're viewing/replacing.
   - **Online Assets** — search XboxUnity.net for cover art by Title ID and browse results as a
     large slideshow (Prev/Next through full-size covers, not small thumbnails), then click
-    "Use this cover" to save your pick. Also has a button to fetch + save just the icon.
+    "Use this cover" to save your pick. Below that, one click gets the Background, Icon and
+    Banner from x360db, plus per-game metadata and IGDB screenshots. All messages for the tab
+    go to a single status line at the bottom.
 
 ## Format, in short
 
@@ -223,9 +225,21 @@ as `"Unknown Title (TitleID)"` instead of being dropped, so you can still select
 it manually. Lookups run with limited concurrency (5 at a time) to avoid hammering the API, so a
 folder with many games will take a few seconds.
 
-## Online Assets (cover/icon search)
+## Online Assets
 
-The "Online Assets" tab hits XboxUnity.net's free, no-account-required endpoints:
+The tab has three sections and one status line:
+
+- **Covers (XboxUnity):** Search Covers, browse, Use this cover.
+- **Artwork and info (x360db):** *Get Background, Icon + Banner* downloads all three for the
+  current Title ID and saves them (BK file for the background; Icon and Banner share the GL
+  file, which is loaded once and saved once). If x360db has no icon, XboxUnity's icon is used.
+  x360db **boxart is intentionally not offered** (poor quality); use the XboxUnity covers.
+  *Apply Metadata (this game)* writes title info to content.db after showing the changes; the
+  all-games version is the Batch Apply Metadata button at the top.
+- **Screenshots (IGDB):** Get Screenshots. Credentials are set once under Settings > IGDB API
+  Credentials...
+
+The XboxUnity cover search uses these free, no-account-required endpoints:
 
 - `CoverInfo.php?titleid=...` — lists available covers for a Title ID
 - `Cover.php?cid=...&size=...` — downloads a specific cover (small/medium/large)
