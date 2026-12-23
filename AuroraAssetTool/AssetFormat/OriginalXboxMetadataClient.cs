@@ -19,7 +19,7 @@ public sealed record OriginalXboxGameInfo(
 /// </summary>
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
-    private const string MobCatUrl = "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
+    private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
     private readonly string _cache = Path.Combine(
@@ -37,7 +37,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         string id = NormalizeTitleId(titleId);
         if (id.Length != 8) throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
         string? gameName = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
         if (string.IsNullOrWhiteSpace(gameName)) return null;
 
