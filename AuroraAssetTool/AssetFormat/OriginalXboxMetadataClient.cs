@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 
@@ -38,14 +39,15 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (id.Length != 8) throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
         string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
-        string? gameName = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
-        if (string.IsNullOrWhiteSpace(gameName)) return null;
+        MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
+        if (string.IsNullOrWhiteSpace(title?.Name)) return null;
 
+        string gameName = CleanDisplayName(title.Name);
         string workbookPath = await GetCachedFileAsync("XboxWorldwideGameInfo.xlsx", SynopsisUrl, cancellationToken);
-        var metadata = await Task.Run(() => FindSynopsis(workbookPath, gameName), cancellationToken);
+        var metadata = await Task.Run(() => FindSynopsis(workbookPath, title.Name), cancellationToken);
 
-        return new OriginalXboxGameInfo(id, gameName, metadata.Description, metadata.Publisher,
-            metadata.Developer, metadata.ReleaseDate, metadata.Genre);
+        return new OriginalXboxGameInfo(id, gameName, metadata.Description,
+            metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
     }
 
     private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
@@ -63,7 +65,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         return path;
     }
 
-    private static async Task<string?> LookupEnglishNameAsync(string databasePath, string titleId, CancellationToken cancellationToken)
+    private sealed record MobCatTitle(string Name, string? Publisher);
+
+    private static async Task<MobCatTitle?> LookupEnglishNameAsync(string databasePath, string titleId, CancellationToken cancellationToken)
     {
         await using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
         await connection.OpenAsync(cancellationToken);
@@ -90,8 +94,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 columns.Add(reader.GetString(1));
         }
 
-        string? idColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "titleid" or "xbeid");
-        string? nameColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "engname" or "englishname" or "gamename");
+        string? idColumn = columns.FirstOrDefault(c => NormalizeHeader(c) == "titleid");
+        string? nameColumn = columns.FirstOrDefault(c => NormalizeHeader(c) is "fullname" or "engname" or "englishname" or "gamename")
+            ?? columns.FirstOrDefault(c => NormalizeHeader(c) == "titlename");
+        string? publisherColumn = columns.FirstOrDefault(c => NormalizeHeader(c) == "publisher");
         if (idColumn is null || nameColumn is null)
             throw new InvalidDataException(
                 $"MobCat database table '{tableName}' has unexpected columns. Found: {string.Join(", ", columns)}");
@@ -99,11 +105,23 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         string quotedTable = tableName.Replace("\"", "\"\"");
         string quotedId = idColumn.Replace("\"", "\"\"");
         string quotedName = nameColumn.Replace("\"", "\"\"");
+        string publisherExpression = publisherColumn is null ? "NULL" : $"\"{publisherColumn.Replace("\"", "\"\"")}\"";
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT \"{quotedName}\" FROM \"{quotedTable}\" WHERE REPLACE(REPLACE(UPPER(\"{quotedId}\"), '0X', ''), ' ', '') = @id LIMIT 1";
+        command.CommandText = $"SELECT \"{quotedName}\", {publisherExpression} FROM \"{quotedTable}\" WHERE REPLACE(REPLACE(UPPER(\"{quotedId}\"), '0X', ''), ' ', '') = @id LIMIT 1";
         command.Parameters.AddWithValue("@id", titleId);
-        object? value = await command.ExecuteScalarAsync(cancellationToken);
-        return value is null or DBNull ? null : Convert.ToString(value);
+        await using var result = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await result.ReadAsync(cancellationToken)) return null;
+        string? name = result.IsDBNull(0) ? null : result.GetString(0);
+        string? publisher = result.IsDBNull(1) ? null : result.GetString(1);
+        return string.IsNullOrWhiteSpace(name) ? null : new MobCatTitle(name, publisher);
+    }
+
+    private static string CleanDisplayName(string name)
+    {
+        string cleaned = Regex.Replace(name, @"\s*\((USA|US|World|Europe|PAL|NTSC|Japan|JPN|Asia|Korea|Australia|Germany|France|Italy|Spain)(?:\s+[^()]*)?\)\s*$",
+            "", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s*\(Rev(?:ision)?\s*\d+\)\s*$", "", RegexOptions.IgnoreCase);
+        return cleaned.Trim();
     }
 
     private sealed record SynopsisFields(string? Description, string? Publisher, string? Developer, string? ReleaseDate, string? Genre);
