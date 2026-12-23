@@ -83,7 +83,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             throw new InvalidDataException("MobCat's database schema changed. Expected Title_ID and ENG_Name columns.");
 
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT \"{nameColumn}\" FROM \"TitleIDs\" WHERE UPPER(REPLACE(REPLACE(\"{idColumn}\", '0x', ''), ' ', '')) = @id LIMIT 1";
+        command.CommandText = $"SELECT \"{nameColumn}\" FROM \"TitleIDs\" WHERE REPLACE(REPLACE(UPPER(\"{idColumn}\"), '0X', ''), ' ', '') = @id LIMIT 1";
         command.Parameters.AddWithValue("@id", titleId);
         object? value = await command.ExecuteScalarAsync(cancellationToken);
         return value is null or DBNull ? null : Convert.ToString(value);
