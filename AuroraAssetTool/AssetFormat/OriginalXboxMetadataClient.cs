@@ -176,10 +176,12 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private static string NormalizeHeader(string? value) =>
         new((value ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
-    private static string NormalizeGameName(string? value) =>
-        string.Join(' ', (value ?? "").ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c))
-            .ToArray()).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries) is var parts
-            ? string.Join(' ', parts) : "";
+    private static string NormalizeGameName(string? value)
+    {
+        string cleaned = new((value ?? "").ToLowerInvariant()
+            .Where(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c)).ToArray());
+        return string.Join(" ", cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
 
     private static string NormalizeTitleId(string value) =>
         value.Trim().Replace("0x", "", StringComparison.OrdinalIgnoreCase).ToUpperInvariant();
