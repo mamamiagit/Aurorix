@@ -519,7 +519,7 @@ public sealed class MainForm : Form
         _batchDownloadButton.Click += async (_, _) => await BatchDownloadAllArtworkAsync();
         toolsRow.Controls.Add(_batchDownloadButton);
 
-        _batchMetadataButton.Text = "Batch Apply Metadata (All Games)";
+        _batchMetadataButton.Text = "Batch Apply Metadata (OG Xbox + Xbox 360)";
         _batchMetadataButton.AutoSize = true;
         _batchMetadataButton.Margin = new Padding(8, 0, 0, 0);
         _batchMetadataButton.Click += async (_, _) => await BatchApplyX360DbMetadataAsync();
@@ -2023,10 +2023,9 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// "Apply to all games": looks up every game found in content.db on x360db, shows one list of
-    /// everything that would change, and - only if confirmed - saves a backup copy of content.db
-    /// and writes all the changes in a single transaction. Same rules as the single-game
-    /// version: existing rows only, non-empty values only, GenreFlag/LiveRating never touched.
+    /// Looks up every Title ID in both metadata sources. Original Xbox is checked first using
+    /// MobCat's exact Title ID index; IDs not found there fall back to x360db. All proposed
+    /// changes are combined into one preview and written only after confirmation and backup.
     /// </summary>
     private async Task BatchApplyX360DbMetadataAsync()
     {
@@ -2054,66 +2053,130 @@ public sealed class MainForm : Form
                 return;
             }
 
-            // Look every game up on x360db (static file host - 5 at a time is polite enough).
-            var infos = new X360DbGameInfo?[titleIds.Count];
-            int completed = 0;
-            using var throttle = new SemaphoreSlim(5);
-            var lookups = titleIds.Select(async (titleId, index) =>
+            // Warm the Original Xbox client's cached source files before concurrent lookups.
+            // This avoids multiple first-run downloads racing to the same temporary cache file.
+            var originalInfos = new OriginalXboxGameInfo?[titleIds.Count];
+            int originalErrors = 0;
+            try
             {
-                await throttle.WaitAsync();
-                try
+                originalInfos[0] = await _originalXbox.GetGameInfoAsync(titleIds[0]);
+            }
+            catch
+            {
+                originalErrors++;
+            }
+
+            int originalCompleted = 1;
+            using (var throttle = new SemaphoreSlim(3))
+            {
+                var originalLookups = titleIds.Skip(1).Select(async (titleId, offset) =>
                 {
-                    infos[index] = await _x360Db.GetGameInfoAsync(titleId);
-                }
-                catch
+                    await throttle.WaitAsync();
+                    try
+                    {
+                        originalInfos[offset + 1] = await _originalXbox.GetGameInfoAsync(titleId);
+                    }
+                    catch
+                    {
+                        Interlocked.Increment(ref originalErrors);
+                    }
+                    finally
+                    {
+                        throttle.Release();
+                        int done = Interlocked.Increment(ref originalCompleted);
+                        if (IsHandleCreated)
+                            BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text =
+                                $"Checking Original Xbox metadata... {done}/{titleIds.Count}"));
+                    }
+                });
+                await Task.WhenAll(originalLookups);
+            }
+
+            var x360Indexes = Enumerable.Range(0, titleIds.Count)
+                .Where(i => originalInfos[i] is null).ToList();
+            var x360Infos = new X360DbGameInfo?[titleIds.Count];
+            int x360Completed = 0;
+            using (var throttle = new SemaphoreSlim(5))
+            {
+                var x360Lookups = x360Indexes.Select(async index =>
                 {
-                    // leave null: counted as "not found" below
-                }
-                finally
-                {
-                    throttle.Release();
-                    int done = Interlocked.Increment(ref completed);
-                    if (IsHandleCreated)
-                        BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text = $"Looking up games on x360db... {done}/{titleIds.Count}"));
-                }
-            });
-            await Task.WhenAll(lookups);
+                    await throttle.WaitAsync();
+                    try
+                    {
+                        x360Infos[index] = await _x360Db.GetGameInfoAsync(titleIds[index]);
+                    }
+                    catch
+                    {
+                        // A failed lookup is left alone, just like a title absent from x360db.
+                    }
+                    finally
+                    {
+                        throttle.Release();
+                        int done = Interlocked.Increment(ref x360Completed);
+                        if (IsHandleCreated)
+                            BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text =
+                                $"Checking Xbox 360 metadata... {done}/{x360Indexes.Count}"));
+                    }
+                });
+                await Task.WhenAll(x360Lookups);
+            }
 
             var items = new List<ContentDbBatchItem>();
+            var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            int originalCount = 0;
+            int x360Count = 0;
             for (int i = 0; i < titleIds.Count; i++)
             {
-                var info = infos[i];
-                if (info is null) continue;
-                items.Add(new ContentDbBatchItem(titleIds[i], new ContentDbMetadata(
-                    info.TitleFull, info.DescriptionFull, info.Publisher, info.Developer, NormalizeReleaseDate(info.ReleaseDate))));
-            }
-            int notFound = titleIds.Count - items.Count;
+                if (originalInfos[i] is { } originalInfo)
+                {
+                    items.Add(new ContentDbBatchItem(titleIds[i], new ContentDbMetadata(
+                        originalInfo.TitleName, originalInfo.Description, originalInfo.Publisher,
+                        originalInfo.Developer, NormalizeReleaseDate(originalInfo.ReleaseDate))));
+                    sources[titleIds[i]] = "Original Xbox";
+                    originalCount++;
+                    continue;
+                }
 
+                if (x360Infos[i] is { } x360Info)
+                {
+                    items.Add(new ContentDbBatchItem(titleIds[i], new ContentDbMetadata(
+                        x360Info.TitleFull, x360Info.DescriptionFull, x360Info.Publisher,
+                        x360Info.Developer, NormalizeReleaseDate(x360Info.ReleaseDate))));
+                    sources[titleIds[i]] = "Xbox 360";
+                    x360Count++;
+                }
+            }
+
+            int notFound = titleIds.Count - items.Count;
             if (items.Count == 0)
             {
-                _toolsStatusLabel.Text = "x360db had nothing for these games. If you're sure you're online, try again later.";
+                _toolsStatusLabel.Text = $"Neither metadata source found these {titleIds.Count} games. " +
+                    "If you're online, try again later.";
                 return;
             }
 
-            _toolsStatusLabel.Text = "Comparing with content.db...";
+            _toolsStatusLabel.Text = "Comparing metadata with content.db...";
             List<ContentDbBatchChange> changes = await Task.Run(() => ContentDbUpdater.PreviewBatch(dbPath, items));
 
             if (changes.Count == 0)
             {
-                _toolsStatusLabel.Text = $"No changes to make - content.db already matches x360db for the {items.Count} game(s) it knows.";
+                _toolsStatusLabel.Text = $"No changes to make. Original Xbox: {originalCount}, Xbox 360: {x360Count}.";
                 return;
             }
 
             int fieldCount = changes.Sum(c => c.Changes.Count);
             var report = new System.Text.StringBuilder();
-            report.AppendLine($"x360db knows {items.Count} of the {titleIds.Count} item(s) in content.db" +
-                (notFound > 0 ? $" ({notFound} not found there - those are left alone)." : "."));
+            report.AppendLine($"Original Xbox database matched {originalCount} game(s).");
+            report.AppendLine($"x360db matched {x360Count} additional Xbox 360 game(s).");
+            report.AppendLine($"{notFound} of {titleIds.Count} game(s) were not found by either source and will be left alone.");
+            if (originalErrors > 0)
+                report.AppendLine($"Original Xbox lookup errors: {originalErrors}. Those IDs were also checked against x360db.");
             report.AppendLine($"{changes.Count} game(s) would change, {fieldCount} field(s) in total.");
             report.AppendLine("A backup copy of content.db is saved next to it before anything is written.");
             report.AppendLine();
             foreach (var game in changes.OrderBy(c => c.CurrentTitleName ?? c.HexTitleId, StringComparer.OrdinalIgnoreCase))
             {
-                report.AppendLine($"{game.CurrentTitleName ?? "(no name)"} ({game.HexTitleId})");
+                report.AppendLine($"{game.CurrentTitleName ?? "(no name)"} ({game.HexTitleId}) [{sources.GetValueOrDefault(game.HexTitleId, "Unknown source")}]");
                 foreach (var change in game.Changes)
                     report.AppendLine($"  {change.Field}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
                 report.AppendLine();
@@ -2125,7 +2188,7 @@ public sealed class MainForm : Form
                 return;
             }
 
-            var changedIds = new HashSet<string>(changes.Select(c => c.HexTitleId));
+            var changedIds = new HashSet<string>(changes.Select(c => c.HexTitleId), StringComparer.OrdinalIgnoreCase);
             var changedItems = items.Where(i => changedIds.Contains(i.HexTitleId)).ToList();
 
             _toolsStatusLabel.Text = "Saving a backup of content.db...";
