@@ -4,7 +4,7 @@ use aurora_core::{
     AssetFile, Compression,
 };
 use eframe::egui;
-use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
+use std::{path::{Path, PathBuf}, sync::mpsc::{self, Receiver}, thread};
 
 enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
@@ -96,9 +96,12 @@ impl AuroraApp {
         let temp = path.with_extension("asset.tmp");
         let result = std::fs::File::create(&temp)
             .map_err(aurora_core::AssetError::from)
-            .and_then(|file| asset.write(file));
+            .and_then(|mut file| {
+                asset.write(&mut file)?;
+                file.sync_all().map_err(aurora_core::AssetError::from)
+            });
         match result {
-            Ok(()) => match std::fs::rename(&temp, &path) {
+            Ok(()) => match replace_file(&temp, &path) {
                 Ok(()) => self.status = format!("Saved {}", path.display()),
                 Err(error) => { let _ = std::fs::remove_file(&temp); self.status = format!("Save failed: {error}"); }
             },
@@ -481,10 +484,17 @@ impl AuroraApp {
                         ui.end_row();
                         for row in &mut page.rows {
                             for value in row {
-                                let mut display = value.clone().unwrap_or_else(|| "NULL".into());
-                                if ui.add_sized([140.0, 24.0], egui::TextEdit::singleline(&mut display)).changed() {
-                                    *value = if display == "NULL" { None } else { Some(display) };
-                                }
+                                ui.horizontal(|ui| {
+                                    let mut is_null = value.is_none();
+                                    if ui.checkbox(&mut is_null, "NULL").changed() {
+                                        *value = if is_null { None } else { Some(String::new()) };
+                                    }
+                                    if let Some(text) = value {
+                                        ui.add_sized([100.0, 24.0], egui::TextEdit::singleline(text));
+                                    } else {
+                                        ui.label("SQL NULL");
+                                    }
+                                });
                             }
                             ui.end_row();
                         }
@@ -615,12 +625,74 @@ fn slot_name(index: usize) -> &'static str {
 }
 
 
+#[cfg(windows)]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    let source_wide = source.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+    let destination_wide = destination.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+
+    #[link(name = "Kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing_name: *const u16, new_name: *const u16, flags: u32) -> i32;
+    }
+
+    let succeeded = unsafe {
+        MoveFileExW(
+            source_wide.as_ptr(),
+            destination_wide.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if succeeded == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::rename(source, destination)
+}
+
 fn main() -> eframe::Result<()> {
     eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
 }
 
 
+
+#[cfg(test)]
+mod file_replace_tests {
+    use super::replace_file;
+
+    #[test]
+    fn replaces_an_existing_destination() {
+        let root = std::env::temp_dir().join(format!(
+            "aurorix-file-replace-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("asset.tmp");
+        let destination = root.join("asset.asset");
+        std::fs::write(&source, b"new asset").unwrap();
+        std::fs::write(&destination, b"old asset").unwrap();
+
+        replace_file(&source, &destination).unwrap();
+
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new asset");
+        assert!(!source.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
 
 #[cfg(test)]
 mod artwork_result_tests {
