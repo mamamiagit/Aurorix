@@ -76,7 +76,7 @@ public sealed class X360DbClientTests
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
 
             if (uri.Host == "xenia-manager.github.io")
-                return JsonResponse($"{{\\"artwork\\":{{\\"boxart\\":\\"{artworkUrl}\\"}}}}");
+                return JsonResponse($$"""{"artwork":{"boxart":"{{artworkUrl}}"}}""");
 
             if (uri.Host == "download.xbox.com")
                 externalRequestMade = true;
