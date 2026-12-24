@@ -46,16 +46,7 @@ pub struct AssetFile {
 impl AssetFile {
     pub fn read<R: Read>(mut reader: R) -> Result<Self> {
         let mut header = [0u8; ASSET_HEADER_SIZE];
-        reader.read_exact(&mut header).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                AssetError::TruncatedHeader {
-                    expected: ASSET_HEADER_SIZE,
-                    actual: 0,
-                }
-            } else {
-                AssetError::Io(e)
-            }
-        })?;
+        read_header(&mut reader, &mut header)?;
 
         let magic = u32::from_be_bytes(header[0..4].try_into().expect("fixed header range"));
         if magic != MAGIC {
@@ -363,6 +354,22 @@ impl AssetFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn reports_the_actual_number_of_bytes_read_from_a_truncated_header() {
+        let input = Cursor::new(vec![0xAA; 137]);
+
+        let error = AssetFile::read(input).unwrap_err();
+
+        assert!(matches!(
+            error,
+            AssetError::TruncatedHeader {
+                expected: ASSET_HEADER_SIZE,
+                actual: 137
+            }
+        ));
+    }
 
     #[test]
     fn rejects_non_asset_input() {
