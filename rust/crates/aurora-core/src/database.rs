@@ -435,7 +435,11 @@ fn valid_iso_date(value: &str) -> bool {
 }
 
 fn parse_title_id(value: &str) -> Result<i64> {
-    let value = value.trim().trim_start_matches("0x");
+    let value = value.trim();
+    let value = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
     if value.len() != 8 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AssetError::Database(
             "Title ID must contain exactly eight hexadecimal characters".into(),
