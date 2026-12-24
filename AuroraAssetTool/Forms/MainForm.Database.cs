@@ -358,6 +358,7 @@ public sealed partial class MainForm
         try
         {
             int updated = editor.SaveChanges(currentTable);
+            currentTable.AcceptChanges();
             _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s). Backup: {Path.GetFileName(editor.LastBackupPath ?? "content.db backup")}";
         }
         catch (Exception ex)
