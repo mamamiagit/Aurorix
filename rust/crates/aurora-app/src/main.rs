@@ -409,7 +409,12 @@ impl AuroraApp {
                 ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true));
                 if ui.button("Search IGDB").clicked() { self.start_igdb_search(); }
             });
-            if !self.igdb_screenshots.is_empty() {
+            let igdb_results_match =
+                self.igdb_result_game_name.as_deref().is_some_and(|name|
+                    name.trim().eq_ignore_ascii_case(self.igdb_game_name.trim())) &&
+                self.igdb_result_title_id.as_deref().is_some_and(|id|
+                    id.trim().eq_ignore_ascii_case(self.title_id.trim()));
+            if igdb_results_match && !self.igdb_screenshots.is_empty() {
                 egui::ComboBox::from_id_salt("igdb-screenshot")
                     .selected_text(self.igdb_screenshots.get(self.igdb_selected).map(String::as_str).unwrap_or("Select screenshot"))
                     .show_ui(ui, |ui| {
