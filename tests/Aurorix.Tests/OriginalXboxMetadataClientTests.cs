@@ -28,7 +28,7 @@ public sealed class OriginalXboxMetadataClientTests
             using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
 
             await Assert.ThrowsAsync<HttpRequestException>(() =>
-                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://www.mobcat.zip/XboxIDs/titleIDs.db"));
+                client.GetGameInfoAsync("4D530004"));
 
             Assert.NotNull(requestedUri);
             Assert.Equal("www.mobcat.zip", requestedUri!.Host);
