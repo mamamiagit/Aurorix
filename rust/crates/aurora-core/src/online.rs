@@ -292,6 +292,16 @@ fn normalize_title_id(value: &str) -> Result<String> {
     Ok(id)
 }
 
+fn exact_title_name(items: &[Value], title_id: &str) -> Option<String> {
+    items.iter().find(|item| {
+        item.get("TitleID")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.eq_ignore_ascii_case(title_id))
+    })
+    .and_then(|item| item.get("Name").and_then(Value::as_str))
+    .map(str::to_owned)
+}
+
 /// XboxUnity's public artwork endpoints. These endpoints are community-operated and may be unavailable.
 const XBOXUNITY_RESOURCES_BASE: &str = "https://xboxunity.net/Resources/Lib";
 
@@ -348,19 +358,7 @@ impl XboxUnityClient {
         let Some(items) = json.get("Items").and_then(Value::as_array) else {
             return Ok(None);
         };
-        let mut first = None;
-        for item in items {
-            let name = item.get("Name").and_then(Value::as_str).map(str::to_owned);
-            first.get_or_insert(name.clone().unwrap_or_default());
-            if item
-                .get("TitleID")
-                .and_then(Value::as_str)
-                .is_some_and(|value| value.eq_ignore_ascii_case(&id))
-            {
-                return Ok(name);
-            }
-        }
-        Ok(first.filter(|value| !value.is_empty()))
+        Ok(exact_title_name(items, &id))
     }
 }
 
@@ -618,6 +616,17 @@ mod tests {
         assert!(secure_marketplace_url("https://download.xbox.com:8443/artwork.jpg").is_err());
         assert!(secure_marketplace_url("https://user@download.xbox.com/artwork.jpg").is_err());
         assert!(secure_marketplace_url("http://download.xbox.com:8080/artwork.jpg").is_err());
+    }
+
+    #[test]
+    fn xboxunity_title_lookup_rejects_near_matches_without_an_exact_title_id() {
+        let items = vec![
+            serde_json::json!({"TitleID":"53450813","Name":"Different game"}),
+            serde_json::json!({"TitleID":"53450812","Name":"SONIC UNLEASHED"}),
+        ];
+
+        assert_eq!(exact_title_name(&items, "53450812"), Some("SONIC UNLEASHED".into()));
+        assert_eq!(exact_title_name(&items[..1], "53450812"), None);
     }
 
     #[test]
