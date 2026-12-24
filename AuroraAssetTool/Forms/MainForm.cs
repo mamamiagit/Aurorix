@@ -348,7 +348,7 @@ public sealed class MainForm : Form
 
         if (e.Index < combo.Items.Count)
         {
-            string text = combo.GetItemText(combo.Items[e.Index]);
+            string text = combo.GetItemText(combo.Items[e.Index]) ?? string.Empty;
             TextRenderer.DrawText(e.Graphics, text, combo.Font, e.Bounds, isSelected ? selectedFore : fore,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
@@ -1441,7 +1441,7 @@ public sealed class MainForm : Form
         _slidePrevButton.Text = "< Prev";
         _slidePrevButton.AutoSize = true;
         _slidePrevButton.Enabled = false;
-        _slidePrevButton.Click += (_, _) => ShowSlide(_currentCoverIndex - 1);
+        _slidePrevButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex - 1);
         navRow.Controls.Add(_slidePrevButton);
 
         _slideCounterLabel.AutoSize = true;
@@ -1452,7 +1452,7 @@ public sealed class MainForm : Form
         _slideNextButton.Text = "Next >";
         _slideNextButton.AutoSize = true;
         _slideNextButton.Enabled = false;
-        _slideNextButton.Click += (_, _) => ShowSlide(_currentCoverIndex + 1);
+        _slideNextButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex + 1);
         navRow.Controls.Add(_slideNextButton);
 
         _slideCaptionLabel.AutoSize = true;
