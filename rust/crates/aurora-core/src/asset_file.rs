@@ -467,15 +467,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_huge_declared_image_data_without_reserving_it() {
+    fn rejects_oversized_declared_image_data_before_reading() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
-        bytes[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        bytes[8..12].copy_from_slice(&((MAX_IMAGE_DATA_LEN as u32) + 1).to_be_bytes());
 
         assert!(matches!(
             AssetFile::read(&bytes[..]),
-            Err(AssetError::TruncatedImageData)
+            Err(AssetError::DataTooLarge)
         ));
     }
 
