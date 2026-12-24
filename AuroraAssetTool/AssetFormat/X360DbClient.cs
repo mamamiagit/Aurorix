@@ -86,7 +86,7 @@ public sealed class X360DbClient : IDisposable
                 GetString(artEl, "icon"));
         }
 
-        return new X360DbGameInfo(titleId, titleFull, genre, developer, publisher, releaseDate, userRating, descriptionFull, artwork);
+        return new X360DbGameInfo(normalizedTitleId, titleFull, genre, developer, publisher, releaseDate, userRating, descriptionFull, artwork);
     }
 
     private static string NormalizeTitleId(string titleId)
