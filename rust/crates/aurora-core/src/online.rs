@@ -215,7 +215,7 @@ impl IgdbClient {
             return Err(AssetError::Online(format!("IGDB search returned {}", response.status())));
         }
         let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
-        Ok(extract_exact_game_screenshots(&json, game_name, max_results))
+        Ok(Self::extract_exact_game_screenshots(&json, game_name, max_results))
     }
 
 
@@ -270,10 +270,10 @@ mod tests {
             {"name":"Halo 2","screenshots":[{"image_id":"alternate_edition"}]}
         ]);
         assert_eq!(
-            extract_exact_game_screenshots(&response, "halo 2", 10),
+            IgdbClient::extract_exact_game_screenshots(&response, "halo 2", 10),
             vec!["halo2_a".to_owned(), "halo2_b".to_owned()]
         );
-        assert!(extract_exact_game_screenshots(&response, "Halo", 10).is_empty());
+        assert!(IgdbClient::extract_exact_game_screenshots(&response, "Halo", 10).is_empty());
     }
 
     #[test]
