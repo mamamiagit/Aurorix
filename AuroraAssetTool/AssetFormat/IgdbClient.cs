@@ -96,6 +96,7 @@ public sealed class IgdbClient : IDisposable
         foreach (var game in doc.RootElement.EnumerateArray())
         {
             if (!game.TryGetProperty("name", out var nameElement) ||
+                nameElement.ValueKind != JsonValueKind.String ||
                 !string.Equals(nameElement.GetString(), gameName.Trim(), StringComparison.OrdinalIgnoreCase))
                 continue;
 
