@@ -863,8 +863,7 @@ public sealed partial class MainForm : Form
             {
                 var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
                 byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large");
-                using var ms = new MemoryStream(coverBytes);
-                using var bitmap = new Bitmap(ms);
+                using var bitmap = ImageIO.LoadBitmap(coverBytes);
                 Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
                 {
@@ -890,8 +889,7 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId);
-            using var ms = new MemoryStream(iconBytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(iconBytes);
             var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
@@ -1826,9 +1824,7 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
+            var image = ImageIO.LoadBitmap(bytes);
             if (box.IsDisposed)
             {
                 image.Dispose();
@@ -1870,9 +1866,7 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
+            var image = ImageIO.LoadBitmap(bytes);
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
@@ -1924,8 +1918,7 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(bytes);
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
@@ -2073,8 +2066,7 @@ public sealed partial class MainForm : Form
             for (int i = 0; i < screenshots.Count && i < 20; i++)
             {
                 byte[] bytes = await igdb.DownloadImageAsync(screenshots[i].ImageId);
-                using var ms = new MemoryStream(bytes);
-                using var bitmap = new Bitmap(ms);
+                using var bitmap = ImageIO.LoadBitmap(bytes);
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
                 saved++;
             }
@@ -2253,8 +2245,7 @@ public sealed partial class MainForm : Form
     {
         try
         {
-            using var ms = new MemoryStream(imageBytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(imageBytes);
             file.ReplaceImage(type, bitmap, _useCompression);
             return true;
         }
