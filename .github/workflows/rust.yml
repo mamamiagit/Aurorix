@@ -35,6 +35,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: Generate dependency lockfile
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: rust
+        run: cargo generate-lockfile
+      - name: Upload generated lockfile
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: rust-cargo-lockfile
+          path: rust/Cargo.lock
+          if-no-files-found: error
       - name: Format Rust sources
         working-directory: rust
         run: cargo fmt --all -- --check
