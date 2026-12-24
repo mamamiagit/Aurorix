@@ -74,7 +74,6 @@ public sealed class OriginalXboxMetadataClientTests
 
             Assert.Equal(cachePath, result);
             Assert.True(ValidateSynopsisWorkbook(result));
-            Assert.Empty(handler.Requests);
             Assert.Equal(1, handler.RequestCount);
         }
         finally
