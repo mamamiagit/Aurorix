@@ -4,6 +4,7 @@ Aurorix is in **beta**. Releases stay within the 0.9.x version series until the 
 stable release, 1.0.0. Y = features and bug fixes, Z = tiny tweaks.
 
 ## 0.9.1
+- Move the Windows application and CI to supported .NET 10 LTS, updating the SQLite and DPAPI packages to 10.0.16.
 - Improve Original Xbox metadata matching by normalizing leading articles, merging non-empty
   provider values, and using x360db when important fields are missing.
 - Report batch metadata provider failures separately from confirmed games that were not found.
