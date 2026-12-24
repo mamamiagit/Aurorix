@@ -236,7 +236,7 @@ public static class ContentDbUpdater
         connection.Open();
         var tables = TablesWithMetadata.Where(t => TableExists(connection, t)).ToList();
 
-        foreach (var item in batchItems)
+        foreach (var item in items)
         {
             long titleId = HexTitleIdToDecimal(item.HexTitleId);
             string? currentName = null;
