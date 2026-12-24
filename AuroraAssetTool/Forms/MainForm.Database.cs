@@ -228,9 +228,11 @@ public sealed partial class MainForm
 
     private void LoadContentDatabase()
     {
-        if (!ConfirmDatabaseTableTransition()) return;
+        // Resolve the replacement path before asking about unsaved edits. Cancelling the
+        // file picker must not discard or save the currently open table.
         string? dbPath = LocateContentDb();
         if (dbPath is null) return;
+        if (!ConfirmDatabaseTableTransition()) return;
 
         SqliteTableEditor? newEditor = null;
         try
