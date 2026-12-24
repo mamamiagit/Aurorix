@@ -1,5 +1,6 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
+    image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     AssetFile, Compression,
 };
@@ -186,7 +187,7 @@ impl AuroraApp {
         else {
             return;
         };
-        let image = match image::open(&path) {
+        let image = match decode_image_path(&path) {
             Ok(image) => image.to_rgba8(),
             Err(error) => {
                 self.status = format!("Image import failed: {error}");
@@ -447,7 +448,7 @@ impl AuroraApp {
                     return;
                 }
                 match bytes {
-                    Some(bytes) => match image::load_from_memory(&bytes) {
+                    Some(bytes) => match decode_image_bytes(&bytes) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
                                 match asset.replace_image(
