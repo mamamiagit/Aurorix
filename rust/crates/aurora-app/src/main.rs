@@ -508,7 +508,11 @@ impl AuroraApp {
                 self.online_status = "Online request stopped unexpectedly.".into();
                 self.online_rx = None;
             }
-            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Empty) => {
+                // eframe may sleep while idle. Keep polling until the worker sends its result
+                // so completed network requests appear without requiring another user input.
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
         }
     }
 }
@@ -1037,6 +1041,31 @@ mod database_backup_path_tests {
         assert!(!second.exists());
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod online_poll_tests {
+    use super::AuroraApp;
+    use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    fn pending_online_request_schedules_a_repaint() {
+        let mut app = AuroraApp::default();
+        let (_sender, receiver) = mpsc::channel();
+        app.online_rx = Some(receiver);
+
+        let context = egui::Context::default();
+        let output = context.run(egui::RawInput::default(), |context| {
+            app.poll_online(context);
+        });
+        let repaint_delay = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .expect("root viewport output")
+            .repaint_delay;
+
+        assert!(repaint_delay <= Duration::from_millis(50));
     }
 }
 
