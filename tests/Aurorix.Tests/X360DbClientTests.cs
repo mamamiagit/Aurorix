@@ -34,7 +34,7 @@ public sealed class X360DbClientTests
         byte[]? artwork = await client.DownloadArtworkAsync("0x4d5307e6", "boxart");
 
         Assert.Equal(new byte[] { 1, 2, 3, 4 }, artwork);
-        Uri xboxRequest = Assert.Single(requestedUris.Where(uri => uri.Host == "download.xbox.com"));
+        Uri xboxRequest = Assert.Single(requestedUris, uri => uri.Host == "download.xbox.com");
         Assert.Equal(Uri.UriSchemeHttps, xboxRequest.Scheme);
         Assert.True(xboxRequest.IsDefaultPort);
     }
@@ -72,8 +72,7 @@ public sealed class X360DbClientTests
         using var handler = new StubHandler(request =>
         {
             Uri uri = request.RequestUri!;
-            if (uri.Host == "xenia-manager.github.io" &&
-                uri.AbsolutePath.EndsWith("/artwork/boxart.jpg", StringComparison.Ordinal))
+            if (uri.AbsolutePath.EndsWith("/artwork/boxart.jpg", StringComparison.Ordinal))
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
 
             if (uri.Host == "xenia-manager.github.io")
