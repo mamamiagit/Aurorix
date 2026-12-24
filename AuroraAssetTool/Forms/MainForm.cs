@@ -602,21 +602,30 @@ public sealed class MainForm : Form
         var report = new System.Text.StringBuilder();
         int gamesWithGaps = 0;
 
-        foreach (var folderName in folders)
+        try
         {
-            string titleId = folderName![..8];
-            string folderPath = Path.Combine(gameData, folderName);
-            var missing = new List<string>();
-
-            CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, "Boxart/Cover", missing);
-            CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, "Background", missing);
-            CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, "Icon", missing);
-
-            if (missing.Count > 0)
+            foreach (var folderName in folders)
             {
-                gamesWithGaps++;
-                report.AppendLine($"{titleId}: missing {string.Join(", ", missing)}");
+                string titleId = folderName![..8];
+                string folderPath = Path.Combine(gameData, folderName);
+                var missing = new List<string>();
+
+                CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, "Boxart/Cover", missing);
+                CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, "Background", missing);
+                CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, "Icon", missing);
+
+                if (missing.Count > 0)
+                {
+                    gamesWithGaps++;
+                    report.AppendLine($"{titleId}: missing {string.Join(", ", missing)}");
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "check artwork in the GameData folder", gameData),
+                "Artwork check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
         }
 
         string summary = gamesWithGaps == 0
@@ -633,8 +642,25 @@ public sealed class MainForm : Form
 
         try
         {
+            _ = File.GetAttributes(path);
             var file = AssetFile.Load(path);
             if (!file.HasImage(type)) missing.Add(label);
+        }
+        catch (FileNotFoundException)
+        {
+            missing.Add(label);
+        }
+        catch (EndOfStreamException)
+        {
+            missing.Add($"{label} (unreadable)");
+        }
+        catch (InvalidDataException)
+        {
+            missing.Add($"{label} (unreadable)");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw;
         }
         catch
         {
