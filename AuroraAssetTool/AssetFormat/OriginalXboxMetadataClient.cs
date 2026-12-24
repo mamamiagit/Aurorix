@@ -352,8 +352,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             after.Refresh();
             bool fileChanged = !after.Exists || before.Length != after.Length ||
                 before.LastWriteTimeUtc != after.LastWriteTimeUtc;
-            bool watcherChanged = Volatile.Read(ref _workbookChangeVersion) != changeVersion;
-            if (fileChanged || watcherChanged)
+            if (fileChanged)
             {
                 if (attempt < maxAttempts)
                 {
@@ -361,6 +360,43 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     continue;
                 }
                 throw new IOException("Original Xbox synopsis workbook kept changing while its cache fingerprint was being calculated.");
+            }
+
+            // FileSystemWatcher notifications are asynchronous. A delayed notification can
+            // arrive while hashing even though an atomic replacement has already completed.
+            // When that happens, hash a second time and accept only identical, stable content.
+            if (Volatile.Read(ref _workbookChangeVersion) != changeVersion)
+            {
+                string confirmation;
+                try
+                {
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete);
+                    confirmation = Convert.ToHexString(SHA256.HashData(stream));
+                }
+                catch (IOException) when (attempt < maxAttempts)
+                {
+                    Thread.Yield();
+                    continue;
+                }
+
+                var verified = new FileInfo(path);
+                verified.Refresh();
+                if (!verified.Exists || before.Length != verified.Length ||
+                    before.LastWriteTimeUtc != verified.LastWriteTimeUtc ||
+                    !string.Equals(fingerprint, confirmation, StringComparison.Ordinal))
+                {
+                    if (attempt < maxAttempts)
+                    {
+                        Thread.Yield();
+                        continue;
+                    }
+                    throw new IOException("Original Xbox synopsis workbook kept changing while its cache fingerprint was being calculated.");
+                }
+
+                fingerprint = confirmation;
+                after = verified;
+                changeVersion = Volatile.Read(ref _workbookChangeVersion);
             }
 
             bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
