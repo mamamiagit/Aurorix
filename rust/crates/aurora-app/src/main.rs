@@ -412,6 +412,7 @@ impl AuroraApp {
                 });
             }
             if page_changed { self.refresh_database_page(); }
+            let has_unsaved_edits = self.table_has_unsaved_edits();
             let mut save_table_clicked = false;
             let mut discard_table_clicked = false;
             if let Some(page) = &mut self.table_page {
@@ -432,7 +433,7 @@ impl AuroraApp {
                 });
                 ui.horizontal(|ui| {
                     save_table_clicked = ui.button("Save table cell edits").clicked();
-                    if self.table_has_unsaved_edits() {
+                    if has_unsaved_edits {
                         discard_table_clicked = ui.button("Discard edits and reload from database").clicked();
                     }
                 });
