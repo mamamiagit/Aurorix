@@ -318,21 +318,48 @@ public static class MetadataLookupDiagnostics
 {
     public static int CountGamesWithErrors(IReadOnlyList<bool> originalXboxFailures, IReadOnlyList<bool> x360DbFailures)
     {
-        ArgumentNullException.ThrowIfNull(originalXboxFailures);
-        ArgumentNullException.ThrowIfNull(x360DbFailures);
-        if (originalXboxFailures.Count != x360DbFailures.Count)
-            throw new ArgumentException("Provider failure lists must have the same number of entries.");
-
+        ValidateProviderLists(originalXboxFailures, x360DbFailures);
         int count = 0;
         for (int i = 0; i < originalXboxFailures.Count; i++)
             if (originalXboxFailures[i] || x360DbFailures[i]) count++;
         return count;
     }
 
-    public static int CountNotFoundGames(int totalGames, int matchedGames, int gamesWithErrors)
+    public static int CountUnresolvedGamesWithErrors(IReadOnlyList<bool> metadataFound,
+        IReadOnlyList<bool> originalXboxFailures, IReadOnlyList<bool> x360DbFailures)
     {
-        if (totalGames < 0 || matchedGames < 0 || gamesWithErrors < 0 || matchedGames + gamesWithErrors > totalGames)
-            throw new ArgumentOutOfRangeException(nameof(totalGames), "Lookup counts must be non-negative and cannot exceed the total game count.");
-        return totalGames - matchedGames - gamesWithErrors;
+        ValidateLists(metadataFound, originalXboxFailures, x360DbFailures);
+        int count = 0;
+        for (int i = 0; i < metadataFound.Count; i++)
+            if (!metadataFound[i] && (originalXboxFailures[i] || x360DbFailures[i])) count++;
+        return count;
+    }
+
+    public static int CountNotFoundGames(IReadOnlyList<bool> metadataFound,
+        IReadOnlyList<bool> originalXboxFailures, IReadOnlyList<bool> x360DbFailures)
+    {
+        ValidateLists(metadataFound, originalXboxFailures, x360DbFailures);
+        int count = 0;
+        for (int i = 0; i < metadataFound.Count; i++)
+            if (!metadataFound[i] && !originalXboxFailures[i] && !x360DbFailures[i]) count++;
+        return count;
+    }
+
+    private static void ValidateProviderLists(IReadOnlyList<bool> originalXboxFailures,
+        IReadOnlyList<bool> x360DbFailures)
+    {
+        ArgumentNullException.ThrowIfNull(originalXboxFailures);
+        ArgumentNullException.ThrowIfNull(x360DbFailures);
+        if (originalXboxFailures.Count != x360DbFailures.Count)
+            throw new ArgumentException("Provider failure lists must have the same number of entries.");
+    }
+
+    private static void ValidateLists(IReadOnlyList<bool> metadataFound,
+        IReadOnlyList<bool> originalXboxFailures, IReadOnlyList<bool> x360DbFailures)
+    {
+        ArgumentNullException.ThrowIfNull(metadataFound);
+        ValidateProviderLists(originalXboxFailures, x360DbFailures);
+        if (metadataFound.Count != originalXboxFailures.Count)
+            throw new ArgumentException("Metadata and provider failure lists must have the same number of entries.");
     }
 }
