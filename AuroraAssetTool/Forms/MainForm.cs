@@ -2497,6 +2497,11 @@ public sealed class MainForm : Form
             SetPreviewImage(_screenshotPreview, null);
             SetPreviewImage(_slidePreview, null);
             ClearSidebarThumbnails();
+            _xboxUnity.Dispose();
+            _x360Db.Dispose();
+            _igdb?.Dispose();
+            _dbEditor?.Dispose();
+            _dbCurrentTable?.Dispose();
         }
         base.Dispose(disposing);
     }
