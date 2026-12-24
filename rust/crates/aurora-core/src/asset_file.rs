@@ -516,8 +516,14 @@ mod tests {
         )
         .expect("replace first shared slot");
 
-        assert_eq!(file.image_bytes(0).expect("first slot"), Some(&[0xAA, 0xBB, 0xCC][..]));
-        assert_eq!(file.image_bytes(1).expect("second slot"), Some(&[0x11, 0x22, 0x33, 0x44][..]));
+        assert_eq!(
+            file.image_bytes(0).expect("first slot"),
+            Some(&[0xAA, 0xBB, 0xCC][..])
+        );
+        assert_eq!(
+            file.image_bytes(1).expect("second slot"),
+            Some(&[0x11, 0x22, 0x33, 0x44][..])
+        );
     }
 
     #[test]
