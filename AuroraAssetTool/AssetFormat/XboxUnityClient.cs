@@ -69,8 +69,10 @@ public sealed class XboxUnityClient : IDisposable
     /// <summary>Downloads the raw PNG bytes for a given cover. size: "small", "medium", or "large".</summary>
     public async Task<byte[]> DownloadCoverAsync(string coverId, string size = "medium")
     {
+        if (string.IsNullOrWhiteSpace(coverId))
+            throw new ArgumentException("A cover ID is required.", nameof(coverId));
         if (size is not ("small" or "medium" or "large"))
-            throw new ArgumentException("Cover size must be small, medium, or large.", nameof(size));
+            throw new ArgumentOutOfRangeException(nameof(size), "Cover size must be small, medium, or large.");
 
         string url = $"{_baseUrl}/Cover.php?cid={Uri.EscapeDataString(coverId)}&size={size}";
         return await _http.GetByteArrayAsync(url);
