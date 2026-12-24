@@ -1978,7 +1978,7 @@ public sealed partial class MainForm : Form
             }
 
             string fileName = $"SS{titleId}.asset";
-            var screenshotSlots = Enumerable.Range(0, 20).Select(ScreenshotTypeForIndex).ToArray();
+            var screenshotSlots = Enumerable.Range(0, Math.Min(screenshots.Count, 20)).Select(ScreenshotTypeForIndex).ToArray();
             if (!ConfirmArtworkOverwrite(targetFolders, fileName, screenshotSlots))
             {
                 _igdbStatusLabel.Text = "Screenshot download cancelled. Existing artwork was left unchanged.";
