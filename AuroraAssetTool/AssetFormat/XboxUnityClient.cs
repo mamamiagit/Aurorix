@@ -13,11 +13,13 @@ public sealed record CoverInfo(string CoverId, int Rating, bool Official, string
 /// </summary>
 public sealed class XboxUnityClient : IDisposable
 {
-    private const string BaseUrl = "http://xboxunity.net/Resources/Lib";
+    private const string ProductionBaseUrl = "http://xboxunity.net/Resources/Lib";
+    private readonly string _baseUrl;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
-    public XboxUnityClient()
+    public XboxUnityClient(Uri? baseUri = null)
     {
+        _baseUrl = (baseUri?.ToString() ?? ProductionBaseUrl).TrimEnd('/');
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
 
