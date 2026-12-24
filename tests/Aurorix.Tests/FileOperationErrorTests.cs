@@ -10,6 +10,7 @@ public sealed class FileOperationErrorTests
     [InlineData(typeof(DirectoryNotFoundException), "folder could not be found")]
     [InlineData(typeof(FileNotFoundException), "file no longer exists")]
     [InlineData(typeof(UnauthorizedAccessException), "Windows denied access")]
+    [InlineData(typeof(InvalidOperationException), "state may have changed")]
     [InlineData(typeof(InvalidDataException), "invalid, incomplete, or damaged")]
     [InlineData(typeof(EndOfStreamException), "invalid, incomplete, or damaged")]
     [InlineData(typeof(NotSupportedException), "not supported")]
