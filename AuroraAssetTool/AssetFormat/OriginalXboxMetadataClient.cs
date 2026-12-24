@@ -278,7 +278,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         string cleaned = new((value ?? "").ToLowerInvariant()
             .Where(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c)).ToArray());
-        return string.Join(" ", cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        cleaned = string.Join(" ", cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+        // Some datasets include a leading article while others omit it. Ignore only the
+        // leading English article so punctuation and article differences do not block a match.
+        return cleaned.StartsWith("the ", StringComparison.Ordinal) ? cleaned[4..] : cleaned;
     }
 
     private static string NormalizeTitleId(string value) =>
@@ -288,4 +292,18 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         _http.Dispose();
     }
+}
+
+
+/// <summary>Decides whether the Xbox 360 metadata source should be queried to fill gaps
+/// left by the Original Xbox title index and synopsis workbook.</summary>
+public static class MetadataFallbackPolicy
+{
+    public static bool ShouldQueryXbox360Fallback(OriginalXboxGameInfo? originalInfo) =>
+        originalInfo is null ||
+        string.IsNullOrWhiteSpace(originalInfo.TitleName) ||
+        string.IsNullOrWhiteSpace(originalInfo.Description) ||
+        string.IsNullOrWhiteSpace(originalInfo.Publisher) ||
+        string.IsNullOrWhiteSpace(originalInfo.Developer) ||
+        string.IsNullOrWhiteSpace(originalInfo.ReleaseDate);
 }
