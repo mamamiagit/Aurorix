@@ -2831,24 +2831,54 @@ public sealed class MainForm : Form
     private string? LocateContentDb()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first (content.db is found relative to it).",
+            MessageBox.Show(this, "Set a GameData folder first (content.db is found relative to it).",
                 "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return null;
         }
 
-        // GameData is at {AuroraRoot}\Data\GameData, so Databases is a sibling of GameData.
+        try
+        {
+            _ = Directory.GetAttributes(gameData);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "access the GameData folder", gameData),
+                "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return null;
+        }
+
+        // GameData is at {AuroraRoot}\\Data\\GameData, so Databases is a sibling of GameData.
         string? dataDir = Path.GetDirectoryName(gameData.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         string? dbPath = dataDir is null ? null : Path.Combine(dataDir, "Databases", "content.db");
 
-        if (dbPath is null || !File.Exists(dbPath))
+        bool databaseExists = false;
+        if (dbPath is not null)
+        {
+            try
+            {
+                _ = File.GetAttributes(dbPath);
+                databaseExists = true;
+            }
+            catch (FileNotFoundException)
+            {
+                // The database is not in Aurora's usual location. Offer the file picker below.
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, FileOperationError.Format(ex, "access content.db", dbPath),
+                    "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return null;
+            }
+        }
+
+        if (!databaseExists)
         {
             using var dialog = new OpenFileDialog { Filter = "SQLite database (*.db)|*.db|All files (*.*)|*.*", Title = "Locate content.db" };
             if (dialog.ShowDialog() != DialogResult.OK) return null;
             dbPath = dialog.FileName;
         }
-
         return dbPath;
     }
 
@@ -2872,7 +2902,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to open database: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "open the database", dbPath), "Database open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
