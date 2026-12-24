@@ -722,14 +722,14 @@ public sealed partial class MainForm : Form
         dialog.Controls.Add(info);
 
         dialog.Controls.Add(new Label { Text = "Client ID:", AutoSize = true, Location = new Point(12, 45) });
-        var clientIdBox = new TextBox { Text = _settings.IgdbClientId, Location = new Point(110, 42), Width = 320 };
+        var clientIdBox = new TextBox { Name = "IgdbClientId", Text = _settings.IgdbClientId, Location = new Point(110, 42), Width = 320 };
         dialog.Controls.Add(clientIdBox);
 
         dialog.Controls.Add(new Label { Text = "Client Secret:", AutoSize = true, Location = new Point(12, 75) });
-        var clientSecretBox = new TextBox { Text = _settings.IgdbClientSecret, Location = new Point(110, 72), Width = 320, UseSystemPasswordChar = true };
+        var clientSecretBox = new TextBox { Name = "IgdbClientSecret", Text = _settings.IgdbClientSecret, Location = new Point(110, 72), Width = 320, UseSystemPasswordChar = true };
         dialog.Controls.Add(clientSecretBox);
 
-        var saveButton = new Button { Text = "Save", Location = new Point(270, 115), Width = 80 };
+        var saveButton = new Button { Name = "SaveIgdbCredentials", Text = "Save", Location = new Point(270, 115), Width = 80 };
         saveButton.Click += (_, _) =>
         {
             _settings.IgdbClientId = clientIdBox.Text.Trim();
