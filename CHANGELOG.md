@@ -1,7 +1,7 @@
 # Changelog
 
-Aurorix is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
-release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
+Aurorix is in **beta**. Releases stay within the 0.9.x version series until the first
+stable release, 1.0.0. Y = features and bug fixes, Z = tiny tweaks.
 
 ## 0.9.1
 - Improve Original Xbox metadata matching by normalizing leading articles, merging non-empty
