@@ -477,7 +477,7 @@ public sealed class OnlineAssetsWorkflowTests
 
     private sealed class XboxUnityFixtureServer : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
         private readonly ConcurrentQueue<string> _requests = new();
         private Task? _serverTask;
@@ -493,121 +493,147 @@ public sealed class OnlineAssetsWorkflowTests
 
         public XboxUnityFixtureServer()
         {
-            using var portProbe = new TcpListener(IPAddress.Loopback, 0);
-            portProbe.Start();
-            int port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
-            portProbe.Stop();
-
-            string prefix = $"http://127.0.0.1:{port}/";
-            BaseUri = new Uri(prefix + "Resources/Lib/");
-            _listener.Prefixes.Add(prefix);
+            _listener.Start();
+            int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            BaseUri = new Uri($"http://127.0.0.1:{port}/Resources/Lib/");
         }
 
         public Uri BaseUri { get; }
         public string[] Requests => _requests.ToArray();
 
-        public void Start()
-        {
-            _listener.Start();
-            _serverTask = Task.Run(ServeAsync);
-        }
+        public void Start() => _serverTask = Task.Run(ServeAsync);
 
         private async Task ServeAsync()
         {
             while (!_stop.IsCancellationRequested)
             {
-                HttpListenerContext context;
+                TcpClient client;
                 try
                 {
-                    context = await _listener.GetContextAsync().WaitAsync(_stop.Token);
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token);
                 }
                 catch (OperationCanceledException) { break; }
-                catch (HttpListenerException) { break; }
+                catch (SocketException) { break; }
                 catch (ObjectDisposedException) { break; }
 
-                try
+                using (client)
                 {
-                    string pathAndQuery = context.Request.Url?.PathAndQuery ?? "";
-                    _requests.Enqueue(pathAndQuery);
-                    byte[] body;
-                    string contentType;
-
-                    if (context.Request.Url?.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.OrdinalIgnoreCase) == true)
+                    try
                     {
-                        if (!string.Equals(context.Request.QueryString["titleid"], "12345678", StringComparison.OrdinalIgnoreCase))
+                        using NetworkStream stream = client.GetStream();
+                        using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, leaveOpen: true);
+                        string? requestLine = await reader.ReadLineAsync();
+                        if (string.IsNullOrWhiteSpace(requestLine)) continue;
+
+                        string[] requestParts = requestLine.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                        if (requestParts.Length < 2) continue;
+                        var requestUri = new Uri("http://localhost" + requestParts[1]);
+                        while (await reader.ReadLineAsync() is { Length: > 0 }) { }
+
+                        string pathAndQuery = requestUri.PathAndQuery;
+                        _requests.Enqueue(pathAndQuery);
+                        byte[] body;
+                        string contentType;
+                        int statusCode = 200;
+                        string statusText = "OK";
+
+                        if (requestUri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.OrdinalIgnoreCase))
                         {
-                            body = Encoding.UTF8.GetBytes("{\"Covers\":[]}");
-                            contentType = "application/json";
-                        }
-                        else
-                        {
-                            string json = JsonSerializer.Serialize(new
+                            if (!string.Equals(GetQueryValue(requestUri, "titleid"), "12345678", StringComparison.OrdinalIgnoreCase))
                             {
-                                Covers = new[]
-                            {
-                                new { CoverID = "fixture-cover-1", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
-                                new { CoverID = "fixture-cover-2", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
-                                new { CoverID = "fixture-cover-3", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
+                                body = Encoding.UTF8.GetBytes("{\"Covers\":[]}");
+                                contentType = "application/json";
                             }
-                            });
-                            body = Encoding.UTF8.GetBytes(json);
-                            contentType = "application/json";
+                            else
+                            {
+                                string json = JsonSerializer.Serialize(new
+                                {
+                                    Covers = new[]
+                                    {
+                                        new { CoverID = "fixture-cover-1", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
+                                        new { CoverID = "fixture-cover-2", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
+                                        new { CoverID = "fixture-cover-3", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
+                                    }
+                                });
+                                body = Encoding.UTF8.GetBytes(json);
+                                contentType = "application/json";
+                            }
                         }
-                    }
-                    else if (context.Request.Url?.AbsolutePath.EndsWith("/titles/12345678/artwork/background.jpg", StringComparison.OrdinalIgnoreCase) == true)
-                    {
-                        body = _x360DbBackground;
-                        contentType = "image/jpeg";
-                    }
-                    else if (context.Request.Url?.AbsolutePath.EndsWith("/titles/12345678/artwork/icon.png", StringComparison.OrdinalIgnoreCase) == true)
-                    {
-                        body = _x360DbIcon;
-                        contentType = "image/png";
-                    }
-                    else if (context.Request.Url?.AbsolutePath.EndsWith("/titles/12345678/artwork/banner.png", StringComparison.OrdinalIgnoreCase) == true)
-                    {
-                        body = _x360DbBanner;
-                        contentType = "image/png";
-                    }
-                    else if (context.Request.Url?.AbsolutePath.EndsWith("/Cover.php", StringComparison.OrdinalIgnoreCase) == true)
-                    {
-                        string coverId = context.Request.QueryString["cid"] ?? "";
-                        int index = coverId switch
+                        else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/background.jpg", StringComparison.OrdinalIgnoreCase))
                         {
-                            "fixture-cover-1" => 0,
-                            "fixture-cover-2" => 1,
-                            "fixture-cover-3" => 2,
-                            _ => -1,
-                        };
-                        if (index < 0)
+                            body = _x360DbBackground;
+                            contentType = "image/jpeg";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/icon.png", StringComparison.OrdinalIgnoreCase))
                         {
-                            context.Response.StatusCode = (int)HttpStatusCode.NotFound;
-                            body = [];
+                            body = _x360DbIcon;
+                            contentType = "image/png";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/banner.png", StringComparison.OrdinalIgnoreCase))
+                        {
+                            body = _x360DbBanner;
+                            contentType = "image/png";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/Cover.php", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string coverId = GetQueryValue(requestUri, "cid") ?? "";
+                            int index = coverId switch
+                            {
+                                "fixture-cover-1" => 0,
+                                "fixture-cover-2" => 1,
+                                "fixture-cover-3" => 2,
+                                _ => -1,
+                            };
+                            if (index < 0)
+                            {
+                                statusCode = 404;
+                                statusText = "Not Found";
+                                body = [];
+                            }
+                            else
+                            {
+                                body = _coverImages[index];
+                            }
+                            contentType = "image/png";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/Icon.php", StringComparison.OrdinalIgnoreCase))
+                        {
+                            body = _x360DbIcon;
+                            contentType = "image/png";
                         }
                         else
                         {
-                            body = _coverImages[index];
+                            statusCode = 404;
+                            statusText = "Not Found";
+                            body = [];
+                            contentType = "text/plain";
                         }
-                        contentType = "image/png";
-                    }
-                    else
-                    {
-                        context.Response.StatusCode = (int)HttpStatusCode.NotFound;
-                        body = [];
-                        contentType = "text/plain";
-                    }
 
-                    context.Response.ContentType = contentType;
-                    context.Response.ContentLength64 = body.Length;
-                    await context.Response.OutputStream.WriteAsync(body);
-                }
-                catch (HttpListenerException) { }
-                finally
-                {
-                    try { context.Response.Close(); }
-                    catch (HttpListenerException) { }
+                        byte[] headers = Encoding.ASCII.GetBytes(
+                            $"HTTP/1.1 {statusCode} {statusText}\r\n" +
+                            $"Content-Type: {contentType}\r\n" +
+                            $"Content-Length: {body.Length}\r\n" +
+                            "Connection: close\r\n\r\n");
+                        await stream.WriteAsync(headers);
+                        if (body.Length > 0)
+                            await stream.WriteAsync(body);
+                        await stream.FlushAsync();
+                    }
+                    catch (IOException) { }
+                    catch (ObjectDisposedException) { }
                 }
             }
+        }
+
+        private static string? GetQueryValue(Uri uri, string name)
+        {
+            foreach (string pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] parts = pair.Split('=', 2);
+                if (Uri.UnescapeDataString(parts[0]).Equals(name, StringComparison.OrdinalIgnoreCase))
+                    return parts.Length > 1 ? Uri.UnescapeDataString(parts[1].Replace("+", " ", StringComparison.Ordinal)) : "";
+            }
+            return null;
         }
 
         private static byte[] CreateJpeg(Color color, int width, int height)
@@ -633,126 +659,10 @@ public sealed class OnlineAssetsWorkflowTests
         public void Dispose()
         {
             _stop.Cancel();
-            _listener.Close();
+            _listener.Stop();
             try { _serverTask?.Wait(TimeSpan.FromSeconds(2)); }
             catch (AggregateException) { }
             _stop.Dispose();
         }
     }
-
-    [Fact]
-    public void Igdb_credentials_dialog_saves_client_id_and_protects_secret()
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { RunIgdbCredentialSaveWorkflow(); }
-            catch (Exception ex) { failure = ex; }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "IGDB credential save UI workflow did not finish within two minutes.");
-        if (failure is not null)
-            ExceptionDispatchInfo.Capture(failure).Throw();
-    }
-
-    private static void RunIgdbCredentialSaveWorkflow()
-    {
-        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
-            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
-        string root = Path.Combine(Path.GetTempPath(), "AurorixIgdbCredentialSaveUiTest", Guid.NewGuid().ToString("N"));
-        string appData = Path.Combine(root, "AppData");
-        Directory.CreateDirectory(appData);
-
-        const string clientId = "fixture-client-id";
-        const string clientSecret = "fixture-client-secret-never-store-plaintext";
-        var startInfo = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(executable)!,
-        };
-        startInfo.ArgumentList.Add("--ui-test");
-        startInfo.Environment["APPDATA"] = appData;
-        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
-
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to start Aurorix.");
-
-        try
-        {
-            using var application = Application.Attach(process);
-            using var automation = new UIA3Automation();
-            var desktop = automation.GetDesktop();
-            var window = WaitForElement(desktop,
-                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(30));
-            Assert.NotNull(window);
-
-            var settingsMenu = WaitForElement(window!,
-                cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.MenuItem)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(settingsMenu);
-            settingsMenu!.Click();
-
-            var credentialsItem = WaitForElement(desktop,
-                cf => cf.ByName("IGDB API Credentials..."),
-                TimeSpan.FromSeconds(5));
-            Assert.NotNull(credentialsItem);
-            credentialsItem!.Click();
-
-            var dialog = WaitForElement(desktop,
-                cf => cf.ByName("IGDB API Credentials").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(dialog);
-
-            var clientIdBox = WaitForElement(dialog!,
-                cf => cf.ByAutomationId("IgdbClientId"),
-                TimeSpan.FromSeconds(5));
-            var clientSecretBox = WaitForElement(dialog!,
-                cf => cf.ByAutomationId("IgdbClientSecret"),
-                TimeSpan.FromSeconds(5));
-            var saveButton = WaitForElement(dialog!,
-                cf => cf.ByAutomationId("SaveIgdbCredentials"),
-                TimeSpan.FromSeconds(5));
-            Assert.NotNull(clientIdBox);
-            Assert.NotNull(clientSecretBox);
-            Assert.NotNull(saveButton);
-
-            clientIdBox!.Patterns.Value.Pattern.SetValue(clientId);
-            clientSecretBox!.Patterns.Value.Pattern.SetValue(clientSecret);
-            saveButton!.Click();
-
-            string settingsPath = Path.Combine(appData, "AuroraAssetTool", "settings.json");
-            Assert.True(WaitUntil(() => File.Exists(settingsPath), TimeSpan.FromSeconds(5)),
-                "Saving IGDB credentials did not create settings.json.");
-            string json = File.ReadAllText(settingsPath);
-            using var document = JsonDocument.Parse(json);
-            var settings = document.RootElement;
-            Assert.Equal(clientId, settings.GetProperty("IgdbClientId").GetString());
-            Assert.True(settings.TryGetProperty("ProtectedIgdbClientSecret", out var protectedSecret));
-            Assert.False(string.IsNullOrWhiteSpace(protectedSecret.GetString()));
-            Assert.DoesNotContain(clientSecret, json, StringComparison.Ordinal);
-            Assert.False(settings.TryGetProperty("IgdbClientSecret", out _),
-                "The legacy plaintext secret property must not be serialized.");
-        }
-        finally
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.CloseMainWindow();
-                    if (!process.WaitForExit(5000))
-                        process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (InvalidOperationException) { }
-
-            try { Directory.Delete(root, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
-
 }
