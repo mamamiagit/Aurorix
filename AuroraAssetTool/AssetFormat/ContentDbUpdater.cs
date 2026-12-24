@@ -2,7 +2,9 @@ using Microsoft.Data.Sqlite;
 
 namespace AuroraAssetTool.AssetFormat;
 
-public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue);
+public sealed record ContentDbFieldChange(
+    string Field, string? OldValue, string? NewValue,
+    string? Table = null, int? RowIndex = null, long? RowId = null);
 
 /// <summary>
 /// Targeted updater for Aurora's content.db - specifically for filling in game metadata
@@ -45,28 +47,35 @@ public static class ContentDbUpdater
 
         foreach (string table in TablesWithMetadata)
         {
+            if (!TableExists(connection, table)) continue;
+
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
+            cmd.CommandText = $"SELECT rowid, TitleName, Description, Publisher, Developer, ReleaseDate FROM \"{table}\" WHERE TitleId = @titleId ORDER BY rowid";
             cmd.Parameters.AddWithValue("@titleId", titleId);
             using var reader = cmd.ExecuteReader();
-            if (!reader.Read()) continue;
-
-            AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), titleName);
-            AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), description);
-            AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), publisher);
-            AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer);
-            AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate);
-            break; // ContentItems and DvdCache should already agree with each other where both exist
+            int rowIndex = 0;
+            while (reader.Read())
+            {
+                rowIndex++;
+                long rowId = reader.GetInt64(0);
+                AddIfChanged(changes, "TitleName", reader.IsDBNull(1) ? null : reader.GetString(1), titleName, table, rowIndex, rowId);
+                AddIfChanged(changes, "Description", reader.IsDBNull(2) ? null : reader.GetString(2), description, table, rowIndex, rowId);
+                AddIfChanged(changes, "Publisher", reader.IsDBNull(3) ? null : reader.GetString(3), publisher, table, rowIndex, rowId);
+                AddIfChanged(changes, "Developer", reader.IsDBNull(4) ? null : reader.GetString(4), developer, table, rowIndex, rowId);
+                AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(5) ? null : reader.GetString(5), releaseDate, table, rowIndex, rowId);
+            }
         }
 
         return changes;
     }
 
-    private static void AddIfChanged(List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue)
+    private static void AddIfChanged(
+        List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue,
+        string table, int rowIndex, long rowId)
     {
         if (string.IsNullOrWhiteSpace(newValue)) return; // never propose blanking a field
         if (string.Equals(oldValue?.Trim(), newValue.Trim(), StringComparison.Ordinal)) return;
-        changes.Add(new ContentDbFieldChange(field, oldValue, newValue));
+        changes.Add(new ContentDbFieldChange(field, oldValue, newValue, table, rowIndex, rowId));
     }
 
     /// <summary>
@@ -85,6 +94,8 @@ public static class ContentDbUpdater
 
         foreach (string table in TablesWithMetadata)
         {
+            if (!TableExists(connection, table)) continue;
+
             using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
 
@@ -113,4 +124,13 @@ public static class ContentDbUpdater
         transaction.Commit();
         return totalUpdated;
     }
+    private static bool TableExists(SqliteConnection connection, string table)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name LIMIT 1";
+        cmd.Parameters.AddWithValue("@name", table);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+
 }
