@@ -1006,7 +1006,7 @@ public sealed partial class MainForm : Form
             error = "Set a GameData folder first.";
             return new List<string>();
         }
-        if (titleId.Length != 8 || !IsHex8(titleId))
+        if (!IsHex8(titleId) || !IsHex8(titleId))
         {
             error = "Title ID must be 8 hex characters (e.g. 4B4D0800).";
             return new List<string>();
@@ -1713,7 +1713,7 @@ public sealed partial class MainForm : Form
     private async Task SearchCoversAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -2751,7 +2751,7 @@ public sealed partial class MainForm : Form
     private async Task ApplyOriginalXboxMetadataToContentDbAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8 || !titleId.All(Uri.IsHexDigit))
+        if (!IsHex8(titleId) || !titleId.All(Uri.IsHexDigit))
         {
             MessageBox.Show(this, "Enter an 8-character hexadecimal Original Xbox Title ID first.",
                 "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
