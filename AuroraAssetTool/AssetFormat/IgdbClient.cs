@@ -98,8 +98,10 @@ public sealed class IgdbClient : IDisposable
         if (maxResults is <= 0 or > 500)
             throw new ArgumentOutOfRangeException(nameof(maxResults), "Screenshot result limits must be between 1 and 500.");
 
-        string escapedName = gameName.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal);
+        string normalizedName = NormalizeSearchName(gameName);
+        if (normalizedName.Length == 0)
+            throw new ArgumentException("A game name is required.", nameof(gameName));
+        string escapedName = EscapeSearchName(normalizedName);
         string body = $"search \"{escapedName}\"; fields name, screenshots.image_id; " +
                        $"where platforms = ({Xbox360PlatformId}); limit {maxResults};";
 
@@ -111,7 +113,7 @@ public sealed class IgdbClient : IDisposable
         {
             if (!game.TryGetProperty("name", out var nameElement) ||
                 nameElement.ValueKind != JsonValueKind.String ||
-                !string.Equals(nameElement.GetString(), gameName.Trim(), StringComparison.OrdinalIgnoreCase))
+                !string.Equals(nameElement.GetString(), normalizedName, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var results = new List<IgdbScreenshot>();
@@ -129,6 +131,17 @@ public sealed class IgdbClient : IDisposable
         }
         return new List<IgdbScreenshot>();
     }
+
+    private static string NormalizeSearchName(string value)
+    {
+        string withoutControls = string.Concat(value.Select(character =>
+            char.IsControl(character) ? ' ' : character));
+        return string.Join(' ', withoutControls.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static string EscapeSearchName(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal);
 
     /// <summary>Downloads one screenshot image at a given IGDB size (e.g. "screenshot_huge").</summary>
     public async Task<byte[]> DownloadImageAsync(string imageId, string size = "screenshot_huge")
