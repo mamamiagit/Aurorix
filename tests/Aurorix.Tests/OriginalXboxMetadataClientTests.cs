@@ -249,6 +249,24 @@ public sealed class OriginalXboxMetadataClientTests
             new object[] { fileName, url, cancellationToken ?? CancellationToken.None })!;
     }
 
+    private static void CreateValidWorkbookWithSynopsis(string path, string synopsis)
+    {
+        using var archive = new ZipArchive(File.Create(path), ZipArchiveMode.Create);
+        AddTextEntry(archive, "[Content_Types].xml",
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>",
+            CompressionLevel.NoCompression);
+        AddTextEntry(archive, "xl/workbook.xml",
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+            CompressionLevel.NoCompression);
+        AddTextEntry(archive, "xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+            CompressionLevel.NoCompression);
+        AddWorksheet(archive, "xl/worksheets/sheet1.xml", new[]
+        {
+            new[] { "Game Name", "Synopsis" },
+            new[] { "Example Game", synopsis }
+        }, CompressionLevel.NoCompression);
+    }
     private static void CreateValidWorkbook(string path, string worksheetTarget = "worksheets/sheet1.xml")
     {
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
