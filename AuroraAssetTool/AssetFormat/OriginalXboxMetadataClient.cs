@@ -37,7 +37,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     public async Task<OriginalXboxGameInfo?> GetGameInfoAsync(string titleId, CancellationToken cancellationToken = default)
     {
         string id = NormalizeTitleId(titleId);
-        if (id.Length != 8) throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
+        if (id.Length != 8 || !id.All(Uri.IsHexDigit))
+            throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
         string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
         MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
@@ -286,6 +287,5 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     public void Dispose()
     {
         _http.Dispose();
-        _cacheGate.Dispose();
     }
 }
