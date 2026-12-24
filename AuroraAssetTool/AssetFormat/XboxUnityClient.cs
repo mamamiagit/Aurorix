@@ -13,7 +13,7 @@ public sealed record CoverInfo(string CoverId, int Rating, bool Official, string
 /// </summary>
 public sealed class XboxUnityClient : IDisposable
 {
-    private const string ProductionBaseUrl = "http://xboxunity.net/Resources/Lib";
+    private const string ProductionBaseUrl = "https://xboxunity.net/Resources/Lib";
     private readonly string _baseUrl;
     private readonly HttpClient _http;
 
