@@ -29,7 +29,6 @@ This is the parallel Rust implementation. The C# application remains the establi
 
 - The database editor does not yet provide schema changes, row insertion, or row deletion.
 - The online providers depend on third-party services and may be unavailable.
-- The XboxUnity icon endpoint currently uses its public HTTP endpoint.
 - Full UI parity with the C# version, including all artwork tabs, batch downloads, folder scanning, and every provider workflow, is not complete.
 
 Do not use this beta build to overwrite a working GameData folder. Keep backups of original asset files and content.db.
