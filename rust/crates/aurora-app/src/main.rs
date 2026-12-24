@@ -175,13 +175,18 @@ impl AuroraApp {
         else {
             return;
         };
-        let temp = path.with_extension("asset.tmp");
-        let result = std::fs::File::create(&temp)
-            .map_err(aurora_core::AssetError::from)
-            .and_then(|mut file| {
-                asset.write(&mut file)?;
-                file.sync_all().map_err(aurora_core::AssetError::from)
-            });
+        let (temp, mut file) = match create_temp_asset_file(&path) {
+            Ok(created) => created,
+            Err(error) => {
+                self.status = format!("Save failed: {error}");
+                return;
+            }
+        };
+        let result = asset.write(&mut file).and_then(|()| {
+            file.sync_all().map_err(aurora_core::AssetError::from)
+        });
+        drop(file);
+
         match result {
             Ok(()) => match replace_file(&temp, &path) {
                 Ok(()) => {
@@ -990,6 +995,39 @@ fn slot_name(index: usize) -> &'static str {
     }
 }
 
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn create_temp_asset_file(destination: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = destination.file_name().unwrap_or_default().to_string_lossy();
+
+    for _ in 0..100 {
+        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp_path = parent.join(format!(
+            ".{file_name}.{}.{}.tmp",
+            std::process::id(),
+            sequence
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => return Ok((temp_path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate a unique temporary asset file",
+    ))
+}
+
 #[cfg(windows)]
 fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -1249,6 +1287,33 @@ mod tests {
         );
         assert!(!source.exists(), "source should be moved");
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
+    }
+
+    #[test]
+    fn temp_asset_files_do_not_overwrite_existing_temp_files() {
+        let directory = std::env::temp_dir().join(format!(
+            "aurorix-temp-asset-{}-{}",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let destination = directory.join("game.asset");
+
+        let (first_path, mut first_file) = create_temp_asset_file(&destination).unwrap();
+        first_file.write_all(b"keep this temporary file").unwrap();
+        first_file.sync_all().unwrap();
+        drop(first_file);
+
+        let (second_path, second_file) = create_temp_asset_file(&destination).unwrap();
+        drop(second_file);
+
+        assert_ne!(first_path, second_path);
+        assert_eq!(
+            std::fs::read(&first_path).unwrap(),
+            b"keep this temporary file"
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
