@@ -103,19 +103,31 @@ impl AuroraApp {
         });
     }
 
-    fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
-        if self.asset_dirty {
-            let choice = rfd::MessageDialog::new()
-                .set_title("Unsaved asset changes")
-                .set_description(
-                    "The current asset has unsaved changes. Discard them and open another asset?",
-                )
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show();
-            if choice != rfd::MessageDialogResult::Yes {
-                self.status = "Opening another asset was cancelled. Your changes were kept.".into();
-                return;
+    fn confirm_open_asset(&mut self) -> bool {
+        if !self.asset_dirty {
+            return true;
+        }
+
+        match rfd::MessageDialog::new()
+            .set_title("Unsaved asset changes")
+            .set_description("Save a copy before opening another asset?")
+            .set_buttons(rfd::MessageButtons::YesNoCancel)
+            .show()
+        {
+            rfd::MessageDialogResult::Yes => {
+                self.save_asset_copy();
+                !self.asset_dirty
             }
+            rfd::MessageDialogResult::No => true,
+            rfd::MessageDialogResult::Cancel => false,
+            _ => false,
+        }
+    }
+
+    fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if !self.confirm_open_asset() {
+            self.status = "Opening another asset was cancelled. Your changes were kept.".into();
+            return;
         }
 
         match std::fs::File::open(&path)
@@ -482,6 +494,29 @@ impl AuroraApp {
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|input| input.viewport().close_requested()) && self.asset_dirty {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            match rfd::MessageDialog::new()
+                .set_title("Unsaved asset changes")
+                .set_description("Save a copy before closing Aurorix?")
+                .set_buttons(rfd::MessageButtons::YesNoCancel)
+                .show()
+            {
+                rfd::MessageDialogResult::Yes => {
+                    self.save_asset_copy();
+                    if !self.asset_dirty {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+                rfd::MessageDialogResult::No => {
+                    self.asset_dirty = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                rfd::MessageDialogResult::Cancel => {}
+                _ => {}
+            }
+        }
+
         self.poll_online(ctx);
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
