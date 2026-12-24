@@ -1081,13 +1081,13 @@ mod online_poll_tests {
         let (_sender, receiver) = mpsc::channel();
         app.online_rx = Some(receiver);
 
-        let context = egui::Context::default();
-        let output = context.run(egui::RawInput::default(), |context| {
+        let context = eframe::egui::Context::default();
+        let output = context.run(eframe::egui::RawInput::default(), |context| {
             app.poll_online(context);
         });
         let repaint_delay = output
             .viewport_output
-            .get(&egui::ViewportId::ROOT)
+            .get(&eframe::egui::ViewportId::ROOT)
             .expect("root viewport output")
             .repaint_delay;
 
