@@ -572,16 +572,26 @@ public sealed class MainForm : Form
     private void CheckMissingArtwork()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first.", "Can't check", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Set a GameData folder first.", "Can't check", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var folders = Directory.GetDirectories(gameData)
-            .Select(Path.GetFileName)
-            .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-            .ToList();
+        List<string?> folders;
+        try
+        {
+            folders = Directory.GetDirectories(gameData)
+                .Select(Path.GetFileName)
+                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "check artwork in the GameData folder", gameData),
+                "Artwork check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
         if (folders.Count == 0)
         {
@@ -712,18 +722,28 @@ public sealed class MainForm : Form
     private async Task BatchDownloadAllArtworkAsync()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first.", "Can't download", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Set a GameData folder first.", "Can't download", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var titleIds = Directory.GetDirectories(gameData)
-            .Select(Path.GetFileName)
-            .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-            .Select(name => name![..8])
-            .Distinct()
-            .ToList();
+        List<string> titleIds;
+        try
+        {
+            titleIds = Directory.GetDirectories(gameData)
+                .Select(Path.GetFileName)
+                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+                .Select(name => name![..8])
+                .Distinct()
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "find games in the GameData folder", gameData),
+                "Batch download failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
         if (titleIds.Count == 0)
         {
@@ -920,9 +940,9 @@ public sealed class MainForm : Form
         string gameData = _gameDataPathBox.Text.Trim();
         string titleId = _titleIdBox.Text.Trim();
 
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            error = "Set a valid GameData folder first.";
+            error = "Set a GameData folder first.";
             return new List<string>();
         }
         if (titleId.Length != 8 || !IsHex8(titleId))
@@ -931,10 +951,18 @@ public sealed class MainForm : Form
             return new List<string>();
         }
 
-        var matches = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
-        if (matches.Count == 0)
-            error = $"No folder starting with '{titleId}_' found under {gameData}.";
-        return matches;
+        try
+        {
+            var matches = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
+            if (matches.Count == 0)
+                error = $"No folder starting with '{titleId}_' found under {gameData}.";
+            return matches;
+        }
+        catch (Exception ex)
+        {
+            error = FileOperationError.Format(ex, "find the selected game's folders", gameData);
+            return new List<string>();
+        }
     }
 
     /// <summary>Finds the first GameData/{TitleId}_{ContentId} folder for the current Title ID -
