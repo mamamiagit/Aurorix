@@ -744,7 +744,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 /// left by the Original Xbox title index and synopsis workbook.</summary>
 public static class MetadataFallbackPolicy
 {
-    public static bool ShouldQueryXbox360Fallback(OriginalXboxGameInfo? originalInfo) =>
+    // The Original Xbox source does not provide Xbox Live user ratings. Query x360db
+    // unless the caller already has a rating, even when every text field is complete.
+    public static bool ShouldQueryXbox360Fallback(OriginalXboxGameInfo? originalInfo, bool hasRating = false) =>
+        !hasRating ||
         originalInfo is null ||
         string.IsNullOrWhiteSpace(originalInfo.TitleName) ||
         string.IsNullOrWhiteSpace(originalInfo.Description) ||
