@@ -56,6 +56,40 @@ public sealed class Bc3ColorQualityTests
     }
 
     [Fact]
+    public void EncodeDecode_PrincipalAxisSearchesAllChannelsWhenLargestVarianceSeedIsOrthogonal()
+    {
+        byte[] rgba = new byte[16 * 4];
+        int pixel = 0;
+        foreach (byte red in new byte[] { 88, 168 })
+        foreach (byte greenBlue in new byte[] { 98, 158 })
+        for (int repeat = 0; repeat < 4; repeat++)
+        {
+            rgba[pixel * 4] = red;
+            rgba[pixel * 4 + 1] = greenBlue;
+            rgba[pixel * 4 + 2] = greenBlue;
+            rgba[pixel * 4 + 3] = 255;
+            pixel++;
+        }
+
+        byte[] encoded = Bc3Codec.Encode(rgba, 4, 4, out _, out _);
+        byte[] decoded = Bc3Codec.Decode(encoded, 4, 4);
+
+        long totalSquaredError = 0;
+        for (int i = 0; i < 16; i++)
+        {
+            for (int channel = 0; channel < 3; channel++)
+            {
+                int difference = rgba[i * 4 + channel] - decoded[i * 4 + channel];
+                totalSquaredError += difference * difference;
+            }
+        }
+
+        double meanSquaredError = totalSquaredError / 48.0;
+        Assert.True(meanSquaredError <= 1100,
+            $"Expected mean squared RGB error <= 1100 for correlated green/blue variation, got {meanSquaredError:F2}.");
+    }
+
+    [Fact]
     public void EncodeDecode_SolidColor_PreservesColorWithinRgb565Precision()
     {
         const byte red = 40;
