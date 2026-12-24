@@ -816,6 +816,10 @@ public sealed class MainForm : Form
                 () => Directory.GetDirectories(gameData, $"{titleId}_*").ToList(),
                 cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             return false;
@@ -891,11 +895,17 @@ public sealed class MainForm : Form
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch { /* leave coverOk = false */ }
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             using var bitmap = ImageIO.LoadBitmap(iconBytes);
             var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, useCompression);
