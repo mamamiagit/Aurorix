@@ -90,9 +90,10 @@ public sealed class DatabaseWorkflowTests
             if (oldTitleCell is null)
             {
                 string visibleTree = string.Join(" | ", grid!.FindAllDescendants()
-                    .Select(e => $"{e.ControlType}:{e.Name}")
-                    .Take(80));
-                throw new InvalidOperationException("Could not locate the fixture title cell in the database grid. UI tree: " + visibleTree);
+                    .Select(e => SafeName(e))
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .Take(100));
+                throw new InvalidOperationException("Could not locate the fixture title cell in the database grid. Accessible names: " + visibleTree);
             }
 
             oldTitleCell.Click();
@@ -124,6 +125,12 @@ public sealed class DatabaseWorkflowTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static string SafeName(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.Name; }
+        catch (Exception ex) { return $"<name unavailable: {ex.GetType().Name}>"; }
     }
 
     private static void CreateFixtureDatabase(string path)
