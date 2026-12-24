@@ -1,4 +1,5 @@
 using System.Data;
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -748,7 +749,8 @@ public sealed class MainForm : Form
         if (confirm != DialogResult.Yes) return;
 
         _batchDownloadButton.Enabled = false;
-        int succeeded = 0, failed = 0, completed = 0;
+        int succeeded = 0, partial = 0, failed = 0, completed = 0;
+        var errors = new ConcurrentQueue<string>();
         CancellationToken cancellationToken = _lifetimeCts.Token;
         bool autoResize = _autoResizeCoverArt;
         bool useCompression = _useCompression;
@@ -805,7 +807,7 @@ public sealed class MainForm : Form
     /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
     /// every GameData folder matching that Title ID (a Title ID can appear more than once).
     /// Returns true if at least the cover succeeded.</summary>
-    private async Task<bool> DownloadArtworkForTitleAsync(
+    private async Task<BatchArtworkResult> DownloadArtworkForTitleAsync(
         string gameData, string titleId, bool autoResize, bool useCompression,
         CancellationToken cancellationToken)
     {
@@ -820,11 +822,16 @@ public sealed class MainForm : Form
         {
             throw;
         }
-        catch
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return false;
+            throw;
         }
-        if (folders.Count == 0) return false;
+        catch (Exception ex)
+        {
+            return new BatchArtworkResult(false, false, $"Folder scan failed: {ex.Message}");
+        }
+        if (folders.Count == 0)
+            return new BatchArtworkResult(false, false, "No matching game folders were found.");
         string primaryFolder = folders[0];
 
         // Validate every destination before downloading or writing anything. Recovery-oriented
@@ -850,10 +857,12 @@ public sealed class MainForm : Form
         catch
         {
             // Count this title as a failed batch item instead of faulting the entire batch task.
-            return false;
+            return new BatchArtworkResult(false, false, $"Existing asset validation failed: {ex.Message}");
         }
 
         bool coverOk = false;
+        bool iconOk = false;
+        var itemErrors = new List<string>();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1124,6 +1133,8 @@ public sealed class MainForm : Form
                 onFileDropped(files[0]);
         };
     }
+
+    private sealed record BatchArtworkResult(bool CoverSaved, bool IconSaved, string? Error);
 
     // ---------------- Boxart/Cover tab (local file load/replace, auto-saves) ----------------
 
