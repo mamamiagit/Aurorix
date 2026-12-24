@@ -79,7 +79,9 @@ public sealed class DatabaseWorkflowTests
             Assert.NotNull(databaseTab);
             databaseTab!.Click();
 
-            var loadButton = window.FindFirstDescendant(cf => cf.ByAutomationId("LoadContentDatabase"));
+            var loadButton = WaitForElement(window,
+                cf => cf.ByAutomationId("LoadContentDatabase"),
+                TimeSpan.FromSeconds(10));
             Assert.NotNull(loadButton);
             loadButton!.Patterns.Invoke.Pattern.Invoke();
 
