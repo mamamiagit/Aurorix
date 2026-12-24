@@ -20,7 +20,7 @@ public sealed partial class MainForm
 
         var topRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
 
-        var loadButton = new Button { Text = "Load content.db", AutoSize = true };
+        var loadButton = new Button { Name = "LoadContentDatabase", Text = "Load content.db", AutoSize = true };
         loadButton.Click += (_, _) => LoadContentDatabase();
         topRow.Controls.Add(loadButton);
 
@@ -40,6 +40,7 @@ public sealed partial class MainForm
         };
         layout.Controls.Add(noteLabel, 0, 1);
 
+        _dbGrid.Name = "DatabaseGrid";
         _dbGrid.Dock = DockStyle.Fill;
         _dbGrid.AllowUserToAddRows = false;
         _dbGrid.AllowUserToDeleteRows = false;
@@ -90,7 +91,7 @@ public sealed partial class MainForm
         layout.Controls.Add(_dbGrid, 0, 2);
 
         var bottomRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var saveButton = new Button { Text = "Save Changes", AutoSize = true };
+        var saveButton = new Button { Name = "SaveDatabaseChanges", Text = "Save Changes", AutoSize = true };
         saveButton.Click += (_, _) => SaveDatabaseChanges();
         bottomRow.Controls.Add(saveButton);
 
