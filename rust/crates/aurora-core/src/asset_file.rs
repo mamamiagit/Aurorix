@@ -294,14 +294,48 @@ impl AssetFile {
         if index >= ASSET_SLOT_COUNT {
             return Err(AssetError::InvalidSlot(index));
         }
-        let old = &self.slots[index];
-        let mut next = Vec::with_capacity(self.image_data.len().saturating_add(bytes.len()));
-        let new_offset;
-        if old.has_image {
+        let old = self.slots[index].clone();
+        let old_range = if old.has_image {
             let start = old.image_data_index as usize;
             let end = start
                 .checked_add(old.image_data_length as usize)
                 .ok_or(AssetError::InvalidImageRange { slot: index })?;
+            Some((start, end))
+        } else {
+            None
+        };
+        let old_data_is_shared = old_range.is_some_and(|(start, end)| {
+            self.slots.iter().enumerate().any(|(other_index, slot)| {
+                if other_index == index || !slot.has_image {
+                    return false;
+                }
+                let other_start = slot.image_data_index as usize;
+                let other_end = other_start.saturating_add(slot.image_data_length as usize);
+                start < other_end && other_start < end
+            })
+        });
+        let replace_in_place = old_range.is_some() && !old_data_is_shared;
+        let old_length = old_range.map_or(0, |(start, end)| end - start);
+        let new_length = if replace_in_place {
+            self.image_data
+                .len()
+                .checked_sub(old_length)
+                .and_then(|length| length.checked_add(bytes.len()))
+                .ok_or(AssetError::DataTooLarge)?
+        } else {
+            self.image_data
+                .len()
+                .checked_add(bytes.len())
+                .ok_or(AssetError::DataTooLarge)?
+        };
+        if new_length > MAX_IMAGE_DATA_LEN || new_length > u32::MAX as usize {
+            return Err(AssetError::DataTooLarge);
+        }
+
+        let mut next = Vec::with_capacity(new_length);
+        let new_offset;
+        if replace_in_place {
+            let (start, end) = old_range.expect("replace_in_place requires an old image range");
             next.extend_from_slice(&self.image_data[..start]);
             new_offset = u32::try_from(start).map_err(|_| AssetError::DataTooLarge)?;
             next.extend_from_slice(bytes);
@@ -347,6 +381,9 @@ impl AssetFile {
     }
 
     pub fn write<W: Write>(&self, mut writer: W) -> Result<()> {
+        if self.image_data.len() > MAX_IMAGE_DATA_LEN {
+            return Err(AssetError::DataTooLarge);
+        }
         let mut header = self.header;
         header[8..12].copy_from_slice(
             &(u32::try_from(self.image_data.len()).map_err(|_| AssetError::DataTooLarge)?)
