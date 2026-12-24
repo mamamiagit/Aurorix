@@ -106,8 +106,11 @@ public sealed class ArtworkWorkflowTests
             fileNameInput.Click();
             Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
             Keyboard.Type(sourceImage);
-            string enteredPath = fileNameInput.Patterns.Value.Pattern.Value;
-            if (!string.Equals(sourceImage, enteredPath, StringComparison.OrdinalIgnoreCase))
+            bool pathEntered = WaitUntil(() =>
+                string.Equals(SafeValue(fileNameInput), sourceImage, StringComparison.OrdinalIgnoreCase),
+                TimeSpan.FromSeconds(5));
+            string enteredPath = SafeValue(fileNameInput);
+            if (!pathEntered)
             {
                 string controls = string.Join(Environment.NewLine, fileDialog.FindAllDescendants()
                     .Take(150)
