@@ -409,6 +409,33 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task SynopsisLookup_ConcurrentLookupsShareTheParsedIndexSafely()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-concurrent-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "synopsis.xlsx");
+        try
+        {
+            CreateValidWorkbook(path);
+            using var client = new OriginalXboxMetadataClient(new HttpClient(), directory);
+            var lookups = Enumerable.Range(0, 24)
+                .Select(_ => Task.Run(() => InvokeCachedSynopsisLookup(client, path, "Example Game")))
+                .ToArray();
+            object[] results = await Task.WhenAll(lookups);
+
+            Assert.All(results, result =>
+                Assert.Equal("Example synopsis", GetSynopsisDescription(result)));
+            var indexField = typeof(OriginalXboxMetadataClient).GetField(
+                "_synopsisIndex", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(indexField);
+            Assert.NotNull(indexField!.GetValue(client));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+    [Fact]
     public async Task SynopsisCacheFingerprint_InvalidatesBothCachesForSameSizeReplacementWithPreservedTimestamp()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-fingerprint-{Guid.NewGuid():N}");
