@@ -46,12 +46,20 @@ public sealed class IgdbClient : IDisposable
         if (_accessToken != null && DateTime.UtcNow < _tokenExpiresAtUtc)
             return _accessToken;
 
-        string url = $"{TwitchTokenUrl}?client_id={Uri.EscapeDataString(_clientId)}" +
-                      $"&client_secret={Uri.EscapeDataString(_clientSecret)}&grant_type=client_credentials";
-        using var response = await _http.PostAsync(url, null);
+        using var tokenContent = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("client_id", _clientId),
+            new KeyValuePair<string, string>("client_secret", _clientSecret),
+            new KeyValuePair<string, string>("grant_type", "client_credentials"),
+        });
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var request = new HttpRequestMessage(HttpMethod.Post, TwitchTokenUrl) { Content = tokenContent };
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        byte[] tokenJson = await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxTokenResponseBytes, timeout.Token);
+        using var doc = JsonDocument.Parse(tokenJson);
         _accessToken = doc.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("Twitch token response had no access_token.");
         int expiresInSeconds = doc.RootElement.GetProperty("expires_in").GetInt32();
@@ -71,9 +79,12 @@ public sealed class IgdbClient : IDisposable
         request.Headers.Add("Client-ID", _clientId);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        using var response = await _http.SendAsync(request);
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
-        return JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        byte[] json = await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        return JsonDocument.Parse(json);
     }
 
     /// <summary>
@@ -84,13 +95,15 @@ public sealed class IgdbClient : IDisposable
     {
         if (string.IsNullOrWhiteSpace(gameName))
             throw new ArgumentException("A game name is required.", nameof(gameName));
-        if (maxResults <= 0)
-            throw new ArgumentOutOfRangeException(nameof(maxResults), "At least one screenshot result must be requested.");
+        if (maxResults is <= 0 or > 500)
+            throw new ArgumentOutOfRangeException(nameof(maxResults), "Screenshot result limits must be between 1 and 500.");
 
-        string escapedName = gameName.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal);
+        string normalizedName = NormalizeSearchName(gameName);
+        if (normalizedName.Length == 0)
+            throw new ArgumentException("A game name is required.", nameof(gameName));
+        string escapedName = EscapeSearchName(normalizedName);
         string body = $"search \"{escapedName}\"; fields name, screenshots.image_id; " +
-                       $"where platforms = ({Xbox360PlatformId}); limit 5;";
+                       $"where platforms = ({Xbox360PlatformId}); limit {maxResults};";
 
         using var doc = await QueryAsync("games", body);
 
@@ -100,7 +113,7 @@ public sealed class IgdbClient : IDisposable
         {
             if (!game.TryGetProperty("name", out var nameElement) ||
                 nameElement.ValueKind != JsonValueKind.String ||
-                !string.Equals(nameElement.GetString(), gameName.Trim(), StringComparison.OrdinalIgnoreCase))
+                !string.Equals(nameElement.GetString(), normalizedName, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var results = new List<IgdbScreenshot>();
@@ -119,6 +132,17 @@ public sealed class IgdbClient : IDisposable
         return new List<IgdbScreenshot>();
     }
 
+    private static string NormalizeSearchName(string value)
+    {
+        string withoutControls = string.Concat(value.Select(character =>
+            char.IsControl(character) ? ' ' : character));
+        return string.Join(' ', withoutControls.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static string EscapeSearchName(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal);
+
     /// <summary>Downloads one screenshot image at a given IGDB size (e.g. "screenshot_huge").</summary>
     public async Task<byte[]> DownloadImageAsync(string imageId, string size = "screenshot_huge")
     {
@@ -130,7 +154,11 @@ public sealed class IgdbClient : IDisposable
             throw new ArgumentException("The IGDB image size contains invalid characters.", nameof(size));
 
         string url = $"https://images.igdb.com/igdb/image/upload/t_{Uri.EscapeDataString(size)}/{Uri.EscapeDataString(imageId)}.jpg";
-        return await _http.GetByteArrayAsync(url);
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        return await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
     }
 
     public void Dispose() => _http.Dispose();
