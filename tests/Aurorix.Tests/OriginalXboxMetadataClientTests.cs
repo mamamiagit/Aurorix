@@ -427,9 +427,10 @@ public sealed class OriginalXboxMetadataClientTests
             Assert.Equal("Example synopsis", GetSynopsisDescription(originalResult));
 
             DateTime originalTimestamp = File.GetLastWriteTimeUtc(path);
+            long watcherVersion = GetWorkbookWatcherVersion(client);
             File.Copy(replacementPath, path, true);
             File.SetLastWriteTimeUtc(path, originalTimestamp);
-            await WaitForWorkbookWatcherAsync(client);
+            await WaitForWorkbookWatcherAsync(client, watcherVersion);
 
             Assert.True(ValidateCachedSynopsisWorkbook(client, path));
             var replacementResult = InvokeCachedSynopsisLookup(client, path, "Example Game");
@@ -445,19 +446,26 @@ public sealed class OriginalXboxMetadataClientTests
     private static string? GetSynopsisDescription(object result) =>
         (string?)result.GetType().GetProperty("Description")!.GetValue(result);
 
-    private static async Task WaitForWorkbookWatcherAsync(OriginalXboxMetadataClient client)
+    private static long GetWorkbookWatcherVersion(OriginalXboxMetadataClient client)
     {
         var field = typeof(OriginalXboxMetadataClient).GetField(
-            "_workbookFingerprintDirty", BindingFlags.NonPublic | BindingFlags.Instance);
+            "_workbookChangeVersion", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(field);
+        return (long)field!.GetValue(client)!;
+    }
+
+    private static async Task WaitForWorkbookWatcherAsync(OriginalXboxMetadataClient client, long previousVersion)
+    {
         for (int attempt = 0; attempt < 40; attempt++)
         {
-            if ((bool)field!.GetValue(client)!)
+            if (GetWorkbookWatcherVersion(client) > previousVersion)
                 return;
             await Task.Delay(50);
         }
-        Assert.True((bool)field!.GetValue(client)!, "Workbook file watcher did not invalidate the fingerprint.");
+        Assert.True(GetWorkbookWatcherVersion(client) > previousVersion,
+            "Workbook file watcher did not invalidate the fingerprint.");
     }
+
     [Fact]
     public void SynopsisCacheValidation_RejectsMissingWorksheetRelationshipTarget()
     {
