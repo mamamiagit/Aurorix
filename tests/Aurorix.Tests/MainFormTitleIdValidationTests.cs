@@ -50,6 +50,7 @@ public sealed class MainFormTitleIdValidationTests
             }
         });
 
+        thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "Title ID validation test timed out.");
