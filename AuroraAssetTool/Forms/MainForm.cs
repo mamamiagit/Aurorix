@@ -2103,7 +2103,7 @@ public sealed class MainForm : Form
         preview.AppendLine();
         foreach (var change in changes)
         {
-            preview.AppendLine($"{change.Field}:");
+            preview.AppendLine($"{change.Field}{(change.Table is null ? "" : $" ({change.Table})")}:");
             preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
             preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
             preview.AppendLine();
@@ -2403,7 +2403,7 @@ public sealed class MainForm : Form
             {
                 report.AppendLine($"{game.CurrentTitleName ?? "(no name)"} ({game.HexTitleId}) [{sources.GetValueOrDefault(game.HexTitleId, "Unknown source")}]");
                 foreach (var change in game.Changes)
-                    report.AppendLine($"  {change.Field}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
+                    report.AppendLine($"  {change.Field}{(change.Table is null ? "" : $" ({change.Table})")}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
                 report.AppendLine();
             }
 
