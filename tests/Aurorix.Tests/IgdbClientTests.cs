@@ -12,10 +12,16 @@ public sealed class IgdbClientTests
     public async Task SearchScreenshotsAsync_UsesOnlyOneExactXbox360GameMatch()
     {
         string? query = null;
+        string? tokenQuery = null;
+        string? tokenBody = null;
         using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
         {
             if (request.RequestUri!.Host == "id.twitch.tv")
+            {
+                tokenQuery = request.RequestUri.Query;
+                tokenBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
                 return JsonResponse("{\"access_token\":\"test-token\",\"expires_in\":3600}");
+            }
 
             query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             return JsonResponse("""
@@ -27,12 +33,17 @@ public sealed class IgdbClientTests
                 """);
         }));
 
-        var results = await client.SearchScreenshotsAsync("halo 2", maxResults: 10);
+        var results = await client.SearchScreenshotsAsync("halo 2", maxResults: 2);
 
         Assert.Equal(new[] { "halo2_a", "halo2_b" }, results.Select(result => result.ImageId));
+        Assert.Equal("", tokenQuery);
+        Assert.Contains("client_id=client-id", tokenBody);
+        Assert.Contains("client_secret=client-secret", tokenBody);
+        Assert.Contains("grant_type=client_credentials", tokenBody);
         Assert.NotNull(query);
         Assert.Contains("fields name, screenshots.image_id", query);
         Assert.Contains("where platforms = (12)", query);
+        Assert.Contains("limit 2", query);
     }
 
     [Fact]
@@ -54,6 +65,18 @@ public sealed class IgdbClientTests
         var results = await client.SearchScreenshotsAsync("Halo 2");
 
         Assert.Empty(results);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(501)]
+    public async Task SearchScreenshotsAsync_RejectsUnsupportedResultLimits(int maxResults)
+    {
+        using var client = new IgdbClient("client-id", "client-secret", new StubHandler(_ =>
+            throw new InvalidOperationException("No request should be sent for an invalid result limit.")));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            client.SearchScreenshotsAsync("Halo 2", maxResults));
     }
 
     private static HttpResponseMessage JsonResponse(string json) =>
