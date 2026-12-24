@@ -37,7 +37,7 @@ public sealed class SqliteTableEditor : IDisposable
         var table = new DataTable(tableName);
 
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = $"SELECT rowid AS rowid, * FROM \"{tableName}\"";
+        cmd.CommandText = $"SELECT rowid AS rowid, * FROM {QuoteIdentifier(tableName)}";
         using var reader = cmd.ExecuteReader();
 
         for (int i = 0; i < reader.FieldCount; i++)
@@ -93,7 +93,7 @@ public sealed class SqliteTableEditor : IDisposable
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
             string setClause = string.Join(", ", changedColumns.Select((name, i) => $"\"{name}\" = @p{i}"));
-            cmd.CommandText = $"UPDATE \"{current.TableName}\" SET {setClause} WHERE rowid = @rowid";
+            cmd.CommandText = $"UPDATE {QuoteIdentifier(current.TableName)} SET {setClause} WHERE rowid = @rowid";
 
             for (int i = 0; i < changedColumns.Count; i++)
                 cmd.Parameters.AddWithValue($"@p{i}", row[changedColumns[i]]);
@@ -107,6 +107,9 @@ public sealed class SqliteTableEditor : IDisposable
         _originalSnapshot = current.Copy();
         return updated;
     }
+
+    private static string QuoteIdentifier(string identifier) =>
+        $"\\\"{identifier.Replace("\\\"", "\\\"\\\"")}\\\"";
 
     public void Dispose() => _connection.Dispose();
 }
