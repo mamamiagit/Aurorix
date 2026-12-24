@@ -619,10 +619,7 @@ fn main() -> eframe::Result<()> {
         Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
 }
 
-fn main() -> eframe::Result<()> {
-    eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
-}
+
 
 #[cfg(test)]
 mod artwork_result_tests {
