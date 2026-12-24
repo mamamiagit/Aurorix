@@ -9,6 +9,7 @@ namespace AuroraAssetTool.AssetFormat;
 /// </summary>
 public static class Bc3Codec
 {
+    private const int MaxDimension = 8192;
     /// <summary>
     /// Compresses RGBA8 pixel data (top-left origin, row-major, 4 bytes/pixel) into BC3.
     /// Width/height are padded up to a multiple of 4 internally (BC3 works in 4x4 blocks);
@@ -123,6 +124,10 @@ public static class Bc3Codec
             throw new ArgumentOutOfRangeException(nameof(width), "Image width must be positive.");
         if (height <= 0)
             throw new ArgumentOutOfRangeException(nameof(height), "Image height must be positive.");
+        if (width > MaxDimension)
+            throw new ArgumentOutOfRangeException(nameof(width), $"Image width cannot exceed {MaxDimension} pixels.");
+        if (height > MaxDimension)
+            throw new ArgumentOutOfRangeException(nameof(height), $"Image height cannot exceed {MaxDimension} pixels.");
 
         int minimumStride;
         int paddedHeight;
@@ -137,6 +142,9 @@ public static class Bc3Codec
         }
 
         int paddedWidth = strideTexels ?? minimumStride;
+        if (paddedWidth > MaxDimension || paddedHeight > MaxDimension)
+            throw new ArgumentOutOfRangeException(
+                nameof(strideTexels), $"Padded image dimensions cannot exceed {MaxDimension} pixels.");
         if (paddedWidth < minimumStride || paddedWidth % 4 != 0)
             throw new ArgumentOutOfRangeException(
                 nameof(strideTexels),
