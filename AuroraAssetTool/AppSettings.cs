@@ -42,7 +42,16 @@ public sealed class AppSettings
             string path = FilePath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(path, json);
+            string tempPath = path + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, path, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(tempPath); } catch { /* best effort */ }
+            }
         }
         catch
         {
