@@ -1,7 +1,40 @@
 use crate::{AssetError, Result};
 use reqwest::blocking::Client;
 use serde_json::Value;
-use std::time::Duration;
+use std::{io::Read, time::Duration};
+
+const MAX_METADATA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_ARTWORK_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+
+fn read_limited<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(max_bytes.min(64 * 1024));
+    reader
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| AssetError::Online(error.to_string()))?;
+    if bytes.len() > max_bytes {
+        return Err(AssetError::Online(format!(
+            "response exceeded the {max_bytes}-byte size limit"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn response_bytes(
+    response: reqwest::blocking::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(AssetError::Online(format!(
+            "response exceeded the {max_bytes}-byte size limit"
+        )));
+    }
+    read_limited(response, max_bytes)
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct GameInfo {
@@ -201,10 +234,9 @@ impl X360DbClient {
         };
         let parsed = secure_marketplace_url(url)?;
         match self.marketplace_http.get(parsed).send() {
-            Ok(response) if response.status().is_success() => response
-                .bytes()
-                .map(|b| Some(b.to_vec()))
-                .map_err(|e| AssetError::Online(e.to_string())),
+            Ok(response) if response.status().is_success() => {
+                response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some)
+            }
             Ok(_) => Ok(None),
             Err(_) => Ok(None),
         }
@@ -217,10 +249,10 @@ impl X360DbClient {
         ] {
             match self.http.get(format!("{base}/{path}")).send() {
                 Ok(response) if response.status().is_success() => {
-                    return response
-                        .text()
-                        .map(Some)
-                        .map_err(|e| AssetError::Online(e.to_string()))
+                    let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+                    let text = String::from_utf8(bytes)
+                        .map_err(|error| AssetError::Online(format!("metadata was not UTF-8: {error}")))?;
+                    return Ok(Some(text));
                 }
                 Ok(_) | Err(_) => {}
             }
@@ -235,10 +267,7 @@ impl X360DbClient {
         ] {
             match self.http.get(format!("{base}/{path}")).send() {
                 Ok(response) if response.status().is_success() => {
-                    return response
-                        .bytes()
-                        .map(|b| Some(b.to_vec()))
-                        .map_err(|e| AssetError::Online(e.to_string()))
+                    return response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some);
                 }
                 Ok(_) | Err(_) => {}
             }
@@ -288,10 +317,9 @@ impl XboxUnityClient {
         let id = normalize_title_id(title_id)?;
         let url = xboxunity_resource_url(&format!("Icon.php?tid={id}"));
         match self.http.get(url).send() {
-            Ok(response) if response.status().is_success() => response
-                .bytes()
-                .map(|bytes| Some(bytes.to_vec()))
-                .map_err(|e| AssetError::Online(e.to_string())),
+            Ok(response) if response.status().is_success() => {
+                response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some)
+            }
             Ok(_) => Ok(None),
             Err(error) => Err(AssetError::Online(format!(
                 "XboxUnity request failed: {error}"
@@ -313,8 +341,8 @@ impl XboxUnityClient {
         if !response.status().is_success() {
             return Ok(None);
         }
-        let json: Value = response
-            .json()
+        let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+        let json: Value = serde_json::from_slice(&bytes)
             .map_err(|e| AssetError::Online(format!("invalid XboxUnity JSON: {e}")))?;
         let Some(items) = json.get("Items").and_then(Value::as_array) else {
             return Ok(None);
@@ -413,8 +441,8 @@ impl IgdbClient {
                 response.status()
             )));
         }
-        let json: Value = response
-            .json()
+        let bytes = response_bytes(response, MAX_TOKEN_RESPONSE_BYTES)?;
+        let json: Value = serde_json::from_slice(&bytes)
             .map_err(|e| AssetError::Online(format!("invalid Twitch token response: {e}")))?;
         let token = json
             .get("access_token")
@@ -458,8 +486,8 @@ impl IgdbClient {
                 response.status()
             )));
         }
-        let json: Value = response
-            .json()
+        let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+        let json: Value = serde_json::from_slice(&bytes)
             .map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
         Ok(Self::extract_exact_game_screenshots(
             &json,
@@ -523,10 +551,7 @@ impl IgdbClient {
                 response.status()
             )));
         }
-        response
-            .bytes()
-            .map(|bytes| bytes.to_vec())
-            .map_err(|e| AssetError::Online(e.to_string()))
+        response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES)
     }
 }
 
@@ -600,6 +625,19 @@ mod tests {
 
         assert_eq!(url.scheme(), "https");
         assert_eq!(url.host_str(), Some("xboxunity.net"));
+    }
+
+    #[test]
+    fn response_reader_accepts_payload_at_limit() {
+        let bytes = vec![0x5a; 8];
+        assert_eq!(read_limited(bytes.as_slice(), 8).unwrap(), bytes);
+    }
+
+    #[test]
+    fn response_reader_rejects_payload_over_limit() {
+        let bytes = vec![0x5a; 9];
+        let error = read_limited(bytes.as_slice(), 8).unwrap_err();
+        assert!(error.to_string().contains("size limit"));
     }
 
     #[test]
