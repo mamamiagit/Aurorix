@@ -31,10 +31,10 @@ public sealed class MainWindowSmokeTests
                     process.Kill(entireProcessTree: true);
             }
             catch (InvalidOperationException) { }
-            catch (ObjectDisposedException) { }
 
             thread.Join(TimeSpan.FromSeconds(10));
-            Assert.True(false, "UI automation did not finish within two minutes. The test process was terminated.");
+            throw new Xunit.Sdk.XunitException(
+                "UI automation did not finish within two minutes. The test process was terminated.");
         }
 
         if (failure is not null)
