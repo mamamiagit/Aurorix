@@ -12,12 +12,30 @@ namespace AuroraAssetTool.AssetFormat;
 public sealed class SqliteTableEditor : IDisposable
 {
     private readonly SqliteConnection _connection;
+    private readonly string _databasePath;
     private DataTable? _originalSnapshot;
 
     public SqliteTableEditor(string databasePath)
     {
-        _connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadWriteCreate;Pooling=False;");
+        _databasePath = Path.GetFullPath(databasePath);
+        _connection = new SqliteConnection($"Data Source={_databasePath};Mode=ReadWriteCreate;Pooling=False;");
         _connection.Open();
+    }
+
+    /// <summary>Creates a consistent SQLite backup before editing the database.</summary>
+    public string CreateBackup()
+    {
+        string directory = Path.GetDirectoryName(_databasePath)!;
+        string name = Path.GetFileNameWithoutExtension(_databasePath);
+        string backupPath = Path.Combine(
+            directory,
+            $"{name}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.{Guid.NewGuid():N}.bak");
+
+        using var destination = new SqliteConnection(
+            $"Data Source={backupPath};Mode=ReadWriteCreate;Pooling=False;");
+        destination.Open();
+        _connection.BackupDatabase(destination);
+        return backupPath;
     }
 
     public List<string> GetTableNames()
