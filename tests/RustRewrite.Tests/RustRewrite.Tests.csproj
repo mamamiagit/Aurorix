@@ -25,6 +25,7 @@
     <Compile Include="..\Aurorix.Tests\AssetFilePreservationTests.cs" Link="AssetFilePreservationTests.cs" />
     <Compile Include="..\Aurorix.Tests\AssetFileSharedDataTests.cs" Link="AssetFileSharedDataTests.cs" />
     <Compile Include="..\Aurorix.Tests\AssetFileConcurrentSaveTests.cs" Link="AssetFileConcurrentSaveTests.cs" />
+    <Compile Include="SqliteTableEditorTests.cs" />
     <Compile Include="..\Aurorix.Tests\Bc3AlphaDecodeTests.cs" Link="Bc3AlphaDecodeTests.cs" />
     <Compile Include="..\Aurorix.Tests\Bc3CodecTests.cs" Link="Bc3CodecTests.cs" />
     <Compile Include="..\Aurorix.Tests\Bc3ColorQualityTests.cs" Link="Bc3ColorQualityTests.cs" />
