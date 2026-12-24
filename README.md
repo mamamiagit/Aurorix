@@ -4,7 +4,8 @@
 
 Aurorix works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
 
-![Latest release](https://img.shields.io/github/v/release/mamamiagit/Aurorix?display_name=tag&sort=semver)](https://github.com/mamamiagit/Aurorix/releases/latest)
+![Latest release](https://img.shields.io/github/v/release/mamamiagit/Aurorix?display_name=tag&sort=semver)]
+(https://github.com/mamamiagit/Aurorix/releases/latest)
 [![License](https://img.shields.io/github/license/mamamiagit/Aurorix)](LICENSE)
 
 > [!WARNING]
