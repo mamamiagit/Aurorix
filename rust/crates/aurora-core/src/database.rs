@@ -705,6 +705,12 @@ mod tests {
     }
 
     #[test]
+    fn accepts_lowercase_and_uppercase_hex_prefixes() {
+        assert_eq!(parse_title_id("0x4D5307E6").unwrap(), 1_297_287_142);
+        assert_eq!(parse_title_id("0X4D5307E6").unwrap(), 1_297_287_142);
+    }
+
+    #[test]
     fn rejects_malformed_title_ids() {
         assert!(parse_title_id("4D5307E").is_err());
         assert!(parse_title_id("not-a-hex").is_err());
