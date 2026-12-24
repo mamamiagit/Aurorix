@@ -81,6 +81,23 @@ public static class ImageIO
     /// aspect ratio (no stretching/distortion), then centers it on a canvas of exactly that
     /// size with transparent padding on whichever sides are needed.
     /// </summary>
+    /// <summary>
+    /// Decodes image bytes into a bitmap that no longer depends on the source stream's lifetime.
+    /// Dimensions are inspected before the full image is decoded.
+    /// </summary>
+    public static Bitmap LoadBitmap(byte[] imageBytes)
+    {
+        ArgumentNullException.ThrowIfNull(imageBytes);
+        using var skStream = new SKMemoryStream(imageBytes);
+        using var codec = SKCodec.Create(skStream)
+            ?? throw new InvalidDataException("Couldn't read image data.");
+        ValidateDimensions(codec.Info.Width, codec.Info.Height, "image data");
+
+        using var stream = new MemoryStream(imageBytes, writable: false);
+        using var source = Image.FromStream(stream);
+        return new Bitmap(source);
+    }
+
     public static Bitmap ResizeToFit(Bitmap source, int targetWidth, int targetHeight)
     {
         double scale = Math.Min((double)targetWidth / source.Width, (double)targetHeight / source.Height);
