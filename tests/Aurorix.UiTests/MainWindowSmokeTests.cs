@@ -29,8 +29,8 @@ public sealed class MainWindowSmokeTests
     private static void RunUiTest()
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
-            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
-        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurora Asset Studio.exe.");
+        Assert.True(File.Exists(executable), $"Aurora Asset Studio executable was not found: {executable}");
 
         string appData = Path.Combine(Path.GetTempPath(), "AurorixStartupUiTest", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(appData);
