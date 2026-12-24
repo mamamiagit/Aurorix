@@ -100,6 +100,9 @@ fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
 
 pub struct X360DbClient {
     http: Client,
+    // Marketplace URLs originate in external metadata. This client never follows redirects,
+    // preventing a trusted Xbox CDN URL from redirecting requests to arbitrary hosts.
+    marketplace_http: Client,
 }
 
 impl Default for X360DbClient {
@@ -115,7 +118,13 @@ impl X360DbClient {
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
-        Ok(Self { http })
+        let marketplace_http = Client::builder()
+            .timeout(Duration::from_secs(15))
+            .user_agent("AuroraAssetTool-Rust/0.1")
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| AssetError::Online(e.to_string()))?;
+        Ok(Self { http, marketplace_http })
     }
 
     pub fn get_game_info(&self, title_id: &str) -> Result<Option<GameInfo>> {
@@ -191,7 +200,7 @@ impl X360DbClient {
             return Ok(None);
         };
         let parsed = secure_marketplace_url(url)?;
-        match self.http.get(parsed).send() {
+        match self.marketplace_http.get(parsed).send() {
             Ok(response) if response.status().is_success() => response
                 .bytes()
                 .map(|b| Some(b.to_vec()))
