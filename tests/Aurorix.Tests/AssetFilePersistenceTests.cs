@@ -1,0 +1,87 @@
+using System.Drawing;
+using AuroraAssetTool.AssetFormat;
+using Xunit;
+
+namespace AuroraAssetTool.Tests;
+
+public sealed class AssetFilePersistenceTests : IDisposable
+{
+    private readonly string _assetPath =
+        Path.Combine(Path.GetTempPath(), $"aurorix-asset-{Guid.NewGuid():N}.asset");
+
+    public void Dispose()
+    {
+        try
+        {
+            if (File.Exists(_assetPath))
+                File.Delete(_assetPath);
+        }
+        catch
+        {
+            // Best-effort cleanup for the temporary asset file.
+        }
+    }
+
+    [Fact]
+    public void SaveAndLoad_UncompressedImage_RoundTripsPixelsAndPaddedRows()
+    {
+        using var source = new Bitmap(3, 2);
+        source.SetPixel(0, 0, Color.Red);
+        source.SetPixel(1, 0, Color.Lime);
+        source.SetPixel(2, 0, Color.Blue);
+        source.SetPixel(0, 1, Color.Yellow);
+        source.SetPixel(1, 1, Color.Magenta);
+        source.SetPixel(2, 1, Color.Cyan);
+
+        var asset = AssetFile.CreateNew();
+        asset.ReplaceImage(AssetType.Boxart, source, useCompression: false);
+        asset.Save(_assetPath);
+
+        var loaded = AssetFile.Load(_assetPath);
+        using var decoded = loaded.GetImage(AssetType.Boxart);
+
+        Assert.NotNull(decoded);
+        for (int y = 0; y < source.Height; y++)
+        for (int x = 0; x < source.Width; x++)
+            Assert.Equal(source.GetPixel(x, y).ToArgb(), decoded!.GetPixel(x, y).ToArgb());
+    }
+
+    [Fact]
+    public void CopyImageFrom_ReplacesOnlyRequestedSlot_AndKeepsFollowingImageDataValid()
+    {
+        using var oldBoxart = new Bitmap(2, 2);
+        oldBoxart.SetPixel(0, 0, Color.Red);
+        using var banner = new Bitmap(1, 1);
+        banner.SetPixel(0, 0, Color.Lime);
+        using var newBoxart = new Bitmap(3, 1);
+        newBoxart.SetPixel(0, 0, Color.Blue);
+
+        var target = AssetFile.CreateNew();
+        target.ReplaceImage(AssetType.Boxart, oldBoxart, useCompression: false);
+        target.ReplaceImage(AssetType.Banner, banner, useCompression: false);
+
+        var source = AssetFile.CreateNew();
+        source.ReplaceImage(AssetType.Boxart, newBoxart, useCompression: false);
+
+        target.CopyImageFrom(source, AssetType.Boxart);
+        target.Save(_assetPath);
+
+        var loaded = AssetFile.Load(_assetPath);
+        using var copiedBoxart = loaded.GetImage(AssetType.Boxart);
+        using var preservedBanner = loaded.GetImage(AssetType.Banner);
+
+        Assert.NotNull(copiedBoxart);
+        Assert.NotNull(preservedBanner);
+        Assert.Equal(Color.Blue.ToArgb(), copiedBoxart!.GetPixel(0, 0).ToArgb());
+        Assert.Equal(Color.Lime.ToArgb(), preservedBanner!.GetPixel(0, 0).ToArgb());
+    }
+
+    [Fact]
+    public void AssetSlots_RejectCombinedFlags()
+    {
+        var asset = AssetFile.CreateNew();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            asset.HasImage(AssetType.Icon | AssetType.Banner));
+    }
+}

@@ -354,7 +354,7 @@ public sealed class MainForm : Form
 
         if (e.Index < combo.Items.Count)
         {
-            string text = combo.GetItemText(combo.Items[e.Index]);
+            string text = combo.GetItemText(combo.Items[e.Index]) ?? string.Empty;
             TextRenderer.DrawText(e.Graphics, text, combo.Font, e.Bounds, isSelected ? selectedFore : fore,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
@@ -788,7 +788,12 @@ public sealed class MainForm : Form
                     var gcFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                     foreach (var folder in folders)
-                        gcFile.Save(Path.Combine(folder, $"GC{titleId}.asset"));
+                    {
+                        string path = Path.Combine(folder, $"GC{titleId}.asset");
+                        var target = AssetFile.LoadOrCreate(path);
+                        target.CopyImageFrom(gcFile, AssetType.Boxart);
+                        target.Save(path);
+                    }
                     coverOk = true;
                 }
                 finally
@@ -807,7 +812,12 @@ public sealed class MainForm : Form
             var glFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
-                glFile.Save(Path.Combine(folder, $"GL{titleId}.asset"));
+            {
+                string path = Path.Combine(folder, $"GL{titleId}.asset");
+                var target = AssetFile.LoadOrCreate(path);
+                target.CopyImageFrom(glFile, AssetType.Icon);
+                target.Save(path);
+            }
         }
         catch { /* icon is best-effort */ }
 
@@ -942,11 +952,23 @@ public sealed class MainForm : Form
     /// to be loaded from. Returns how many folders were actually written to, so callers can
     /// reflect that in their status label.
     /// </summary>
-    private int SaveToAllGameFolders(AssetFile assetFile, string fileName)
+    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes) =>
+        SaveImagesToFolders(assetFile, fileName, FindAllGameFolders(out _), changedTypes);
+
+    private static int SaveImagesToFolders(
+        AssetFile assetFile, string fileName, IReadOnlyList<string> folders, params AssetType[] changedTypes)
     {
-        var folders = FindAllGameFolders(out _);
-        foreach (var folder in folders)
-            assetFile.Save(Path.Combine(folder, fileName));
+        if (changedTypes.Length == 0)
+            throw new ArgumentException("At least one changed asset slot must be specified.", nameof(changedTypes));
+
+        foreach (string folder in folders)
+        {
+            string path = Path.Combine(folder, fileName);
+            var target = AssetFile.LoadOrCreate(path);
+            foreach (AssetType type in changedTypes)
+                target.CopyImageFrom(assetFile, type);
+            target.Save(path);
+        }
         return folders.Count;
     }
 
@@ -1057,7 +1079,7 @@ public sealed class MainForm : Form
             }
             _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
             _coverStatusLabel.Text = savedCount > 1
                 ? $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}) to {savedCount} matching folders."
@@ -1148,7 +1170,7 @@ public sealed class MainForm : Form
             _loadedBackgroundFile.ReplaceImage(AssetType.Background, newImage, _useCompression);
             _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
             _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1267,7 +1289,7 @@ public sealed class MainForm : Form
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
             preview.Image = _loadedIconBannerFile.GetImage(type);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
             _iconBannerStatusLabel.Text = savedCount > 1 ? $"{slotName} saved to {savedCount} matching folders." : $"{slotName} saved.";
         }
@@ -1385,7 +1407,7 @@ public sealed class MainForm : Form
             _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
             _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
             _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1447,7 +1469,7 @@ public sealed class MainForm : Form
         _slidePrevButton.Text = "< Prev";
         _slidePrevButton.AutoSize = true;
         _slidePrevButton.Enabled = false;
-        _slidePrevButton.Click += (_, _) => ShowSlide(_currentCoverIndex - 1);
+        _slidePrevButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex - 1);
         navRow.Controls.Add(_slidePrevButton);
 
         _slideCounterLabel.AutoSize = true;
@@ -1458,7 +1480,7 @@ public sealed class MainForm : Form
         _slideNextButton.Text = "Next >";
         _slideNextButton.AutoSize = true;
         _slideNextButton.Enabled = false;
-        _slideNextButton.Click += (_, _) => ShowSlide(_currentCoverIndex + 1);
+        _slideNextButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex + 1);
         navRow.Controls.Add(_slideNextButton);
 
         _slideCaptionLabel.AutoSize = true;
@@ -1797,9 +1819,14 @@ public sealed class MainForm : Form
             return;
         }
 
-        string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        var targetFolders = FindAllGameFolders(out string error);
+        if (targetFolders.Count == 0)
+        {
+            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
+        string folder = targetFolders[0];
         string titleId = _titleIdBox.Text.Trim();
         _igdbStatusLabel.Text = "Resolving game name...";
         string? gameName = await ResolveGameNameAsync(titleId);
@@ -1834,7 +1861,7 @@ public sealed class MainForm : Form
                 saved++;
             }
 
-            int savedFolders = SaveToAllGameFolders(assetFile, fileName);
+            int savedFolders = SaveImagesToFolders(assetFile, fileName, targetFolders, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
             _igdbStatusLabel.Text = savedFolders > 1
                 ? $"Saved {saved} screenshot(s) to {savedFolders} matching folders (Title ID {titleId})."
                 : $"Saved {saved} screenshot(s) to {assetPath}";
@@ -2103,7 +2130,7 @@ public sealed class MainForm : Form
         preview.AppendLine();
         foreach (var change in changes)
         {
-            preview.AppendLine($"{change.Field}:");
+            preview.AppendLine($"{FormatChangeLabel(change)}:");
             preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
             preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
             preview.AppendLine();
@@ -2118,9 +2145,11 @@ public sealed class MainForm : Form
 
         try
         {
+            string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
             int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
                 titleName, description, publisher, developer, releaseDate, liveRating);
-            _x360DbStatusLabel.Text = $"Updated {updated} row(s) in content.db.";
+            _x360DbStatusLabel.Text =
+                $"Updated {updated} row(s) in content.db. Backup: {Path.GetFileName(backupPath)}";
         }
         catch (Exception ex)
         {
@@ -2403,7 +2432,7 @@ public sealed class MainForm : Form
             {
                 report.AppendLine($"{game.CurrentTitleName ?? "(no name)"} ({game.HexTitleId}) [{sources.GetValueOrDefault(game.HexTitleId, "Unknown source")}]");
                 foreach (var change in game.Changes)
-                    report.AppendLine($"  {change.Field}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
+                    report.AppendLine($"  {FormatChangeLabel(change)}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
                 report.AppendLine();
             }
 
@@ -2554,7 +2583,7 @@ public sealed class MainForm : Form
         preview.AppendLine();
         foreach (var change in changes)
         {
-            preview.AppendLine($"{change.Field}:");
+            preview.AppendLine($"{FormatChangeLabel(change)}:");
             preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
             preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
             preview.AppendLine();
@@ -2570,10 +2599,9 @@ public sealed class MainForm : Form
 
         try
         {
-            // Take a timestamped copy before touching the USB database. The connection used
-            // for PreviewChanges is already closed at this point.
-            string backupPath = $"{dbPath}.{DateTime.UtcNow:yyyyMMdd_HHmmss}.bak";
-            File.Copy(dbPath, backupPath, overwrite: false);
+            // Use SQLite's backup API so the copy remains consistent if the database is
+            // using a journal/WAL file, and so repeated backups never overwrite each other.
+            string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
 
             int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
                 info.TitleName, info.Description, info.Publisher, info.Developer, normalizedDate);
@@ -2610,6 +2638,13 @@ public sealed class MainForm : Form
             System.Globalization.DateTimeStyles.None, out var date)
             ? date.ToString("yyyy-MM-dd")
             : null;
+    }
+
+    private static string FormatChangeLabel(ContentDbFieldChange change)
+    {
+        if (change.Table is null) return change.Field;
+        string rowSuffix = change.RowIndex is int row ? $", row {row}" : "";
+        return $"{change.Field} ({change.Table}{rowSuffix})";
     }
 
     private static string TruncateForPreview(string? s, int max = 150)
@@ -2845,7 +2880,7 @@ public sealed class MainForm : Form
         try
         {
             int updated = _dbEditor.SaveChanges(_dbCurrentTable);
-            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s) to content.db.";
+            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s). Backup: {Path.GetFileName(_dbEditor.LastBackupPath ?? "content.db backup")}";
         }
         catch (Exception ex)
         {
@@ -2859,6 +2894,7 @@ public sealed class MainForm : Form
         {
             _xboxUnity.Dispose();
             _x360Db.Dispose();
+            _originalXbox.Dispose();
             _tooltips.Dispose();
             _igdb?.Dispose();
             _dbEditor?.Dispose();

@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace AuroraAssetTool.AssetFormat;
 
-public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue);
+public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue, string? Table = null, int? RowIndex = null);
 
 /// <summary>Metadata fields this tool can write. Null/empty values mean "no value to offer". LiveRating is a 0-5 average; LiveRaters is a count when a provider supplies one.</summary>
 public sealed record ContentDbMetadata(
@@ -55,30 +55,32 @@ public static class ContentDbUpdater
             string optional = (hasLiveRating ? ", LiveRating" : "") + (hasLiveRaters ? ", LiveRaters" : "");
 
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
+            cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId";
             cmd.Parameters.AddWithValue("@titleId", titleId);
             using var reader = cmd.ExecuteReader();
-            if (!reader.Read()) continue;
-
-            AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), titleName);
-            AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), description);
-            AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), publisher);
-            AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer);
-            AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate);
-            if (hasLiveRating || hasLiveRaters)
-                AddRatingChanges(changes, reader, columns, 5,
-                    new ContentDbMetadata(null, null, null, null, null, liveRating, liveRaters));
-            break; // ContentItems and DvdCache should already agree with each other where both exist
+            int rowIndex = 0;
+            while (reader.Read())
+            {
+                rowIndex++;
+                AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), titleName, table, rowIndex);
+                AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), description, table, rowIndex);
+                AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), publisher, table, rowIndex);
+                AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer, table, rowIndex);
+                AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate, table, rowIndex);
+                if (hasLiveRating || hasLiveRaters)
+                    AddRatingChanges(changes, reader, columns, 5,
+                        new ContentDbMetadata(null, null, null, null, null, liveRating, liveRaters), table, rowIndex);
+            }
         }
 
         return changes;
     }
 
-    private static void AddIfChanged(List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue)
+    private static void AddIfChanged(List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue, string table, int rowIndex)
     {
         if (string.IsNullOrWhiteSpace(newValue)) return; // never propose blanking a field
         if (string.Equals(oldValue?.Trim(), newValue.Trim(), StringComparison.Ordinal)) return;
-        changes.Add(new ContentDbFieldChange(field, oldValue, newValue));
+        changes.Add(new ContentDbFieldChange(field, oldValue, newValue, table, rowIndex));
     }
 
     /// <summary>
@@ -165,7 +167,7 @@ public static class ContentDbUpdater
         value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static void AddRatingChanges(List<ContentDbFieldChange> changes, SqliteDataReader reader,
-        HashSet<string> columns, int firstOptionalIndex, ContentDbMetadata metadata)
+        HashSet<string> columns, int firstOptionalIndex, ContentDbMetadata metadata, string table, int rowIndex)
     {
         int index = firstOptionalIndex;
         if (columns.Contains("LiveRating"))
@@ -176,7 +178,7 @@ public static class ContentDbUpdater
                 (!double.TryParse(oldValue, System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double oldRating) ||
                  Math.Abs(oldRating - rating) > 0.0000001))
-                changes.Add(new ContentDbFieldChange("LiveRating", oldValue, FormatNumber(rating)));
+                changes.Add(new ContentDbFieldChange("LiveRating", oldValue, FormatNumber(rating), table, rowIndex));
             index++;
         }
         if (columns.Contains("LiveRaters"))
@@ -187,7 +189,7 @@ public static class ContentDbUpdater
                 (!int.TryParse(oldValue, System.Globalization.NumberStyles.Integer,
                     System.Globalization.CultureInfo.InvariantCulture, out int oldRaters) ||
                  oldRaters != raters))
-                changes.Add(new ContentDbFieldChange("LiveRaters", oldValue, FormatNumber(raters)));
+                changes.Add(new ContentDbFieldChange("LiveRaters", oldValue, FormatNumber(raters), table, rowIndex));
         }
     }
 
@@ -231,6 +233,8 @@ public static class ContentDbUpdater
         foreach (var item in items)
         {
             long titleId = HexTitleIdToDecimal(item.HexTitleId);
+            string? currentName = null;
+            var changes = new List<ContentDbFieldChange>();
 
             foreach (string table in tables)
             {
@@ -239,25 +243,26 @@ public static class ContentDbUpdater
                 bool hasLiveRating = columns.Contains("LiveRating");
                 bool hasLiveRaters = columns.Contains("LiveRaters");
                 string optional = (hasLiveRating ? ", LiveRating" : "") + (hasLiveRaters ? ", LiveRaters" : "");
-                cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
+                cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId";
                 cmd.Parameters.AddWithValue("@titleId", titleId);
                 using var reader = cmd.ExecuteReader();
-                if (!reader.Read()) continue;
-
-                string? currentName = reader.IsDBNull(0) ? null : reader.GetString(0);
-                var changes = new List<ContentDbFieldChange>();
-                AddIfChanged(changes, "TitleName", currentName, item.Metadata.TitleName);
-                AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), item.Metadata.Description);
-                AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), item.Metadata.Publisher);
-                AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), item.Metadata.Developer);
-                AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), item.Metadata.ReleaseDate);
-                if (hasLiveRating || hasLiveRaters)
-                    AddRatingChanges(changes, reader, columns, 5, item.Metadata);
-
-                if (changes.Count > 0)
-                    results.Add(new ContentDbBatchChange(item.HexTitleId, currentName, changes));
-                break; // same rule as PreviewChanges: the first table that has the game decides
+                int rowIndex = 0;
+                while (reader.Read())
+                {
+                    rowIndex++;
+                    currentName ??= reader.IsDBNull(0) ? null : reader.GetString(0);
+                    AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), item.Metadata.TitleName, table, rowIndex);
+                    AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), item.Metadata.Description, table, rowIndex);
+                    AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), item.Metadata.Publisher, table, rowIndex);
+                    AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), item.Metadata.Developer, table, rowIndex);
+                    AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), item.Metadata.ReleaseDate, table, rowIndex);
+                    if (hasLiveRating || hasLiveRaters)
+                        AddRatingChanges(changes, reader, columns, 5, item.Metadata, table, rowIndex);
+                }
             }
+
+            if (changes.Count > 0)
+                results.Add(new ContentDbBatchChange(item.HexTitleId, currentName, changes));
         }
 
         return results;
@@ -321,7 +326,7 @@ public static class ContentDbUpdater
     {
         string directory = Path.GetDirectoryName(databasePath) ?? ".";
         string baseName = Path.GetFileNameWithoutExtension(databasePath);
-        string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}.db");
+        string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
 
         using var source = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         using var destination = new SqliteConnection($"Data Source={backupPath};Pooling=False");

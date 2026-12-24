@@ -95,7 +95,68 @@ public sealed class ContentDbBatchTests : IDisposable
         Assert.Equal("halo 3 (my name)", halo.CurrentTitleName);
         Assert.Contains(halo.Changes, c => c is { Field: "TitleName", NewValue: "Halo 3" });
         Assert.Contains(halo.Changes, c => c.Field == "Publisher");
-        Assert.Equal(5, halo.Changes.Count);
+        Assert.Equal(10, halo.Changes.Count);
+        Assert.Contains(halo.Changes, c => c is { Field: "TitleName", Table: "DvdCache" });
+    }
+
+    [Fact]
+    public void PreviewChanges_ReportsEveryDuplicateRowThatApplyChangesWillUpdate()
+    {
+        using (var connection = Open(_dbPath))
+        {
+            Exec(connection, $@"INSERT INTO ContentItems (TitleId, TitleName)
+                VALUES ({HaloDecimal}, 'Halo 3 duplicate row')");
+        }
+
+        var changes = ContentDbUpdater.PreviewChanges(_dbPath, "4D5307E6",
+            "Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
+
+        Assert.Equal(15, changes.Count);
+        Assert.Contains(changes, change => change.Table == "ContentItems" && change.RowIndex == 2);
+    }
+
+    [Fact]
+    public void PreviewBatch_ReportsEveryDuplicateRowThatApplyBatchWillUpdate()
+    {
+        using (var connection = Open(_dbPath))
+        {
+            Exec(connection, $@"INSERT INTO ContentItems (TitleId, TitleName)
+                VALUES ({HaloDecimal}, 'Halo 3 duplicate row')");
+        }
+
+        var changes = ContentDbUpdater.PreviewBatch(_dbPath, new[]
+        {
+            new ContentDbBatchItem("4D5307E6", HaloMeta()),
+        });
+
+        var halo = Assert.Single(changes);
+        Assert.Equal(15, halo.Changes.Count);
+        Assert.Equal(10, halo.Changes.Count(c => c.Table == "ContentItems"));
+        Assert.Equal(5, halo.Changes.Count(c => c.Table == "DvdCache"));
+
+        var singlePreview = ContentDbUpdater.PreviewChanges(_dbPath, "4D5307E6",
+            "Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
+        Assert.Equal(15, singlePreview.Count);
+    }
+
+    [Fact]
+    public void PreviewBatch_ReportsDvdCacheChangesEvenWhenContentItemsAlreadyMatches()
+    {
+        using (var connection = Open(_dbPath))
+        {
+            Exec(connection, $@"UPDATE ContentItems SET TitleName = 'Halo 3', Description = 'The finale.',
+                Publisher = 'Microsoft Game Studios', Developer = 'Bungie', ReleaseDate = '2007-09-25'
+                WHERE TitleId = {HaloDecimal}");
+        }
+
+        var changes = ContentDbUpdater.PreviewBatch(_dbPath, new[]
+        {
+            new ContentDbBatchItem("4D5307E6", HaloMeta()),
+        });
+
+        var halo = Assert.Single(changes);
+        Assert.NotEmpty(halo.Changes);
+        Assert.All(halo.Changes, change => Assert.Equal("DvdCache", change.Table));
     }
 
     [Fact]
@@ -195,6 +256,11 @@ public sealed class ContentDbBatchTests : IDisposable
         Assert.Equal(Path.GetDirectoryName(_dbPath), Path.GetDirectoryName(backupPath));
         Assert.Equal(5, Scalar<int>(backupPath, "SELECT COUNT(*) FROM ContentItems"));
         Assert.Equal("halo 3 (my name)", Scalar<string>(backupPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+
+        string secondBackupPath = ContentDbUpdater.BackupDatabase(_dbPath);
+        _extraFiles.Add(secondBackupPath);
+        Assert.NotEqual(backupPath, secondBackupPath);
+        Assert.True(File.Exists(secondBackupPath));
     }
 
     [Fact]

@@ -88,18 +88,16 @@ public sealed class XboxUnityClient : IDisposable
             return null;
 
         // Prefer an exact TitleID match; some searches can return near-matches too.
-        string? firstResultName = null;
+        // Do not return a near-match as though it belonged to this Title ID.
         foreach (var item in items.EnumerateArray())
         {
             string? itemTitleId = item.TryGetProperty("TitleID", out var t) ? t.GetString() : null;
             string? name = item.TryGetProperty("Name", out var n) ? n.GetString() : null;
-            firstResultName ??= name;
-
             if (itemTitleId != null && itemTitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))
                 return name;
         }
 
-        return firstResultName;
+        return null;
     }
 
     public void Dispose() => _http.Dispose();

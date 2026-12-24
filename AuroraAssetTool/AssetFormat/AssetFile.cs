@@ -21,16 +21,22 @@ public sealed class AssetFile
     /// was pulled mid-save) and had to drop one or more images that were not fully there.</summary>
     public bool HadDamage { get; private set; }
 
-    private static int IndexForType(AssetType type) => type switch
+    private static int IndexForType(AssetType type)
     {
+        if (!Enum.IsDefined(typeof(AssetType), type))
+            throw new ArgumentOutOfRangeException(nameof(type), type, "Expected one valid asset slot.");
+
+        return type switch
+        {
         AssetType.Icon => 0,
         AssetType.Banner => 1,
         AssetType.Boxart => 2,
         AssetType.Slot => 3,
         AssetType.Background => 4,
         _ when type.IsScreenshot() => 5 + ScreenshotNumber(type),
-        _ => throw new ArgumentOutOfRangeException(nameof(type)),
-    };
+            _ => throw new ArgumentOutOfRangeException(nameof(type)),
+        };
+    }
 
     private static int ScreenshotNumber(AssetType type)
     {
@@ -228,10 +234,27 @@ public sealed class AssetFile
         if (entry is null || !entry.HasImage)
             return null;
 
-        byte[] raw = _imageData.AsSpan((int)entry.ImageDataIndex, (int)entry.ImageDataLength).ToArray();
-        byte[] undone = UndoEndianSwap(raw, entry.Endian);
+        if (entry.Width <= 0 || entry.Height <= 0)
+            throw new InvalidDataException("The asset entry has an unsupported or invalid texture size.");
+
+        if (entry.Format is not (TextureFormat.Bc3 or TextureFormat.Rgba8))
+            throw new NotSupportedException($"Texture format 0x{(uint)entry.Format:X2} is not supported.");
+
+        if (!Enum.IsDefined(typeof(TextureEndian), entry.Endian))
+            throw new InvalidDataException($"Texture endian mode {(uint)entry.Endian} is invalid.");
 
         int strideTexels = StrideTexelsFor(entry);
+        if (strideTexels < entry.Width)
+            throw new InvalidDataException("The asset entry's row pitch is smaller than its texture width.");
+
+        long requiredLength = entry.Format == TextureFormat.Bc3
+            ? (long)(strideTexels / 4) * ((entry.Height + 3L) / 4L) * 16
+            : (long)strideTexels * entry.Height * 4;
+        if (entry.ImageDataLength < requiredLength)
+            throw new InvalidDataException("The asset entry's image data is shorter than its texture header requires.");
+
+        byte[] raw = _imageData.AsSpan((int)entry.ImageDataIndex, (int)entry.ImageDataLength).ToArray();
+        byte[] undone = UndoEndianSwap(raw, entry.Endian);
         byte[] rgba = entry.Format == TextureFormat.Bc3
             ? Bc3Codec.Decode(undone, entry.Width, entry.Height, strideTexels)
             : UnpadRowsFromStride(undone, entry.Width, entry.Height, strideTexels);
@@ -324,6 +347,47 @@ public sealed class AssetFile
         _imageData = newBlob.ToArray();
     }
 
+    /// <summary>
+    /// Copies one already-encoded image slot from another asset file without decoding or
+    /// recompressing it. Other slots in this file are preserved.
+    /// </summary>
+    public void CopyImageFrom(AssetFile source, AssetType type)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        int index = IndexForType(type);
+        var sourceEntry = source._entries[index];
+        if (sourceEntry is not { HasImage: true })
+            throw new InvalidOperationException($"The source asset has no image in slot {type}.");
+
+        byte[] sourceBytes = source._imageData
+            .AsSpan((int)sourceEntry.ImageDataIndex, (int)sourceEntry.ImageDataLength)
+            .ToArray();
+        var copiedEntry = CopyEntryForSlot(sourceEntry, type);
+        var existing = _entries[index];
+        var newBlob = new List<byte>(_imageData.Length + sourceBytes.Length);
+
+        if (existing is { HasImage: true })
+        {
+            newBlob.AddRange(_imageData.AsSpan(0, (int)existing.ImageDataIndex).ToArray());
+            int tailStart = (int)(existing.ImageDataIndex + existing.ImageDataLength);
+            newBlob.AddRange(sourceBytes);
+            newBlob.AddRange(_imageData.AsSpan(tailStart).ToArray());
+
+            copiedEntry.ImageDataIndex = existing.ImageDataIndex;
+            ShiftOtherEntries(index, existing.ImageDataIndex, existing.ImageDataLength, sourceEntry.ImageDataLength);
+        }
+        else
+        {
+            copiedEntry.ImageDataIndex = (uint)_imageData.Length;
+            newBlob.AddRange(_imageData);
+            newBlob.AddRange(sourceBytes);
+        }
+
+        copiedEntry.ImageDataLength = sourceEntry.ImageDataLength;
+        _entries[index] = copiedEntry;
+        _imageData = newBlob.ToArray();
+    }
+
     private void ShiftOtherEntries(int changedIndex, uint oldOffset, uint oldLength, uint newLength)
     {
         int delta = (int)newLength - (int)oldLength;
@@ -345,7 +409,7 @@ public sealed class AssetFile
     /// </summary>
     public void Save(string path)
     {
-        string tempPath = path + ".tmp";
+        string tempPath = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
             WriteTo(tempPath);
@@ -392,6 +456,8 @@ public sealed class AssetFile
 
         writer.BaseStream.Position = HeaderSize;
         writer.Write(_imageData);
+        writer.Flush();
+        stream.Flush(flushToDisk: true);
     }
 
     // --- endian swap helpers ---

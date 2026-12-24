@@ -122,6 +122,7 @@ public sealed class SplashForm : Form
         _statusLabel.ForeColor = fore;
 
         bool online = await IsInternetAvailableAsync();
+        if (IsDisposed || Disposing || !IsHandleCreated) return;
 
         _progressBar.Style = ProgressBarStyle.Continuous;
         _progressBar.Value = 100;
