@@ -1,4 +1,4 @@
-use std::{io::Cursor, path::Path};
+use std::{fs::File, io::{Cursor, Read}, path::Path};
 
 use image::{DynamicImage, ImageReader};
 
@@ -6,22 +6,27 @@ use crate::{AssetError, Result};
 
 pub const MAX_ARTWORK_IMAGE_DIMENSION: u32 = 8192;
 pub const MAX_ARTWORK_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
+pub const MAX_ARTWORK_IMAGE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Reads image dimensions from the file header before decoding pixel data.
 pub fn decode_image_path(path: &Path) -> Result<DynamicImage> {
-    let reader = ImageReader::open(path)
-        .and_then(ImageReader::with_guessed_format)
-        .map_err(|error| AssetError::ImageDecode(error.to_string()))?;
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|error| AssetError::ImageDecode(error.to_string()))?;
-    validate_dimensions(width, height)?;
+    let file = File::open(path).map_err(AssetError::from)?;
+    let file_size = file.metadata().map_err(AssetError::from)?.len();
+    validate_encoded_size(file_size)?;
 
-    image::open(path).map_err(|error| AssetError::ImageDecode(error.to_string()))
+    // Read once and validate/decode the same bytes. This avoids reopening a path after checking
+    // its dimensions, which could otherwise permit a file-replacement race.
+    let mut bytes = Vec::with_capacity(file_size as usize);
+    file.take(MAX_ARTWORK_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(AssetError::from)?;
+    validate_encoded_size(bytes.len() as u64)?;
+    decode_image_bytes(&bytes)
 }
 
 /// Reads image dimensions from the encoded header before allocating decoded pixels.
 pub fn decode_image_bytes(bytes: &[u8]) -> Result<DynamicImage> {
+    validate_encoded_size(bytes.len() as u64)?;
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| AssetError::ImageDecode(error.to_string()))?;
@@ -31,6 +36,16 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Result<DynamicImage> {
     validate_dimensions(width, height)?;
 
     image::load_from_memory(bytes).map_err(|error| AssetError::ImageDecode(error.to_string()))
+}
+
+fn validate_encoded_size(size: u64) -> Result<()> {
+    if size > MAX_ARTWORK_IMAGE_BYTES {
+        return Err(AssetError::ImageFileTooLarge {
+            size,
+            max_bytes: MAX_ARTWORK_IMAGE_BYTES,
+        });
+    }
+    Ok(())
 }
 
 fn validate_dimensions(width: u32, height: u32) -> Result<()> {
@@ -118,6 +133,30 @@ mod tests {
                 max_pixels: MAX_ARTWORK_IMAGE_PIXELS,
             })
         ));
+    }
+
+    #[test]
+    fn rejects_encoded_images_over_the_file_size_limit() {
+        assert!(matches!(
+            validate_encoded_size(MAX_ARTWORK_IMAGE_BYTES + 1),
+            Err(AssetError::ImageFileTooLarge { size, max_bytes: MAX_ARTWORK_IMAGE_BYTES })
+                if size == MAX_ARTWORK_IMAGE_BYTES + 1
+        ));
+    }
+
+    #[test]
+    fn rejects_oversized_image_files_before_reading() {
+        let path = std::env::temp_dir().join(format!(
+            "aurorix-image-file-limit-{}.bin",
+            std::process::id()
+        ));
+        let file = File::create(&path).unwrap();
+        file.set_len(MAX_ARTWORK_IMAGE_BYTES + 1).unwrap();
+        drop(file);
+
+        let result = decode_image_path(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(result, Err(AssetError::ImageFileTooLarge { .. })));
     }
 
     #[test]
