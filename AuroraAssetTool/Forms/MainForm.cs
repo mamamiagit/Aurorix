@@ -2543,7 +2543,6 @@ public sealed class MainForm : Form
             _x360Db.Dispose();
             _igdb?.Dispose();
             _dbEditor?.Dispose();
-            _dbCurrentTable?.Dispose();
         }
         base.Dispose(disposing);
     }
