@@ -4,7 +4,6 @@ mod asset_file;
 mod bytes;
 pub mod database;
 mod error;
-pub mod image_input;
 pub mod online;
 pub mod texture;
 
