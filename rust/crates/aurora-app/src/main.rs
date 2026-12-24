@@ -1002,14 +1002,11 @@ fn create_temp_asset_file(destination: &Path) -> std::io::Result<(PathBuf, std::
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let file_name = destination.file_name().unwrap_or_default().to_string_lossy();
-
     for _ in 0..100 {
         let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let temp_path = parent.join(format!(
-            ".{file_name}.{}.{}.tmp",
-            std::process::id(),
-            sequence
+            ".aurorix-{}-{sequence}.tmp",
+            std::process::id()
         ));
         match std::fs::OpenOptions::new()
             .write(true)
