@@ -7,15 +7,16 @@ use eframe::egui;
 use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
 
 enum OnlineResult {
-    Info(Option<GameInfo>),
-    Artwork(Option<Vec<u8>>),
-    IgdbScreenshots(Vec<String>),
+    Info(Box<Option<GameInfo>>, String),
+    Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
+    IgdbScreenshots(Vec<String>, String, String),
 }
 
 #[derive(Default)]
 struct AuroraApp {
     active_tab: AppTab,
     asset: Option<AssetFile>,
+    asset_generation: u64,
     selected_slot: usize,
     preview: Option<egui::TextureHandle>,
     status: String,
@@ -36,6 +37,8 @@ struct AuroraApp {
     igdb_client_secret: String,
     igdb_game_name: String,
     igdb_screenshots: Vec<String>,
+    igdb_result_game_name: Option<String>,
+    igdb_result_title_id: Option<String>,
     igdb_selected: usize,
     compression: ImageCompression,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
@@ -54,6 +57,17 @@ impl ImageCompression {
 enum AppTab { #[default] Assets, Database }
 
 impl AuroraApp {
+    fn table_has_unsaved_edits(&self) -> bool {
+        match (&self.original_table_page, &self.table_page) {
+            (Some(original), Some(current)) => {
+                original.columns != current.columns ||
+                original.row_ids != current.row_ids ||
+                original.rows != current.rows
+            }
+            _ => false,
+        }
+    }
+
     fn refresh_preview(&mut self, ctx: &egui::Context) {
         self.preview = self.asset.as_ref().and_then(|asset| {
             asset.preview_image(self.selected_slot).ok().flatten().map(|image| {
@@ -65,9 +79,10 @@ impl AuroraApp {
     }
 
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
-        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(|file| AssetFile::read(file)) {
+        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(AssetFile::read) {
             Ok(asset) => {
                 self.asset = Some(asset);
+                self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = format!("Loaded {}", path.display());
                 self.refresh_preview(ctx);
             }
@@ -100,6 +115,7 @@ impl AuroraApp {
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
+                self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = format!("Encoded {}x{} image into slot {}", image.width(), image.height(), self.selected_slot);
                 self.refresh_preview(ctx);
             }
@@ -108,6 +124,10 @@ impl AuroraApp {
     }
 
     fn open_database(&mut self, path: PathBuf) {
+        if self.table_has_unsaved_edits() {
+            self.db_status = "Save the current table edits before opening another database. Your edits were kept.".into();
+            return;
+        }
         match ContentDatabase::open(&path) {
             Ok(database) => match database.table_names() {
                 Ok(tables) => {
@@ -125,6 +145,10 @@ impl AuroraApp {
     }
 
     fn refresh_database_page(&mut self) {
+        if self.table_has_unsaved_edits() {
+            self.db_status = "Save the current table edits before changing tables or pages. Your edits were kept.".into();
+            return;
+        }
         if let Some(database) = &self.database {
             match database.page(&self.selected_table, 100, self.table_offset) {
                 Ok(page) => { self.original_table_page = Some(page.clone()); self.table_page = Some(page); },
@@ -134,11 +158,12 @@ impl AuroraApp {
     }
 
     fn start_online_lookup(&mut self) {
-        let id = self.title_id.clone();
+        self.game_info = None;
+        let id = self.title_id.trim().to_owned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.get_game_info(&id))
-                .map(OnlineResult::Info).map_err(|error| error.to_string());
+                .map(|info| OnlineResult::Info(Box::new(info), id.clone())).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -146,11 +171,17 @@ impl AuroraApp {
     }
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
-        let id = self.title_id.clone();
+        if self.asset.is_none() {
+            self.online_status = "Open an asset file before downloading artwork.".into();
+            return;
+        }
+        let id = self.title_id.trim().to_owned();
+        let destination_slot = kind.asset_slot();
+        let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.download_artwork(&id, kind))
-                .map(OnlineResult::Artwork).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, destination_slot, asset_generation, id.clone(), None)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -158,14 +189,19 @@ impl AuroraApp {
     }
 
     fn start_igdb_search(&mut self) {
+        self.igdb_screenshots.clear();
+        self.igdb_result_game_name = None;
+        self.igdb_result_title_id = None;
+        self.igdb_selected = 0;
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
-        let game_name = self.igdb_game_name.clone();
+        let game_name = self.igdb_game_name.trim().to_owned();
+        let title_id = self.title_id.trim().to_owned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|mut client| client.search_screenshots(&game_name, 10))
-                .map(OnlineResult::IgdbScreenshots).map_err(|error| error.to_string());
+                .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone())).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -173,14 +209,27 @@ impl AuroraApp {
     }
 
     fn start_igdb_download(&mut self) {
+        if self.asset.is_none() {
+            self.online_status = "Open an asset file before downloading a screenshot.".into();
+            return;
+        }
         let Some(image_id) = self.igdb_screenshots.get(self.igdb_selected).cloned() else { return };
+        let Some(game_name) = self.igdb_result_game_name.clone() else { return };
+        let Some(title_id) = self.igdb_result_title_id.clone() else { return };
+        if !game_name.eq_ignore_ascii_case(self.igdb_game_name.trim()) ||
+            !title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+            self.online_status = "The IGDB results belong to a different game or Title ID. Search again before downloading.".into();
+            return;
+        }
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
+        let destination_slot = self.selected_slot;
+        let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
-                .map(|bytes| OnlineResult::Artwork(Some(bytes))).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(Some(bytes), destination_slot, asset_generation, title_id, Some(game_name))).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -188,11 +237,16 @@ impl AuroraApp {
     }
 
     fn start_xboxunity_icon_download(&mut self) {
-        let id = self.title_id.clone();
+        if self.asset.is_none() {
+            self.online_status = "Open an asset file before downloading artwork.".into();
+            return;
+        }
+        let id = self.title_id.trim().to_owned();
+        let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = XboxUnityClient::new().and_then(|client| client.download_icon(&id))
-                .map(OnlineResult::Artwork).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -205,8 +259,13 @@ impl AuroraApp {
             None => return,
         };
         match received {
-            Ok(Ok(OnlineResult::Info(info))) => {
-                self.game_info = info;
+            Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
+                self.online_rx = None;
+                if !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+                    self.online_status = "The Title ID changed while the lookup was running. The result was discarded.".into();
+                    return;
+                }
+                self.game_info = *info;
                 if let Some(info) = &self.game_info {
                     self.metadata = GameMetadata {
                         title_name: info.title.clone(),
@@ -219,7 +278,15 @@ impl AuroraApp {
                 } else { self.online_status = "No matching game found in x360db.".into(); }
                 self.online_rx = None;
             }
-            Ok(Ok(OnlineResult::IgdbScreenshots(ids))) => {
+            Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
+                self.online_rx = None;
+                if !request_game_name.eq_ignore_ascii_case(self.igdb_game_name.trim()) ||
+                    !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+                    self.online_status = "The IGDB game name or Title ID changed while the search was running. The results were discarded.".into();
+                    return;
+                }
+                self.igdb_result_game_name = Some(request_game_name);
+                self.igdb_result_title_id = Some(request_title_id);
                 self.igdb_screenshots = ids;
                 self.igdb_selected = 0;
                 self.online_status = if self.igdb_screenshots.is_empty() {
@@ -229,14 +296,21 @@ impl AuroraApp {
                 };
                 self.online_rx = None;
             }
-            Ok(Ok(OnlineResult::Artwork(bytes))) => {
+            Ok(Ok(OnlineResult::Artwork(bytes, destination_slot, asset_generation, request_title_id, request_game_name))) => {
                 self.online_rx = None;
+                if !artwork_result_is_current(
+                    asset_generation, self.asset_generation, &request_title_id, &self.title_id,
+                    request_game_name.as_deref(), &self.igdb_game_name
+                ) {
+                    self.online_status = "The open asset or Title ID changed while the download was running. The result was discarded.".into();
+                    return;
+                }
                 match bytes {
                     Some(bytes) => match image::load_from_memory(&bytes) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
-                                match asset.replace_image(self.selected_slot, &image.to_rgba8(), self.compression.texture_mode()) {
-                                    Ok(()) => { self.online_status = "Artwork encoded into the selected asset slot.".into(); self.refresh_preview(ctx); }
+                                match asset.replace_image(destination_slot, &image.to_rgba8(), self.compression.texture_mode()) {
+                                    Ok(()) => { self.online_status = "Artwork encoded into the requested asset slot.".into(); self.refresh_preview(ctx); }
                                     Err(error) => self.online_status = format!("Could not encode artwork: {error}"),
                                 }
                             } else { self.online_status = "Open an asset file before importing artwork.".into(); }
@@ -313,7 +387,8 @@ impl AuroraApp {
                 ui.text_edit_singleline(&mut self.title_id);
                 if ui.button("Look up x360db").clicked() { self.start_online_lookup(); }
             });
-            if let Some(info) = &self.game_info {
+            if let Some(info) = self.game_info.as_ref()
+                .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim())) {
                 ui.label(format!("{} · {}", info.title.as_deref().unwrap_or("Unknown title"), info.title_id));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Download boxart").clicked() { self.start_artwork_download(ArtworkKind::Boxart); }
@@ -335,7 +410,12 @@ impl AuroraApp {
                 ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true));
                 if ui.button("Search IGDB").clicked() { self.start_igdb_search(); }
             });
-            if !self.igdb_screenshots.is_empty() {
+            let igdb_results_match =
+                self.igdb_result_game_name.as_deref().is_some_and(|name|
+                    name.trim().eq_ignore_ascii_case(self.igdb_game_name.trim())) &&
+                self.igdb_result_title_id.as_deref().is_some_and(|id|
+                    id.trim().eq_ignore_ascii_case(self.title_id.trim()));
+            if igdb_results_match && !self.igdb_screenshots.is_empty() {
                 egui::ComboBox::from_id_salt("igdb-screenshot")
                     .selected_text(self.igdb_screenshots.get(self.igdb_selected).map(String::as_str).unwrap_or("Select screenshot"))
                     .show_ui(ui, |ui| {
@@ -360,7 +440,15 @@ impl AuroraApp {
                     egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
                         for table in &self.table_names { ui.selectable_value(&mut self.selected_table, table.clone(), table); }
                     });
-                    if previous != self.selected_table { self.table_offset = 0; self.refresh_database_page(); }
+                    if previous != self.selected_table {
+                        if self.table_has_unsaved_edits() {
+                            self.selected_table = previous;
+                            self.db_status = "Save the current table edits before selecting another table. Your edits were kept.".into();
+                        } else {
+                            self.table_offset = 0;
+                            self.refresh_database_page();
+                        }
+                    }
                 }
             });
             ui.label(&self.db_status);
@@ -372,18 +460,20 @@ impl AuroraApp {
                 ui.horizontal(|ui| {
                     let first = if page_len == 0 { 0 } else { self.table_offset + 1 };
                     ui.label(format!("Rows {first}-{last_row} of {page_total}"));
-                    if ui.add_enabled(self.table_offset > 0, egui::Button::new("Previous")).clicked() {
+                    if ui.add_enabled(self.table_offset > 0 && !self.table_has_unsaved_edits(), egui::Button::new("Previous")).clicked() {
                         self.table_offset = self.table_offset.saturating_sub(100);
                         page_changed = true;
                     }
-                    if ui.add_enabled(last_row < page_total, egui::Button::new("Next")).clicked() {
+                    if ui.add_enabled(last_row < page_total && !self.table_has_unsaved_edits(), egui::Button::new("Next")).clicked() {
                         self.table_offset = self.table_offset.saturating_add(100);
                         page_changed = true;
                     }
                 });
             }
             if page_changed { self.refresh_database_page(); }
+            let has_unsaved_edits = self.table_has_unsaved_edits();
             let mut save_table_clicked = false;
+            let mut discard_table_clicked = false;
             if let Some(page) = &mut self.table_page {
                 egui::ScrollArea::both().show(ui, |ui| {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
@@ -400,7 +490,19 @@ impl AuroraApp {
                         }
                     });
                 });
-                save_table_clicked = ui.button("Save table cell edits").clicked();
+                ui.horizontal(|ui| {
+                    save_table_clicked = ui.button("Save table cell edits").clicked();
+                    if has_unsaved_edits {
+                        discard_table_clicked = ui.button("Discard edits and reload from database").clicked();
+                    }
+                });
+            }
+            if discard_table_clicked {
+                // Reset to the last loaded snapshot first so refresh_database_page does not
+                // mistake the intentional discard for another unsaved edit.
+                self.table_page = self.original_table_page.clone();
+                self.refresh_database_page();
+                self.db_status = "Unsaved table edits were discarded. The page was reloaded from the database.".into();
             }
             if save_table_clicked {
                 if let (Some(original), Some(current), Some(path)) = (
@@ -415,6 +517,7 @@ impl AuroraApp {
                             match save_result {
                                 Ok(count) => {
                                     self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
+                                    self.original_table_page = self.table_page.clone();
                                     self.refresh_database_page();
                                 }
                                 Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
@@ -432,7 +535,8 @@ impl AuroraApp {
                 metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed();
                 if ui.button("Look up online metadata").clicked() { self.start_online_lookup(); }
             });
-            if let Some(info) = &self.game_info {
+            if let Some(info) = self.game_info.as_ref()
+                .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim())) {
                 ui.label(format!("Online result: {}", info.title.as_deref().unwrap_or(&info.title_id)));
                 if ui.button("Load online result into fields").clicked() {
                     self.metadata = GameMetadata {
@@ -454,7 +558,7 @@ impl AuroraApp {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
                         Ok(changes) => {
-                            self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{}: {:?} → {}", c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) };
+                            self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{} row {}: {} {:?} → {}", c.table, c.row_id, c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) };
                             self.metadata_preview = changes;
                         }
                         Err(error) => { self.metadata_preview.clear(); self.db_status = error.to_string(); }
@@ -486,6 +590,19 @@ impl AuroraApp {
     }
 }
 
+fn artwork_result_is_current(
+    request_generation: u64,
+    current_generation: u64,
+    request_title_id: &str,
+    current_title_id: &str,
+    request_game_name: Option<&str>,
+    current_game_name: &str,
+) -> bool {
+    request_generation == current_generation &&
+        request_title_id.trim().eq_ignore_ascii_case(current_title_id.trim()) &&
+        request_game_name.is_none_or(|name| name.trim().eq_ignore_ascii_case(current_game_name.trim()))
+}
+
 fn slot_name(index: usize) -> &'static str {
     match index {
         0 => "Icon", 1 => "Banner", 2 => "Boxart", 3 => "Slot", 4 => "Background",
@@ -497,7 +614,37 @@ fn slot_name(index: usize) -> &'static str {
     }
 }
 
+
 fn main() -> eframe::Result<()> {
     eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
+}
+
+
+
+#[cfg(test)]
+mod artwork_result_tests {
+    use super::artwork_result_is_current;
+
+    #[test]
+    fn accepts_result_for_same_asset_and_title_id() {
+        assert!(artwork_result_is_current(4, 4, " 4D5307E6 ", " 4d5307e6 ", None, ""));
+    }
+
+    #[test]
+    fn rejects_result_for_replaced_asset() {
+        assert!(!artwork_result_is_current(4, 5, "4D5307E6", "4D5307E6", None, ""));
+    }
+
+    #[test]
+    fn rejects_result_for_changed_title_id() {
+        assert!(!artwork_result_is_current(4, 4, "4D5307E6", "4D5307E7", None, ""));
+    }
+
+    #[test]
+    fn rejects_igdb_result_for_changed_game_name() {
+        assert!(!artwork_result_is_current(
+            4, 4, "4D5307E6", "4D5307E6", Some("Halo 2"), "Halo 3"
+        ));
+    }
 }

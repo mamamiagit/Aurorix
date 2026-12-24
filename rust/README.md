@@ -18,6 +18,11 @@ This is the parallel Rust implementation. The C# application remains the establi
 - x360db game metadata and artwork lookup.
 - XboxUnity title lookup and icon download.
 - IGDB Xbox 360 screenshot search and download using Twitch application credentials.
+- Database navigation protects unsaved edits, with explicit discard/reload and save-before-transition behavior.
+- Table saves compare the original row snapshot before writing, so external edits are not silently overwritten.
+- Metadata previews include every matching row in both ContentItems and DvdCache.
+- Online artwork downloads use fixed asset slots and are discarded if the target asset, Title ID, or IGDB game name changes.
+- IGDB screenshot results are limited to one exact Xbox 360 game-name match.
 - Cross-platform CI configuration for Windows, Linux, and macOS.
 
 ## Current limitations

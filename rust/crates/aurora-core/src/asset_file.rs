@@ -226,6 +226,10 @@ impl AssetFile {
             next.extend_from_slice(bytes);
         }
         self.image_data = next;
+        // Read descriptor fields before moving the descriptor into the slot.
+        let c0 = (u32::from(texture.pitch) << 22) | 2;
+        let c1 = (u32::from(texture.endian) << 6) | u32::from(texture.format);
+        let c2 = (u32::from(texture.height.saturating_sub(1)) << 13) | u32::from(texture.width.saturating_sub(1));
         let slot = &mut self.slots[index];
         slot.has_image = true;
         slot.image_data_index = new_offset;
@@ -235,9 +239,6 @@ impl AssetFile {
         slot.raw[0..4].copy_from_slice(&new_offset.to_be_bytes());
         slot.raw[4..8].copy_from_slice(&slot.image_data_length.to_be_bytes());
         slot.raw[16..20].copy_from_slice(&1u32.to_be_bytes());
-        let c0 = (u32::from(texture.pitch) << 22) | 2;
-        let c1 = (u32::from(texture.endian) << 6) | u32::from(texture.format);
-        let c2 = (u32::from(texture.height.saturating_sub(1)) << 13) | u32::from(texture.width.saturating_sub(1));
         slot.raw[40..44].copy_from_slice(&c0.to_be_bytes());
         slot.raw[44..48].copy_from_slice(&c1.to_be_bytes());
         slot.raw[48..52].copy_from_slice(&c2.to_be_bytes());
@@ -274,13 +275,13 @@ mod tests {
 
     #[test]
     fn rejects_non_asset_input() {
-        let mut bytes = vec![0; ASSET_HEADER_SIZE];
-        assert!(matches!(AssetFile::read(&mut bytes[..]), Err(AssetError::InvalidMagic)));
+        let bytes = vec![0u8; ASSET_HEADER_SIZE];
+        assert!(matches!(AssetFile::read(&bytes[..]), Err(AssetError::InvalidMagic)));
     }
 
     #[test]
     fn preserves_empty_asset_header_byte_for_byte() {
-        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
         bytes[32..36].fill(0xA5);
@@ -293,7 +294,7 @@ mod tests {
 
     #[test]
     fn replacing_earlier_slot_shifts_later_slot_offsets() {
-        let mut bytes = vec![0; ASSET_HEADER_SIZE + 6];
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE + 6];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         bytes[8..12].copy_from_slice(&6u32.to_be_bytes());
         // Two valid image entries, each with a one-byte texture payload.
@@ -314,7 +315,7 @@ mod tests {
 
     #[test]
     fn rejects_out_of_bounds_image_ranges() {
-        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         let start = PACK_ARRAY_OFFSET + 4 * ENTRY_SIZE;
         bytes[start..start + 4].copy_from_slice(&0u32.to_be_bytes());
@@ -329,7 +330,7 @@ mod tests {
 
     #[test]
     fn encoded_image_round_trips_through_texture_preview() {
-        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
         let source = RgbaImage::from_fn(64, 64, |x, y| image::Rgba([
@@ -348,7 +349,7 @@ mod tests {
 
     #[test]
     fn uncompressed_image_round_trips_through_preview() {
-        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
         let source = RgbaImage::from_pixel(32, 32, image::Rgba([20, 80, 160, 255]));
@@ -359,7 +360,7 @@ mod tests {
 
     #[test]
     fn replacement_updates_slot_and_round_trips() {
-        let mut bytes = vec![0; ASSET_HEADER_SIZE];
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
         file.replace_encoded(2, &[1, 2, 3, 4], TextureDescriptor {
