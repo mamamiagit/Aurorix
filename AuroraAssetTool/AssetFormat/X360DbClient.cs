@@ -113,12 +113,15 @@ public sealed class X360DbClient : IDisposable
 
         if (parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
         {
+            // Upgrade only the ordinary HTTP endpoint. Do not silently normalize
+            // metadata-supplied credentials or custom ports into a trusted request.
+            if (parsed.Port != 80 || !string.IsNullOrEmpty(parsed.UserInfo))
+                return false;
+
             var builder = new UriBuilder(parsed)
             {
                 Scheme = Uri.UriSchemeHttps,
                 Port = -1,
-                UserName = "",
-                Password = "",
             };
             parsed = builder.Uri;
         }
