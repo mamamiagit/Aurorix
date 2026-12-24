@@ -1,0 +1,36 @@
+namespace AuroraAssetTool.AssetFormat;
+
+public static class FileOperationError
+{
+    public static string Format(Exception exception, string operation, string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+
+        string target = string.IsNullOrWhiteSpace(path)
+            ? "the selected location"
+            : $"'{Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}'";
+
+        string guidance = exception switch
+        {
+            DriveNotFoundException =>
+                "The drive is no longer available. Reconnect it, wait for Windows to recognize it, then try again.",
+            DirectoryNotFoundException =>
+                "The folder could not be found. Check that the USB drive is connected and that the GameData path is still correct.",
+            FileNotFoundException =>
+                "The file no longer exists at that location. Rescan the game folder and try again.",
+            UnauthorizedAccessException =>
+                "Windows denied access. Check the folder permissions and make sure the drive is not write-protected.",
+            InvalidDataException =>
+                "The file contents are invalid or damaged. Keep a copy of the original before replacing it, if you may need to recover its data.",
+            NotSupportedException =>
+                "The file format or operation is not supported. Check that this is a valid Aurora asset or database file.",
+            IOException =>
+                "The drive may have disconnected, or another program may be using the file. Reconnect the drive, close other programs accessing it, and try again.",
+            _ =>
+                "Check that the selected location is available and that you have permission to access it."
+        };
+
+        return $"Aurorix couldn't {operation} {target}. {guidance}\n\nDetails: {exception.Message}";
+    }
+}
