@@ -34,6 +34,6 @@ public sealed class ImageIOTests
     [Fact]
     public void LoadBitmapFromBytes_RejectsNullInput()
     {
-        Assert.Throws<ArgumentNullException>(() => ImageIO.LoadBitmap(null!));
+        Assert.Throws<ArgumentNullException>(() => ImageIO.LoadBitmap((byte[])null!));
     }
 }
