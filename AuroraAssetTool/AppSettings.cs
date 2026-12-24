@@ -1,14 +1,13 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AuroraAssetTool;
 
 /// <summary>
-/// The handful of user-facing toggles (Dark Mode, auto-resize, BC3 compression), persisted as a
-/// small JSON file in the user's AppData folder so they survive between runs - previously these
-/// were just in-memory bools on MainForm that silently reset to defaults every launch.
-/// Load()/Save() are both best-effort: a missing file, bad permissions, or corrupt JSON just
-/// falls back to defaults rather than crashing the app - these are convenience preferences, not
-/// critical data worth failing hard over.
+/// User-facing preferences stored in the current user's AppData folder.
+/// The IGDB client secret is protected with Windows DPAPI and is never serialized as plaintext.
 /// </summary>
 public sealed class AppSettings
 {
@@ -16,7 +15,11 @@ public sealed class AppSettings
     public bool AutoResizeCoverArt { get; set; } = true;
     public bool UseCompression { get; set; } = true;
     public string IgdbClientId { get; set; } = "";
+
+    [JsonIgnore]
     public string IgdbClientSecret { get; set; } = "";
+
+    public string? ProtectedIgdbClientSecret { get; set; }
 
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -26,8 +29,7 @@ public sealed class AppSettings
     {
         try
         {
-            string json = File.ReadAllText(FilePath);
-            return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+            return Deserialize(File.ReadAllText(FilePath));
         }
         catch
         {
@@ -41,7 +43,7 @@ public sealed class AppSettings
         {
             string path = FilePath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+            string json = SerializeForStorage();
             string tempPath = path + $".{Guid.NewGuid():N}.tmp";
             try
             {
@@ -57,5 +59,72 @@ public sealed class AppSettings
         {
             // best-effort - a failed save just means the preference doesn't stick this time
         }
+    }
+
+    internal static AppSettings Deserialize(string json)
+    {
+        var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        using var document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+
+        if (root.TryGetProperty(nameof(ProtectedIgdbClientSecret), out JsonElement protectedValue)
+            && protectedValue.ValueKind == JsonValueKind.String)
+        {
+            string? encrypted = protectedValue.GetString();
+            if (!string.IsNullOrEmpty(encrypted))
+            {
+                try
+                {
+                    settings.IgdbClientSecret = UnprotectSecret(encrypted);
+                }
+                catch (CryptographicException)
+                {
+                    settings.IgdbClientSecret = "";
+                }
+                catch (FormatException)
+                {
+                    settings.IgdbClientSecret = "";
+                }
+            }
+        }
+        else if (root.TryGetProperty(nameof(IgdbClientSecret), out JsonElement legacyValue)
+            && legacyValue.ValueKind == JsonValueKind.String)
+        {
+            // Legacy settings stored this value in plaintext. It is protected on the next save.
+            settings.IgdbClientSecret = legacyValue.GetString() ?? "";
+        }
+
+        return settings;
+    }
+
+    internal string SerializeForStorage()
+    {
+        ProtectedIgdbClientSecret = string.IsNullOrEmpty(IgdbClientSecret)
+            ? null
+            : ProtectSecret(IgdbClientSecret);
+
+        return JsonSerializer.Serialize(
+            this,
+            new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    internal static string ProtectSecret(string secret)
+    {
+        byte[] clearBytes = Encoding.UTF8.GetBytes(secret);
+        byte[] protectedBytes = ProtectedData.Protect(
+            clearBytes,
+            optionalEntropy: null,
+            DataProtectionScope.CurrentUser);
+        return Convert.ToBase64String(protectedBytes);
+    }
+
+    internal static string UnprotectSecret(string protectedSecret)
+    {
+        byte[] protectedBytes = Convert.FromBase64String(protectedSecret);
+        byte[] clearBytes = ProtectedData.Unprotect(
+            protectedBytes,
+            optionalEntropy: null,
+            DataProtectionScope.CurrentUser);
+        return Encoding.UTF8.GetString(clearBytes);
     }
 }
