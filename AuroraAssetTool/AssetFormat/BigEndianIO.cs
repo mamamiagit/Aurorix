@@ -11,8 +11,14 @@ public static class BigEndianIO
     public static uint ReadUInt32BE(this BinaryReader reader)
     {
         Span<byte> bytes = stackalloc byte[4];
-        int read = reader.Read(bytes);
-        if (read != 4) throw new EndOfStreamException("Expected 4 bytes for a big-endian uint32.");
+        int offset = 0;
+        while (offset < bytes.Length)
+        {
+            int read = reader.Read(bytes[offset..]);
+            if (read == 0)
+                throw new EndOfStreamException("Expected 4 bytes for a big-endian uint32.");
+            offset += read;
+        }
         return (uint)((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]);
     }
 
