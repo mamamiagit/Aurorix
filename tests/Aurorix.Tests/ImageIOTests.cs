@@ -7,6 +7,18 @@ namespace Aurorix.Tests;
 
 public sealed class ImageIOTests
 {
+    [Fact]
+    public void LoadBitmapFromBytes_DetachesDecodedImageFromSourceStream()
+    {
+        byte[] imageBytes = CreatePng(8, 6);
+
+        using var decoded = ImageIO.LoadBitmap(imageBytes);
+
+        Assert.Equal(8, decoded.Width);
+        Assert.Equal(6, decoded.Height);
+        Assert.True(decoded.GetPixel(4, 3).A > 0);
+    }
+
     [Theory]
     [InlineData(8193, 1)]
     [InlineData(1, 8193)]
