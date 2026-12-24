@@ -5,6 +5,8 @@ namespace AuroraAssetTool.Forms;
 
 public sealed partial class MainForm
 {
+    private bool _suppressDatabaseTableChanged;
+
     // ---------------- Database (content.db) editor tab ----------------
 
     private TabPage BuildDatabaseTab()
@@ -25,7 +27,7 @@ public sealed partial class MainForm
         topRow.Controls.Add(new Label { Text = "  Table:", AutoSize = true, Margin = new Padding(8, 6, 4, 0) });
         _dbTableSelector.DropDownStyle = ComboBoxStyle.DropDownList;
         _dbTableSelector.Width = 220;
-        _dbTableSelector.SelectedIndexChanged += (_, _) => LoadSelectedTable();
+        _dbTableSelector.SelectedIndexChanged += (_, _) => { if (!_suppressDatabaseTableChanged) LoadSelectedTable(); };
         topRow.Controls.Add(_dbTableSelector);
 
         layout.Controls.Add(topRow, 0, 0);
@@ -187,26 +189,89 @@ public sealed partial class MainForm
         return dbPath;
     }
 
-    private void LoadContentDatabase()
+    private bool ConfirmDatabaseTableTransition()
     {
-        string? dbPath = LocateContentDb();
-        if (dbPath is null) return;
+        var currentTable = _dbCurrentTable;
+        var editor = _dbEditor;
+        if (currentTable is null || editor is null) return true;
+
+        if (!_dbGrid.EndEdit()) return false;
+        _dbGrid.BindingContext?[currentTable]?.EndCurrentEdit();
+        if (currentTable.GetChanges() is null) return true;
+
+        var choice = MessageBox.Show(this,
+            $"Save changes to '{currentTable.TableName}' before leaving it? Choose No to discard the edits, or Cancel to stay.",
+            "Unsaved database edits", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+
+        if (choice == DialogResult.Cancel) return false;
+        if (choice == DialogResult.No)
+        {
+            currentTable.RejectChanges();
+            _dbGrid.Refresh();
+            return true;
+        }
 
         try
         {
-            _dbEditor?.Dispose();
-            _dbEditor = new SqliteTableEditor(dbPath);
-
-            _dbTableSelector.Items.Clear();
-            foreach (var name in _dbEditor.GetTableNames())
-                _dbTableSelector.Items.Add(name);
-
-            _dbStatusLabel.Text = $"Loaded {dbPath}";
-            if (_dbTableSelector.Items.Count > 0)
-                _dbTableSelector.SelectedIndex = 0;
+            int saved = editor.SaveChanges(currentTable);
+            currentTable.AcceptChanges();
+            _dbStatusLabel.Text = $"Saved {saved} changed row(s) before leaving '{currentTable.TableName}'.";
+            return true;
         }
         catch (Exception ex)
         {
+            _dbStatusLabel.Text = $"Could not save the current table. Your edits were kept. {ex.Message}";
+            MessageBox.Show(this, ex.Message, "Database save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    private void LoadContentDatabase()
+    {
+        // Resolve and validate the replacement database before prompting about the current
+        // table. A bad file or cancelled prompt must leave the current editor untouched.
+        string? dbPath = LocateContentDb();
+        if (dbPath is null) return;
+
+        SqliteTableEditor? newEditor = null;
+        try
+        {
+            newEditor = new SqliteTableEditor(dbPath);
+            var tableNames = newEditor.GetTableNames();
+
+            if (!ConfirmDatabaseTableTransition())
+            {
+                newEditor.Dispose();
+                return;
+            }
+
+            var previousEditor = _dbEditor;
+            _dbEditor = newEditor;
+            newEditor = null;
+            _dbCurrentTable = null;
+            _dbGrid.DataSource = null;
+
+            _suppressDatabaseTableChanged = true;
+            try
+            {
+                _dbTableSelector.Items.Clear();
+                foreach (var name in tableNames)
+                    _dbTableSelector.Items.Add(name);
+                _dbTableSelector.SelectedIndex = _dbTableSelector.Items.Count > 0 ? 0 : -1;
+            }
+            finally
+            {
+                _suppressDatabaseTableChanged = false;
+            }
+
+            previousEditor?.Dispose();
+            _dbStatusLabel.Text = $"Loaded {dbPath}";
+            if (_dbTableSelector.SelectedIndex >= 0)
+                LoadSelectedTable();
+        }
+        catch (Exception ex)
+        {
+            newEditor?.Dispose();
             MessageBox.Show(this, FileOperationError.Format(ex, "open the database", dbPath), "Database open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -214,6 +279,14 @@ public sealed partial class MainForm
     private void LoadSelectedTable()
     {
         if (_dbEditor is null || _dbTableSelector.SelectedItem is not string tableName) return;
+        string? previousTableName = _dbCurrentTable?.TableName;
+        if (_dbCurrentTable is not null && !ConfirmDatabaseTableTransition())
+        {
+            _suppressDatabaseTableChanged = true;
+            try { _dbTableSelector.SelectedItem = _dbCurrentTable.TableName; }
+            finally { _suppressDatabaseTableChanged = false; }
+            return;
+        }
 
         try
         {
@@ -231,6 +304,12 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            if (previousTableName is not null)
+            {
+                _suppressDatabaseTableChanged = true;
+                try { _dbTableSelector.SelectedItem = previousTableName; }
+                finally { _suppressDatabaseTableChanged = false; }
+            }
             MessageBox.Show(this, FileOperationError.Format(ex, "load the database table"), "Table load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -280,16 +359,22 @@ public sealed partial class MainForm
 
     private void SaveDatabaseChanges()
     {
-        if (_dbEditor is null || _dbCurrentTable is null)
+        var editor = _dbEditor;
+        var currentTable = _dbCurrentTable;
+        if (editor is null || currentTable is null)
         {
             MessageBox.Show(this, "Load a table first.", "Nothing to save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
+        if (!_dbGrid.EndEdit()) return;
+        _dbGrid.BindingContext?[currentTable]?.EndCurrentEdit();
+
         try
         {
-            int updated = _dbEditor.SaveChanges(_dbCurrentTable);
-            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s). Backup: {Path.GetFileName(_dbEditor.LastBackupPath ?? "content.db backup")}";
+            int updated = editor.SaveChanges(currentTable);
+            currentTable.AcceptChanges();
+            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s). Backup: {Path.GetFileName(editor.LastBackupPath ?? "content.db backup")}";
         }
         catch (Exception ex)
         {

@@ -318,52 +318,111 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     // or a cheap metadata change. Normal game lookups therefore do not reread the workbook.
     private string GetWorkbookFingerprintLocked(string path)
     {
-        var before = new FileInfo(path);
-        if (!before.Exists)
-            throw new FileNotFoundException("Original Xbox synopsis workbook was not found.", path);
-
-        long changeVersion = Volatile.Read(ref _workbookChangeVersion);
-        if (_workbookFingerprintVersion == changeVersion &&
-            string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) &&
-            _workbookFingerprintLength == before.Length &&
-            _workbookFingerprintLastWriteUtc == before.LastWriteTimeUtc &&
-            _workbookFingerprint is not null)
-            return _workbookFingerprint;
-
-        string fingerprint;
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete))
+        const int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            fingerprint = Convert.ToHexString(SHA256.HashData(stream));
+            var before = new FileInfo(path);
+            if (!before.Exists)
+                throw new FileNotFoundException("Original Xbox synopsis workbook was not found.", path);
+
+            long changeVersion = Volatile.Read(ref _workbookChangeVersion);
+            if (_workbookFingerprintVersion == changeVersion &&
+                string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) &&
+                _workbookFingerprintLength == before.Length &&
+                _workbookFingerprintLastWriteUtc == before.LastWriteTimeUtc &&
+                _workbookFingerprint is not null)
+                return _workbookFingerprint;
+
+            string fingerprint;
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                fingerprint = Convert.ToHexString(SHA256.HashData(stream));
+            }
+            catch (IOException) when (attempt < maxAttempts)
+            {
+                // The workbook may be in the middle of an atomic replacement. Retry
+                // instead of failing a lookup because a FileSystemWatcher event raced us.
+                Thread.Yield();
+                continue;
+            }
+
+            var after = new FileInfo(path);
+            after.Refresh();
+            bool fileChanged = !after.Exists || before.Length != after.Length ||
+                before.LastWriteTimeUtc != after.LastWriteTimeUtc;
+            if (fileChanged)
+            {
+                if (attempt < maxAttempts)
+                {
+                    Thread.Yield();
+                    continue;
+                }
+                throw new IOException("Original Xbox synopsis workbook kept changing while its cache fingerprint was being calculated.");
+            }
+
+            // FileSystemWatcher notifications are asynchronous. A delayed notification can
+            // arrive while hashing even though an atomic replacement has already completed.
+            // When that happens, hash a second time and accept only identical, stable content.
+            if (Volatile.Read(ref _workbookChangeVersion) != changeVersion)
+            {
+                // Snapshot the notification version before the second hash. If another
+                // notification arrives during hashing, retry instead of associating the
+                // newly observed version with a potentially older fingerprint.
+                long confirmationVersion = Volatile.Read(ref _workbookChangeVersion);
+                string confirmation;
+                try
+                {
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete);
+                    confirmation = Convert.ToHexString(SHA256.HashData(stream));
+                }
+                catch (IOException) when (attempt < maxAttempts)
+                {
+                    Thread.Yield();
+                    continue;
+                }
+
+                var verified = new FileInfo(path);
+                verified.Refresh();
+                if (!verified.Exists || before.Length != verified.Length ||
+                    before.LastWriteTimeUtc != verified.LastWriteTimeUtc ||
+                    !string.Equals(fingerprint, confirmation, StringComparison.Ordinal) ||
+                    confirmationVersion != Volatile.Read(ref _workbookChangeVersion))
+                {
+                    if (attempt < maxAttempts)
+                    {
+                        Thread.Yield();
+                        continue;
+                    }
+                    throw new IOException("Original Xbox synopsis workbook kept changing while its cache fingerprint was being calculated.");
+                }
+
+                fingerprint = confirmation;
+                after = verified;
+                changeVersion = confirmationVersion;
+            }
+
+            bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(_workbookFingerprint, fingerprint, StringComparison.Ordinal);
+            if (changed)
+            {
+                _synopsisIndex = null;
+                _synopsisIndexFingerprint = null;
+                _validatedSynopsisWorkbookPath = null;
+                _validatedSynopsisWorkbookFingerprint = null;
+            }
+
+            _workbookFingerprintPath = path;
+            _workbookFingerprint = fingerprint;
+            _workbookFingerprintLength = after.Length;
+            _workbookFingerprintLastWriteUtc = after.LastWriteTimeUtc;
+            _workbookFingerprintVersion = changeVersion;
+            return fingerprint;
         }
 
-        var after = new FileInfo(path);
-        after.Refresh();
-        if (!after.Exists || before.Length != after.Length ||
-            before.LastWriteTimeUtc != after.LastWriteTimeUtc)
-        {
-            throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
-        }
-
-        if (Volatile.Read(ref _workbookChangeVersion) != changeVersion)
-            throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
-
-        bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(_workbookFingerprint, fingerprint, StringComparison.Ordinal);
-        if (changed)
-        {
-            _synopsisIndex = null;
-            _synopsisIndexFingerprint = null;
-            _validatedSynopsisWorkbookPath = null;
-            _validatedSynopsisWorkbookFingerprint = null;
-        }
-
-        _workbookFingerprintPath = path;
-        _workbookFingerprint = fingerprint;
-        _workbookFingerprintLength = after.Length;
-        _workbookFingerprintLastWriteUtc = after.LastWriteTimeUtc;
-        _workbookFingerprintVersion = changeVersion;
-        return fingerprint;
+        throw new IOException("Could not calculate a stable Original Xbox synopsis workbook fingerprint.");
     }
 
     private void InvalidateWorkbookCaches()
@@ -740,11 +799,14 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 }
 
 
-/// <summary>Decides whether the Xbox 360 metadata source should be queried to fill gaps
-/// left by the Original Xbox title index and synopsis workbook.</summary>
+/// <summary>Decides whether x360db is needed for missing text metadata or its supplemental
+/// Xbox Live rating, which the Original Xbox sources do not provide.</summary>
 public static class MetadataFallbackPolicy
 {
-    public static bool ShouldQueryXbox360Fallback(OriginalXboxGameInfo? originalInfo) =>
+    // The Original Xbox source does not provide Xbox Live user ratings. Query x360db
+    // unless the caller already has a rating, even when every text field is complete.
+    public static bool ShouldQueryXbox360Fallback(OriginalXboxGameInfo? originalInfo, bool hasRating = false) =>
+        !hasRating ||
         originalInfo is null ||
         string.IsNullOrWhiteSpace(originalInfo.TitleName) ||
         string.IsNullOrWhiteSpace(originalInfo.Description) ||

@@ -114,4 +114,38 @@ public sealed class SqliteTableEditorTests : IDisposable
         Assert.Equal("External title", reader.GetString(0));
         Assert.Equal("Original publisher", reader.GetString(1));
     }
+    [Fact]
+    public void SaveChanges_TreatsNullAndEmptyStringAsDifferentValues()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES (NULL);";
+            command.ExecuteNonQuery();
+        }
+
+        using (var editor = new SqliteTableEditor(_databasePath))
+        {
+            var table = editor.LoadTable("ValuesTable");
+            table.Rows[0]["Value"] = string.Empty;
+            Assert.Equal(1, editor.SaveChanges(table));
+            Assert.NotNull(editor.LastBackupPath);
+            _backupFiles.Add(editor.LastBackupPath!);
+
+            var reloaded = editor.LoadTable("ValuesTable");
+            Assert.Equal(string.Empty, reloaded.Rows[0]["Value"]);
+            reloaded.Rows[0]["Value"] = DBNull.Value;
+            Assert.Equal(1, editor.SaveChanges(reloaded));
+            Assert.NotNull(editor.LastBackupPath);
+            _backupFiles.Add(editor.LastBackupPath!);
+        }
+
+        using var verify = Open();
+        using var read = verify.CreateCommand();
+        read.CommandText = "SELECT Value FROM ValuesTable";
+        using var reader = read.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.True(reader.IsDBNull(0));
+    }
+
 }

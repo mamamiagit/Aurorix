@@ -85,7 +85,7 @@ public sealed class SqliteTableEditor : IDisposable
             if (!long.TryParse(rowIdText, out long rowId)) continue;
 
             var changedColumns = dataColumnNames
-                .Where(name => !Equals(row[name]?.ToString(), original[name]?.ToString()))
+                .Where(name => !Equals(row[name], original[name]))
                 .ToList();
             if (changedColumns.Count > 0)
                 pendingUpdates.Add((rowId, row, original, changedColumns));

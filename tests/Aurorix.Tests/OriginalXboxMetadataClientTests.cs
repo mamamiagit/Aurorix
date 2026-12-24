@@ -679,15 +679,17 @@ public sealed class OriginalXboxMetadataClientTests
 
 
     [Fact]
-    public void FallbackPolicy_QueriesXbox360WhenAnyImportantFieldIsMissing()
+    public void FallbackPolicy_QueriesXbox360ForRatingEvenWhenTextMetadataIsComplete()
     {
         Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(null));
         Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(
             new OriginalXboxGameInfo("12345678", "Game", "Description", null, "Developer", "2000-01-01", "Action")));
         Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(
             new OriginalXboxGameInfo("12345678", "Game", null, "Publisher", "Developer", "2000-01-01", "Action")));
-        Assert.False(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(
-            new OriginalXboxGameInfo("12345678", "Game", "Description", "Publisher", "Developer", "2000-01-01", "Action")));
+        var completeInfo = new OriginalXboxGameInfo(
+            "12345678", "Game", "Description", "Publisher", "Developer", "2000-01-01", "Action");
+        Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(completeInfo));
+        Assert.False(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(completeInfo, hasRating: true));
         Assert.Equal("Fallback", MetadataFallbackPolicy.FirstAvailable(" ", "Fallback"));
         Assert.Equal("Primary", MetadataFallbackPolicy.FirstAvailable("Primary", "Fallback"));
         Assert.Null(MetadataFallbackPolicy.FirstAvailable(null, null));

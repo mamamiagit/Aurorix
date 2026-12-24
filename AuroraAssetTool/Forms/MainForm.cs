@@ -78,6 +78,7 @@ public sealed partial class MainForm : Form
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
     private string? _searchTitleId;
+    private int _coverSearchGeneration;
     private int _currentCoverIndex = -1;
 
     // Top-level menu / tab tracking
@@ -1029,6 +1030,48 @@ public sealed partial class MainForm : Form
     private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes) =>
         SaveImagesToFolders(assetFile, fileName, FindAllGameFolders(out _), changedTypes);
 
+    private bool ConfirmArtworkOverwrite(
+        IReadOnlyList<string> targetFolders, string fileName, params AssetType[] assetTypes)
+    {
+        var occupied = new List<string>();
+        foreach (string folder in targetFolders)
+        {
+            string path = Path.Combine(folder, fileName);
+            if (!File.Exists(path)) continue;
+
+            try
+            {
+                var asset = AssetFile.LoadOrCreate(path, out bool damaged);
+                if (damaged)
+                {
+                    MessageBox.Show(this,
+                        $"Aurorix found damage in the existing asset file '{path}'. It cannot safely verify which artwork would be overwritten. No files were changed.",
+                        "Cannot verify artwork", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+                foreach (AssetType type in assetTypes)
+                {
+                    using var image = asset.GetImage(type);
+                    if (image is not null)
+                        occupied.Add($"{type} in {Path.GetFileName(folder)}");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    $"Aurorix couldn't verify the existing artwork in '{path}'. No files were changed. {ex.Message}",
+                    "Cannot verify artwork", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+        }
+
+        if (occupied.Count == 0) return true;
+        string details = string.Join(Environment.NewLine, occupied.Distinct());
+        return MessageBox.Show(this,
+            $"The following artwork slots already contain images and will be replaced:{Environment.NewLine}{details}{Environment.NewLine}{Environment.NewLine}Continue?",
+            "Confirm artwork overwrite", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+    }
+
     private static int SaveImagesToFolders(
         AssetFile assetFile, string fileName, IReadOnlyList<string> folders, params AssetType[] changedTypes)
     {
@@ -1131,11 +1174,12 @@ public sealed partial class MainForm : Form
 
     private void ApplyCoverFile(string path)
     {
-        if (_loadedCoverFile is null)
-        {
-            LoadCoverAsset();
-            if (_loadedCoverFile is null) return; // LoadCoverAsset already showed the error
-        }
+        // Always reload the file for the current Title ID and GameData folder. The cached
+        // object may belong to a previously selected game.
+        _loadedCoverFile = null;
+        _loadedCoverPath = null;
+        LoadCoverAsset();
+        if (_loadedCoverFile is null) return; // LoadCoverAsset already showed the error
 
         try
         {
@@ -1154,6 +1198,8 @@ public sealed partial class MainForm : Form
             _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
+            if (savedCount == 0)
+                throw new IOException("No matching GameData folders were found. The cover was not saved.");
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
             _coverStatusLabel.Text = savedCount > 1
                 ? $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}) to {savedCount} matching folders."
@@ -1232,11 +1278,11 @@ public sealed partial class MainForm : Form
 
     private void ApplyBackgroundFile(string path)
     {
-        if (_loadedBackgroundFile is null)
-        {
-            LoadBackgroundAsset();
-            if (_loadedBackgroundFile is null) return;
-        }
+        // Reload for the currently selected game instead of reusing a previous game's asset.
+        _loadedBackgroundFile = null;
+        _loadedBackgroundPath = null;
+        LoadBackgroundAsset();
+        if (_loadedBackgroundFile is null) return;
 
         try
         {
@@ -1245,6 +1291,8 @@ public sealed partial class MainForm : Form
             _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
+            if (savedCount == 0)
+                throw new IOException("No matching GameData folders were found. The background was not saved.");
             _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1618,6 +1666,7 @@ public sealed partial class MainForm : Form
             return;
         }
 
+        int searchGeneration = ++_coverSearchGeneration;
         _searchResults = new List<CoverInfo>();
         _searchTitleId = titleId;
         _currentCoverIndex = -1;
@@ -1638,6 +1687,13 @@ public sealed partial class MainForm : Form
         try
         {
             var covers = await _xboxUnity.GetCoversAsync(titleId);
+            if (searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             if (covers.Count == 0)
             {
                 _onlineStatusLabel.Text = "No covers found for this Title ID.";
@@ -1652,6 +1708,13 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
+            if (searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             _onlineStatusLabel.Text = $"Search failed: {ex.Message} (XboxUnity may be down right now - try again later)";
             _slideCounterLabel.Text = "Search failed";
         }
@@ -1715,6 +1778,7 @@ public sealed partial class MainForm : Form
     private async Task ShowSlide(int index)
     {
         if (index < 0 || index >= _searchResults.Count) return;
+        int searchGeneration = _coverSearchGeneration;
         _currentCoverIndex = index;
 
         // Highlight the matching sidebar thumbnail and make sure it's scrolled into view -
@@ -1740,7 +1804,7 @@ public sealed partial class MainForm : Form
             using var ms = new MemoryStream(bytes);
             using var source = Image.FromStream(ms);
             var image = new Bitmap(source); // detach from the stream before it is disposed
-            if (_currentCoverIndex != index || IsDisposed)
+            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
                 return;
@@ -1750,7 +1814,8 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
+            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed)
+                _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
         }
     }
 
@@ -1922,6 +1987,12 @@ public sealed partial class MainForm : Form
             }
 
             string fileName = $"SS{titleId}.asset";
+            var screenshotSlots = Enumerable.Range(0, Math.Min(screenshots.Count, 20)).Select(ScreenshotTypeForIndex).ToArray();
+            if (!ConfirmArtworkOverwrite(targetFolders, fileName, screenshotSlots))
+            {
+                _igdbStatusLabel.Text = "Screenshot download cancelled. Existing artwork was left unchanged.";
+                return;
+            }
             string assetPath = Path.Combine(folder, fileName);
             var assetFile = AssetFile.LoadOrCreate(assetPath);
 
@@ -1958,6 +2029,13 @@ public sealed partial class MainForm : Form
         }
 
         string titleId = _titleIdBox.Text.Trim();
+        if (!ConfirmArtworkOverwrite(targetFolders, $"BK{titleId}.asset", AssetType.Background) ||
+            !ConfirmArtworkOverwrite(targetFolders, $"GL{titleId}.asset", AssetType.Icon, AssetType.Banner))
+        {
+            _onlineStatusLabel.Text = "Artwork download cancelled. Existing assets were left unchanged.";
+            return;
+        }
+
         _getArtworkButton.Enabled = false;
         _onlineStatusLabel.Text = $"Downloading Background, Icon and Banner for {titleId} from x360db...";
         try
@@ -2116,10 +2194,9 @@ public sealed partial class MainForm : Form
     /// <summary>
     /// Fetches x360db's metadata for the current Title ID, compares it against what's already
     /// in content.db, shows exactly what would change, and only writes if the user confirms.
-    /// GenreFlag/LiveRating are deliberately left untouched - those are Xbox Live's own encoded
-    /// bitflag/rating systems and there's no verified mapping from x360db's plain-text genre
-    /// list or user rating onto them, so guessing would risk writing wrong values into a real
-    /// library database rather than just a missing image.
+    /// GenreFlag and LiveRaters are deliberately left untouched because x360db does not
+    /// provide the verified encoded genre flags or a rating-count value. Its user_rating is an
+    /// average score and is written only to LiveRating after the user reviews the preview.
     /// </summary>
     private async Task ApplyX360DbMetadataToContentDbAsync()
     {
