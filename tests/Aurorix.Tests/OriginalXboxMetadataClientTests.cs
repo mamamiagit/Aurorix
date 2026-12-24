@@ -679,7 +679,7 @@ public sealed class OriginalXboxMetadataClientTests
 
 
     [Fact]
-    public void FallbackPolicy_QueriesXbox360WhenAnyImportantFieldIsMissing()
+    public void FallbackPolicy_QueriesXbox360ForRatingEvenWhenTextMetadataIsComplete()
     {
         Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(null));
         Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(
