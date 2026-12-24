@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 
 namespace AuroraAssetTool.AssetFormat;
@@ -175,7 +176,11 @@ public sealed class X360DbClient : IDisposable
 
         try
         {
-            return await _http.GetByteArrayAsync(artworkUri);
+            using var timeout = new CancellationTokenSource(_http.Timeout);
+            using var response = await _http.GetAsync(artworkUri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode) return null;
+            return await HttpContentReader.ReadLimitedAsync(
+                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
         }
         catch
         {
@@ -190,9 +195,14 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                using var response = await _http.GetAsync(url);
+                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.IsSuccessStatusCode)
-                    return await response.Content.ReadAsStringAsync();
+                {
+                    byte[] bytes = await HttpContentReader.ReadLimitedAsync(
+                        response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+                    return Encoding.UTF8.GetString(bytes);
+                }
             }
             catch
             {
@@ -209,9 +219,11 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                using var response = await _http.GetAsync(url);
+                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.IsSuccessStatusCode)
-                    return await response.Content.ReadAsByteArrayAsync();
+                    return await HttpContentReader.ReadLimitedAsync(
+                        response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
             }
             catch
             {
