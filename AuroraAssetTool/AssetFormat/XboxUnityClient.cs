@@ -17,11 +17,11 @@ public sealed class XboxUnityClient : IDisposable
     private readonly string _baseUrl;
     private readonly HttpClient _http;
 
-    public XboxUnityClient(Uri? baseUri = null)
+    public XboxUnityClient(Uri? baseUri = null, HttpMessageHandler? handler = null)
     {
         _baseUrl = (baseUri?.ToString() ?? ProductionBaseUrl).TrimEnd('/');
-        _http = new HttpClient(
-            baseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        _http = new HttpClient(handler ?? (
+            baseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler()))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
@@ -67,7 +67,12 @@ public sealed class XboxUnityClient : IDisposable
     /// <summary>Downloads the raw PNG bytes for a given cover. size: "small", "medium", or "large".</summary>
     public async Task<byte[]> DownloadCoverAsync(string coverId, string size = "medium")
     {
-        string url = $"{_baseUrl}/Cover.php?cid={Uri.EscapeDataString(coverId)}&size={size}";
+        if (string.IsNullOrWhiteSpace(coverId))
+            throw new ArgumentException("A cover ID is required.", nameof(coverId));
+        if (size is not ("small" or "medium" or "large"))
+            throw new ArgumentOutOfRangeException(nameof(size), "Cover size must be small, medium, or large.");
+
+        string url = $"{_baseUrl}/Cover.php?cid={Uri.EscapeDataString(coverId)}&size={Uri.EscapeDataString(size)}";
         return await _http.GetByteArrayAsync(url);
     }
 
