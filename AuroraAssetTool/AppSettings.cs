@@ -21,9 +21,19 @@ public sealed class AppSettings
 
     public string? ProtectedIgdbClientSecret { get; set; }
 
-    private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "AuroraAssetTool", "settings.json");
+    private static string FilePath
+    {
+        get
+        {
+            // Windows UI automation uses a private settings directory so credential tests never
+            // read or modify the runner's real per-user preferences.
+            string? testDirectory = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY");
+            string root = string.IsNullOrWhiteSpace(testDirectory)
+                ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+                : testDirectory;
+            return Path.Combine(root, "AuroraAssetTool", "settings.json");
+        }
+    }
 
     public static AppSettings Load()
     {
