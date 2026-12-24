@@ -1,5 +1,9 @@
 use crate::{AssetError, Result};
-use rusqlite::{params, types::{Value, ValueRef}, Connection};
+use rusqlite::{
+    params,
+    types::{Value, ValueRef},
+    Connection,
+};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,9 +139,15 @@ impl ContentDatabase {
                 for index in 0..width {
                     let (value, is_blob, value_type) = match row.get_ref(index + 1)? {
                         ValueRef::Null => (None, false, DatabaseValueType::Null),
-                        ValueRef::Integer(v) => (Some(v.to_string()), false, DatabaseValueType::Integer),
+                        ValueRef::Integer(v) => {
+                            (Some(v.to_string()), false, DatabaseValueType::Integer)
+                        },
                         ValueRef::Real(v) => (Some(v.to_string()), false, DatabaseValueType::Real),
-                        ValueRef::Text(v) => (Some(String::from_utf8_lossy(v).into_owned()), false, DatabaseValueType::Text),
+                        ValueRef::Text(v) => (
+                            Some(String::from_utf8_lossy(v).into_owned()),
+                            false,
+                            DatabaseValueType::Text,
+                        ),
                         ValueRef::Blob(v) => (
                             Some(format!("<{} bytes of binary data>", v.len())),
                             true,
@@ -459,20 +469,29 @@ fn cell_to_sql_value(
         })
     };
     let parse_real = || {
-        value.parse::<f64>().map(Value::Real).map_err(|_| {
-            AssetError::Database(format!("column '{column}' requires a valid number"))
-        })
+        value
+            .parse::<f64>()
+            .map(Value::Real)
+            .map_err(|_| AssetError::Database(format!("column '{column}' requires a valid number")))
     };
 
     match original_type {
         DatabaseValueType::Null => {
             if declared.contains("INT") {
-                if value.is_empty() { Ok(Value::Null) } else { parse_integer() }
+                if value.is_empty() {
+                    Ok(Value::Null)
+                } else {
+                    parse_integer()
+                }
             } else if declared.contains("REAL")
                 || declared.contains("FLOA")
                 || declared.contains("DOUB")
             {
-                if value.is_empty() { Ok(Value::Null) } else { parse_real() }
+                if value.is_empty() {
+                    Ok(Value::Null)
+                } else {
+                    parse_real()
+                }
             } else if declared.contains("NUM") {
                 if value.is_empty() {
                     Ok(Value::Null)
@@ -488,10 +507,18 @@ fn cell_to_sql_value(
             }
         }
         DatabaseValueType::Integer => {
-            if value.is_empty() { Ok(Value::Null) } else { parse_integer() }
+            if value.is_empty() {
+                Ok(Value::Null)
+            } else {
+                parse_integer()
+            }
         }
         DatabaseValueType::Real => {
-            if value.is_empty() { Ok(Value::Null) } else { parse_real() }
+            if value.is_empty() {
+                Ok(Value::Null)
+            } else {
+                parse_real()
+            }
         }
         DatabaseValueType::Text => Ok(Value::Text(value.to_owned())),
         DatabaseValueType::Blob => Err(AssetError::Database(format!(
@@ -778,20 +805,28 @@ mod tests {
         {
             let mut database = ContentDatabase::open(&path).unwrap();
             let original = database.page("TypedValues", 10, 0).unwrap();
-            assert_eq!(original.value_types[0], vec![
-                DatabaseValueType::Integer,
-                DatabaseValueType::Real,
-                DatabaseValueType::Text,
-                DatabaseValueType::Null,
-                DatabaseValueType::Blob,
-            ]);
+            assert_eq!(
+                original.value_types[0],
+                vec![
+                    DatabaseValueType::Integer,
+                    DatabaseValueType::Real,
+                    DatabaseValueType::Text,
+                    DatabaseValueType::Null,
+                    DatabaseValueType::Blob,
+                ]
+            );
 
             let mut edited = original.clone();
             edited.rows[0][0] = Some("8".into());
             edited.rows[0][1] = Some("2.5".into());
             edited.rows[0][2] = Some("after".into());
             edited.rows[0][3] = Some("42".into());
-            assert_eq!(database.save_changes("TypedValues", &original, &edited).unwrap(), 4);
+            assert_eq!(
+                database
+                    .save_changes("TypedValues", &original, &edited)
+                    .unwrap(),
+                4
+            );
 
             let types: (String, String, String, String, String) = database.connection
                 .query_row(
@@ -799,7 +834,16 @@ mod tests {
                     [],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 ).unwrap();
-            assert_eq!(types, ("integer".into(), "real".into(), "text".into(), "integer".into(), "blob".into()));
+            assert_eq!(
+                types,
+                (
+                    "integer".into(),
+                    "real".into(),
+                    "text".into(),
+                    "integer".into(),
+                    "blob".into()
+                )
+            );
         }
         let _ = std::fs::remove_file(path);
     }
@@ -809,17 +853,21 @@ mod tests {
         let path = fixture_path();
         {
             let connection = Connection::open(&path).unwrap();
-            connection.execute_batch(
-                "CREATE TABLE TypedValues (IntegerValue INTEGER, RealValue REAL);
-                 INSERT INTO TypedValues VALUES (7, 1.25);"
-            ).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE TypedValues (IntegerValue INTEGER, RealValue REAL);
+                 INSERT INTO TypedValues VALUES (7, 1.25);",
+                )
+                .unwrap();
         }
         {
             let mut database = ContentDatabase::open(&path).unwrap();
             let original = database.page("TypedValues", 10, 0).unwrap();
             let mut edited = original.clone();
             edited.rows[0][0] = Some("not an integer".into());
-            assert!(database.save_changes("TypedValues", &original, &edited).is_err());
+            assert!(database
+                .save_changes("TypedValues", &original, &edited)
+                .is_err());
 
             let saved = database.page("TypedValues", 10, 0).unwrap();
             assert_eq!(saved.rows[0][0].as_deref(), Some("7"));
