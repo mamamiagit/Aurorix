@@ -558,7 +558,10 @@ public sealed class OnlineAssetsWorkflowTests
 
             clientIdBox!.Patterns.Value.Pattern.SetValue(clientId);
             clientSecretBox!.Patterns.Value.Pattern.SetValue(clientSecret);
-            saveButton!.Click();
+            saveButton!.Patterns.Invoke.Pattern.Invoke();
+            Assert.True(WaitUntil(() => desktop.FindFirstDescendant(
+                cf => cf.ByName("IGDB API Credentials").And(cf.ByControlType(ControlType.Window))) is null,
+                TimeSpan.FromSeconds(5)), "The Save button did not close the IGDB credentials dialog.");
 
             string settingsPath = Path.Combine(appData, "AuroraAssetTool", "settings.json");
             Assert.True(WaitUntil(() => File.Exists(settingsPath), TimeSpan.FromSeconds(5)),
