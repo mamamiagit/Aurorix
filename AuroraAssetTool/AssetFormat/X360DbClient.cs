@@ -130,15 +130,12 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                LogUiTestDiagnostic($"x360db GET {url}");
                 using var response = await _http.GetAsync(url);
-                LogUiTestDiagnostic($"x360db response {(int)response.StatusCode} {response.ReasonPhrase} for {url}");
                 if (response.IsSuccessStatusCode)
                     return await response.Content.ReadAsStringAsync();
             }
             catch (Exception ex)
             {
-                LogUiTestDiagnostic($"x360db request failed: {ex}");
                 // try the next base URL
             }
         }
@@ -152,27 +149,16 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                LogUiTestDiagnostic($"x360db GET {url}");
                 using var response = await _http.GetAsync(url);
-                LogUiTestDiagnostic($"x360db response {(int)response.StatusCode} {response.ReasonPhrase} for {url}");
                 if (response.IsSuccessStatusCode)
                     return await response.Content.ReadAsByteArrayAsync();
             }
             catch (Exception ex)
             {
-                LogUiTestDiagnostic($"x360db request failed: {ex}");
                 // try the next base URL
             }
         }
         return null;
-    }
-
-    private static void LogUiTestDiagnostic(string message)
-    {
-        string? path = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_DIAGNOSTIC_PATH");
-        if (string.IsNullOrWhiteSpace(path)) return;
-        try { File.AppendAllText(path, message + Environment.NewLine); }
-        catch { /* test diagnostics must not affect production requests */ }
     }
 
     public void Dispose() => _http.Dispose();
