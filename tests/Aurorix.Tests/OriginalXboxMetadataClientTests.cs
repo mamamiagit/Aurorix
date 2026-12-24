@@ -303,6 +303,40 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+    [Fact]
+    public async Task WorkbookDownload_RejectsOversizedContentLengthBeforeWritingCache()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-oversized-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(Array.Empty<byte>())
+                };
+                response.Content.Headers.ContentLength = 256L * 1024 * 1024 + 1;
+                return Task.FromResult(response);
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx", "https://metadata.invalid/oversized.xlsx"));
+
+            Assert.Contains("safety limit", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "XboxWorldwideGameInfo.xlsx")));
+            Assert.Empty(Directory.GetFiles(cacheDirectory, "*.download"));
+            Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory))
+                Directory.Delete(cacheDirectory, recursive: true);
+        }
+    }
+
     private static Task<string> GetCachedFileAsync(OriginalXboxMetadataClient client, string fileName, string url,
         CancellationToken? cancellationToken = null)
     {
