@@ -613,6 +613,11 @@ fn slot_name(index: usize) -> &'static str {
 }
 
 
+fn main() -> eframe::Result<()> {
+    eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
+}
+
 #[cfg(test)]
 mod artwork_result_tests {
     use super::artwork_result_is_current;
@@ -638,9 +643,4 @@ mod artwork_result_tests {
             4, 4, "4D5307E6", "4D5307E6", Some("Halo 2"), "Halo 3"
         ));
     }
-}
-
-fn main() -> eframe::Result<()> {
-    eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
 }
