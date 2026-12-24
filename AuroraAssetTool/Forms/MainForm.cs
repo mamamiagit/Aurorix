@@ -373,6 +373,7 @@ public sealed class MainForm : Form
     private sealed class ThemedTabControl : TabControl
     {
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool DarkMode { get; set; }
 
         public ThemedTabControl()
