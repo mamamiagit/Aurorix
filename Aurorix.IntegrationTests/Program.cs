@@ -11,9 +11,9 @@ Console.WriteLine("Fetching Halo: Combat Evolved (Title ID 4D530004) from live u
 
 using (var client = new OriginalXboxMetadataClient())
 {
-    OriginalXboxGameInfo? game = await client.GetGameInfoAsync("4D530004");
-    Require(game is not null, "MobCat database did not resolve Title ID 4D530004.");
-    Require(!string.IsNullOrWhiteSpace(game!.TitleName), "Resolved game title is empty.");
+    OriginalXboxGameInfo game = await client.GetGameInfoAsync("4D530004")
+        ?? throw new InvalidOperationException("MobCat database did not resolve Title ID 4D530004.");
+    Require(!string.IsNullOrWhiteSpace(game.TitleName), "Resolved game title is empty.");
     Require(game.TitleName.Contains("Halo", StringComparison.OrdinalIgnoreCase), "The wrong game was selected for Title ID 4D530004.");
     Require(!string.IsNullOrWhiteSpace(game.Description), "The synopsis workbook did not provide a description.");
     Require(!string.IsNullOrWhiteSpace(game.Publisher), "No publisher was resolved.");
