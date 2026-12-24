@@ -55,6 +55,38 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task MetadataDownload_RejectsUnknownLengthStreamsThatExceedTheConfiguredLimit()
+    {
+        using var input = new MemoryStream(new byte[9]);
+        using var output = new MemoryStream();
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "CopyStreamBoundedAsync", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        var copy = (Task)method!.Invoke(null,
+            new object[] { input, output, 8L, CancellationToken.None })!;
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => copy);
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public async Task MetadataDownload_AllowsPayloadExactlyAtConfiguredLimit()
+    {
+        byte[] payload = Enumerable.Range(0, 8).Select(value => (byte)value).ToArray();
+        using var input = new MemoryStream(payload);
+        using var output = new MemoryStream();
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "CopyStreamBoundedAsync", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        await (Task)method!.Invoke(null,
+            new object[] { input, output, 8L, CancellationToken.None })!;
+
+        Assert.Equal(payload, output.ToArray());
+    }
+
+    [Fact]
     public async Task MobCatDatabase_UsesGitHubFallbackWhenWebsiteReturnsInvalidContent()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-source-fallback-{Guid.NewGuid():N}");
