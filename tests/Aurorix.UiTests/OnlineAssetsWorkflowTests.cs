@@ -130,6 +130,8 @@ public sealed class OnlineAssetsWorkflowTests
             thirdThumbnail!.Click();
             Assert.True(WaitUntil(() => SafeName(counter!) == "3 of 3", TimeSpan.FromSeconds(10)),
                 $"Selecting a sidebar thumbnail did not show result 3. Counter: {SafeName(counter!)}");
+            Assert.False(nextButton.IsEnabled, "Next should be disabled on the final result.");
+            Assert.True(previousButton.IsEnabled, "Previous should be enabled on the final result.");
 
             previousButton.Click();
             Assert.True(WaitUntil(() => SafeName(counter!) == "2 of 3", TimeSpan.FromSeconds(10)),
@@ -162,6 +164,17 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.True(WaitUntil(() => fixtureServer.Requests.Any(request => request.Contains("size=small", StringComparison.Ordinal)),
                 TimeSpan.FromSeconds(10)), "The sidebar did not request thumbnail-sized cover images.");
             Assert.Contains(fixtureServer.Requests, request => request.Contains("size=large", StringComparison.Ordinal));
+
+            // A later search with no results must clear the previous slideshow and disable saving.
+            titleIdInput.Patterns.Value.Pattern.SetValue("87654321");
+            searchButton.Click();
+            Assert.True(WaitUntil(() => SafeName(status!) == "No covers found for this Title ID.",
+                TimeSpan.FromSeconds(15)), $"Empty search did not clear the previous results. Status: {SafeName(status!)}");
+            Assert.Equal("No covers found", SafeName(counter!));
+            Assert.False(useButton.IsEnabled, "Use this cover must be disabled after an empty search.");
+            Assert.False(previousButton.IsEnabled, "Previous must be disabled after an empty search.");
+            Assert.False(nextButton.IsEnabled, "Next must be disabled after an empty search.");
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/CoverInfo.php?titleid=87654321", StringComparison.Ordinal));
         }
         finally
         {
@@ -289,17 +302,25 @@ public sealed class OnlineAssetsWorkflowTests
 
                     if (context.Request.Url?.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.OrdinalIgnoreCase) == true)
                     {
-                        string json = JsonSerializer.Serialize(new
+                        if (!string.Equals(context.Request.QueryString["titleid"], "12345678", StringComparison.OrdinalIgnoreCase))
                         {
-                            Covers = new[]
+                            body = Encoding.UTF8.GetBytes("{\"Covers\":[]}");
+                            contentType = "application/json";
+                        }
+                        else
+                        {
+                            string json = JsonSerializer.Serialize(new
+                            {
+                                Covers = new[]
                             {
                                 new { CoverID = "fixture-cover-1", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
                                 new { CoverID = "fixture-cover-2", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
                                 new { CoverID = "fixture-cover-3", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
                             }
-                        });
-                        body = Encoding.UTF8.GetBytes(json);
-                        contentType = "application/json";
+                            });
+                            body = Encoding.UTF8.GetBytes(json);
+                            contentType = "application/json";
+                        }
                     }
                     else if (context.Request.Url?.AbsolutePath.EndsWith("/Cover.php", StringComparison.OrdinalIgnoreCase) == true)
                     {
