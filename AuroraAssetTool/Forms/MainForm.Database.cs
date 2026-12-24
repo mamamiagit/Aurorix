@@ -349,7 +349,7 @@ public sealed partial class MainForm
         }
 
         if (!_dbGrid.EndEdit()) return;
-        _dbGrid.BindingContext[_dbCurrentTable].EndCurrentEdit();
+        _dbGrid.BindingContext[_dbCurrentTable]?.EndCurrentEdit();
 
         try
         {
