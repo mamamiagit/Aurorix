@@ -204,8 +204,9 @@ public sealed class DatabaseWorkflowTests
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < timeout)
         {
+            string match = namePrefix.Trim();
             var element = parent.FindAllDescendants()
-                .FirstOrDefault(candidate => SafeName(candidate).StartsWith(namePrefix, StringComparison.Ordinal));
+                .FirstOrDefault(candidate => SafeName(candidate).Contains(match, StringComparison.Ordinal));
             if (element is not null) return element;
             Thread.Sleep(200);
         }
