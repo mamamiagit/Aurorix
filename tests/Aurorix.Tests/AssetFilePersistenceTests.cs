@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Buffers.Binary;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
 
@@ -90,6 +91,26 @@ public sealed class AssetFilePersistenceTests : IDisposable
         bool wasDamaged = false;
         Assert.Throws<NotSupportedException>(() =>
             AssetFile.LoadOrCreate(_assetPath, out wasDamaged));
+
+        Assert.False(wasDamaged);
+        Assert.Equal(header, File.ReadAllBytes(_assetPath));
+    }
+
+    [Fact]
+    public void LoadOrCreate_RejectsOversizedImageDataLengthWithoutTreatingFileAsDamage()
+    {
+        byte[] header = new byte[2048];
+        header[0] = 0x52;
+        header[1] = 0x58;
+        header[2] = 0x45;
+        header[3] = 0x41;
+        header[7] = 0x01;
+        BinaryPrimitives.WriteUInt32BigEndian(
+            header.AsSpan(8, 4), (uint)AssetFile.MaxImageDataLength + 1);
+        File.WriteAllBytes(_assetPath, header);
+
+        bool wasDamaged = true;
+        Assert.Throws<NotSupportedException>(() => AssetFile.LoadOrCreate(_assetPath, out wasDamaged));
 
         Assert.False(wasDamaged);
         Assert.Equal(header, File.ReadAllBytes(_assetPath));
