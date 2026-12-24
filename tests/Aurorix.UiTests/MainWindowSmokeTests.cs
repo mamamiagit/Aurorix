@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using FlaUI.Core;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
@@ -11,6 +12,22 @@ public sealed class MainWindowSmokeTests
     [Fact]
     public void Main_window_starts_and_exposes_primary_workflow_tabs()
     {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunUiTest(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "UI automation did not finish within two minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunUiTest()
+    {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
         Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
@@ -22,6 +39,7 @@ public sealed class MainWindowSmokeTests
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
+        startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
 
         using var process = Process.Start(startInfo)
@@ -32,18 +50,27 @@ public sealed class MainWindowSmokeTests
             using var automation = new UIA3Automation();
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
-            Assert.Equal("Aurora Asset Studio", window!.Title);
+            Assert.Equal("Aurora Asset Studio", window!.Name);
 
             string[] tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
                 .Select(tab => tab.Name)
                 .ToArray();
 
-            Assert.Contains("Boxart/Cover", tabs);
-            Assert.Contains("Background", tabs);
-            Assert.Contains("Icon/Banner", tabs);
-            Assert.Contains("Screenshots", tabs);
-            Assert.Contains("Online Assets", tabs);
-            Assert.Contains("Database", tabs);
+            foreach (string expected in new[]
+            {
+                "Boxart/Cover",
+                "Background",
+                "Icon/Banner",
+                "Screenshots",
+                "Online Assets",
+                "Database",
+            })
+            {
+                Assert.Contains(expected, tabs);
+            }
+
+            foreach (string expected in new[] { "File", "Settings", "View" })
+                Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName(expected)));
         }
         finally
         {
