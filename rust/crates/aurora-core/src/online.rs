@@ -557,6 +557,9 @@ mod tests {
     fn insecure_non_marketplace_artwork_urls_are_rejected() {
         assert!(secure_marketplace_url("http://example.com/artwork.jpg").is_err());
         assert!(secure_marketplace_url("https://example.com/artwork.jpg").is_err());
+        assert!(secure_marketplace_url("https://download.xbox.com:8443/artwork.jpg").is_err());
+        assert!(secure_marketplace_url("https://user@download.xbox.com/artwork.jpg").is_err());
+        assert!(secure_marketplace_url("http://download.xbox.com:8080/artwork.jpg").is_err());
     }
 
     #[test]
