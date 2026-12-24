@@ -767,10 +767,18 @@ public sealed class MainForm : Form
 
         // Validate every destination before downloading or writing anything. Recovery-oriented
         // loading could otherwise treat a damaged GL file as empty and erase its banner.
-        foreach (string folder in folders)
+        try
         {
-            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GC{titleId}.asset"));
-            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GL{titleId}.asset"));
+            foreach (string folder in folders)
+            {
+                _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GC{titleId}.asset"));
+                _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GL{titleId}.asset"));
+            }
+        }
+        catch
+        {
+            // Count this title as a failed batch item instead of faulting the entire batch task.
+            return false;
         }
 
         bool coverOk = false;
