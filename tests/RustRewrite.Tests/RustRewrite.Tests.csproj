@@ -26,6 +26,7 @@
     <Compile Include="..\Aurorix.Tests\AssetFileTextureValidationTests.cs" Link="AssetFileTextureValidationTests.cs" />
     <Compile Include="..\Aurorix.Tests\AssetFileConcurrentSaveTests.cs" Link="AssetFileConcurrentSaveTests.cs" />
     <Compile Include="..\Aurorix.Tests\Bc3AlphaDecodeTests.cs" Link="Bc3AlphaDecodeTests.cs" />
+    <Compile Include="..\Aurorix.Tests\ContentDbUpdaterTests.cs" Link="ContentDbUpdaterTests.cs" />
     <Compile Include="..\Aurorix.Tests\Bc3CodecTests.cs" Link="Bc3CodecTests.cs" />
     <Compile Include="..\Aurorix.Tests\Bc3ColorQualityTests.cs" Link="Bc3ColorQualityTests.cs" />
     <Compile Include="..\Aurorix.Tests\ImageIOTests.cs" Link="ImageIOTests.cs" />
