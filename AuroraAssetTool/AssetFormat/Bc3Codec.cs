@@ -20,8 +20,23 @@ public static class Bc3Codec
     /// </summary>
     public static byte[] Encode(byte[] rgba, int width, int height, out int paddedWidth, out int paddedHeight, int? strideTexels = null)
     {
-        paddedWidth = strideTexels ?? ((width + 3) / 4 * 4);
-        paddedHeight = (height + 3) / 4 * 4;
+        ArgumentNullException.ThrowIfNull(rgba);
+        (paddedWidth, paddedHeight) = ValidateDimensions(width, height, strideTexels);
+
+        int expectedRgbaLength;
+        try
+        {
+            expectedRgbaLength = checked(width * height * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Image dimensions are too large.");
+        }
+
+        if (rgba.Length != expectedRgbaLength)
+            throw new ArgumentException(
+                $"Expected {expectedRgbaLength} RGBA bytes for a {width}x{height} image, but received {rgba.Length}.",
+                nameof(rgba));
 
         byte[] padded = PadToBlockSize(rgba, width, height, paddedWidth, paddedHeight);
 
@@ -54,12 +69,28 @@ public static class Bc3Codec
     /// </summary>
     public static byte[] Decode(byte[] bc3Data, int width, int height, int? strideTexels = null)
     {
-        int paddedWidth = strideTexels ?? ((width + 3) / 4 * 4);
-        int paddedHeight = (height + 3) / 4 * 4;
+        ArgumentNullException.ThrowIfNull(bc3Data);
+        (int paddedWidth, int paddedHeight) = ValidateDimensions(width, height, strideTexels);
         int blocksX = paddedWidth / 4;
         int blocksY = paddedHeight / 4;
+        int requiredLength;
+        int paddedRgbaLength;
+        try
+        {
+            requiredLength = checked(blocksX * blocksY * 16);
+            paddedRgbaLength = checked(paddedWidth * paddedHeight * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Image dimensions are too large.");
+        }
 
-        byte[] padded = new byte[paddedWidth * paddedHeight * 4];
+        if (bc3Data.Length < requiredLength)
+            throw new ArgumentException(
+                $"Expected at least {requiredLength} BC3 bytes, but received {bc3Data.Length}.",
+                nameof(bc3Data));
+
+        byte[] padded = new byte[paddedRgbaLength];
         var block = new (byte r, byte g, byte b, byte a)[16];
 
         for (int by = 0; by < blocksY; by++)
@@ -81,6 +112,46 @@ public static class Bc3Codec
         for (int y = 0; y < height; y++)
             Buffer.BlockCopy(padded, (y * paddedWidth) * 4, result, (y * width) * 4, width * 4);
         return result;
+    }
+
+    private static (int PaddedWidth, int PaddedHeight) ValidateDimensions(
+        int width,
+        int height,
+        int? strideTexels)
+    {
+        if (width <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Image width must be positive.");
+        if (height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(height), "Image height must be positive.");
+
+        int minimumStride;
+        int paddedHeight;
+        try
+        {
+            minimumStride = checked((width + 3) / 4 * 4);
+            paddedHeight = checked((height + 3) / 4 * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Image dimensions are too large.");
+        }
+
+        int paddedWidth = strideTexels ?? minimumStride;
+        if (paddedWidth < minimumStride || paddedWidth % 4 != 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(strideTexels),
+                $"Stride must be a multiple of four and at least {minimumStride} texels.");
+
+        try
+        {
+            _ = checked(paddedWidth * paddedHeight * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(strideTexels), "Padded image dimensions are too large.");
+        }
+
+        return (paddedWidth, paddedHeight);
     }
 
     // --- block helpers ---
