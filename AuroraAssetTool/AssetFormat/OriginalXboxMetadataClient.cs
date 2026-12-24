@@ -132,14 +132,20 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 {
                     try
                     {
-                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                        // HttpClient.Timeout stops at response headers when using
+                        // ResponseHeadersRead. Apply the same timeout to the body copy too.
+                        using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        attemptTimeout.CancelAfter(_http.Timeout);
+                        CancellationToken attemptToken = attemptTimeout.Token;
+
+                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
                         response.EnsureSuccessStatusCode();
                         await using (var output = File.Create(temp))
-                            await response.Content.CopyToAsync(output, cancellationToken);
+                            await response.Content.CopyToAsync(output, attemptToken);
 
                         bool isValidDownload = true;
                         if (validateSqlite)
-                            isValidDownload = await IsValidSqliteDatabaseAsync(temp, cancellationToken);
+                            isValidDownload = await IsValidSqliteDatabaseAsync(temp, attemptToken);
                         else if (validateWorkbook)
                             isValidDownload = IsValidSynopsisWorkbook(temp);
 
@@ -204,7 +210,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}': {ex.Message}",
                     ex, ex.StatusCode);
             }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new TimeoutException(
                     $"Timed out downloading '{fileName}' from Original Xbox metadata provider '{new Uri(url).Host}'.", ex);
@@ -226,7 +232,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (cancellationToken.IsCancellationRequested)
             return false;
 
-        if (exception is TaskCanceledException)
+        if (exception is OperationCanceledException)
             return true;
 
         if (exception is HttpRequestException requestException)
