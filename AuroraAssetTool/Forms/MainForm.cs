@@ -1939,7 +1939,7 @@ public sealed class MainForm : Form
             string assetPath = Path.Combine(folder, $"GL{titleId}.asset");
             var assetFile = AssetFile.LoadOrCreate(assetPath);
             assetFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
-            int savedCount = SaveToAllGameFolders(assetFile, $"GL{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(assetFile, $"GL{titleId}.asset", AssetType.Icon);
 
             _onlineStatusLabel.Text = savedCount > 1
                 ? $"Icon saved to {savedCount} matching folders (Title ID {titleId})."
