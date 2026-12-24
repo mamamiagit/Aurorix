@@ -45,14 +45,26 @@ public sealed class SqliteTableEditor : IDisposable
         using var reader = cmd.ExecuteReader();
 
         for (int i = 0; i < reader.FieldCount; i++)
-            table.Columns.Add(reader.GetName(i), typeof(string));
+        {
+            Type fieldType = reader.GetFieldType(i);
+            table.Columns.Add(reader.GetName(i), fieldType);
+        }
 
         while (reader.Read())
         {
             var row = table.NewRow();
             for (int i = 0; i < reader.FieldCount; i++)
-                row[i] = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i).ToString();
+                row[i] = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i);
             table.Rows.Add(row);
+        }
+
+        // Keep the hidden row key and binary values visible but non-editable. Converting every
+        // SQLite value to text can silently change numeric values and corrupt BLOB fields.
+        table.Columns["rowid"]!.ReadOnly = true;
+        foreach (DataColumn column in table.Columns)
+        {
+            if (column.DataType == typeof(byte[]))
+                column.ReadOnly = true;
         }
 
         _originalSnapshot = table.Copy();
