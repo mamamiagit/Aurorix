@@ -181,6 +181,22 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 if (File.Exists(temp)) File.Delete(temp);
                 return path;
             }
+            catch (HttpRequestException ex)
+            {
+                throw new HttpRequestException(
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}': {ex.Message}",
+                    ex, ex.StatusCode);
+            }
+            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"Timed out downloading '{fileName}' from Original Xbox metadata provider '{new Uri(url).Host}'.", ex);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' returned invalid '{fileName}': {ex.Message}", ex);
+            }
         }
         finally
         {
@@ -202,7 +218,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 return true;
 
             int statusCode = (int)requestException.StatusCode.Value;
-            return statusCode == 429 || statusCode >= 500;
+            return statusCode is 408 or 425 or 429 || statusCode >= 500;
         }
 
         return false;
