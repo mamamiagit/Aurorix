@@ -107,7 +107,14 @@ public sealed class ArtworkWorkflowTests
             Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
             Keyboard.Type(sourceImage);
             string enteredPath = fileNameInput.Patterns.Value.Pattern.Value;
-            Assert.Equal(sourceImage, enteredPath);
+            if (!string.Equals(sourceImage, enteredPath, StringComparison.OrdinalIgnoreCase))
+            {
+                string controls = string.Join(Environment.NewLine, fileDialog.FindAllDescendants()
+                    .Take(150)
+                    .Select(element => $"{SafeControlType(element)} | id='{SafeAutomationId(element)}' | name='{SafeName(element)}' | value='{SafeValue(element)}'"));
+                throw new InvalidOperationException(
+                    $"The selected file-name control did not contain the fixture path. Expected '{sourceImage}', actual '{enteredPath}'. Dialog controls:{Environment.NewLine}{controls}");
+            }
 
             var openButton = WaitForElement(fileDialog,
                 cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Button)),
@@ -174,6 +181,18 @@ public sealed class ArtworkWorkflowTests
     {
         try { return element.AutomationId; }
         catch (Exception ex) { return $"<id unavailable: {ex.GetType().Name}>"; }
+    }
+
+    private static string SafeValue(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.Patterns.Value.Pattern.Value; }
+        catch { return ""; }
+    }
+
+    private static string SafeControlType(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.ControlType.ToString(); }
+        catch { return "<control type unavailable>"; }
     }
 
     private static void CreateFixtureImage(string path)
