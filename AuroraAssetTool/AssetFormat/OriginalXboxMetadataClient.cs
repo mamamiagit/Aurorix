@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 
@@ -61,10 +62,17 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         {
             string path = Path.Combine(_cache, fileName);
             bool validateSqlite = string.Equals(Path.GetExtension(path), ".db", StringComparison.OrdinalIgnoreCase);
+            bool validateWorkbook = string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase);
 
             if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
             {
-                if (!validateSqlite || await IsValidSqliteDatabaseAsync(path, cancellationToken))
+                bool isValidCache = !validateSqlite && !validateWorkbook;
+                if (validateSqlite)
+                    isValidCache = await IsValidSqliteDatabaseAsync(path, cancellationToken);
+                else if (validateWorkbook)
+                    isValidCache = IsValidSynopsisWorkbook(path);
+
+                if (isValidCache)
                     return path;
 
                 File.Delete(path);
@@ -80,11 +88,21 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     await using (var output = File.Create(temp))
                         await response.Content.CopyToAsync(output, cancellationToken);
 
-                    if (validateSqlite && !await IsValidSqliteDatabaseAsync(temp, cancellationToken))
+                    bool isValidDownload = true;
+                    if (validateSqlite)
+                        isValidDownload = await IsValidSqliteDatabaseAsync(temp, cancellationToken);
+                    else if (validateWorkbook)
+                        isValidDownload = IsValidSynopsisWorkbook(temp);
+
+                    if (!isValidDownload)
                     {
                         File.Delete(temp);
                         if (attempt == 2)
-                            throw new InvalidDataException($"Downloaded metadata file '{fileName}' is not a valid SQLite database after two attempts.");
+                        {
+                            string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
+                            throw new InvalidDataException(
+                                $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts.");
+                        }
                         continue;
                     }
 
@@ -141,6 +159,67 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             return false;
         }
         catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidSynopsisWorkbook(string path)
+    {
+        try
+        {
+            using var archive = ZipFile.OpenRead(path);
+            var contentTypesEntry = archive.GetEntry("[Content_Types].xml");
+            var workbookEntry = archive.GetEntry("xl/workbook.xml");
+            var relationshipsEntry = archive.GetEntry("xl/_rels/workbook.xml.rels");
+            if (contentTypesEntry is null || workbookEntry is null || relationshipsEntry is null)
+                return false;
+
+            XDocument contentTypes;
+            XDocument workbook;
+            XDocument relationships;
+            using (var stream = contentTypesEntry.Open()) contentTypes = XDocument.Load(stream);
+            using (var stream = workbookEntry.Open()) workbook = XDocument.Load(stream);
+            using (var stream = relationshipsEntry.Open()) relationships = XDocument.Load(stream);
+
+            if (contentTypes.Root?.Name.LocalName != "Types" ||
+                workbook.Root?.Name.LocalName != "workbook" ||
+                relationships.Root?.Name.LocalName != "Relationships")
+                return false;
+
+            XNamespace spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            if (!workbook.Descendants(spreadsheet + "sheet").Any())
+                return false;
+
+            var worksheets = archive.Entries
+                .Where(entry => entry.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
+                    && entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (worksheets.Count == 0)
+                return false;
+
+            foreach (var worksheetEntry in worksheets)
+            {
+                using var stream = worksheetEntry.Open();
+                var worksheet = XDocument.Load(stream);
+                if (worksheet.Root?.Name != spreadsheet + "worksheet" ||
+                    worksheet.Root.Element(spreadsheet + "sheetData") is null)
+                    return false;
+            }
+
+            var sharedStringsEntry = archive.GetEntry("xl/sharedStrings.xml");
+            if (sharedStringsEntry is not null)
+            {
+                using var stream = sharedStringsEntry.Open();
+                var sharedStrings = XDocument.Load(stream);
+                if (sharedStrings.Root?.Name != spreadsheet + "sst")
+                    return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+            or XmlException or ArgumentException)
         {
             return false;
         }
