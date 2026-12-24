@@ -55,6 +55,24 @@ impl ArtworkKind {
     }
 }
 
+fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
+    let mut url = reqwest::Url::parse(value).map_err(|e| AssetError::Online(e.to_string()))?;
+    if url.scheme() == "http"
+        && url
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"))
+    {
+        url.set_scheme("https")
+            .map_err(|_| AssetError::Online("could not upgrade Xbox artwork URL to HTTPS".into()))?;
+    }
+    if url.scheme() != "https" {
+        return Err(AssetError::Online(
+            "artwork URLs must use HTTPS".into(),
+        ));
+    }
+    Ok(url)
+}
+
 pub struct X360DbClient {
     http: Client,
 }
@@ -147,10 +165,7 @@ impl X360DbClient {
         let Some(url) = kind.marketplace_url(&info) else {
             return Ok(None);
         };
-        let parsed = reqwest::Url::parse(url).map_err(|e| AssetError::Online(e.to_string()))?;
-        if !matches!(parsed.scheme(), "https" | "http") {
-            return Err(AssetError::Online("unsupported artwork URL scheme".into()));
-        }
+        let parsed = secure_marketplace_url(url)?;
         match self.http.get(parsed).send() {
             Ok(response) if response.status().is_success() => response
                 .bytes()
@@ -504,6 +519,25 @@ mod tests {
             {"name":"Halo 2","screenshots":[{"image_id":"halo2_a"}]}
         ]);
         assert!(IgdbClient::extract_exact_game_screenshots(&response, "Halo 2", 0).is_empty());
+    }
+
+    #[test]
+    fn legacy_xbox_marketplace_urls_are_upgraded_to_https() {
+        let url = secure_marketplace_url("http://download.xbox.com/content/boxart.jpg")
+            .expect("known Xbox host should be upgraded");
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("download.xbox.com"));
+    }
+
+    #[test]
+    fn insecure_non_marketplace_artwork_urls_are_rejected() {
+        assert!(secure_marketplace_url("http://example.com/artwork.jpg").is_err());
+        assert_eq!(
+            secure_marketplace_url("https://example.com/artwork.jpg")
+                .expect("HTTPS URL is accepted")
+                .scheme(),
+            "https"
+        );
     }
 
     #[test]
