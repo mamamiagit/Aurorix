@@ -12,6 +12,8 @@ pub enum AssetError {
     Io(#[from] std::io::Error),
     #[error("invalid Aurora asset magic: expected RXEA")]
     InvalidMagic,
+    #[error("unsupported Aurora asset version {0}; version 1 is supported")]
+    UnsupportedVersion(u32),
     #[error("asset header is truncated: expected at least {expected} bytes, found {actual}")]
     TruncatedHeader { expected: usize, actual: usize },
     #[error("asset image-data length exceeds the available file data")]

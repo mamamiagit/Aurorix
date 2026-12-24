@@ -1,85 +1,175 @@
+use crate::{AssetError, Result};
 use rusqlite::{params, types::ValueRef, Connection};
 use std::path::Path;
-use crate::{AssetError, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DatabaseColumn { pub name: String, pub data_type: String, pub not_null: bool, pub primary_key: bool }
+pub struct DatabaseColumn {
+    pub name: String,
+    pub data_type: String,
+    pub not_null: bool,
+    pub primary_key: bool,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DatabasePage { pub columns: Vec<String>, pub row_ids: Vec<i64>, pub rows: Vec<Vec<Option<String>>>, pub total_rows: u64 }
+pub struct DatabasePage {
+    pub columns: Vec<String>,
+    pub row_ids: Vec<i64>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub blob_cells: Vec<Vec<bool>>,
+    pub total_rows: u64,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MetadataChange { pub table: String, pub row_id: i64, pub field: String, pub old_value: Option<String>, pub new_value: String }
+pub struct MetadataChange {
+    pub table: String,
+    pub row_id: i64,
+    pub field: String,
+    pub old_value: Option<String>,
+    pub new_value: String,
+}
 #[derive(Clone, Debug, Default)]
 pub struct GameMetadata {
-    pub title_name: Option<String>, pub description: Option<String>, pub publisher: Option<String>,
-    pub developer: Option<String>, pub release_date: Option<String>,
+    pub title_name: Option<String>,
+    pub description: Option<String>,
+    pub publisher: Option<String>,
+    pub developer: Option<String>,
+    pub release_date: Option<String>,
 }
-pub struct ContentDatabase { connection: Connection }
+pub struct ContentDatabase {
+    connection: Connection,
+}
 
 impl ContentDatabase {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let connection = Connection::open(path).map_err(db_error)?;
-        connection.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_error)?;
+        connection
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(db_error)?;
         Ok(Self { connection })
     }
 
     /// Creates a consistent SQLite backup, including committed WAL contents.
     pub fn backup_to(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut destination = Connection::open(path).map_err(db_error)?;
-        let backup = rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
-        backup.run_to_completion(8, std::time::Duration::from_millis(100), None).map_err(db_error)
+        let backup =
+            rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
+        backup
+            .run_to_completion(8, std::time::Duration::from_millis(100), None)
+            .map_err(db_error)
     }
 
     pub fn table_names(&self) -> Result<Vec<String>> {
         let mut statement = self.connection.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map_err(db_error)?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(db_error)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(db_error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
     }
 
     pub fn columns(&self, table: &str) -> Result<Vec<DatabaseColumn>> {
         validate_identifier(table)?;
-        let mut statement = self.connection.prepare(&format!("PRAGMA table_info({})", quote_identifier(table))).map_err(db_error)?;
-        let rows = statement.query_map([], |row| Ok(DatabaseColumn {
-            name: row.get(1)?, data_type: row.get::<_, Option<String>>(2)?.unwrap_or_default(), not_null: row.get::<_, i64>(3)? != 0,
-            primary_key: row.get::<_, i64>(5)? != 0,
-        })).map_err(db_error)?;
+        let mut statement = self
+            .connection
+            .prepare(&format!("PRAGMA table_info({})", quote_identifier(table)))
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(DatabaseColumn {
+                    name: row.get(1)?,
+                    data_type: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    not_null: row.get::<_, i64>(3)? != 0,
+                    primary_key: row.get::<_, i64>(5)? != 0,
+                })
+            })
+            .map_err(db_error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
     }
 
     pub fn page(&self, table: &str, limit: u32, offset: u64) -> Result<DatabasePage> {
         validate_identifier(table)?;
         let columns = self.columns(table)?;
-        if columns.is_empty() { return Err(AssetError::Database(format!("table '{table}' does not exist"))); }
+        if columns.is_empty() {
+            return Err(AssetError::Database(format!(
+                "table '{table}' does not exist"
+            )));
+        }
         let quoted = quote_identifier(table);
-        let total_rows: i64 = self.connection.query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| row.get(0)).map_err(db_error)?;
-        let total_rows = u64::try_from(total_rows).map_err(|_| AssetError::Database("negative SQLite row count".into()))?;
-        let offset = i64::try_from(offset).map_err(|_| AssetError::Database("row offset is too large".into()))?;
-        let names = columns.iter().map(|column| column.name.clone()).collect::<Vec<_>>();
-        let mut statement = self.connection.prepare(&format!("SELECT rowid, * FROM {quoted} LIMIT ?1 OFFSET ?2")).map_err(db_error)?;
+        let total_rows: i64 = self
+            .connection
+            .query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| {
+                row.get(0)
+            })
+            .map_err(db_error)?;
+        let total_rows = u64::try_from(total_rows)
+            .map_err(|_| AssetError::Database("negative SQLite row count".into()))?;
+        let offset = i64::try_from(offset)
+            .map_err(|_| AssetError::Database("row offset is too large".into()))?;
+        let names = columns
+            .iter()
+            .map(|column| column.name.clone())
+            .collect::<Vec<_>>();
+        let mut statement = self
+            .connection
+            .prepare(&format!("SELECT rowid, * FROM {quoted} LIMIT ?1 OFFSET ?2"))
+            .map_err(db_error)?;
         let width = names.len();
-        let records = statement.query_map(params![limit.clamp(1, 500), offset], |row| {
-            let row_id = row.get::<_, i64>(0)?;
-            let mut values = Vec::with_capacity(width);
-            for index in 0..width {
-                values.push(match row.get_ref(index + 1)? {
-                    ValueRef::Null => None,
-                    ValueRef::Integer(v) => Some(v.to_string()),
-                    ValueRef::Real(v) => Some(v.to_string()),
-                    ValueRef::Text(v) => Some(String::from_utf8_lossy(v).into_owned()),
-                    ValueRef::Blob(v) => Some(format!("<{} bytes of binary data>", v.len())),
-                });
-            }
-            Ok((row_id, values))
-        }).map_err(db_error)?;
-        let records = records.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?;
-        let (row_ids, rows): (Vec<_>, Vec<_>) = records.into_iter().unzip();
-        Ok(DatabasePage { columns: names, row_ids, rows, total_rows })
+        let records = statement
+            .query_map(params![limit.clamp(1, 500), offset], |row| {
+                let row_id = row.get::<_, i64>(0)?;
+                let mut values = Vec::with_capacity(width);
+                let mut blob_cells = Vec::with_capacity(width);
+                for index in 0..width {
+                    let (value, is_blob) = match row.get_ref(index + 1)? {
+                        ValueRef::Null => (None, false),
+                        ValueRef::Integer(v) => (Some(v.to_string()), false),
+                        ValueRef::Real(v) => (Some(v.to_string()), false),
+                        ValueRef::Text(v) => (Some(String::from_utf8_lossy(v).into_owned()), false),
+                        ValueRef::Blob(v) => {
+                            (Some(format!("<{} bytes of binary data>", v.len())), true)
+                        }
+                    };
+                    values.push(value);
+                    blob_cells.push(is_blob);
+                }
+                Ok((row_id, values, blob_cells))
+            })
+            .map_err(db_error)?;
+        let records = records
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db_error)?;
+        let mut row_ids = Vec::with_capacity(records.len());
+        let mut rows = Vec::with_capacity(records.len());
+        let mut blob_cells = Vec::with_capacity(records.len());
+        for (row_id, values, blobs) in records {
+            row_ids.push(row_id);
+            rows.push(values);
+            blob_cells.push(blobs);
+        }
+        Ok(DatabasePage {
+            columns: names,
+            row_ids,
+            rows,
+            blob_cells,
+            total_rows,
+        })
     }
 
     /// Saves edited cell values for rows loaded by page(). Only changed cells are updated.
-    pub fn save_changes(&mut self, table: &str, original: &DatabasePage, current: &DatabasePage) -> Result<usize> {
+    pub fn save_changes(
+        &mut self,
+        table: &str,
+        original: &DatabasePage,
+        current: &DatabasePage,
+    ) -> Result<usize> {
         validate_identifier(table)?;
-        if original.columns != current.columns || original.row_ids != current.row_ids || original.rows.len() != current.rows.len() {
-            return Err(AssetError::Database("table snapshot does not match the loaded table".into()));
+        if original.columns != current.columns
+            || original.row_ids != current.row_ids
+            || original.rows.len() != current.rows.len()
+            || original.blob_cells != current.blob_cells
+            || original.blob_cells.len() != original.rows.len()
+            || current.blob_cells.len() != current.rows.len()
+        {
+            return Err(AssetError::Database(
+                "table snapshot does not match the loaded table".into(),
+            ));
         }
         let tx = self.connection.transaction().map_err(db_error)?;
         let mut updated = 0usize;
@@ -91,10 +181,9 @@ impl ContentDatabase {
             for (column_index, column) in current.columns.iter().enumerate() {
                 let original_value = original.rows[row_index][column_index].clone();
                 let current_value = current.rows[row_index][column_index].clone();
-                let is_blob_placeholder = original_value.as_deref()
-                    .is_some_and(|value| value.starts_with('<') && value.ends_with(" bytes of binary data>"));
+                let is_blob = original.blob_cells[row_index][column_index];
                 if original_value != current_value {
-                    if is_blob_placeholder {
+                    if is_blob {
                         return Err(AssetError::Database(format!(
                             "binary column '{column}' cannot be edited in the table grid"
                         )));
@@ -104,20 +193,33 @@ impl ContentDatabase {
                 }
                 // Compare every non-binary column, not just edited cells, so an external
                 // change elsewhere in the row cannot be silently overwritten.
-                if !is_blob_placeholder {
+                if !is_blob {
                     concurrency.push(format!("{} IS ?", quote_identifier(column)));
                     original_values.push(original_value);
                 }
             }
-            if sets.is_empty() { continue; }
+            if sets.is_empty() {
+                continue;
+            }
             let sql = format!(
                 "UPDATE {} SET {} WHERE rowid = ? AND {}",
-                quote_identifier(table), sets.join(", "), concurrency.join(" AND ")
+                quote_identifier(table),
+                sets.join(", "),
+                concurrency.join(" AND ")
             );
-            let mut refs = values.iter().map(|value| value as &dyn rusqlite::ToSql).collect::<Vec<_>>();
+            let mut refs = values
+                .iter()
+                .map(|value| value as &dyn rusqlite::ToSql)
+                .collect::<Vec<_>>();
             refs.push(row_id as &dyn rusqlite::ToSql);
-            refs.extend(original_values.iter().map(|value| value as &dyn rusqlite::ToSql));
-            let affected = tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+            refs.extend(
+                original_values
+                    .iter()
+                    .map(|value| value as &dyn rusqlite::ToSql),
+            );
+            let affected = tx
+                .execute(&sql, rusqlite::params_from_iter(refs))
+                .map_err(db_error)?;
             if affected != 1 {
                 return Err(AssetError::Database(format!(
                     "row {row_id} in table '{table}' changed after it was loaded; reload before saving"
@@ -129,33 +231,74 @@ impl ContentDatabase {
         Ok(updated)
     }
 
-    pub fn preview_metadata(&self, title_id_hex: &str, metadata: &GameMetadata) -> Result<Vec<MetadataChange>> {
+    pub fn preview_metadata(
+        &self,
+        title_id_hex: &str,
+        metadata: &GameMetadata,
+    ) -> Result<Vec<MetadataChange>> {
         let title_id = parse_title_id(title_id_hex)?;
         let mut changes = Vec::new();
         for table in ["ContentItems", "DvdCache"] {
-            if !self.table_names()?.iter().any(|name| name == table) { continue; }
+            if !self.table_names()?.iter().any(|name| name == table) {
+                continue;
+            }
             let columns = self.columns(table)?;
-            let available = columns.iter().map(|c| c.name.as_str()).collect::<std::collections::HashSet<_>>();
-            if !available.contains("TitleId") { continue; }
-            let exists: bool = self.connection.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM {} WHERE \"TitleId\"=?1)", quote_identifier(table)),
-                [title_id], |row| row.get(0)
-            ).map_err(db_error)?;
-            if !exists { continue; }
-            for field in ["TitleName", "Description", "Publisher", "Developer", "ReleaseDate"] {
-                if !available.contains(field) { continue; }
-                let Some(new_value) = metadata_value(metadata, field).filter(|v| !v.trim().is_empty()) else { continue };
-                let sql = format!("SELECT rowid, {} FROM {} WHERE \"TitleId\"=?1", quote_identifier(field), quote_identifier(table));
+            let available = columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<std::collections::HashSet<_>>();
+            if !available.contains("TitleId") {
+                continue;
+            }
+            let exists: bool = self
+                .connection
+                .query_row(
+                    &format!(
+                        "SELECT EXISTS(SELECT 1 FROM {} WHERE \"TitleId\"=?1)",
+                        quote_identifier(table)
+                    ),
+                    [title_id],
+                    |row| row.get(0),
+                )
+                .map_err(db_error)?;
+            if !exists {
+                continue;
+            }
+            for field in [
+                "TitleName",
+                "Description",
+                "Publisher",
+                "Developer",
+                "ReleaseDate",
+            ] {
+                if !available.contains(field) {
+                    continue;
+                }
+                let Some(new_value) =
+                    metadata_value(metadata, field).filter(|v| !v.trim().is_empty())
+                else {
+                    continue;
+                };
+                let sql = format!(
+                    "SELECT rowid, {} FROM {} WHERE \"TitleId\"=?1",
+                    quote_identifier(field),
+                    quote_identifier(table)
+                );
                 let mut statement = self.connection.prepare(&sql).map_err(db_error)?;
-                let rows = statement.query_map([title_id], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
-                }).map_err(db_error)?;
+                let rows = statement
+                    .query_map([title_id], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+                    })
+                    .map_err(db_error)?;
                 for row in rows {
                     let (row_id, old) = row.map_err(db_error)?;
                     if old.as_deref().map(str::trim) != Some(new_value.trim()) {
                         changes.push(MetadataChange {
-                            table: table.to_owned(), row_id, field: field.to_owned(),
-                            old_value: old, new_value: new_value.to_owned()
+                            table: table.to_owned(),
+                            row_id,
+                            field: field.to_owned(),
+                            old_value: old,
+                            new_value: new_value.to_owned(),
                         });
                     }
                 }
@@ -170,30 +313,65 @@ impl ContentDatabase {
         let mut updated = 0usize;
         for table in ["ContentItems", "DvdCache"] {
             let table_columns = {
-                let mut statement = tx.prepare(&format!("PRAGMA table_info({})", quote_identifier(table))).map_err(db_error)?;
-                let mapped = statement.query_map([], |row| row.get::<_, String>(1)).map_err(db_error)?;
-                mapped.collect::<rusqlite::Result<std::collections::HashSet<_>>>().map_err(db_error)?
+                let mut statement = tx
+                    .prepare(&format!("PRAGMA table_info({})", quote_identifier(table)))
+                    .map_err(db_error)?;
+                let mapped = statement
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .map_err(db_error)?;
+                mapped
+                    .collect::<rusqlite::Result<std::collections::HashSet<_>>>()
+                    .map_err(db_error)?
             };
-            if !table_columns.contains("TitleId") { continue; }
-            let exists: bool = tx.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM {} WHERE \"TitleId\"=?1)", quote_identifier(table)),
-                [title_id], |row| row.get(0)
-            ).map_err(db_error)?;
-            if !exists { continue; }
+            if !table_columns.contains("TitleId") {
+                continue;
+            }
+            let exists: bool = tx
+                .query_row(
+                    &format!(
+                        "SELECT EXISTS(SELECT 1 FROM {} WHERE \"TitleId\"=?1)",
+                        quote_identifier(table)
+                    ),
+                    [title_id],
+                    |row| row.get(0),
+                )
+                .map_err(db_error)?;
+            if !exists {
+                continue;
+            }
             let mut sets = Vec::new();
             let mut values = Vec::<String>::new();
-            for field in ["TitleName", "Description", "Publisher", "Developer", "ReleaseDate"] {
-                if !table_columns.contains(field) { continue; }
-                if let Some(value) = metadata_value(metadata, field).filter(|v| !v.trim().is_empty()) {
+            for field in [
+                "TitleName",
+                "Description",
+                "Publisher",
+                "Developer",
+                "ReleaseDate",
+            ] {
+                if !table_columns.contains(field) {
+                    continue;
+                }
+                if let Some(value) =
+                    metadata_value(metadata, field).filter(|v| !v.trim().is_empty())
+                {
                     sets.push(format!("{} = ?", quote_identifier(field)));
                     values.push(value.to_owned());
                 }
             }
             if !sets.is_empty() {
                 values.push(title_id.to_string());
-                let sql = format!("UPDATE {} SET {} WHERE \"TitleId\" = ?", quote_identifier(table), sets.join(", "));
-                let refs = values.iter().map(|v| v as &dyn rusqlite::ToSql).collect::<Vec<_>>();
-                updated += tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+                let sql = format!(
+                    "UPDATE {} SET {} WHERE \"TitleId\" = ?",
+                    quote_identifier(table),
+                    sets.join(", ")
+                );
+                let refs = values
+                    .iter()
+                    .map(|v| v as &dyn rusqlite::ToSql)
+                    .collect::<Vec<_>>();
+                updated += tx
+                    .execute(&sql, rusqlite::params_from_iter(refs))
+                    .map_err(db_error)?;
             }
         }
         tx.commit().map_err(db_error)?;
@@ -203,15 +381,29 @@ impl ContentDatabase {
 
 fn metadata_value<'a>(m: &'a GameMetadata, field: &str) -> Option<&'a str> {
     match field {
-        "TitleName" => m.title_name.as_deref(), "Description" => m.description.as_deref(),
-        "Publisher" => m.publisher.as_deref(), "Developer" => m.developer.as_deref(),
-        "ReleaseDate" => m.release_date.as_deref().filter(|value| valid_iso_date(value)), _ => None,
+        "TitleName" => m.title_name.as_deref(),
+        "Description" => m.description.as_deref(),
+        "Publisher" => m.publisher.as_deref(),
+        "Developer" => m.developer.as_deref(),
+        "ReleaseDate" => m
+            .release_date
+            .as_deref()
+            .filter(|value| valid_iso_date(value)),
+        _ => None,
     }
 }
 fn valid_iso_date(value: &str) -> bool {
     let bytes = value.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' { return false; }
-    if !bytes.iter().enumerate().all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit()) { return false; }
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+    {
+        return false;
+    }
     let year = value[0..4].parse::<u32>().unwrap_or(0);
     let month = value[5..7].parse::<u32>().unwrap_or(0);
     let day = value[8..10].parse::<u32>().unwrap_or(0);
@@ -229,26 +421,39 @@ fn valid_iso_date(value: &str) -> bool {
 fn parse_title_id(value: &str) -> Result<i64> {
     let value = value.trim().trim_start_matches("0x");
     if value.len() != 8 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(AssetError::Database("Title ID must contain exactly eight hexadecimal characters".into()));
+        return Err(AssetError::Database(
+            "Title ID must contain exactly eight hexadecimal characters".into(),
+        ));
     }
     let parsed = u32::from_str_radix(value, 16).map_err(|e| AssetError::Database(e.to_string()))?;
     Ok(i64::from(parsed))
 }
 fn validate_identifier(value: &str) -> Result<()> {
-    if value.is_empty() || value.contains('\0') { return Err(AssetError::Database("invalid SQLite identifier".into())); }
+    if value.is_empty() || value.contains('\0') {
+        return Err(AssetError::Database("invalid SQLite identifier".into()));
+    }
     Ok(())
 }
-fn quote_identifier(value: &str) -> String { format!("\"{}\"", value.replace('"', "\"\"")) }
-fn db_error(error: rusqlite::Error) -> AssetError { AssetError::Database(error.to_string()) }
-
+fn quote_identifier(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+fn db_error(error: rusqlite::Error) -> AssetError {
+    AssetError::Database(error.to_string())
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn fixture_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("aurora-content-db-{}-{}.sqlite", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+        std::env::temp_dir().join(format!(
+            "aurora-content-db-{}-{}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
     }
 
     #[test]
@@ -268,7 +473,9 @@ mod tests {
             let backup = path.with_extension("backup.sqlite");
             database.backup_to(&backup).unwrap();
             let backup_connection = Connection::open(&backup).unwrap();
-            let backup_rows: i64 = backup_connection.query_row("SELECT COUNT(*) FROM ContentItems", [], |row| row.get(0)).unwrap();
+            let backup_rows: i64 = backup_connection
+                .query_row("SELECT COUNT(*) FROM ContentItems", [], |row| row.get(0))
+                .unwrap();
             assert_eq!(backup_rows, 1);
             drop(backup_connection);
             let _ = std::fs::remove_file(backup);
@@ -285,9 +492,20 @@ mod tests {
             assert_eq!(page.rows[0][3].as_deref(), Some("Publisher"));
             let mut edited = page.clone();
             edited.rows[0][2] = Some("Edited description".into());
-            assert_eq!(database.save_changes("ContentItems", &page, &edited).unwrap(), 1);
-            assert_eq!(database.page("ContentItems", 10, 0).unwrap().rows[0][2].as_deref(), Some("Edited description"));
-            assert!(database.preview_metadata("00000001", &metadata).unwrap().is_empty());
+            assert_eq!(
+                database
+                    .save_changes("ContentItems", &page, &edited)
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                database.page("ContentItems", 10, 0).unwrap().rows[0][2].as_deref(),
+                Some("Edited description")
+            );
+            assert!(database
+                .preview_metadata("00000001", &metadata)
+                .unwrap()
+                .is_empty());
         }
         let _ = std::fs::remove_file(path);
     }
@@ -297,24 +515,51 @@ mod tests {
         let path = fixture_path();
         {
             let connection = Connection::open(&path).unwrap();
-            connection.execute_batch(
-                "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
                  CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT);
                  INSERT INTO ContentItems VALUES (1297287142, 'Old A'), (1297287142, 'Old B');
-                 INSERT INTO DvdCache VALUES (1297287142, 'Old C');"
-            ).unwrap();
+                 INSERT INTO DvdCache VALUES (1297287142, 'Old C');",
+                )
+                .unwrap();
         }
         {
             let mut database = ContentDatabase::open(&path).unwrap();
-            let metadata = GameMetadata { title_name: Some("New title".into()), ..GameMetadata::default() };
+            let metadata = GameMetadata {
+                title_name: Some("New title".into()),
+                ..GameMetadata::default()
+            };
             let preview = database.preview_metadata("4D5307E6", &metadata).unwrap();
             assert_eq!(preview.len(), 3);
-            assert_eq!(preview.iter().filter(|change| change.table == "ContentItems").count(), 2);
-            assert_eq!(preview.iter().filter(|change| change.table == "DvdCache").count(), 1);
+            assert_eq!(
+                preview
+                    .iter()
+                    .filter(|change| change.table == "ContentItems")
+                    .count(),
+                2
+            );
+            assert_eq!(
+                preview
+                    .iter()
+                    .filter(|change| change.table == "DvdCache")
+                    .count(),
+                1
+            );
             assert!(preview.iter().all(|change| change.row_id > 0));
             assert_eq!(database.apply_metadata("4D5307E6", &metadata).unwrap(), 3);
-            assert!(database.page("ContentItems", 10, 0).unwrap().rows.iter().all(|row| row[1].as_deref() == Some("New title")));
-            assert!(database.page("DvdCache", 10, 0).unwrap().rows.iter().all(|row| row[1].as_deref() == Some("New title")));
+            assert!(database
+                .page("ContentItems", 10, 0)
+                .unwrap()
+                .rows
+                .iter()
+                .all(|row| row[1].as_deref() == Some("New title")));
+            assert!(database
+                .page("DvdCache", 10, 0)
+                .unwrap()
+                .rows
+                .iter()
+                .all(|row| row[1].as_deref() == Some("New title")));
         }
         let _ = std::fs::remove_file(path);
     }
@@ -324,10 +569,12 @@ mod tests {
         let path = fixture_path();
         {
             let connection = Connection::open(&path).unwrap();
-            connection.execute_batch(
-                "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Publisher TEXT);
-                 INSERT INTO ContentItems VALUES (1, 'Original', 'Original publisher');"
-            ).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Publisher TEXT);
+                 INSERT INTO ContentItems VALUES (1, 'Original', 'Original publisher');",
+                )
+                .unwrap();
         }
         {
             let mut database = ContentDatabase::open(&path).unwrap();
@@ -335,12 +582,55 @@ mod tests {
             let mut edited = original.clone();
             edited.rows[0][2] = Some("New publisher".into());
             let external = Connection::open(&path).unwrap();
-            external.execute("UPDATE ContentItems SET TitleName='External edit' WHERE rowid=1", []).unwrap();
+            external
+                .execute(
+                    "UPDATE ContentItems SET TitleName='External edit' WHERE rowid=1",
+                    [],
+                )
+                .unwrap();
             drop(external);
-            assert!(database.save_changes("ContentItems", &original, &edited).is_err());
+            assert!(database
+                .save_changes("ContentItems", &original, &edited)
+                .is_err());
             let actual = database.page("ContentItems", 10, 0).unwrap();
             assert_eq!(actual.rows[0][1].as_deref(), Some("External edit"));
             assert_eq!(actual.rows[0][2].as_deref(), Some("Original publisher"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn text_values_matching_blob_display_are_still_editable() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleName TEXT, Artwork BLOB);
+                 INSERT INTO ContentItems VALUES ('<4 bytes of binary data>', X'01020304');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(original.blob_cells, vec![vec![false, true]]);
+            let mut edited = original.clone();
+            edited.rows[0][0] = Some("Edited text".into());
+            assert_eq!(
+                database
+                    .save_changes("ContentItems", &original, &edited)
+                    .unwrap(),
+                1
+            );
+            let saved = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(saved.rows[0][0].as_deref(), Some("Edited text"));
+            assert!(saved.blob_cells[0][1]);
+            let mut invalid_blob_edit = saved.clone();
+            invalid_blob_edit.rows[0][1] = Some("Changed blob".into());
+            assert!(database
+                .save_changes("ContentItems", &saved, &invalid_blob_edit)
+                .is_err());
         }
         let _ = std::fs::remove_file(path);
     }

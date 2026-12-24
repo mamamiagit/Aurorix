@@ -22,7 +22,7 @@ pub use decode_error::DecodeError;
 pub use encode_error::EncodeError;
 pub use encoded_texture::EncodedTexture;
 pub use texture_format::TextureFormat;
-pub use texture_header::{TEXTURE_HEADER_LEN, TextureHeader};
+pub use texture_header::{TextureHeader, TEXTURE_HEADER_LEN};
 
 pub const MAX_DIMENSION: u32 = 8192;
 

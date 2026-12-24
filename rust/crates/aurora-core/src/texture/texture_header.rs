@@ -1,7 +1,7 @@
 use super::channel_order::ChannelOrder;
 use super::compression::Compression;
 use super::gpu_endian::GpuEndian;
-use super::surface_layout::{PITCH_UNIT_BYTES, SurfaceLayout};
+use super::surface_layout::{SurfaceLayout, PITCH_UNIT_BYTES};
 use super::texture_format::{self, FetchFields, TextureFormat};
 use super::{EncodeError, MAX_DIMENSION};
 use crate::bytes::read_u32_be;
