@@ -23,15 +23,26 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 {
     private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private readonly HttpClient _http;
+    private readonly bool _ownsHttpClient;
     private readonly SemaphoreSlim _cacheGate = new(1, 1);
-    private readonly string _cache = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "AuroraAssetTool", "MetadataCache");
+    private readonly string _cache;
 
     public OriginalXboxMetadataClient()
+        : this(null, null)
     {
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
+    }
+
+    public OriginalXboxMetadataClient(HttpClient? httpClient, string? cacheDirectory)
+    {
+        _ownsHttpClient = httpClient is null;
+        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        if (!_http.DefaultRequestHeaders.UserAgent.Any())
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
+
+        _cache = cacheDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AuroraAssetTool", "MetadataCache");
         Directory.CreateDirectory(_cache);
     }
 
@@ -64,7 +75,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             bool validateSqlite = string.Equals(Path.GetExtension(path), ".db", StringComparison.OrdinalIgnoreCase);
             bool validateWorkbook = string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase);
 
-            if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+            bool hasStaleValidCache = false;
+            if (File.Exists(path))
             {
                 bool isValidCache = !validateSqlite && !validateWorkbook;
                 if (validateSqlite)
@@ -73,50 +85,71 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     isValidCache = IsValidSynopsisWorkbook(path);
 
                 if (isValidCache)
-                    return path;
+                {
+                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+                        return path;
 
-                File.Delete(path);
+                    hasStaleValidCache = true;
+                }
+                else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+                {
+                    File.Delete(path);
+                }
             }
 
             string temp = path + ".download";
-            for (int attempt = 1; attempt <= 2; attempt++)
+            try
             {
-                try
+                for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                    response.EnsureSuccessStatusCode();
-                    await using (var output = File.Create(temp))
-                        await response.Content.CopyToAsync(output, cancellationToken);
-
-                    bool isValidDownload = true;
-                    if (validateSqlite)
-                        isValidDownload = await IsValidSqliteDatabaseAsync(temp, cancellationToken);
-                    else if (validateWorkbook)
-                        isValidDownload = IsValidSynopsisWorkbook(temp);
-
-                    if (!isValidDownload)
+                    try
                     {
-                        File.Delete(temp);
-                        if (attempt == 2)
+                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                        response.EnsureSuccessStatusCode();
+                        await using (var output = File.Create(temp))
+                            await response.Content.CopyToAsync(output, cancellationToken);
+
+                        bool isValidDownload = true;
+                        if (validateSqlite)
+                            isValidDownload = await IsValidSqliteDatabaseAsync(temp, cancellationToken);
+                        else if (validateWorkbook)
+                            isValidDownload = IsValidSynopsisWorkbook(temp);
+
+                        if (!isValidDownload)
                         {
-                            string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
-                            throw new InvalidDataException(
-                                $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts.");
+                            File.Delete(temp);
+                            if (attempt == 2)
+                            {
+                                string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
+                                throw new InvalidDataException(
+                                    $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts.");
+                            }
+                            continue;
                         }
-                        continue;
+
+                        File.Move(temp, path, true);
+                        return path;
                     }
+                    catch
+                    {
+                        if (File.Exists(temp)) File.Delete(temp);
+                        throw;
+                    }
+                }
 
-                    File.Move(temp, path, true);
-                    return path;
-                }
-                catch
-                {
-                    if (File.Exists(temp)) File.Delete(temp);
-                    throw;
-                }
+                throw new InvalidDataException($"Unable to download a valid metadata file: {fileName}.");
             }
-
-            throw new InvalidDataException($"Unable to download a valid metadata file: {fileName}.");
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch when (hasStaleValidCache)
+            {
+                // Keep the last known-good copy available when the provider is down or
+                // returns an invalid file. A failed refresh must never replace that copy.
+                if (File.Exists(temp)) File.Delete(temp);
+                return path;
+            }
         }
         finally
         {
@@ -438,7 +471,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     public void Dispose()
     {
-        _http.Dispose();
+        if (_ownsHttpClient)
+            _http.Dispose();
     }
 }
 
