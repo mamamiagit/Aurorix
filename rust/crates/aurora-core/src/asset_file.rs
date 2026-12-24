@@ -334,7 +334,7 @@ impl AssetFile {
         let mut next = Vec::with_capacity(new_length);
         let new_offset;
         if replace_in_place {
-            let (start, end) = old_range.expect("replace_in_place requires an old image range");
+            let (start, end) = old_range.ok_or(AssetError::InvalidImageRange { slot: index })?;
             next.extend_from_slice(&self.image_data[..start]);
             new_offset = u32::try_from(start).map_err(|_| AssetError::DataTooLarge)?;
             next.extend_from_slice(bytes);
