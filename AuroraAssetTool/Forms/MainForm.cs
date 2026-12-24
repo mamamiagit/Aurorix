@@ -773,8 +773,7 @@ public sealed class MainForm : Form
             {
                 var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
                 byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large");
-                using var ms = new MemoryStream(coverBytes);
-                using var bitmap = new Bitmap(ms);
+                using var bitmap = ImageIO.LoadBitmap(coverBytes);
                 Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
                 {
@@ -795,8 +794,7 @@ public sealed class MainForm : Form
         try
         {
             byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId);
-            using var ms = new MemoryStream(iconBytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(iconBytes);
             var glFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
@@ -1749,8 +1747,7 @@ public sealed class MainForm : Form
                 return;
             }
 
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(bytes);
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
@@ -1874,8 +1871,7 @@ public sealed class MainForm : Form
             for (int i = 0; i < screenshots.Count && i < 20; i++)
             {
                 byte[] bytes = await igdb.DownloadImageAsync(screenshots[i].ImageId);
-                using var ms = new MemoryStream(bytes);
-                using var bitmap = new Bitmap(ms);
+                using var bitmap = ImageIO.LoadBitmap(bytes);
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
                 saved++;
             }
@@ -1901,8 +1897,7 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadIconAsync(titleId);
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(bytes);
 
             // GL{TitleId}.asset holds both Icon and Banner - load existing so we don't
             // clobber a banner that's already there.
@@ -1939,8 +1934,7 @@ public sealed class MainForm : Form
                 return;
             }
 
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(bytes);
             Bitmap final = assetType == AssetType.Boxart && _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
