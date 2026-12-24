@@ -2,6 +2,14 @@
 
 Aurorix is a WinForms + C# desktop application for managing artwork and metadata in an Aurora dashboard `GameData` folder on a modded Xbox 360. The application handles multiple artwork files and slots, online artwork providers, game metadata, and Aurora's `content.db` SQLite database.
 
+## Parallel Rust implementation
+
+The Rust rewrite is developed on the separate `rust-rewrite` branch. The existing C# WinForms
+application remains the shipping implementation on `main`. Keep the two implementations side by
+side during development. Do not merge the Rust rewrite into `main` as a replacement or retire the
+C# application until the project owner explicitly decides that the Rust version is ready and
+should take over.
+
 ## What's here
 
 - `AssetFormat/AssetEnums.cs` — `AssetType`, `TextureFormat`, `TextureEndian` per the Aurora
