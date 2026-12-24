@@ -216,10 +216,12 @@ public sealed class ArtworkWorkflowTests
 
         using Bitmap? decoded = asset.GetImage(AssetType.Boxart);
         Assert.NotNull(decoded);
-        Assert.Equal(64, decoded!.Width);
-        Assert.Equal(64, decoded.Height);
+        Assert.Equal(ImageIO.AuroraCoverWidth, decoded!.Width);
+        Assert.Equal(ImageIO.AuroraCoverHeight, decoded.Height);
 
-        Color pixel = decoded.GetPixel(32, 32);
+        // The 64x64 fixture is aspect-fitted into the 900x600 cover canvas,
+        // leaving horizontal padding and preserving the source color at center.
+        Color pixel = decoded.GetPixel(decoded.Width / 2, decoded.Height / 2);
         Assert.InRange(Math.Abs(pixel.R - 32), 0, 24);
         Assert.InRange(Math.Abs(pixel.G - 160), 0, 24);
         Assert.InRange(Math.Abs(pixel.B - 224), 0, 24);
