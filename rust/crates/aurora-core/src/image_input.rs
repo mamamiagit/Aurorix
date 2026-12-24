@@ -1,6 +1,6 @@
 use std::{io::Cursor, path::Path};
 
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageReader};
 
 use crate::{AssetError, Result};
 
@@ -63,7 +63,7 @@ mod tests {
     fn decodes_small_image_bytes() {
         let bytes = png_bytes(4, 3);
         let decoded = decode_image_bytes(&bytes).unwrap();
-        assert_eq!(decoded.dimensions(), (4, 3));
+        assert_eq!((decoded.width(), decoded.height()), (4, 3));
     }
 
     #[test]
