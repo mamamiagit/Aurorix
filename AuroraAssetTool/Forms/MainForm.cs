@@ -732,7 +732,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (!IsDisposed && !Disposing)
                 _toolsStatusLabel.Text = $"Batch scan failed: {ex.Message}";
             return;
         }
@@ -793,7 +793,7 @@ public sealed class MainForm : Form
         try
         {
             await Task.WhenAll(tasks);
-            if (!IsDisposed)
+            if (!IsDisposed && !Disposing)
             {
                 _toolsStatusLabel.Text = $"Batch complete: {succeeded} complete, {partial} partial, {failed} failed.";
                 string errorSummary = string.Join(" | ", errors.Take(3));
@@ -803,17 +803,17 @@ public sealed class MainForm : Form
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (!IsDisposed)
+            if (!IsDisposed && !Disposing)
                 _toolsStatusLabel.Text = "Batch download cancelled.";
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (!IsDisposed && !Disposing)
                 _toolsStatusLabel.Text = $"Batch download stopped after an unexpected error: {ex.Message}";
         }
         finally
         {
-            if (!IsDisposed)
+            if (!IsDisposed && !Disposing)
                 _batchDownloadButton.Enabled = true;
         }
     }
