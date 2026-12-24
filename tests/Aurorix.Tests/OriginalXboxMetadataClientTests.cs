@@ -228,10 +228,12 @@ public sealed class OriginalXboxMetadataClientTests
             using var http = new HttpClient(handler);
             using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
 
-            await Assert.ThrowsAsync<HttpRequestException>(() =>
+            var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
                 GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx",
                     "https://metadata.invalid/missing.xlsx"));
 
+            Assert.Contains("metadata.invalid", exception.Message, StringComparison.Ordinal);
+            Assert.Contains("XboxWorldwideGameInfo.xlsx", exception.Message, StringComparison.Ordinal);
             Assert.Equal(1, handler.RequestCount);
         }
         finally
