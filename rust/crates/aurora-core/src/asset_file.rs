@@ -68,12 +68,15 @@ impl AssetFile {
         let image_len =
             u32::from_be_bytes(header[8..12].try_into().expect("fixed header range")) as usize;
 
-        let mut image_data = Vec::new();
-        reader.read_to_end(&mut image_data)?;
+        // Read only the image-data section declared by the asset header. Reading to EOF
+        // first would also allocate any trailing bytes in a malformed or concatenated file.
+        let mut image_data = Vec::with_capacity(image_len);
+        reader
+            .take(image_len as u64)
+            .read_to_end(&mut image_data)?;
         if image_data.len() < image_len {
             return Err(AssetError::TruncatedImageData);
         }
-        image_data.truncate(image_len);
 
         let mut slots = Vec::with_capacity(ASSET_SLOT_COUNT);
         for index in 0..ASSET_SLOT_COUNT {
@@ -416,6 +419,22 @@ mod tests {
             file.image_bytes(1).expect("slot").expect("image"),
             &[0x22; 3]
         );
+    }
+
+    #[test]
+    fn reads_only_the_declared_image_data_and_ignores_trailing_bytes() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE + 3 + 1024];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&3u32.to_be_bytes());
+        bytes[ASSET_HEADER_SIZE..ASSET_HEADER_SIZE + 3].copy_from_slice(&[0x11, 0x22, 0x33]);
+        bytes[ASSET_HEADER_SIZE + 3..].fill(0xFF);
+
+        let mut cursor = std::io::Cursor::new(bytes);
+        let file = AssetFile::read(&mut cursor).expect("read declared image data");
+
+        assert_eq!(file.image_data(), &[0x11, 0x22, 0x33]);
+        assert_eq!(cursor.position(), (ASSET_HEADER_SIZE + 3) as u64);
     }
 
     #[test]
