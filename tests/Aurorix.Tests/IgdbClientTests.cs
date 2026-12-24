@@ -92,7 +92,8 @@ public sealed class IgdbClientTests
             return JsonResponse("[]");
         }));
 
-        var results = await client.SearchScreenshotsAsync("Halo 2\n\\"; drop\\\\table");
+        string maliciousName = "Halo 2" + "\n" + "\"; drop\\table";
+        var results = await client.SearchScreenshotsAsync(maliciousName);
 
         Assert.Empty(results);
         Assert.NotNull(query);
