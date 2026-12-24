@@ -78,6 +78,7 @@ public sealed class OnlineAssetsWorkflowTests
         startInfo.ArgumentList.Add("--ui-test");
         string diagnosticPath = Path.Combine(root, "startup-diagnostics.txt");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_X360DB_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_DIAGNOSTIC_PATH"] = diagnosticPath;
@@ -188,6 +189,7 @@ public sealed class OnlineAssetsWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
@@ -286,6 +288,7 @@ public sealed class OnlineAssetsWorkflowTests
         startInfo.ArgumentList.Add("--ui-test");
         string diagnosticPath = Path.Combine(root, "startup-diagnostics.txt");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_DIAGNOSTIC_PATH"] = diagnosticPath;
 
@@ -671,6 +674,7 @@ public sealed class OnlineAssetsWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
