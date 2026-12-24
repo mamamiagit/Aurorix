@@ -53,7 +53,8 @@ public sealed class X360DbClient : IDisposable
     /// title isn't in the database.</summary>
     public async Task<X360DbGameInfo?> GetGameInfoAsync(string titleId)
     {
-        string path = $"titles/{titleId.ToUpperInvariant()}/info.json";
+        titleId = NormalizeTitleId(titleId);
+        string path = $"titles/{titleId}/info.json";
         string? json = await GetTextWithFallbackAsync(path);
         if (json is null) return null;
 
@@ -88,6 +89,13 @@ public sealed class X360DbClient : IDisposable
         return new X360DbGameInfo(titleId, titleFull, genre, developer, publisher, releaseDate, userRating, descriptionFull, artwork);
     }
 
+    private static string NormalizeTitleId(string titleId)
+    {
+        if (titleId is null || titleId.Length != 8 || !titleId.All(Uri.IsHexDigit))
+            throw new ArgumentException("Title ID must contain exactly eight hexadecimal characters.", nameof(titleId));
+        return titleId.ToUpperInvariant();
+    }
+
     private static string? GetString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 
@@ -99,6 +107,10 @@ public sealed class X360DbClient : IDisposable
     /// </summary>
     public async Task<byte[]?> DownloadArtworkAsync(string titleId, string type)
     {
+        titleId = NormalizeTitleId(titleId);
+        if (type is not ("background" or "banner" or "boxart" or "icon"))
+            throw new ArgumentException("Artwork type must be background, banner, boxart, or icon.", nameof(type));
+
         string ext = type is "banner" or "icon" ? "png" : "jpg";
         string path = $"titles/{titleId.ToUpperInvariant()}/artwork/{type}.{ext}";
 
