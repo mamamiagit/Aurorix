@@ -93,7 +93,10 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
+      # Live provider smoke tests are run on pushes/tags/manual dispatch, not on every PR.
+      # Deterministic fixture-backed unit and UI tests remain required for pull requests.
       - name: Run integration smoke tests
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $maxAttempts = 3
