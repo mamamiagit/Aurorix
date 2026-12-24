@@ -15,6 +15,9 @@ public sealed class FileOperationErrorTests
     [InlineData(typeof(EndOfStreamException), "invalid, incomplete, or damaged")]
     [InlineData(typeof(NotSupportedException), "not supported")]
     [InlineData(typeof(IOException), "drive may have disconnected")]
+    [InlineData(typeof(HttpRequestException), "online request failed or timed out")]
+    [InlineData(typeof(TaskCanceledException), "online request failed or timed out")]
+    [InlineData(typeof(TimeoutException), "online request failed or timed out")]
     public void Format_ProvidesSpecificRecoveryGuidance(Type exceptionType, string expected)
     {
         var exception = (Exception)Activator.CreateInstance(exceptionType, "test failure")!;
