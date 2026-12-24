@@ -2130,7 +2130,7 @@ public sealed class MainForm : Form
         preview.AppendLine();
         foreach (var change in changes)
         {
-            preview.AppendLine($"{change.Field}{(change.Table is null ? "" : $" ({change.Table})")}:");
+            preview.AppendLine($"{FormatChangeLabel(change)}:");
             preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
             preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
             preview.AppendLine();
@@ -2432,7 +2432,7 @@ public sealed class MainForm : Form
             {
                 report.AppendLine($"{game.CurrentTitleName ?? "(no name)"} ({game.HexTitleId}) [{sources.GetValueOrDefault(game.HexTitleId, "Unknown source")}]");
                 foreach (var change in game.Changes)
-                    report.AppendLine($"  {change.Field}{(change.Table is null ? "" : $" ({change.Table})")}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
+                    report.AppendLine($"  {FormatChangeLabel(change)}: {TruncateForPreview(change.OldValue, 60)}  ->  {TruncateForPreview(change.NewValue, 60)}");
                 report.AppendLine();
             }
 
@@ -2583,7 +2583,7 @@ public sealed class MainForm : Form
         preview.AppendLine();
         foreach (var change in changes)
         {
-            preview.AppendLine($"{change.Field}:");
+            preview.AppendLine($"{FormatChangeLabel(change)}:");
             preview.AppendLine($"  From: {TruncateForPreview(change.OldValue)}");
             preview.AppendLine($"  To:   {TruncateForPreview(change.NewValue)}");
             preview.AppendLine();
@@ -2638,6 +2638,13 @@ public sealed class MainForm : Form
             System.Globalization.DateTimeStyles.None, out var date)
             ? date.ToString("yyyy-MM-dd")
             : null;
+    }
+
+    private static string FormatChangeLabel(ContentDbFieldChange change)
+    {
+        if (change.Table is null) return change.Field;
+        string rowSuffix = change.RowIndex is int row ? $", row {row}" : "";
+        return $"{change.Field} ({change.Table}{rowSuffix})";
     }
 
     private static string TruncateForPreview(string? s, int max = 150)
