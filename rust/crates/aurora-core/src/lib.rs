@@ -3,8 +3,8 @@
 mod asset_file;
 mod bytes;
 pub mod database;
-pub mod image_input;
 mod error;
+pub mod image_input;
 pub mod online;
 pub mod texture;
 
