@@ -21,6 +21,8 @@ public static class FileOperationError
                 "The file no longer exists at that location. Rescan the game folder and try again.",
             UnauthorizedAccessException =>
                 "Windows denied access. Check the folder permissions and make sure the drive is not write-protected.",
+            InvalidOperationException =>
+                "The file or database state may have changed since it was loaded. Reload it and try the operation again.",
             InvalidDataException or EndOfStreamException =>
                 "The file contents are invalid, incomplete, or damaged. Keep a copy of the original before replacing it, if you may need to recover its data.",
             NotSupportedException =>
