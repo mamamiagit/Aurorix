@@ -199,7 +199,12 @@ impl X360DbClient {
 }
 
 fn normalize_title_id(value: &str) -> Result<String> {
-    let id = value.trim().trim_start_matches("0x").to_ascii_uppercase();
+    let value = value.trim();
+    let value = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
+    let id = value.to_ascii_uppercase();
     if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AssetError::Online(
             "Title ID must contain exactly eight hexadecimal characters".into(),
@@ -451,6 +456,7 @@ mod tests {
     fn title_ids_are_normalized_and_validated() {
         assert_eq!(normalize_title_id("4d5307e6").unwrap(), "4D5307E6");
         assert_eq!(normalize_title_id("0x4D5307E6").unwrap(), "4D5307E6");
+        assert_eq!(normalize_title_id("0X4D5307E6").unwrap(), "4D5307E6");
         assert!(normalize_title_id("4D5307E").is_err());
         assert!(normalize_title_id("GG5307E6").is_err());
     }
