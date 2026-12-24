@@ -15,7 +15,7 @@ public sealed class IgdbClientTests
         using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
         {
             if (request.RequestUri!.Host == "id.twitch.tv")
-                return JsonResponse("{\"access_token\":\"test-token\",\"expires_in\":3600}");
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
 
             query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             return JsonResponse("""
@@ -41,7 +41,7 @@ public sealed class IgdbClientTests
         using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
         {
             if (request.RequestUri!.Host == "id.twitch.tv")
-                return JsonResponse("{\"access_token\":\"test-token\",\"expires_in\":3600}");
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
 
             return JsonResponse("""
                 [
@@ -68,11 +68,11 @@ public sealed class IgdbClientTests
             {
                 tokenUri = request.RequestUri;
                 tokenBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-                return JsonResponse("{\\"access_token\\":\\"test-token\\",\\"expires_in\\":3600}");
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
             }
 
             igdbBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            return JsonResponse("[{\\"name\\":\\"Halo 2\\",\\"screenshots\\":[{\\"image_id\\":\\"shot-a\\"},{\\"image_id\\":\\"shot-b\\"}]}]");
+            return JsonResponse("""[{"name":"Halo 2","screenshots":[{"image_id":"shot-a"},{"image_id":"shot-b"}]}]""");
         }));
 
         await client.SearchScreenshotsAsync("Halo 2", maxResults: 2);
