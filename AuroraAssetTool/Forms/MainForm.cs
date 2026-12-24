@@ -1010,12 +1010,20 @@ public sealed class MainForm : Form
                 .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
                 .Select(name => name![..8])
                 .Distinct()
-                .ToList());
+                .ToList(), _lifetimeCts.Token);
+            if (IsDisposed || Disposing) return;
+        }
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
+        {
+            return;
         }
         catch (Exception ex)
         {
-            _gameScanStatusLabel.Text = $"Scan failed: {ex.Message}";
-            _scanGamesButton.Enabled = true;
+            if (!IsDisposed && !Disposing)
+            {
+                _gameScanStatusLabel.Text = $"Scan failed: {ex.Message}";
+                _scanGamesButton.Enabled = true;
+            }
             return;
         }
 
@@ -1063,7 +1071,7 @@ public sealed class MainForm : Form
         try
         {
             await Task.WhenAll(lookups);
-            if (IsDisposed) return;
+            if (IsDisposed || Disposing) return;
 
             var sorted = entries.OrderBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
             _gameSelector.Items.Clear();
@@ -1074,12 +1082,12 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (!IsDisposed && !Disposing)
                 _gameScanStatusLabel.Text = $"Game lookup failed: {ex.Message}";
         }
         finally
         {
-            if (!IsDisposed)
+            if (!IsDisposed && !Disposing)
                 _scanGamesButton.Enabled = true;
         }
     }
