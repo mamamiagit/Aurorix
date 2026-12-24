@@ -1101,7 +1101,10 @@ mod tests {
             std::process::id()
         ));
         fs::create_dir_all(&directory).expect("create test directory");
-        (directory.join("source.tmp"), directory.join("destination.asset"))
+        (
+            directory.join("source.tmp"),
+            directory.join("destination.asset"),
+        )
     }
 
     #[test]
@@ -1113,7 +1116,10 @@ mod tests {
         let result = replace_file(&source, &destination);
 
         assert!(result.is_ok(), "replace should succeed: {result:?}");
-        assert_eq!(fs::read(&destination).expect("read destination"), b"new asset");
+        assert_eq!(
+            fs::read(&destination).expect("read destination"),
+            b"new asset"
+        );
         assert!(!source.exists(), "source should be moved");
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
     }
@@ -1126,7 +1132,10 @@ mod tests {
         let result = replace_file(&source, &destination);
 
         assert!(result.is_ok(), "move should succeed: {result:?}");
-        assert_eq!(fs::read(&destination).expect("read destination"), b"new asset");
+        assert_eq!(
+            fs::read(&destination).expect("read destination"),
+            b"new asset"
+        );
         assert!(!source.exists(), "source should be moved");
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
     }
