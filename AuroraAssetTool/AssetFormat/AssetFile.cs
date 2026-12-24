@@ -11,6 +11,7 @@ public sealed class AssetFile
 {
     private const uint Magic = 0x52584541; // 'RXEA'
     private const int HeaderSize = 2048;
+    public const int MaxImageDataLength = 512 * 1024 * 1024;
     private const int PackEntryCount = 25;
     private const int PackArrayOffset = 0x14;
 
@@ -104,6 +105,7 @@ public sealed class AssetFile
                 $"'{path}' uses Aurora asset version {version}, but this version of Aurorix supports version 1 only.");
 
         uint imageDataLength = reader.ReadUInt32BE();
+        EnsureImageDataLength(imageDataLength);
         reader.ReadUInt32BE(); // assetTypesFlag - re-derived from entries, not trusted on read
         reader.ReadUInt32BE(); // screenshotCount - re-derived on write
 
@@ -353,10 +355,15 @@ public sealed class AssetFile
         // Simplest correct approach for a single-slot-per-file layout like GC/BK files;
         // for multi-slot files (GL, SS) this still works but is O(n) per replace.
         var existing = _entries[index];
-        var newBlob = new List<byte>(_imageData.Length + swapped.Length);
+        bool existingAliasesOtherSlots = existing is { HasImage: true } &&
+            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength);
+        long newImageDataLength = existing is { HasImage: true } && !existingAliasesOtherSlots
+            ? (long)_imageData.Length - existing.ImageDataLength + swapped.Length
+            : (long)_imageData.Length + swapped.Length;
+        EnsureImageDataLength(newImageDataLength);
+        var newBlob = new List<byte>((int)newImageDataLength);
 
-        if (existing is { HasImage: true } &&
-            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength))
+        if (existingAliasesOtherSlots)
         {
             // Another slot references at least part of this same byte range. Keep the original
             // bytes in place for that slot and append the replacement instead of rewriting them.
@@ -402,15 +409,21 @@ public sealed class AssetFile
         if (sourceEntry is not { HasImage: true })
             throw new InvalidOperationException($"The source asset has no image in slot {type}.");
 
+        var existing = _entries[index];
+        bool existingAliasesOtherSlots = existing is { HasImage: true } &&
+            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength);
+        long newImageDataLength = existing is { HasImage: true } && !existingAliasesOtherSlots
+            ? (long)_imageData.Length - existing.ImageDataLength + sourceEntry.ImageDataLength
+            : (long)_imageData.Length + sourceEntry.ImageDataLength;
+        EnsureImageDataLength(newImageDataLength);
+
         byte[] sourceBytes = source._imageData
             .AsSpan((int)sourceEntry.ImageDataIndex, (int)sourceEntry.ImageDataLength)
             .ToArray();
         var copiedEntry = CopyEntryForSlot(sourceEntry, type);
-        var existing = _entries[index];
-        var newBlob = new List<byte>(_imageData.Length + sourceBytes.Length);
+        var newBlob = new List<byte>((int)newImageDataLength);
 
-        if (existing is { HasImage: true } &&
-            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength))
+        if (existingAliasesOtherSlots)
         {
             // Preserve any other slot that aliases this byte range.
             copiedEntry.ImageDataIndex = (uint)_imageData.Length;
@@ -492,6 +505,7 @@ public sealed class AssetFile
 
     private void WriteTo(string path)
     {
+        EnsureImageDataLength(_imageData.Length);
         using var stream = File.Create(path);
         using var writer = new BinaryWriter(stream);
 
@@ -526,6 +540,13 @@ public sealed class AssetFile
         writer.Write(_imageData);
         writer.Flush();
         stream.Flush(flushToDisk: true);
+    }
+
+    private static void EnsureImageDataLength(long length)
+    {
+        if (length > MaxImageDataLength)
+            throw new NotSupportedException(
+                $"Asset image data is {length:N0} bytes, above the supported maximum of {MaxImageDataLength:N0} bytes.");
     }
 
     // --- endian swap helpers ---
