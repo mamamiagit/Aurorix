@@ -158,7 +158,7 @@ impl AuroraApp {
     }
 
     fn start_online_lookup(&mut self) {
-        let id = self.title_id.clone();
+        let id = self.title_id.trim().to_owned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.get_game_info(&id))
@@ -186,8 +186,8 @@ impl AuroraApp {
     fn start_igdb_search(&mut self) {
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
-        let game_name = self.igdb_game_name.clone();
-        let title_id = self.title_id.clone();
+        let game_name = self.igdb_game_name.trim().to_owned();
+        let title_id = self.title_id.trim().to_owned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
