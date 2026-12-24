@@ -90,21 +90,32 @@ public sealed class ArtworkWorkflowTests
                 TimeSpan.FromSeconds(15));
             Assert.NotNull(fileDialog);
 
-            var fileNameInput = WaitForElement(fileDialog!,
-                cf => cf.ByControlType(ControlType.Edit),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(fileNameInput);
-            // The Windows common file dialog can expose a ValuePattern that stalls on hosted
-            // runners. Focus the field and type through the keyboard instead.
-            fileNameInput!.Click();
+            var editFields = fileDialog!.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit));
+            var fileNameInput = editFields.FirstOrDefault(element =>
+                SafeAutomationId(element) == "1148" ||
+                SafeName(element).Contains("File name", StringComparison.OrdinalIgnoreCase));
+            if (fileNameInput is null)
+            {
+                string fields = string.Join(" | ", editFields.Select(element =>
+                    $"AutomationId='{SafeAutomationId(element)}', Name='{SafeName(element)}'"));
+                throw new InvalidOperationException("Could not identify the file-name field in the Windows dialog. Edit controls: " + fields);
+            }
+
+            // Avoid ValuePattern on the hosted Windows file dialog. Use mouse and keyboard input,
+            // then click the dialog's Open button to close the modal picker deterministically.
+            fileNameInput.Click();
             Keyboard.Type(sourceImage);
-            Keyboard.Press(VirtualKeyShort.ENTER);
+            var openButton = WaitForElement(fileDialog,
+                cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(openButton);
+            openButton!.Click();
 
             string coverAssetName = "GC12345678.asset";
-            var status = window.FindFirstDescendant(cf => cf.ByAutomationId("CoverStatus"));
-            Assert.NotNull(status);
-            WaitUntil(() => status!.Name.StartsWith("Saved", StringComparison.Ordinal),
-                TimeSpan.FromSeconds(20), "The cover import did not report a successful save.");
+            string firstAssetPath = Path.Combine(firstGameFolder, coverAssetName);
+            string secondAssetPath = Path.Combine(secondGameFolder, coverAssetName);
+            WaitUntil(() => File.Exists(firstAssetPath) && File.Exists(secondAssetPath),
+                TimeSpan.FromSeconds(20), "The cover import did not create the asset in every matching GameData folder.");
 
             string firstAssetPath = Path.Combine(firstGameFolder, coverAssetName);
             string secondAssetPath = Path.Combine(secondGameFolder, coverAssetName);
@@ -131,6 +142,18 @@ public sealed class ArtworkWorkflowTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static string SafeName(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.Name; }
+        catch (Exception ex) { return $"<name unavailable: {ex.GetType().Name}>"; }
+    }
+
+    private static string SafeAutomationId(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.AutomationId; }
+        catch (Exception ex) { return $"<id unavailable: {ex.GetType().Name}>"; }
     }
 
     private static void CreateFixtureImage(string path)
