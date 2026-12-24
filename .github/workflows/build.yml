@@ -89,7 +89,7 @@ jobs:
           if [ "$REF_TYPE" = "tag" ]; then
             tag="$REF_NAME"
           else
-            if [[ ! "$VERSION" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "Version must look like 0.6.0, got '$VERSION'" >&2
               exit 1
             fi
