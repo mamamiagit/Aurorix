@@ -1134,9 +1134,10 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(_coverPreview, 0, 1);
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var replaceButton = new Button { Text = "Replace Cover from file...", AutoSize = true };
+        var replaceButton = new Button { Name = "ReplaceCoverFromFile", Text = "Replace Cover from file...", AutoSize = true };
         replaceButton.Click += (_, _) => ReplaceCoverFromFile();        buttonRow.Controls.Add(replaceButton);
 
+        _coverStatusLabel.Name = "CoverStatus";
         buttonRow.Controls.Add(_coverStatusLabel);
         _coverStatusLabel.Margin = new Padding(12, 8, 0, 0);
         _coverStatusLabel.AutoSize = true;
