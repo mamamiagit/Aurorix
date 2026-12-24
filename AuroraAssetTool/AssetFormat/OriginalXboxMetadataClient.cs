@@ -25,7 +25,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
     private const string MobCatFallbackUrl =
         "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
-    private const int MaxMetadataDownloadBytes = 64 * 1024 * 1024;
+    private const int MaxMetadataDownloadBytes = HttpContentReader.MaxOriginalXboxMetadataBytes;
     private const long MaxWorkbookExpandedBytes = 256L * 1024 * 1024;
     private const long MaxWorkbookXmlEntryBytes = 64L * 1024 * 1024;
     private const long MaxWorkbookXmlCharacters = 64L * 1024 * 1024;
