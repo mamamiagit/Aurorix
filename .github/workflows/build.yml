@@ -64,6 +64,19 @@ jobs:
       - name: Run unit tests
         run: dotnet test tests/RustRewrite.Tests/RustRewrite.Tests.csproj -c Release --no-restore
 
+      - name: Run Windows UI smoke test
+        env:
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net8.0-windows/Aurorix.exe
+        run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+
+      - name: Upload Windows UI test results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Aurorix-rust-rewrite-ui-test-results
+          path: TestResults
+          if-no-files-found: ignore
+
       - name: Publish (framework-dependent, win-x64)
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish
 
