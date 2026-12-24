@@ -77,6 +77,7 @@ public sealed partial class MainForm : Form
     private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
+    private readonly SemaphoreSlim _sidebarThumbnailThrottle = new(4, 4);
     private string? _searchTitleId;
     private int _coverSearchGeneration;
     private int _currentCoverIndex = -1;
@@ -1821,11 +1822,18 @@ public sealed partial class MainForm : Form
 
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
     {
+        if (IsDisposed || box.IsDisposed) return;
+
+        bool entered = false;
         try
         {
+            await _sidebarThumbnailThrottle.WaitAsync();
+            entered = true;
+            if (IsDisposed || box.IsDisposed) return;
+
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
-            var image = ImageIO.LoadBitmap(bytes);
-            if (box.IsDisposed)
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
+            if (box.IsDisposed || IsDisposed)
             {
                 image.Dispose();
                 return;
@@ -1837,6 +1845,11 @@ public sealed partial class MainForm : Form
         catch
         {
             // leave the thumbnail blank on failure; it's still clickable
+        }
+        finally
+        {
+            if (entered)
+                _sidebarThumbnailThrottle.Release();
         }
     }
 
@@ -1866,7 +1879,7 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            var image = ImageIO.LoadBitmap(bytes);
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
@@ -1918,7 +1931,7 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var bitmap = ImageIO.LoadBitmap(bytes);
+            using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
