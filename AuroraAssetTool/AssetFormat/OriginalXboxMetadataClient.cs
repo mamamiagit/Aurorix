@@ -318,52 +318,70 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     // or a cheap metadata change. Normal game lookups therefore do not reread the workbook.
     private string GetWorkbookFingerprintLocked(string path)
     {
-        var before = new FileInfo(path);
-        if (!before.Exists)
-            throw new FileNotFoundException("Original Xbox synopsis workbook was not found.", path);
-
-        long changeVersion = Volatile.Read(ref _workbookChangeVersion);
-        if (_workbookFingerprintVersion == changeVersion &&
-            string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) &&
-            _workbookFingerprintLength == before.Length &&
-            _workbookFingerprintLastWriteUtc == before.LastWriteTimeUtc &&
-            _workbookFingerprint is not null)
-            return _workbookFingerprint;
-
-        string fingerprint;
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete))
+        const int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            fingerprint = Convert.ToHexString(SHA256.HashData(stream));
+            var before = new FileInfo(path);
+            if (!before.Exists)
+                throw new FileNotFoundException("Original Xbox synopsis workbook was not found.", path);
+
+            long changeVersion = Volatile.Read(ref _workbookChangeVersion);
+            if (_workbookFingerprintVersion == changeVersion &&
+                string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) &&
+                _workbookFingerprintLength == before.Length &&
+                _workbookFingerprintLastWriteUtc == before.LastWriteTimeUtc &&
+                _workbookFingerprint is not null)
+                return _workbookFingerprint;
+
+            string fingerprint;
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                fingerprint = Convert.ToHexString(SHA256.HashData(stream));
+            }
+            catch (IOException) when (attempt < maxAttempts)
+            {
+                // The workbook may be in the middle of an atomic replacement. Retry
+                // instead of failing a lookup because a FileSystemWatcher event raced us.
+                Thread.Yield();
+                continue;
+            }
+
+            var after = new FileInfo(path);
+            after.Refresh();
+            bool fileChanged = !after.Exists || before.Length != after.Length ||
+                before.LastWriteTimeUtc != after.LastWriteTimeUtc;
+            bool watcherChanged = Volatile.Read(ref _workbookChangeVersion) != changeVersion;
+            if (fileChanged || watcherChanged)
+            {
+                if (attempt < maxAttempts)
+                {
+                    Thread.Yield();
+                    continue;
+                }
+                throw new IOException("Original Xbox synopsis workbook kept changing while its cache fingerprint was being calculated.");
+            }
+
+            bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(_workbookFingerprint, fingerprint, StringComparison.Ordinal);
+            if (changed)
+            {
+                _synopsisIndex = null;
+                _synopsisIndexFingerprint = null;
+                _validatedSynopsisWorkbookPath = null;
+                _validatedSynopsisWorkbookFingerprint = null;
+            }
+
+            _workbookFingerprintPath = path;
+            _workbookFingerprint = fingerprint;
+            _workbookFingerprintLength = after.Length;
+            _workbookFingerprintLastWriteUtc = after.LastWriteTimeUtc;
+            _workbookFingerprintVersion = changeVersion;
+            return fingerprint;
         }
 
-        var after = new FileInfo(path);
-        after.Refresh();
-        if (!after.Exists || before.Length != after.Length ||
-            before.LastWriteTimeUtc != after.LastWriteTimeUtc)
-        {
-            throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
-        }
-
-        if (Volatile.Read(ref _workbookChangeVersion) != changeVersion)
-            throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
-
-        bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(_workbookFingerprint, fingerprint, StringComparison.Ordinal);
-        if (changed)
-        {
-            _synopsisIndex = null;
-            _synopsisIndexFingerprint = null;
-            _validatedSynopsisWorkbookPath = null;
-            _validatedSynopsisWorkbookFingerprint = null;
-        }
-
-        _workbookFingerprintPath = path;
-        _workbookFingerprint = fingerprint;
-        _workbookFingerprintLength = after.Length;
-        _workbookFingerprintLastWriteUtc = after.LastWriteTimeUtc;
-        _workbookFingerprintVersion = changeVersion;
-        return fingerprint;
+        throw new IOException("Could not calculate a stable Original Xbox synopsis workbook fingerprint.");
     }
 
     private void InvalidateWorkbookCaches()
