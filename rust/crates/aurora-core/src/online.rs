@@ -205,7 +205,7 @@ impl IgdbClient {
     pub fn search_screenshots(&mut self, game_name: &str, max_results: usize) -> Result<Vec<String>> {
         let token = self.access_token()?;
         let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
-        let body = format!("search \"{escaped}\"; fields screenshots.image_id; where platforms = (12); limit 10;");
+        let body = format!("search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit 10;");
         let response = self.http.post("https://api.igdb.com/v4/games")
             .header("Client-ID", &self.client_id)
             .bearer_auth(token)
@@ -215,21 +215,26 @@ impl IgdbClient {
             return Err(AssetError::Online(format!("IGDB search returned {}", response.status())));
         }
         let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
-        let mut ids = Vec::new();
-        if let Some(games) = json.as_array() {
-            for game in games {
-                if let Some(shots) = game.get("screenshots").and_then(Value::as_array) {
-                    for shot in shots {
-                        if let Some(id) = shot.get("image_id").and_then(Value::as_str) {
-                            ids.push(id.to_owned());
-                            if ids.len() >= max_results.max(1) { return Ok(ids); }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(ids)
+        Ok(extract_exact_game_screenshots(&json, game_name, max_results))
     }
+
+
+fn extract_exact_game_screenshots(json: &Value, game_name: &str, max_results: usize) -> Vec<String> {
+    let requested = game_name.trim();
+    if requested.is_empty() { return Vec::new(); }
+    let Some(games) = json.as_array() else { return Vec::new() };
+    // Use one exact Xbox 360 game record. Never combine screenshots from separate
+    // editions or similarly named games returned by IGDB search.
+    let Some(game) = games.iter().find(|game| {
+        game.get("name").and_then(Value::as_str)
+            .is_some_and(|name| name.trim().eq_ignore_ascii_case(requested))
+    }) else { return Vec::new() };
+    game.get("screenshots").and_then(Value::as_array)
+        .into_iter().flatten()
+        .filter_map(|shot| shot.get("image_id").and_then(Value::as_str).map(str::to_owned))
+        .take(max_results.max(1))
+        .collect()
+}
 
     pub fn download_screenshot(&self, image_id: &str) -> Result<Vec<u8>> {
         if image_id.is_empty() || !image_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
@@ -255,6 +260,20 @@ mod tests {
         assert_eq!(normalize_title_id("0x4D5307E6").unwrap(), "4D5307E6");
         assert!(normalize_title_id("4D5307E").is_err());
         assert!(normalize_title_id("GG5307E6").is_err());
+    }
+
+    #[test]
+    fn igdb_screenshots_only_come_from_one_exact_game_record() {
+        let response = serde_json::json!([
+            {"name":"Halo 2","screenshots":[{"image_id":"halo2_a"},{"image_id":"halo2_b"}]},
+            {"name":"Halo 2 Multiplayer Map Pack","screenshots":[{"image_id":"map_pack"}]},
+            {"name":"Halo 2","screenshots":[{"image_id":"alternate_edition"}]}
+        ]);
+        assert_eq!(
+            extract_exact_game_screenshots(&response, "halo 2", 10),
+            vec!["halo2_a".to_owned(), "halo2_b".to_owned()]
+        );
+        assert!(extract_exact_game_screenshots(&response, "Halo", 10).is_empty());
     }
 
     #[test]
