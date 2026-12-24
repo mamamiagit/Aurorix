@@ -833,9 +833,9 @@ public sealed class MainForm : Form
     private async Task ScanGamesAsync()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first.", "Can't scan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Set a GameData folder first.", "Can't scan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
