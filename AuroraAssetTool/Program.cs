@@ -16,22 +16,17 @@ internal static class Program
         // welcome screen so startup tests remain deterministic and do not require internet.
         if (args.Contains("--ui-test", StringComparer.OrdinalIgnoreCase))
         {
-            // UI tests can point XboxUnity requests at a local fixture server. Normal launches
-            // always use the production endpoint and never read this test-only argument.
-            int baseUrlIndex = Array.FindIndex(args,
-                arg => arg.Equals("--xboxunity-base-url", StringComparison.OrdinalIgnoreCase));
+            // UI tests can point service requests at local fixture servers. Normal launches
+            // never read these test-only environment variables.
             XboxUnityClient? xboxUnity = null;
-            if (baseUrlIndex >= 0 && baseUrlIndex + 1 < args.Length)
-                xboxUnity = new XboxUnityClient(new Uri(args[baseUrlIndex + 1], UriKind.Absolute));
+            string? xboxUnityBaseUrl = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
+            if (Uri.TryCreate(xboxUnityBaseUrl, UriKind.Absolute, out var xboxUnityBaseUri))
+                xboxUnity = new XboxUnityClient(xboxUnityBaseUri);
 
-            int x360DbBaseUrlIndex = Array.FindIndex(args,
-                arg => arg.Equals("--x360db-base-url", StringComparison.OrdinalIgnoreCase));
             X360DbClient? x360Db = null;
-            if (x360DbBaseUrlIndex >= 0 && x360DbBaseUrlIndex + 1 < args.Length)
-            {
-                var x360DbBaseUri = new Uri(args[x360DbBaseUrlIndex + 1], UriKind.Absolute);
+            string? x360DbBaseUrl = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_X360DB_BASE_URL");
+            if (Uri.TryCreate(x360DbBaseUrl, UriKind.Absolute, out var x360DbBaseUri))
                 x360Db = new X360DbClient(x360DbBaseUri, x360DbBaseUri);
-            }
 
             Application.Run(new MainForm(settings, xboxUnity, x360Db));
             return;
