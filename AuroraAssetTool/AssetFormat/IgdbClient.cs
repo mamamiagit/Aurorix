@@ -21,17 +21,20 @@ public sealed class IgdbClient : IDisposable
     private const string TwitchTokenUrl = "https://id.twitch.tv/oauth2/token";
     private const string IgdbBaseUrl = "https://api.igdb.com/v4";
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _http;
     private readonly string _clientId;
     private readonly string _clientSecret;
 
     private string? _accessToken;
     private DateTime _tokenExpiresAtUtc = DateTime.MinValue;
 
-    public IgdbClient(string clientId, string clientSecret)
+    public IgdbClient(string clientId, string clientSecret, HttpMessageHandler? handler = null)
     {
         _clientId = clientId;
         _clientSecret = clientSecret;
+        _http = handler is null
+            ? new HttpClient { Timeout = TimeSpan.FromSeconds(15) }
+            : new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
 
     public bool HasCredentials => !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_clientSecret);
