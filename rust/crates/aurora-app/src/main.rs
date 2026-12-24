@@ -57,6 +57,10 @@ impl ImageCompression {
 enum AppTab { #[default] Assets, Database }
 
 impl AuroraApp {
+    fn clear_metadata_preview(&mut self) {
+        self.metadata_preview.clear();
+    }
+
     fn table_has_unsaved_edits(&self) -> bool {
         match (&self.original_table_page, &self.table_page) {
             (Some(original), Some(current)) => {
@@ -134,6 +138,7 @@ impl AuroraApp {
         match ContentDatabase::open(&path) {
             Ok(database) => match database.table_names() {
                 Ok(tables) => {
+                    self.clear_metadata_preview();
                     self.selected_table = tables.first().cloned().unwrap_or_default();
                     self.table_names = tables;
                     self.database = Some(database);
@@ -161,6 +166,7 @@ impl AuroraApp {
     }
 
     fn start_online_lookup(&mut self) {
+        self.clear_metadata_preview();
         self.game_info = None;
         let id = self.title_id.trim().to_owned();
         let (tx, rx) = mpsc::channel();
@@ -268,6 +274,7 @@ impl AuroraApp {
                     self.online_status = "The Title ID changed while the lookup was running. The result was discarded.".into();
                     return;
                 }
+                self.clear_metadata_preview();
                 self.game_info = *info;
                 if let Some(info) = &self.game_info {
                     self.metadata = GameMetadata {
@@ -665,6 +672,28 @@ fn main() -> eframe::Result<()> {
 }
 
 
+
+#[cfg(test)]
+mod metadata_preview_tests {
+    use super::AuroraApp;
+    use aurora_core::database::MetadataChange;
+
+    #[test]
+    fn invalidating_preview_removes_changes_from_the_previous_context() {
+        let mut app = AuroraApp::default();
+        app.metadata_preview.push(MetadataChange {
+            table: "ContentItems".into(),
+            row_id: 1,
+            field: "TitleName".into(),
+            old_value: Some("Old".into()),
+            new_value: "New".into(),
+        });
+
+        app.clear_metadata_preview();
+
+        assert!(app.metadata_preview.is_empty());
+    }
+}
 
 #[cfg(test)]
 mod file_replace_tests {
