@@ -62,6 +62,36 @@ public sealed class X360DbClientTests
     }
 
     [Theory]
+    [InlineData("http://download.xbox.com:8080/art.jpg")]
+    [InlineData("https://download.xbox.com:8443/art.jpg")]
+    [InlineData("https://user@download.xbox.com/art.jpg")]
+    public async Task MarketplaceArtworkRejectsCustomPortsAndUserInfo(string artworkUrl)
+    {
+        bool externalRequestMade = false;
+        using var handler = new StubHandler(request =>
+        {
+            Uri uri = request.RequestUri!;
+            if (uri.Host == "xenia-manager.github.io" &&
+                uri.AbsolutePath.EndsWith("/artwork/boxart.jpg", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+
+            if (uri.Host == "xenia-manager.github.io")
+                return JsonResponse($"{{\\"artwork\\":{{\\"boxart\\":\\"{artworkUrl}\\"}}}}");
+
+            if (uri.Host == "download.xbox.com")
+                externalRequestMade = true;
+
+            return JsonResponse("""{"artwork":{}}""");
+        });
+        using var client = new X360DbClient(handler: handler);
+
+        byte[]? artwork = await client.DownloadArtworkAsync("4D5307E6", "boxart");
+
+        Assert.Null(artwork);
+        Assert.False(externalRequestMade);
+    }
+
+    [Theory]
     [InlineData("../4D5307E6")]
     [InlineData("123")]
     [InlineData("GG5307E6")]
