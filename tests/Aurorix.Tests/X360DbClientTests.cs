@@ -79,9 +79,15 @@ public sealed class X360DbClientTests
                 return JsonResponse(JsonSerializer.Serialize(new { artwork = new { boxart = artworkUrl } }));
 
             if (uri.Host == "download.xbox.com")
+            {
                 externalRequestMade = true;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([1, 2, 3])
+                };
+            }
 
-            return JsonResponse("""{"artwork":{}}""");
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
         using var client = new X360DbClient(handler: handler);
 
