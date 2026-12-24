@@ -1082,3 +1082,52 @@ mod artwork_result_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::replace_file;
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn test_paths() -> (std::path::PathBuf, std::path::PathBuf) {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after Unix epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "aurorix-replace-file-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).expect("create test directory");
+        (directory.join("source.tmp"), directory.join("destination.asset"))
+    }
+
+    #[test]
+    fn replace_file_overwrites_existing_destination() {
+        let (source, destination) = test_paths();
+        fs::write(&source, b"new asset").expect("write source");
+        fs::write(&destination, b"old asset").expect("write existing destination");
+
+        let result = replace_file(&source, &destination);
+
+        assert!(result.is_ok(), "replace should succeed: {result:?}");
+        assert_eq!(fs::read(&destination).expect("read destination"), b"new asset");
+        assert!(!source.exists(), "source should be moved");
+        fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
+    }
+
+    #[test]
+    fn replace_file_creates_missing_destination() {
+        let (source, destination) = test_paths();
+        fs::write(&source, b"new asset").expect("write source");
+
+        let result = replace_file(&source, &destination);
+
+        assert!(result.is_ok(), "move should succeed: {result:?}");
+        assert_eq!(fs::read(&destination).expect("read destination"), b"new asset");
+        assert!(!source.exists(), "source should be moved");
+        fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
+    }
+}
