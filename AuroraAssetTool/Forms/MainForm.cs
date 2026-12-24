@@ -1409,7 +1409,7 @@ public sealed partial class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
-            preview.Image = _loadedIconBannerFile.GetImage(type);
+            SetPreviewImage(preview, _loadedIconBannerFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
