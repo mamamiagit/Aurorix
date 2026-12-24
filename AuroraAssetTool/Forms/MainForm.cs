@@ -708,6 +708,7 @@ public sealed class MainForm : Form
     /// <summary>Fetches cover + icon for every detected game from XboxUnity, throttled to avoid hammering it.</summary>
     private async Task BatchDownloadAllArtworkAsync()
     {
+        CancellationToken cancellationToken = _lifetimeCts.Token;
         string gameData = _gameDataPathBox.Text.Trim();
         if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
         {
@@ -723,7 +724,7 @@ public sealed class MainForm : Form
                 .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
                 .Select(name => name![..8])
                 .Distinct()
-                .ToList(), _lifetimeCts.Token);
+                .ToList(), cancellationToken);
             if (IsDisposed || Disposing) return;
         }
         catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
@@ -751,7 +752,7 @@ public sealed class MainForm : Form
         _batchDownloadButton.Enabled = false;
         int succeeded = 0, partial = 0, failed = 0, completed = 0;
         var errors = new ConcurrentQueue<string>();
-        CancellationToken cancellationToken = _lifetimeCts.Token;
+        CancellationToken cancellationToken = cancellationToken;
         bool autoResize = _autoResizeCoverArt;
         bool useCompression = _useCompression;
         using var throttle = new SemaphoreSlim(3);
