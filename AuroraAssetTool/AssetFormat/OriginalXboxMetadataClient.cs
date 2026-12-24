@@ -25,6 +25,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
     private const string MobCatFallbackUrl =
         "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
+    private const long MaxMetadataDownloadBytes = 64L * 1024 * 1024;
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
@@ -154,8 +155,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     {
                         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                         response.EnsureSuccessStatusCode();
-                        await using (var output = File.Create(temp))
-                            await response.Content.CopyToAsync(output, cancellationToken);
+                        await CopyResponseToFileAsync(
+                            response.Content, temp, MaxMetadataDownloadBytes, cancellationToken);
 
                         bool isValidDownload = true;
                         if (validateSqlite)
@@ -238,6 +239,40 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         finally
         {
             _cacheGate.Release();
+        }
+    }
+
+    private static async Task CopyResponseToFileAsync(
+        HttpContent content, string path, long maxBytes, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is long contentLength && contentLength > maxBytes)
+            throw new InvalidDataException(
+                $"Metadata download exceeded the {maxBytes}-byte size limit.");
+
+        await using var input = await content.ReadAsStreamAsync(cancellationToken);
+        await using var output = new FileStream(
+            path, FileMode.Create, FileAccess.Write, FileShare.None,
+            bufferSize: 81920, FileOptions.Asynchronous);
+        await CopyStreamBoundedAsync(input, output, maxBytes, cancellationToken);
+        await output.FlushAsync(cancellationToken);
+    }
+
+    private static async Task CopyStreamBoundedAsync(
+        Stream input, Stream output, long maxBytes, CancellationToken cancellationToken)
+    {
+        byte[] buffer = new byte[81920];
+        long totalBytes = 0;
+        while (true)
+        {
+            int bytesRead = await input.ReadAsync(buffer.AsMemory(), cancellationToken);
+            if (bytesRead == 0) return;
+
+            totalBytes += bytesRead;
+            if (totalBytes > maxBytes)
+                throw new InvalidDataException(
+                    $"Metadata download exceeded the {maxBytes}-byte size limit.");
+
+            await output.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
         }
     }
 
