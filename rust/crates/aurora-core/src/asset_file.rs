@@ -488,6 +488,39 @@ mod tests {
     }
 
     #[test]
+    fn replacing_one_shared_slot_preserves_the_other_slot_data() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE + 4];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&4u32.to_be_bytes());
+
+        for index in 0..2 {
+            let start = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+            bytes[start..start + 4].copy_from_slice(&0u32.to_be_bytes());
+            bytes[start + 4..start + 8].copy_from_slice(&4u32.to_be_bytes());
+            bytes[start + 16..start + 20].copy_from_slice(&1u32.to_be_bytes());
+        }
+        bytes[ASSET_HEADER_SIZE..].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+
+        let mut file = AssetFile::read(&bytes[..]).expect("parse shared-data fixture");
+        file.replace_encoded(
+            0,
+            &[0xAA, 0xBB, 0xCC],
+            TextureDescriptor {
+                endian: 0,
+                format: 0x52,
+                width: 32,
+                height: 32,
+                pitch: 1,
+            },
+        )
+        .expect("replace first shared slot");
+
+        assert_eq!(file.image_bytes(0).expect("first slot"), Some(&[0xAA, 0xBB, 0xCC][..]));
+        assert_eq!(file.image_bytes(1).expect("second slot"), Some(&[0x11, 0x22, 0x33, 0x44][..]));
+    }
+
+    #[test]
     fn reads_only_the_declared_image_data_and_ignores_trailing_bytes() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE + 3 + 1024];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
