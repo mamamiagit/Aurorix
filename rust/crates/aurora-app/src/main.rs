@@ -413,6 +413,7 @@ impl AuroraApp {
             }
             if page_changed { self.refresh_database_page(); }
             let mut save_table_clicked = false;
+            let mut discard_table_clicked = false;
             if let Some(page) = &mut self.table_page {
                 egui::ScrollArea::both().show(ui, |ui| {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
@@ -429,7 +430,19 @@ impl AuroraApp {
                         }
                     });
                 });
-                save_table_clicked = ui.button("Save table cell edits").clicked();
+                ui.horizontal(|ui| {
+                    save_table_clicked = ui.button("Save table cell edits").clicked();
+                    if self.table_has_unsaved_edits() {
+                        discard_table_clicked = ui.button("Discard edits and reload from database").clicked();
+                    }
+                });
+            }
+            if discard_table_clicked {
+                // Reset to the last loaded snapshot first so refresh_database_page does not
+                // mistake the intentional discard for another unsaved edit.
+                self.table_page = self.original_table_page.clone();
+                self.refresh_database_page();
+                self.db_status = "Unsaved table edits were discarded. The page was reloaded from the database.".into();
             }
             if save_table_clicked {
                 if let (Some(original), Some(current), Some(path)) = (
