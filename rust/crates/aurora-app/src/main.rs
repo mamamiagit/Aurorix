@@ -166,12 +166,7 @@ impl AuroraApp {
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
         let id = self.title_id.clone();
-        let destination_slot = match kind {
-            ArtworkKind::Icon => 0,
-            ArtworkKind::Banner => 1,
-            ArtworkKind::Boxart => 2,
-            ArtworkKind::Background => 4,
-        };
+        let destination_slot = kind.asset_slot();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.download_artwork(&id, kind))
