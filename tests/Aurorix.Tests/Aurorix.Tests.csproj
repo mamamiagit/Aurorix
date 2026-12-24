@@ -23,8 +23,12 @@
   <!-- These tests target APIs that exist only on main, not the older C# app on rust-rewrite.
        Keep them out of this branch's test build until the corresponding features are ported. -->
   <ItemGroup>
+    <Compile Remove="AppSettingsTests.cs" />
     <Compile Remove="ContentDbBatchTests.cs" />
+    <Compile Remove="FileOperationErrorTests.cs" />
+    <Compile Remove="IgdbClientTests.cs" />
     <Compile Remove="OriginalXboxMetadataClientTests.cs" />
+    <Compile Remove="SqliteTableEditorTests.cs" />
   </ItemGroup>
 
 </Project>
