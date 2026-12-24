@@ -1,0 +1,186 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.ExceptionServices;
+using AuroraAssetTool.AssetFormat;
+using FlaUI.Core;
+using FlaUI.Core.Definitions;
+using FlaUI.UIA3;
+using Xunit;
+
+namespace Aurorix.UiTests;
+
+public sealed class ArtworkWorkflowTests
+{
+    [Fact]
+    public void Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunCoverImportWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "Cover import UI workflow did not finish within two minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunCoverImportWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+
+        string root = Path.Combine(Path.GetTempPath(), "AurorixArtworkUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        string gameData = Path.Combine(root, "GameData");
+        string firstGameFolder = Path.Combine(gameData, "12345678_ABCDEF12");
+        string secondGameFolder = Path.Combine(gameData, "12345678_ABCDEF13");
+        string sourceImage = Path.Combine(root, "fixture-cover.png");
+        Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(firstGameFolder);
+        Directory.CreateDirectory(secondGameFolder);
+        CreateFixtureImage(sourceImage);
+
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["APPDATA"] = appData;
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            var window = WaitForElement(desktop,
+                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
+            var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
+            Assert.NotNull(gameDataInput);
+            Assert.NotNull(titleIdInput);
+            gameDataInput!.Patterns.Value.Pattern.SetValue(gameData);
+            titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
+
+            var coverTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Boxart/Cover").And(cf.ByControlType(ControlType.TabItem)));
+            Assert.NotNull(coverTab);
+            coverTab!.Click();
+
+            var replaceButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ReplaceCoverFromFile"));
+            Assert.NotNull(replaceButton);
+            replaceButton!.Patterns.Invoke.Pattern.Invoke();
+
+            var fileDialog = WaitForElement(desktop,
+                cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(15));
+            Assert.NotNull(fileDialog);
+
+            var fileNameInput = WaitForElement(fileDialog!,
+                cf => cf.ByControlType(ControlType.Edit),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(fileNameInput);
+            fileNameInput!.Patterns.Value.Pattern.SetValue(sourceImage);
+
+            var openButton = fileDialog.FindFirstDescendant(cf =>
+                cf.ByName("Open").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(openButton);
+            openButton!.Patterns.Invoke.Pattern.Invoke();
+
+            string coverAssetName = "GC12345678.asset";
+            var status = window.FindFirstDescendant(cf => cf.ByAutomationId("CoverStatus"));
+            Assert.NotNull(status);
+            WaitUntil(() => status!.Name.StartsWith("Saved", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(20), "The cover import did not report a successful save.");
+
+            string firstAssetPath = Path.Combine(firstGameFolder, coverAssetName);
+            string secondAssetPath = Path.Combine(secondGameFolder, coverAssetName);
+            Assert.True(File.Exists(firstAssetPath), "The first matching GameData folder did not receive the cover asset.");
+            Assert.True(File.Exists(secondAssetPath), "The second matching GameData folder did not receive the cover asset.");
+
+            VerifyCoverAsset(firstAssetPath);
+            VerifyCoverAsset(secondAssetPath);
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void CreateFixtureImage(string path)
+    {
+        using var bitmap = new Bitmap(64, 64, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+            graphics.Clear(Color.FromArgb(255, 32, 160, 224));
+        bitmap.Save(path, ImageFormat.Png);
+    }
+
+    private static void VerifyCoverAsset(string path)
+    {
+        var asset = AssetFile.LoadOrCreate(path, out bool damaged);
+        Assert.False(damaged, $"The saved asset was reported as damaged: {path}");
+        Assert.True(asset.HasImage(AssetType.Boxart), $"The saved asset has no boxart image: {path}");
+
+        using Bitmap? decoded = asset.GetImage(AssetType.Boxart);
+        Assert.NotNull(decoded);
+        Assert.Equal(64, decoded!.Width);
+        Assert.Equal(64, decoded.Height);
+
+        Color pixel = decoded.GetPixel(32, 32);
+        Assert.InRange(Math.Abs(pixel.R - 32), 0, 24);
+        Assert.InRange(Math.Abs(pixel.G - 160), 0, 24);
+        Assert.InRange(Math.Abs(pixel.B - 224), 0, 24);
+        Assert.Equal(255, pixel.A);
+    }
+
+    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForElement(
+        FlaUI.Core.AutomationElements.AutomationElement parent,
+        Func<FlaUI.Core.Conditions.ConditionFactory, FlaUI.Core.Conditions.ConditionBase> condition,
+        TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            var element = parent.FindFirstDescendant(condition);
+            if (element is not null) return element;
+            Thread.Sleep(200);
+        }
+        return null;
+    }
+
+    private static void WaitUntil(Func<bool> condition, TimeSpan timeout, string failureMessage)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            if (condition()) return;
+            Thread.Sleep(200);
+        }
+        Assert.True(condition(), failureMessage);
+    }
+}
