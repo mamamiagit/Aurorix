@@ -184,6 +184,8 @@ impl ContentDatabase {
     ) -> Result<usize> {
         validate_identifier(table)?;
         if original.columns != current.columns
+            || original.column_types.len() != original.columns.len()
+            || current.column_types.len() != current.columns.len()
             || original.row_ids != current.row_ids
             || original.rows.len() != current.rows.len()
             || original.blob_cells != current.blob_cells
@@ -759,6 +761,69 @@ mod tests {
             let unchanged = database.page("ContentItems", 10, 0).unwrap();
             assert_eq!(unchanged.rows[0][0].as_deref(), Some("Original"));
             assert_eq!(unchanged.rows[0][1].as_deref(), Some("Original publisher"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn table_save_preserves_integer_real_text_and_null_storage_classes() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(
+                "CREATE TABLE TypedValues (IntegerValue INTEGER, RealValue REAL, TextValue TEXT, NullInteger INTEGER, BinaryValue BLOB);
+                 INSERT INTO TypedValues VALUES (7, 1.25, 'before', NULL, X'010203');"
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("TypedValues", 10, 0).unwrap();
+            assert_eq!(original.value_types[0], vec![
+                DatabaseValueType::Integer,
+                DatabaseValueType::Real,
+                DatabaseValueType::Text,
+                DatabaseValueType::Null,
+                DatabaseValueType::Blob,
+            ]);
+
+            let mut edited = original.clone();
+            edited.rows[0][0] = Some("8".into());
+            edited.rows[0][1] = Some("2.5".into());
+            edited.rows[0][2] = Some("after".into());
+            edited.rows[0][3] = Some("42".into());
+            assert_eq!(database.save_changes("TypedValues", &original, &edited).unwrap(), 4);
+
+            let types: (String, String, String, String, String) = database.connection
+                .query_row(
+                    "SELECT typeof(IntegerValue), typeof(RealValue), typeof(TextValue), typeof(NullInteger), typeof(BinaryValue) FROM TypedValues",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                ).unwrap();
+            assert_eq!(types, ("integer".into(), "real".into(), "text".into(), "integer".into(), "blob".into()));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn table_save_rejects_invalid_numeric_edits_without_changing_the_row() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(
+                "CREATE TABLE TypedValues (IntegerValue INTEGER, RealValue REAL);
+                 INSERT INTO TypedValues VALUES (7, 1.25);"
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("TypedValues", 10, 0).unwrap();
+            let mut edited = original.clone();
+            edited.rows[0][0] = Some("not an integer".into());
+            assert!(database.save_changes("TypedValues", &original, &edited).is_err());
+
+            let saved = database.page("TypedValues", 10, 0).unwrap();
+            assert_eq!(saved.rows[0][0].as_deref(), Some("7"));
+            assert_eq!(saved.rows[0][1].as_deref(), Some("1.25"));
         }
         let _ = std::fs::remove_file(path);
     }
