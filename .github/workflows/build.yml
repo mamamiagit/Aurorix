@@ -66,7 +66,7 @@ jobs:
 
       - name: Run Windows UI smoke test
         env:
-          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net8.0-windows/Aurorix.exe
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net8.0-windows/Aurora Asset Studio.exe
         run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
 
       - name: Upload Windows UI test results
