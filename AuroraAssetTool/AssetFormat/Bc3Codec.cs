@@ -20,8 +20,15 @@ public static class Bc3Codec
     /// </summary>
     public static byte[] Encode(byte[] rgba, int width, int height, out int paddedWidth, out int paddedHeight, int? strideTexels = null)
     {
-        paddedWidth = strideTexels ?? ((width + 3) / 4 * 4);
-        paddedHeight = (height + 3) / 4 * 4;
+        ArgumentNullException.ThrowIfNull(rgba);
+        var dimensions = ValidateDimensions(width, height, strideTexels);
+        paddedWidth = dimensions.PaddedWidth;
+        paddedHeight = dimensions.PaddedHeight;
+        int expectedRgbaLength = dimensions.RgbaLength;
+        if (rgba.Length != expectedRgbaLength)
+            throw new ArgumentException(
+                $"RGBA input must contain exactly {expectedRgbaLength} bytes for a {width}x{height} image.",
+                nameof(rgba));
 
         byte[] padded = PadToBlockSize(rgba, width, height, paddedWidth, paddedHeight);
 
@@ -54,12 +61,28 @@ public static class Bc3Codec
     /// </summary>
     public static byte[] Decode(byte[] bc3Data, int width, int height, int? strideTexels = null)
     {
-        int paddedWidth = strideTexels ?? ((width + 3) / 4 * 4);
-        int paddedHeight = (height + 3) / 4 * 4;
+        ArgumentNullException.ThrowIfNull(bc3Data);
+        var dimensions = ValidateDimensions(width, height, strideTexels);
+        int paddedWidth = dimensions.PaddedWidth;
+        int paddedHeight = dimensions.PaddedHeight;
         int blocksX = paddedWidth / 4;
         int blocksY = paddedHeight / 4;
+        int requiredBc3Length;
+        try
+        {
+            requiredBc3Length = checked(blocksX * blocksY * 16);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "The requested BC3 image dimensions are too large.");
+        }
 
-        byte[] padded = new byte[paddedWidth * paddedHeight * 4];
+        if (bc3Data.Length < requiredBc3Length)
+            throw new ArgumentException(
+                $"BC3 input is truncated. Expected at least {requiredBc3Length} bytes, found {bc3Data.Length}.",
+                nameof(bc3Data));
+
+        byte[] padded = new byte[checked(paddedWidth * paddedHeight * 4)];
         var block = new (byte r, byte g, byte b, byte a)[16];
 
         for (int by = 0; by < blocksY; by++)
@@ -81,6 +104,31 @@ public static class Bc3Codec
         for (int y = 0; y < height; y++)
             Buffer.BlockCopy(padded, (y * paddedWidth) * 4, result, (y * width) * 4, width * 4);
         return result;
+    }
+
+    private static (int PaddedWidth, int PaddedHeight, int RgbaLength) ValidateDimensions(
+        int width, int height, int? strideTexels)
+    {
+        if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width), "Image width must be positive.");
+        if (height <= 0) throw new ArgumentOutOfRangeException(nameof(height), "Image height must be positive.");
+
+        try
+        {
+            int minimumPaddedWidth = checked((width + 3) / 4 * 4);
+            int paddedWidth = strideTexels ?? minimumPaddedWidth;
+            int paddedHeight = checked((height + 3) / 4 * 4);
+            if (paddedWidth < width || paddedWidth % 4 != 0)
+                throw new ArgumentOutOfRangeException(
+                    nameof(strideTexels), "Stride must be a multiple of four texels and at least the image width.");
+
+            int rgbaLength = checked(width * height * 4);
+            _ = checked(paddedWidth * paddedHeight * 4);
+            return (paddedWidth, paddedHeight, rgbaLength);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "The requested image dimensions are too large.");
+        }
     }
 
     // --- block helpers ---

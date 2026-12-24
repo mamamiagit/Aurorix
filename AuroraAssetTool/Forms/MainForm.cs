@@ -77,6 +77,7 @@ public sealed partial class MainForm : Form
     private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
+    private readonly SemaphoreSlim _sidebarThumbnailThrottle = new(4, 4);
     private string? _searchTitleId;
     private int _coverSearchGeneration;
     private int _currentCoverIndex = -1;
@@ -845,6 +846,17 @@ public sealed partial class MainForm : Form
         if (folders.Count == 0) return false;
         string primaryFolder = folders[0];
 
+        // Validate every destination before downloading or writing anything. LoadOrCreate's
+        // recovery mode intentionally returns an empty asset for damaged files, but doing that
+        // in a batch update could erase a different image slot (for example, a banner in GL).
+        foreach (string folder in folders)
+        {
+            _ = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(folder, $"GC{titleId}.asset"));
+            _ = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(folder, $"GL{titleId}.asset"));
+        }
+
         bool coverOk = false;
         try
         {
@@ -853,17 +865,16 @@ public sealed partial class MainForm : Form
             {
                 var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
                 byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large");
-                using var ms = new MemoryStream(coverBytes);
-                using var bitmap = new Bitmap(ms);
+                using var bitmap = ImageIO.LoadBitmap(coverBytes);
                 Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
                 {
-                    var gcFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
+                    var gcFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                     foreach (var folder in folders)
                     {
                         string path = Path.Combine(folder, $"GC{titleId}.asset");
-                        var target = AssetFile.LoadOrCreate(path);
+                        var target = AssetFile.LoadOrCreatePreservingExisting(path);
                         target.CopyImageFrom(gcFile, AssetType.Boxart);
                         target.Save(path);
                     }
@@ -880,14 +891,13 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId);
-            using var ms = new MemoryStream(iconBytes);
-            using var bitmap = new Bitmap(ms);
-            var glFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
+            using var bitmap = ImageIO.LoadBitmap(iconBytes);
+            var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
             {
                 string path = Path.Combine(folder, $"GL{titleId}.asset");
-                var target = AssetFile.LoadOrCreate(path);
+                var target = AssetFile.LoadOrCreatePreservingExisting(path);
                 target.CopyImageFrom(glFile, AssetType.Icon);
                 target.Save(path);
             }
@@ -1084,10 +1094,15 @@ public sealed partial class MainForm : Form
         if (changedTypes.Length == 0)
             throw new ArgumentException("At least one changed asset slot must be specified.", nameof(changedTypes));
 
+        // Preflight every destination before the first write so one damaged file cannot
+        // cause a partially completed multi-folder update.
+        foreach (string folder in folders)
+            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, fileName));
+
         foreach (string folder in folders)
         {
             string path = Path.Combine(folder, fileName);
-            var target = AssetFile.LoadOrCreate(path);
+            var target = AssetFile.LoadOrCreatePreservingExisting(path);
             foreach (AssetType type in changedTypes)
                 target.CopyImageFrom(assetFile, type);
             target.Save(path);
@@ -1808,13 +1823,18 @@ public sealed partial class MainForm : Form
 
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
     {
+        if (IsDisposed || box.IsDisposed) return;
+
+        bool entered = false;
         try
         {
+            await _sidebarThumbnailThrottle.WaitAsync();
+            entered = true;
+            if (IsDisposed || box.IsDisposed) return;
+
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
-            if (box.IsDisposed)
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
+            if (box.IsDisposed || IsDisposed)
             {
                 image.Dispose();
                 return;
@@ -1826,6 +1846,11 @@ public sealed partial class MainForm : Form
         catch
         {
             // leave the thumbnail blank on failure; it's still clickable
+        }
+        finally
+        {
+            if (entered)
+                _sidebarThumbnailThrottle.Release();
         }
     }
 
@@ -1855,9 +1880,7 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
@@ -1900,13 +1923,16 @@ public sealed partial class MainForm : Form
         if (confirm != DialogResult.Yes) return;
 
         var cover = _searchResults[_currentCoverIndex];
+        foreach (string targetFolder in targetFolders)
+            _ = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(targetFolder, $"GC{titleId}.asset"));
+
         _onlineStatusLabel.Text = "Saving cover...";
         _useThisCoverButton.Enabled = false;
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
@@ -1923,7 +1949,7 @@ public sealed partial class MainForm : Form
                     try
                     {
                         // Keep each install's existing asset data instead of cloning one folder.
-                        var assetFile = AssetFile.LoadOrCreate(path);
+                        var assetFile = AssetFile.LoadOrCreatePreservingExisting(path);
                         assetFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                         assetFile.Save(path);
                         savedCount++;
@@ -2055,9 +2081,7 @@ public sealed partial class MainForm : Form
 
             var downloadedImages = new List<byte[]>();
             for (int i = 0; i < screenshots.Count && i < 20; i++)
-            {
                 downloadedImages.Add(await igdb.DownloadImageAsync(screenshots[i].ImageId));
-            }
             int saved = downloadedImages.Count;
 
             foreach (var (targetPath, expectedFingerprint) in expectedFingerprints)
@@ -2071,13 +2095,11 @@ public sealed partial class MainForm : Form
                 }
             }
 
-            // Load the current file only after confirming it has not changed during the
-            // network awaits. This preserves edits made by another workflow or app instance.
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            // Load the current asset only after confirming it has not changed during network awaits.
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
             for (int i = 0; i < saved; i++)
             {
-                using var ms = new MemoryStream(downloadedImages[i]);
-                using var bitmap = new Bitmap(ms);
+                using var bitmap = ImageIO.LoadBitmap(downloadedImages[i]);
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
             }
 
@@ -2151,7 +2173,7 @@ public sealed partial class MainForm : Form
                     try
                     {
                         string path = Path.Combine(targetFolder, $"BK{titleId}.asset");
-                        var file = AssetFile.LoadOrCreate(path);
+                        var file = AssetFile.LoadOrCreatePreservingExisting(path);
                         if (TryReplaceImage(file, AssetType.Background, background))
                         {
                             file.Save(path);
@@ -2173,7 +2195,7 @@ public sealed partial class MainForm : Form
                     try
                     {
                         string path = Path.Combine(targetFolder, $"GL{titleId}.asset");
-                        var file = AssetFile.LoadOrCreate(path);
+                        var file = AssetFile.LoadOrCreatePreservingExisting(path);
                         bool changed = false;
                         bool iconChanged = false;
                         bool bannerChanged = false;
@@ -2255,8 +2277,7 @@ public sealed partial class MainForm : Form
     {
         try
         {
-            using var ms = new MemoryStream(imageBytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = ImageIO.LoadBitmap(imageBytes);
             file.ReplaceImage(type, bitmap, _useCompression);
             return true;
         }

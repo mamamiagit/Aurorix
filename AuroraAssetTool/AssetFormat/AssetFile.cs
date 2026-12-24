@@ -11,6 +11,7 @@ public sealed class AssetFile
 {
     private const uint Magic = 0x52584541; // 'RXEA'
     private const int HeaderSize = 2048;
+    public const int MaxImageDataLength = 512 * 1024 * 1024;
     private const int PackEntryCount = 25;
     private const int PackArrayOffset = 0x14;
 
@@ -76,6 +77,19 @@ public sealed class AssetFile
         }
     }
 
+    /// <summary>
+    /// Loads an existing asset without silently treating corruption as an empty file.
+    /// Use this when an operation must preserve unrelated artwork slots.
+    /// </summary>
+    public static AssetFile LoadOrCreatePreservingExisting(string path)
+    {
+        var file = LoadOrCreate(path, out bool wasDamaged);
+        if (wasDamaged)
+            throw new InvalidDataException(
+                $"'{path}' is damaged. Refusing to replace it because unrelated artwork could be lost.");
+        return file;
+    }
+
     public static AssetFile Load(string path)
     {
         using var stream = File.OpenRead(path);
@@ -91,6 +105,7 @@ public sealed class AssetFile
                 $"'{path}' uses Aurora asset version {version}, but this version of Aurorix supports version 1 only.");
 
         uint imageDataLength = reader.ReadUInt32BE();
+        EnsureImageDataLength(imageDataLength);
         reader.ReadUInt32BE(); // assetTypesFlag - re-derived from entries, not trusted on read
         reader.ReadUInt32BE(); // screenshotCount - re-derived on write
 
@@ -117,7 +132,14 @@ public sealed class AssetFile
         for (int i = 0; i < PackEntryCount; i++)
         {
             var e = file._entries[i];
-            if (e is { HasImage: true } && (long)e.ImageDataIndex + e.ImageDataLength > file._imageData.Length)
+            if (e is not { HasImage: true }) continue;
+
+            bool rangeIsInvalid = e.ImageDataLength == 0 ||
+                (long)e.ImageDataIndex + e.ImageDataLength > file._imageData.Length;
+            bool supportedTextureIsTruncated = e.Width > 0 && e.Height > 0 &&
+                e.Format is TextureFormat.Bc3 or TextureFormat.Rgba8 &&
+                !HasEnoughImageData(e);
+            if (rangeIsInvalid || supportedTextureIsTruncated)
             {
                 file._entries[i] = null;
                 file.HadDamage = true;
@@ -221,6 +243,17 @@ public sealed class AssetFile
     /// <summary>Returns true if this asset file contains image data for the given slot.</summary>
     public bool HasImage(AssetType type) => _entries[IndexForType(type)] is { HasImage: true };
 
+    private static bool HasEnoughImageData(AssetPackEntry entry)
+    {
+        int strideTexels = StrideTexelsFor(entry);
+        if (strideTexels < entry.Width) return false;
+
+        long requiredLength = entry.Format == TextureFormat.Bc3
+            ? (long)(strideTexels / 4) * ((entry.Height + 3L) / 4L) * 16
+            : (long)strideTexels * entry.Height * 4;
+        return entry.ImageDataLength >= requiredLength;
+    }
+
     /// <summary>
     /// The row stride (in texels) implied by an entry's declared Pitch (pitch * 32) - always
     /// use the entry's own Pitch when one is known (i.e. when decoding a loaded file, including
@@ -323,9 +356,23 @@ public sealed class AssetFile
         // Simplest correct approach for a single-slot-per-file layout like GC/BK files;
         // for multi-slot files (GL, SS) this still works but is O(n) per replace.
         var existing = _entries[index];
-        var newBlob = new List<byte>(_imageData.Length + swapped.Length);
+        bool existingAliasesOtherSlots = existing is { HasImage: true } &&
+            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength);
+        long newImageDataLength = existing is { HasImage: true } && !existingAliasesOtherSlots
+            ? (long)_imageData.Length - existing.ImageDataLength + swapped.Length
+            : (long)_imageData.Length + swapped.Length;
+        EnsureImageDataLength(newImageDataLength);
+        var newBlob = new List<byte>((int)newImageDataLength);
 
-        if (existing is { HasImage: true })
+        if (existingAliasesOtherSlots)
+        {
+            // Another slot references at least part of this same byte range. Keep the original
+            // bytes in place for that slot and append the replacement instead of rewriting them.
+            entry.ImageDataIndex = (uint)_imageData.Length;
+            newBlob.AddRange(_imageData);
+            newBlob.AddRange(swapped);
+        }
+        else if (existing is { HasImage: true })
         {
             newBlob.AddRange(_imageData.AsSpan(0, (int)existing.ImageDataIndex).ToArray());
             int tailStart = (int)(existing.ImageDataIndex + existing.ImageDataLength);
@@ -336,7 +383,7 @@ public sealed class AssetFile
             newBlob.AddRange(swapped);
             newBlob.AddRange(tail);
 
-            // Shift ImageDataIndex for every other entry that pointed after the removed region
+            // Shift ImageDataIndex for every other entry that pointed after the removed region.
             ShiftOtherEntries(index, existing.ImageDataIndex, removedLength, (uint)swapped.Length);
         }
         else
@@ -363,14 +410,28 @@ public sealed class AssetFile
         if (sourceEntry is not { HasImage: true })
             throw new InvalidOperationException($"The source asset has no image in slot {type}.");
 
+        var existing = _entries[index];
+        bool existingAliasesOtherSlots = existing is { HasImage: true } &&
+            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength);
+        long newImageDataLength = existing is { HasImage: true } && !existingAliasesOtherSlots
+            ? (long)_imageData.Length - existing.ImageDataLength + sourceEntry.ImageDataLength
+            : (long)_imageData.Length + sourceEntry.ImageDataLength;
+        EnsureImageDataLength(newImageDataLength);
+
         byte[] sourceBytes = source._imageData
             .AsSpan((int)sourceEntry.ImageDataIndex, (int)sourceEntry.ImageDataLength)
             .ToArray();
         var copiedEntry = CopyEntryForSlot(sourceEntry, type);
-        var existing = _entries[index];
-        var newBlob = new List<byte>(_imageData.Length + sourceBytes.Length);
+        var newBlob = new List<byte>((int)newImageDataLength);
 
-        if (existing is { HasImage: true })
+        if (existingAliasesOtherSlots)
+        {
+            // Preserve any other slot that aliases this byte range.
+            copiedEntry.ImageDataIndex = (uint)_imageData.Length;
+            newBlob.AddRange(_imageData);
+            newBlob.AddRange(sourceBytes);
+        }
+        else if (existing is { HasImage: true })
         {
             newBlob.AddRange(_imageData.AsSpan(0, (int)existing.ImageDataIndex).ToArray());
             int tailStart = (int)(existing.ImageDataIndex + existing.ImageDataLength);
@@ -390,6 +451,23 @@ public sealed class AssetFile
         copiedEntry.ImageDataLength = sourceEntry.ImageDataLength;
         _entries[index] = copiedEntry;
         _imageData = newBlob.ToArray();
+    }
+
+    private bool HasOverlappingImageData(int changedIndex, uint offset, uint length)
+    {
+        if (length == 0) return false;
+        long end = (long)offset + length;
+        for (int i = 0; i < PackEntryCount; i++)
+        {
+            if (i == changedIndex || _entries[i] is not { HasImage: true } other || other.ImageDataLength == 0)
+                continue;
+
+            long otherStart = other.ImageDataIndex;
+            long otherEnd = otherStart + other.ImageDataLength;
+            if (otherStart < end && offset < otherEnd)
+                return true;
+        }
+        return false;
     }
 
     private void ShiftOtherEntries(int changedIndex, uint oldOffset, uint oldLength, uint newLength)
@@ -428,6 +506,7 @@ public sealed class AssetFile
 
     private void WriteTo(string path)
     {
+        EnsureImageDataLength(_imageData.Length);
         using var stream = File.Create(path);
         using var writer = new BinaryWriter(stream);
 
@@ -462,6 +541,13 @@ public sealed class AssetFile
         writer.Write(_imageData);
         writer.Flush();
         stream.Flush(flushToDisk: true);
+    }
+
+    private static void EnsureImageDataLength(long length)
+    {
+        if (length > MaxImageDataLength)
+            throw new NotSupportedException(
+                $"Asset image data is {length:N0} bytes, above the supported maximum of {MaxImageDataLength:N0} bytes.");
     }
 
     // --- endian swap helpers ---
