@@ -86,14 +86,8 @@ public sealed class OriginalXboxMetadataClientTests
     {
         using var input = new MemoryStream(new byte[9]);
         using var output = new MemoryStream();
-        var method = typeof(OriginalXboxMetadataClient).GetMethod(
-            "CopyStreamBoundedAsync", BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(method);
-
-        var copy = (Task)method!.Invoke(null,
-            new object[] { input, output, 8L, CancellationToken.None })!;
-
-        await Assert.ThrowsAsync<InvalidDataException>(() => copy);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            HttpContentReader.CopyStreamLimitedAsync(input, output, 8, CancellationToken.None));
         Assert.Equal(0, output.Length);
     }
 
@@ -103,12 +97,7 @@ public sealed class OriginalXboxMetadataClientTests
         byte[] payload = Enumerable.Range(0, 8).Select(value => (byte)value).ToArray();
         using var input = new MemoryStream(payload);
         using var output = new MemoryStream();
-        var method = typeof(OriginalXboxMetadataClient).GetMethod(
-            "CopyStreamBoundedAsync", BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(method);
-
-        await (Task)method!.Invoke(null,
-            new object[] { input, output, 8L, CancellationToken.None })!;
+        await HttpContentReader.CopyStreamLimitedAsync(input, output, 8, CancellationToken.None);
 
         Assert.Equal(payload, output.ToArray());
     }
