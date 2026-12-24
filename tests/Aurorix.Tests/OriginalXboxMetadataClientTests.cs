@@ -409,6 +409,56 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task SynopsisCacheFingerprint_InvalidatesBothCachesForSameSizeReplacementWithPreservedTimestamp()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-fingerprint-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "synopsis.xlsx");
+        string replacementPath = Path.Combine(directory, "replacement.xlsx");
+        try
+        {
+            CreateValidWorkbookWithSynopsis(path, "Example synopsis");
+            CreateValidWorkbookWithSynopsis(replacementPath, "Changed synopsis");
+            Assert.Equal(new FileInfo(path).Length, new FileInfo(replacementPath).Length);
+
+            using var client = new OriginalXboxMetadataClient(new HttpClient(), directory);
+            Assert.True(ValidateCachedSynopsisWorkbook(client, path));
+            var originalResult = InvokeCachedSynopsisLookup(client, path, "Example Game");
+            Assert.Equal("Example synopsis", GetSynopsisDescription(originalResult));
+
+            DateTime originalTimestamp = File.GetLastWriteTimeUtc(path);
+            File.Copy(replacementPath, path, true);
+            File.SetLastWriteTimeUtc(path, originalTimestamp);
+            await WaitForWorkbookWatcherAsync(client);
+
+            Assert.True(ValidateCachedSynopsisWorkbook(client, path));
+            var replacementResult = InvokeCachedSynopsisLookup(client, path, "Example Game");
+            Assert.Equal("Changed synopsis", GetSynopsisDescription(replacementResult));
+            Assert.NotSame(originalResult, replacementResult);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    private static string? GetSynopsisDescription(object result) =>
+        (string?)result.GetType().GetProperty("Description")!.GetValue(result);
+
+    private static async Task WaitForWorkbookWatcherAsync(OriginalXboxMetadataClient client)
+    {
+        var field = typeof(OriginalXboxMetadataClient).GetField(
+            "_workbookFingerprintDirty", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(field);
+        for (int attempt = 0; attempt < 40; attempt++)
+        {
+            if ((bool)field!.GetValue(client)!)
+                return;
+            await Task.Delay(50);
+        }
+        Assert.True((bool)field!.GetValue(client)!, "Workbook file watcher did not invalidate the fingerprint.");
+    }
+    [Fact]
     public void SynopsisCacheValidation_RejectsMissingWorksheetRelationshipTarget()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-missing-sheet-{Guid.NewGuid():N}.xlsx");
