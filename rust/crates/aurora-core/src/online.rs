@@ -321,11 +321,19 @@ fn build_twitch_token_request(
         .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))
 }
 
-fn build_igdb_search_query(game_name: &str, max_results: usize) -> String {
+fn build_igdb_search_query(game_name: &str, max_results: usize) -> Result<String> {
+    if game_name.trim().is_empty() {
+        return Err(AssetError::Online("IGDB game name cannot be empty".into()));
+    }
+    if !(1..=500).contains(&max_results) {
+        return Err(AssetError::Online(
+            "IGDB screenshot result limits must be between 1 and 500".into(),
+        ));
+    }
     let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
-    format!(
+    Ok(format!(
         "search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit {max_results};"
-    )
+    ))
 }
 
 pub struct IgdbClient {
@@ -402,13 +410,8 @@ impl IgdbClient {
         game_name: &str,
         max_results: usize,
     ) -> Result<Vec<String>> {
+        let body = build_igdb_search_query(game_name, max_results)?;
         let token = self.access_token()?;
-        if max_results == 0 || max_results > 500 {
-            return Err(AssetError::Online(
-                "IGDB screenshot result limits must be between 1 and 500".into(),
-            ));
-        }
-        let body = build_igdb_search_query(game_name, max_results);
         let response = self
             .http
             .post("https://api.igdb.com/v4/games")
@@ -517,8 +520,13 @@ mod tests {
     }
 
     #[test]
-    fn igdb_query_uses_the_requested_result_limit() {
-        assert!(build_igdb_search_query("Halo 2", 3).ends_with("limit 3;"));
+    fn igdb_query_uses_the_requested_result_limit_and_rejects_invalid_inputs() {
+        assert!(build_igdb_search_query("Halo 2", 3)
+            .unwrap()
+            .ends_with("limit 3;"));
+        assert!(build_igdb_search_query("", 10).is_err());
+        assert!(build_igdb_search_query("Halo 2", 0).is_err());
+        assert!(build_igdb_search_query("Halo 2", 501).is_err());
     }
 
     #[test]
