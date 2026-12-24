@@ -1,6 +1,6 @@
 # Aurorix
 
-[![Latest release](https://img.shields.io/github/v/release/mamamiagit/Aurorix?display_name=tag&sort=semver)](https://github.com/mamamiagit/Aurorix/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/mamamiagit/Aurorix?display_name=tag&sort=date)](https://github.com/mamamiagit/Aurorix/releases/latest)
 [![Build](https://github.com/mamamiagit/Aurorix/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/mamamiagit/Aurorix/actions/workflows/build.yml)
 [![License](https://img.shields.io/github/license/mamamiagit/Aurorix)](LICENSE)
 
