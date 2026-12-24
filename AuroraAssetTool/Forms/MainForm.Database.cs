@@ -271,6 +271,7 @@ public sealed partial class MainForm
     private void LoadSelectedTable()
     {
         if (_dbEditor is null || _dbTableSelector.SelectedItem is not string tableName) return;
+        string? previousTableName = _dbCurrentTable?.TableName;
         if (_dbCurrentTable is not null && !ConfirmDatabaseTableTransition())
         {
             _suppressDatabaseTableChanged = true;
@@ -295,6 +296,12 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            if (previousTableName is not null)
+            {
+                _suppressDatabaseTableChanged = true;
+                try { _dbTableSelector.SelectedItem = previousTableName; }
+                finally { _suppressDatabaseTableChanged = false; }
+            }
             MessageBox.Show(this, FileOperationError.Format(ex, "load the database table"), "Table load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
