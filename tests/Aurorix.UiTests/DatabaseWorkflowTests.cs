@@ -102,8 +102,7 @@ public sealed class DatabaseWorkflowTests
 
             WaitUntil(() => ReadTitle(databasePath) == "Edited fixture title", TimeSpan.FromSeconds(15));
             Assert.Equal("Edited fixture title", ReadTitle(databasePath));
-            Assert.True(Directory.GetFiles(databaseFolder, "content.db*.bak").Length > 0 ||
-                        Directory.GetFiles(databaseFolder, "*.bak").Length > 0,
+            Assert.True(Directory.GetFiles(databaseFolder, "content.backup-*.db").Length > 0,
                 "Saving through the UI should create a database backup.");
         }
         finally
