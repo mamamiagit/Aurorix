@@ -24,7 +24,18 @@ public static class ImageIO
     public const int AuroraCoverWidth = 900;
     public const int AuroraCoverHeight = 600;
 
+    private const int MaxAssetImageDimension = 8192;
     private static readonly string[] SupportedExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif" };
+
+    private static void ValidateDimensions(int width, int height, string source)
+    {
+        if (width <= 0 || height <= 0 || width > MaxAssetImageDimension || height > MaxAssetImageDimension)
+        {
+            throw new InvalidDataException(
+                $"Image '{source}' has unsupported dimensions {width}x{height}. " +
+                $"Asset images must be between 1 and {MaxAssetImageDimension} pixels on each side.");
+        }
+    }
 
     public static bool IsSupportedImageFile(string path)
     {
@@ -41,11 +52,16 @@ public static class ImageIO
         ArgumentNullException.ThrowIfNull(imageBytes);
         using var stream = new MemoryStream(imageBytes, writable: false);
         using var source = Image.FromStream(stream);
+        ValidateDimensions(source.Width, source.Height, "image data");
         return new Bitmap(source);
     }
 
     public static Bitmap LoadBitmap(string path)
     {
+        using var codec = SKCodec.Create(path)
+            ?? throw new InvalidDataException($"Couldn't read image header: {path}");
+        ValidateDimensions(codec.Info.Width, codec.Info.Height, path);
+
         using var skBitmap = SKBitmap.Decode(path)
             ?? throw new InvalidDataException($"Couldn't decode image: {path}");
 
