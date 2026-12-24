@@ -739,7 +739,7 @@ public sealed class MainForm : Form
 
         var tasks = titleIds.Select(async titleId =>
         {
-            await throttle.WaitAsync();
+            await throttle.WaitAsync().ConfigureAwait(false);
             try
             {
                 bool ok = await DownloadArtworkForTitleAsync(gameData, titleId, autoResize, useCompression);
@@ -901,12 +901,12 @@ public sealed class MainForm : Form
         List<string> titleIds;
         try
         {
-            titleIds = Directory.GetDirectories(gameData)
+            titleIds = await Task.Run(() => Directory.GetDirectories(gameData)
                 .Select(Path.GetFileName)
                 .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
                 .Select(name => name![..8])
                 .Distinct()
-                .ToList();
+                .ToList());
         }
         catch (Exception ex)
         {
@@ -934,7 +934,7 @@ public sealed class MainForm : Form
             try
             {
                 string? name = null;
-                try { name = await _xboxUnity.LookupTitleNameAsync(titleId); }
+                try { name = await _xboxUnity.LookupTitleNameAsync(titleId).ConfigureAwait(false); }
                 catch { /* fall back to Title ID below */ }
 
                 entries[index] = new GameEntry(titleId,
