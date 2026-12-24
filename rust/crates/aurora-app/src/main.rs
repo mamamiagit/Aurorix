@@ -182,9 +182,9 @@ impl AuroraApp {
                 return;
             }
         };
-        let result = asset.write(&mut file).and_then(|()| {
-            file.sync_all().map_err(aurora_core::AssetError::from)
-        });
+        let result = asset
+            .write(&mut file)
+            .and_then(|()| file.sync_all().map_err(aurora_core::AssetError::from));
         drop(file);
 
         match result {
@@ -1004,10 +1004,7 @@ fn create_temp_asset_file(destination: &Path) -> std::io::Result<(PathBuf, std::
         .unwrap_or_else(|| Path::new("."));
     for _ in 0..100 {
         let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let temp_path = parent.join(format!(
-            ".aurorix-{}-{sequence}.tmp",
-            std::process::id()
-        ));
+        let temp_path = parent.join(format!(".aurorix-{}-{sequence}.tmp", std::process::id()));
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
