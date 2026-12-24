@@ -1156,7 +1156,7 @@ public sealed partial class MainForm : Form
         {
             _loadedCoverFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedCoverPath = assetPath;
-            _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
+            SetPreviewImage(_coverPreview, _loadedCoverFile.GetImage(AssetType.Boxart));
             _coverStatusLabel.Text = damaged ? DamagedFileNote : _coverPreview.Image is null ? "No boxart set yet." : "Loaded.";
         }
         catch (Exception ex)
@@ -1195,7 +1195,7 @@ public sealed partial class MainForm : Form
             {
                 if (!ReferenceEquals(final, loaded)) final.Dispose();
             }
-            _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
+            SetPreviewImage(_coverPreview, _loadedCoverFile.GetImage(AssetType.Boxart));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
             if (savedCount == 0)
@@ -1260,7 +1260,7 @@ public sealed partial class MainForm : Form
         {
             _loadedBackgroundFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedBackgroundPath = assetPath;
-            _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
+            SetPreviewImage(_backgroundPreview, _loadedBackgroundFile.GetImage(AssetType.Background));
             _backgroundStatusLabel.Text = damaged ? DamagedFileNote : _backgroundPreview.Image is null ? "No background set yet." : "Loaded.";
         }
         catch (Exception ex)
@@ -1288,7 +1288,7 @@ public sealed partial class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedBackgroundFile.ReplaceImage(AssetType.Background, newImage, _useCompression);
-            _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
+            SetPreviewImage(_backgroundPreview, _loadedBackgroundFile.GetImage(AssetType.Background));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
             if (savedCount == 0)
@@ -1375,8 +1375,8 @@ public sealed partial class MainForm : Form
         {
             _loadedIconBannerFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedIconBannerPath = assetPath;
-            _iconPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Icon);
-            _bannerPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Banner);
+            SetPreviewImage(_iconPreview, _loadedIconBannerFile.GetImage(AssetType.Icon));
+            SetPreviewImage(_bannerPreview, _loadedIconBannerFile.GetImage(AssetType.Banner));
             SelectIconOrBanner(AssetType.Icon);
             _iconBannerStatusLabel.Text = damaged ? DamagedFileNote : "Loaded.";
         }
@@ -1501,7 +1501,7 @@ public sealed partial class MainForm : Form
     {
         if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0) return;
         var type = ScreenshotTypeForIndex(_screenshotSelector.SelectedIndex);
-        _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
+        SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
         _screenshotStatusLabel.Text = _screenshotPreview.Image is null ? "Empty slot." : "Loaded.";
     }
 
@@ -1527,7 +1527,7 @@ public sealed partial class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
-            _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
+            SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
             _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
@@ -2813,10 +2813,25 @@ public sealed partial class MainForm : Form
         return s.Length > max ? s[..max] + "..." : s;
     }
 
+    /// <summary>Replaces a PictureBox image and releases the previous decoded bitmap.</summary>
+    private static void SetPreviewImage(PictureBox preview, Image? image)
+    {
+        Image? previous = preview.Image;
+        preview.Image = image;
+        if (!ReferenceEquals(previous, image))
+            previous?.Dispose();
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            SetPreviewImage(_coverPreview, null);
+            SetPreviewImage(_backgroundPreview, null);
+            SetPreviewImage(_iconPreview, null);
+            SetPreviewImage(_bannerPreview, null);
+            SetPreviewImage(_screenshotPreview, null);
+            SetPreviewImage(_slidePreview, null);
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _originalXbox.Dispose();
