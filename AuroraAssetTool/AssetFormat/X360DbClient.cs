@@ -134,7 +134,7 @@ public sealed class X360DbClient : IDisposable
                 if (response.IsSuccessStatusCode)
                     return await response.Content.ReadAsStringAsync();
             }
-            catch (Exception ex)
+            catch
             {
                 // try the next base URL
             }
@@ -153,7 +153,7 @@ public sealed class X360DbClient : IDisposable
                 if (response.IsSuccessStatusCode)
                     return await response.Content.ReadAsByteArrayAsync();
             }
-            catch (Exception ex)
+            catch
             {
                 // try the next base URL
             }
