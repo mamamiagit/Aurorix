@@ -23,15 +23,30 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 {
     private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private readonly HttpClient _http;
+    private readonly bool _ownsHttpClient;
     private readonly SemaphoreSlim _cacheGate = new(1, 1);
-    private readonly string _cache = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "AuroraAssetTool", "MetadataCache");
+    private readonly string _cache;
+    private readonly object _synopsisIndexLock = new();
+    private Dictionary<string, SynopsisFields>? _synopsisIndex;
+    private DateTime _synopsisIndexLastWriteUtc;
+    private long _synopsisIndexLength = -1;
 
     public OriginalXboxMetadataClient()
+        : this(null, null)
     {
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
+    }
+
+    public OriginalXboxMetadataClient(HttpClient? httpClient, string? cacheDirectory)
+    {
+        _ownsHttpClient = httpClient is null;
+        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        if (!_http.DefaultRequestHeaders.UserAgent.Any())
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
+
+        _cache = cacheDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AuroraAssetTool", "MetadataCache");
         Directory.CreateDirectory(_cache);
     }
 
@@ -47,7 +62,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
         string gameName = CleanDisplayName(title.Name);
         string workbookPath = await GetCachedFileAsync("XboxWorldwideGameInfo.xlsx", SynopsisUrl, cancellationToken);
-        var metadata = await Task.Run(() => FindSynopsis(workbookPath, gameName), cancellationToken);
+        var metadata = await Task.Run(() => FindSynopsisCached(workbookPath, gameName), cancellationToken);
 
         return new OriginalXboxGameInfo(id, gameName, metadata.Description,
             metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
@@ -64,7 +79,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             bool validateSqlite = string.Equals(Path.GetExtension(path), ".db", StringComparison.OrdinalIgnoreCase);
             bool validateWorkbook = string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase);
 
-            if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+            bool hasStaleValidCache = false;
+            if (File.Exists(path))
             {
                 bool isValidCache = !validateSqlite && !validateWorkbook;
                 if (validateSqlite)
@@ -73,50 +89,85 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     isValidCache = IsValidSynopsisWorkbook(path);
 
                 if (isValidCache)
-                    return path;
+                {
+                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+                        return path;
 
-                File.Delete(path);
+                    hasStaleValidCache = true;
+                }
+                else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+                {
+                    File.Delete(path);
+                }
             }
 
             string temp = path + ".download";
-            for (int attempt = 1; attempt <= 2; attempt++)
+            try
             {
-                try
+                for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                    response.EnsureSuccessStatusCode();
-                    await using (var output = File.Create(temp))
-                        await response.Content.CopyToAsync(output, cancellationToken);
-
-                    bool isValidDownload = true;
-                    if (validateSqlite)
-                        isValidDownload = await IsValidSqliteDatabaseAsync(temp, cancellationToken);
-                    else if (validateWorkbook)
-                        isValidDownload = IsValidSynopsisWorkbook(temp);
-
-                    if (!isValidDownload)
+                    try
                     {
-                        File.Delete(temp);
-                        if (attempt == 2)
+                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                        response.EnsureSuccessStatusCode();
+                        await using (var output = File.Create(temp))
+                            await response.Content.CopyToAsync(output, cancellationToken);
+
+                        bool isValidDownload = true;
+                        if (validateSqlite)
+                            isValidDownload = await IsValidSqliteDatabaseAsync(temp, cancellationToken);
+                        else if (validateWorkbook)
+                            isValidDownload = IsValidSynopsisWorkbook(temp);
+
+                        if (!isValidDownload)
                         {
-                            string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
-                            throw new InvalidDataException(
-                                $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts.");
+                            File.Delete(temp);
+                            if (attempt == 2)
+                            {
+                                string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
+                                throw new InvalidDataException(
+                                    $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts.");
+                            }
+                            continue;
                         }
-                        continue;
+
+                        if (validateWorkbook)
+                        {
+                            // Keep replacement and index invalidation atomic with respect to
+                            // lookups that may be parsing the current workbook.
+                            lock (_synopsisIndexLock)
+                            {
+                                File.Move(temp, path, true);
+                                _synopsisIndex = null;
+                                _synopsisIndexLength = -1;
+                            }
+                        }
+                        else
+                        {
+                            File.Move(temp, path, true);
+                        }
+                        return path;
                     }
+                    catch
+                    {
+                        if (File.Exists(temp)) File.Delete(temp);
+                        throw;
+                    }
+                }
 
-                    File.Move(temp, path, true);
-                    return path;
-                }
-                catch
-                {
-                    if (File.Exists(temp)) File.Delete(temp);
-                    throw;
-                }
+                throw new InvalidDataException($"Unable to download a valid metadata file: {fileName}.");
             }
-
-            throw new InvalidDataException($"Unable to download a valid metadata file: {fileName}.");
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch when (hasStaleValidCache)
+            {
+                // Keep the last known-good copy available when the provider is down or
+                // returns an invalid file. A failed refresh must never replace that copy.
+                if (File.Exists(temp)) File.Delete(temp);
+                return path;
+            }
         }
         finally
         {
@@ -188,17 +239,61 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 return false;
 
             XNamespace spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-            if (!workbook.Descendants(spreadsheet + "sheet").Any())
+            XNamespace packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+            XNamespace officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            var sheets = workbook.Descendants(spreadsheet + "sheet").ToList();
+            if (sheets.Count == 0)
                 return false;
 
-            var worksheets = archive.Entries
+            var worksheetEntries = archive.Entries
                 .Where(entry => entry.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
                     && entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            if (worksheets.Count == 0)
+            if (worksheetEntries.Count == 0)
                 return false;
 
-            foreach (var worksheetEntry in worksheets)
+            foreach (var sheet in sheets)
+            {
+                string? relationshipId = (string?)sheet.Attribute(officeRelationships + "id");
+                if (string.IsNullOrWhiteSpace(relationshipId))
+                    return false;
+
+                var matchingRelationships = relationships.Root.Elements(packageRelationships + "Relationship")
+                    .Where(entry => string.Equals(
+                        (string?)entry.Attribute("Id"), relationshipId, StringComparison.Ordinal))
+                    .Take(2)
+                    .ToList();
+                if (matchingRelationships.Count != 1)
+                    return false;
+
+                var relationship = matchingRelationships[0];
+                if (!string.Equals((string?)relationship.Attribute("Type"),
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+                        StringComparison.Ordinal) ||
+                    string.Equals((string?)relationship.Attribute("TargetMode"), "External",
+                        StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                string? target = (string?)relationship.Attribute("Target");
+                if (string.IsNullOrWhiteSpace(target) ||
+                    !Uri.TryCreate(new Uri("http://package/xl/workbook.xml"), target, out var targetUri) ||
+                    !string.Equals(targetUri.Host, "package", StringComparison.OrdinalIgnoreCase) ||
+                    targetUri.Query.Length > 0 || targetUri.Fragment.Length > 0)
+                    return false;
+
+                string worksheetPath = Uri.UnescapeDataString(targetUri.AbsolutePath.TrimStart('/'));
+                if (!worksheetPath.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase) ||
+                    !worksheetPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                if (!worksheetEntries.Any(entry =>
+                    string.Equals(entry.FullName, worksheetPath, StringComparison.OrdinalIgnoreCase)))
+                    return false;
+            }
+
+            // The lookup parser scans every worksheet part in this workbook package, including
+            // orphaned parts. Validate all of them so a malformed extra part cannot break lookup.
+            foreach (var worksheetEntry in worksheetEntries)
             {
                 using var stream = worksheetEntry.Open();
                 var worksheet = XDocument.Load(stream);
@@ -308,15 +403,41 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     private sealed record SynopsisFields(string? Description, string? Publisher, string? Developer, string? ReleaseDate, string? Genre);
 
+    private SynopsisFields FindSynopsisCached(string workbookPath, string gameName)
+    {
+        lock (_synopsisIndexLock)
+        {
+            var file = new FileInfo(workbookPath);
+            if (_synopsisIndex is null ||
+                _synopsisIndexLength != file.Length ||
+                _synopsisIndexLastWriteUtc != file.LastWriteTimeUtc)
+            {
+                _synopsisIndex = BuildSynopsisIndex(workbookPath);
+                _synopsisIndexLength = file.Length;
+                _synopsisIndexLastWriteUtc = file.LastWriteTimeUtc;
+            }
+
+            return _synopsisIndex.TryGetValue(NormalizeSynopsisTitle(gameName), out var metadata)
+                ? metadata
+                : new SynopsisFields(null, null, null, null, null);
+        }
+    }
+
     private static SynopsisFields FindSynopsis(string workbookPath, string gameName)
+    {
+        var index = BuildSynopsisIndex(workbookPath);
+        return index.TryGetValue(NormalizeSynopsisTitle(gameName), out var metadata)
+            ? metadata
+            : new SynopsisFields(null, null, null, null, null);
+    }
+
+    private static Dictionary<string, SynopsisFields> BuildSynopsisIndex(string workbookPath)
     {
         using var archive = ZipFile.OpenRead(workbookPath);
         var shared = ReadSharedStrings(archive);
-        string target = NormalizeSynopsisTitle(gameName);
-        SynopsisFields? best = null;
+        var index = new Dictionary<string, SynopsisFields>(StringComparer.Ordinal);
 
-        // The workbook is regional. Search every worksheet and merge non-empty values.
-        // Returning the first match loses metadata when that region's row is incomplete.
+        // Parse each worksheet once and merge regional rows into a normalized title index.
         foreach (var sheetEntry in archive.Entries
             .Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
                      && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
@@ -357,27 +478,33 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
             foreach (var row in rows.Skip(headerIndex + 1))
             {
-                if (!row.TryGetValue(titleCol, out string? candidate) ||
-                    !string.Equals(NormalizeSynopsisTitle(candidate), target, StringComparison.Ordinal))
+                if (!row.TryGetValue(titleCol, out string? candidate))
+                    continue;
+
+                string normalizedTitle = NormalizeSynopsisTitle(candidate);
+                if (normalizedTitle.Length == 0)
                     continue;
 
                 var found = new SynopsisFields(Get(row, descriptionCol), Get(row, publisherCol),
                     Get(row, developerCol), Get(row, releaseCol), Get(row, genreCol));
 
-                best = new SynopsisFields(
-                    best?.Description ?? found.Description,
-                    best?.Publisher ?? found.Publisher,
-                    best?.Developer ?? found.Developer,
-                    best?.ReleaseDate ?? found.ReleaseDate,
-                    best?.Genre ?? found.Genre);
-
-                if (best.Description is not null && best.Publisher is not null &&
-                    best.Developer is not null && best.ReleaseDate is not null && best.Genre is not null)
-                    return best;
+                if (index.TryGetValue(normalizedTitle, out var previous))
+                {
+                    index[normalizedTitle] = new SynopsisFields(
+                        previous.Description ?? found.Description,
+                        previous.Publisher ?? found.Publisher,
+                        previous.Developer ?? found.Developer,
+                        previous.ReleaseDate ?? found.ReleaseDate,
+                        previous.Genre ?? found.Genre);
+                }
+                else
+                {
+                    index.Add(normalizedTitle, found);
+                }
             }
         }
 
-        return best ?? new SynopsisFields(null, null, null, null, null);
+        return index;
     }
 
     private static string? Get(Dictionary<int, string?> row, int column) =>
@@ -438,7 +565,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     public void Dispose()
     {
-        _http.Dispose();
+        if (_ownsHttpClient)
+            _http.Dispose();
     }
 }
 

@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Reflection;
 using System.Security;
 using System.Text;
@@ -53,6 +54,191 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+    [Fact]
+    public async Task ExpiredSqliteCache_IsUsedWhenProviderReturnsServerError()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = cachePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT);";
+                await command.ExecuteNonQueryAsync();
+            }
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db");
+
+            Assert.Equal(cachePath, result);
+            Assert.True(await ValidateSqliteCacheAsync(result));
+            Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredWorkbookCache_IsUsedWhenProviderReturnsServerError()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "XboxWorldwideGameInfo.xlsx");
+        try
+        {
+            CreateValidWorkbook(cachePath);
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx", "https://metadata.invalid/workbook.xlsx");
+
+            Assert.Equal(cachePath, result);
+            Assert.True(ValidateSynopsisWorkbook(result));
+            Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredWorkbookCache_IsNotReplacedByInvalidDownload()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "XboxWorldwideGameInfo.xlsx");
+        try
+        {
+            CreateValidWorkbook(cachePath);
+            byte[] original = await File.ReadAllBytesAsync(cachePath);
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>upstream error</html>")
+                }));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx", "https://metadata.invalid/workbook.xlsx");
+
+            Assert.Equal(cachePath, result);
+            Assert.Equal(original, await File.ReadAllBytesAsync(cachePath));
+            Assert.Equal(2, handler.RequestCount);
+            Assert.False(File.Exists(cachePath + ".download"));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    private static Task<string> GetCachedFileAsync(OriginalXboxMetadataClient client, string fileName, string url)
+    {
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "GetCachedFileAsync", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(method);
+        return (Task<string>)method!.Invoke(client, new object[] { fileName, url, CancellationToken.None })!;
+    }
+
+    private static void CreateValidWorkbook(string path, string worksheetTarget = "worksheets/sheet1.xml")
+    {
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+        AddTextEntry(archive, "[Content_Types].xml",
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>");
+        AddTextEntry(archive, "xl/workbook.xml",
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+        AddTextEntry(archive, "xl/_rels/workbook.xml.rels",
+            $"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"{worksheetTarget}\"/></Relationships>");
+        AddWorksheet(archive, "xl/worksheets/sheet1.xml", new[]
+        {
+            new[] { "Game Name", "Synopsis" },
+            new[] { "Example Game", "Example synopsis" }
+        });
+    }
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responseFactory) : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+        public List<string> Requests { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            Requests.Add(request.RequestUri?.ToString() ?? "");
+            return responseFactory(request, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public void SynopsisLookup_ReusesParsedIndexAndRebuildsAfterWorkbookChanges()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-index-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "synopsis.xlsx");
+        string replacementPath = Path.Combine(directory, "replacement.xlsx");
+        try
+        {
+            CreateValidWorkbook(path);
+            using var client = new OriginalXboxMetadataClient(new HttpClient(), directory);
+
+            InvokeCachedSynopsisLookup(client, path, "Example Game");
+            var indexField = typeof(OriginalXboxMetadataClient).GetField(
+                "_synopsisIndex", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(indexField);
+            object firstIndex = indexField!.GetValue(client)!;
+
+            InvokeCachedSynopsisLookup(client, path, "Example Game");
+            object reusedIndex = indexField.GetValue(client)!;
+            Assert.Same(firstIndex, reusedIndex);
+
+            CreateValidWorkbook(replacementPath);
+            File.Copy(replacementPath, path, true);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
+
+            InvokeCachedSynopsisLookup(client, path, "Example Game");
+            object rebuiltIndex = indexField.GetValue(client)!;
+            Assert.NotSame(firstIndex, rebuiltIndex);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    private static object InvokeCachedSynopsisLookup(OriginalXboxMetadataClient client, string path, string title)
+    {
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "FindSynopsisCached", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(method);
+        object? result = method!.Invoke(client, new object[] { path, title });
+        Assert.NotNull(result);
+        return result!;
+    }
+
     private static Task<bool> ValidateSqliteCacheAsync(string path)
     {
         var method = typeof(OriginalXboxMetadataClient).GetMethod(
@@ -83,6 +269,21 @@ public sealed class OriginalXboxMetadataClientTests
             }
 
             Assert.True(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SynopsisCacheValidation_RejectsMissingWorksheetRelationshipTarget()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-missing-sheet-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            CreateValidWorkbook(path, "worksheets/missing-sheet.xml");
+            Assert.False(ValidateSynopsisWorkbook(path));
         }
         finally
         {
