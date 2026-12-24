@@ -62,14 +62,17 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
-    public void LookupDiagnostics_ExcludeProviderFailuresFromNotFoundCount()
+    public void LookupDiagnostics_SeparateMissingGamesFromProviderErrors()
     {
+        bool[] metadataFound = { true, false, false, false, false };
         bool[] originalFailures = { true, false, true, false, false };
         bool[] x360Failures = { true, true, false, false, false };
 
         Assert.Equal(3, MetadataLookupDiagnostics.CountGamesWithErrors(originalFailures, x360Failures));
-        Assert.Equal(1, MetadataLookupDiagnostics.CountNotFoundGames(5, 1,
-            MetadataLookupDiagnostics.CountGamesWithErrors(originalFailures, x360Failures)));
+        Assert.Equal(2, MetadataLookupDiagnostics.CountUnresolvedGamesWithErrors(
+            metadataFound, originalFailures, x360Failures));
+        Assert.Equal(2, MetadataLookupDiagnostics.CountNotFoundGames(
+            metadataFound, originalFailures, x360Failures));
     }
 
     [Fact]
