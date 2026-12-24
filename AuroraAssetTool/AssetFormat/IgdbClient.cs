@@ -86,23 +86,33 @@ public sealed class IgdbClient : IDisposable
 
         string escapedName = gameName.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal);
-        string body = $"search \"{escapedName}\"; fields screenshots.image_id; " +
+        string body = $"search \"{escapedName}\"; fields name, screenshots.image_id; " +
                        $"where platforms = ({Xbox360PlatformId}); limit 5;";
 
         using var doc = await QueryAsync("games", body);
 
-        var results = new List<IgdbScreenshot>();
+        // IGDB search can return similarly named games and editions. Use screenshots
+        // from the first exact Xbox 360 title match only, never flatten results across games.
         foreach (var game in doc.RootElement.EnumerateArray())
         {
-            if (!game.TryGetProperty("screenshots", out var screenshotsEl)) continue;
+            if (!game.TryGetProperty("name", out var nameElement) ||
+                !string.Equals(nameElement.GetString(), gameName.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var results = new List<IgdbScreenshot>();
+            if (!game.TryGetProperty("screenshots", out var screenshotsEl) ||
+                screenshotsEl.ValueKind != JsonValueKind.Array)
+                return results;
+
             foreach (var shot in screenshotsEl.EnumerateArray())
             {
                 if (shot.TryGetProperty("image_id", out var idEl) && idEl.GetString() is { } imageId)
                     results.Add(new IgdbScreenshot(imageId));
-                if (results.Count >= maxResults) return results;
+                if (results.Count >= maxResults) break;
             }
+            return results;
         }
-        return results;
+        return new List<IgdbScreenshot>();
     }
 
     /// <summary>Downloads one screenshot image at a given IGDB size (e.g. "screenshot_huge").</summary>
