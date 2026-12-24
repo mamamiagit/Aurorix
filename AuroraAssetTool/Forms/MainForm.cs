@@ -2145,9 +2145,11 @@ public sealed class MainForm : Form
 
         try
         {
+            string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
             int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
                 titleName, description, publisher, developer, releaseDate, liveRating);
-            _x360DbStatusLabel.Text = $"Updated {updated} row(s) in content.db.";
+            _x360DbStatusLabel.Text =
+                $"Updated {updated} row(s) in content.db. Backup: {Path.GetFileName(backupPath)}";
         }
         catch (Exception ex)
         {
