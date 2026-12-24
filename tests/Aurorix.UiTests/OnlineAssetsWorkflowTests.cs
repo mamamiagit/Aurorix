@@ -105,7 +105,8 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.NotNull(useButton);
 
             Assert.True(WaitUntil(() => SafeName(status!) == "Found 3 cover(s). Browse with Prev/Next or the list on the right.",
-                TimeSpan.FromSeconds(15)), $"Search did not return the expected fixture results. Status: {SafeName(status!)}");
+                TimeSpan.FromSeconds(15)),
+                $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}");
             Assert.True(WaitUntil(() => SafeName(counter!) == "1 of 3", TimeSpan.FromSeconds(15)),
                 $"The first result was not displayed. Counter: {SafeName(counter!)}");
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
