@@ -572,16 +572,26 @@ public sealed class MainForm : Form
     private void CheckMissingArtwork()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first.", "Can't check", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Set a GameData folder first.", "Can't check", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var folders = Directory.GetDirectories(gameData)
-            .Select(Path.GetFileName)
-            .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-            .ToList();
+        List<string?> folders;
+        try
+        {
+            folders = Directory.GetDirectories(gameData)
+                .Select(Path.GetFileName)
+                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "check artwork in the GameData folder", gameData),
+                "Artwork check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
         if (folders.Count == 0)
         {
@@ -592,21 +602,30 @@ public sealed class MainForm : Form
         var report = new System.Text.StringBuilder();
         int gamesWithGaps = 0;
 
-        foreach (var folderName in folders)
+        try
         {
-            string titleId = folderName![..8];
-            string folderPath = Path.Combine(gameData, folderName);
-            var missing = new List<string>();
-
-            CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, "Boxart/Cover", missing);
-            CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, "Background", missing);
-            CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, "Icon", missing);
-
-            if (missing.Count > 0)
+            foreach (var folderName in folders)
             {
-                gamesWithGaps++;
-                report.AppendLine($"{titleId}: missing {string.Join(", ", missing)}");
+                string titleId = folderName![..8];
+                string folderPath = Path.Combine(gameData, folderName);
+                var missing = new List<string>();
+
+                CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, "Boxart/Cover", missing);
+                CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, "Background", missing);
+                CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, "Icon", missing);
+
+                if (missing.Count > 0)
+                {
+                    gamesWithGaps++;
+                    report.AppendLine($"{titleId}: missing {string.Join(", ", missing)}");
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "check artwork in the GameData folder", gameData),
+                "Artwork check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
         }
 
         string summary = gamesWithGaps == 0
@@ -619,12 +638,27 @@ public sealed class MainForm : Form
     private static void CheckSlot(string folderPath, string fileName, AssetType type, string label, List<string> missing)
     {
         string path = Path.Combine(folderPath, fileName);
-        if (!File.Exists(path)) { missing.Add(label); return; }
-
         try
         {
+            _ = File.GetAttributes(path);
             var file = AssetFile.Load(path);
             if (!file.HasImage(type)) missing.Add(label);
+        }
+        catch (FileNotFoundException)
+        {
+            missing.Add(label);
+        }
+        catch (EndOfStreamException)
+        {
+            missing.Add($"{label} (unreadable)");
+        }
+        catch (InvalidDataException)
+        {
+            missing.Add($"{label} (unreadable)");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw;
         }
         catch
         {
@@ -712,18 +746,28 @@ public sealed class MainForm : Form
     private async Task BatchDownloadAllArtworkAsync()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first.", "Can't download", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Set a GameData folder first.", "Can't download", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var titleIds = Directory.GetDirectories(gameData)
-            .Select(Path.GetFileName)
-            .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-            .Select(name => name![..8])
-            .Distinct()
-            .ToList();
+        List<string> titleIds;
+        try
+        {
+            titleIds = Directory.GetDirectories(gameData)
+                .Select(Path.GetFileName)
+                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+                .Select(name => name![..8])
+                .Distinct()
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "find games in the GameData folder", gameData),
+                "Batch download failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
         if (titleIds.Count == 0)
         {
@@ -740,33 +784,55 @@ public sealed class MainForm : Form
         int succeeded = 0, failed = 0, completed = 0;
         using var throttle = new SemaphoreSlim(3);
 
+        string? firstError = null;
         var tasks = titleIds.Select(async titleId =>
         {
             await throttle.WaitAsync();
             try
             {
-                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId);
+                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId, ex =>
+                    Interlocked.CompareExchange(ref firstError,
+                        FileOperationError.Format(ex, $"download artwork for {titleId}", gameData), null));
                 if (ok) Interlocked.Increment(ref succeeded); else Interlocked.Increment(ref failed);
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref failed);
+                Interlocked.CompareExchange(ref firstError,
+                    FileOperationError.Format(ex, $"download artwork for {titleId}", gameData), null);
             }
             finally
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (IsHandleCreated)
+                if (IsHandleCreated && !IsDisposed)
                     BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text = $"Batch downloading... {done}/{titleIds.Count}"));
             }
         });
 
-        await Task.WhenAll(tasks);
+        try
+        {
+            await Task.WhenAll(tasks);
+        }
+        catch (Exception ex)
+        {
+            Interlocked.CompareExchange(ref firstError,
+                FileOperationError.Format(ex, "complete the batch artwork download", gameData), null);
+        }
+        finally
+        {
+            _batchDownloadButton.Enabled = true;
+        }
 
         _toolsStatusLabel.Text = $"Batch download complete: {succeeded} succeeded, {failed} failed/not found.";
-        _batchDownloadButton.Enabled = true;
+        if (firstError is not null)
+            MessageBox.Show(this, firstError, "Batch download encountered an error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
     /// every GameData folder matching that Title ID (a Title ID can appear more than once).
     /// Returns true if at least the cover succeeded.</summary>
-    private async Task<bool> DownloadArtworkForTitleAsync(string gameData, string titleId)
+    private async Task<bool> DownloadArtworkForTitleAsync(string gameData, string titleId, Action<Exception>? onError = null)
     {
         var folders = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
         if (folders.Count == 0) return false;
@@ -802,7 +868,7 @@ public sealed class MainForm : Form
                 }
             }
         }
-        catch { /* leave coverOk = false */ }
+        catch (Exception ex) { onError?.Invoke(ex); /* leave coverOk = false */ }
 
         try
         {
@@ -819,7 +885,7 @@ public sealed class MainForm : Form
                 target.Save(path);
             }
         }
-        catch { /* icon is best-effort */ }
+        catch (Exception ex) { onError?.Invoke(ex); /* icon is best-effort */ }
 
         return coverOk;
     }
@@ -833,9 +899,9 @@ public sealed class MainForm : Form
     private async Task ScanGamesAsync()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first.", "Can't scan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Set a GameData folder first.", "Can't scan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -855,7 +921,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _gameScanStatusLabel.Text = $"Scan failed: {ex.Message}";
+            _gameScanStatusLabel.Text = FileOperationError.Format(ex, "scan the GameData folder", gameData);
             _scanGamesButton.Enabled = true;
             return;
         }
@@ -920,9 +986,9 @@ public sealed class MainForm : Form
         string gameData = _gameDataPathBox.Text.Trim();
         string titleId = _titleIdBox.Text.Trim();
 
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            error = "Set a valid GameData folder first.";
+            error = "Set a GameData folder first.";
             return new List<string>();
         }
         if (titleId.Length != 8 || !IsHex8(titleId))
@@ -931,10 +997,18 @@ public sealed class MainForm : Form
             return new List<string>();
         }
 
-        var matches = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
-        if (matches.Count == 0)
-            error = $"No folder starting with '{titleId}_' found under {gameData}.";
-        return matches;
+        try
+        {
+            var matches = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
+            if (matches.Count == 0)
+                error = $"No folder starting with '{titleId}_' found under {gameData}.";
+            return matches;
+        }
+        catch (Exception ex)
+        {
+            error = FileOperationError.Format(ex, "find the selected game's folders", gameData);
+            return new List<string>();
+        }
     }
 
     /// <summary>Finds the first GameData/{TitleId}_{ContentId} folder for the current Title ID -
@@ -1044,7 +1118,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to load asset: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "load the asset", assetPath), "Load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1087,7 +1161,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to apply image: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1145,7 +1219,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to load asset: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "load the asset", assetPath), "Load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1175,7 +1249,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to apply image: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1260,7 +1334,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to load asset: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "load the asset", assetPath), "Load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1295,7 +1369,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to apply image: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1371,7 +1445,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to load asset: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "load the asset", assetPath), "Load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1412,7 +1486,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to apply image: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1765,7 +1839,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to save cover: {ex.Message}";
+            _onlineStatusLabel.Text = FileOperationError.Format(ex, "save the selected cover");
         }
         finally
         {
@@ -1868,7 +1942,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _igdbStatusLabel.Text = $"Failed to fetch screenshots from IGDB: {ex.Message}";
+            _igdbStatusLabel.Text = FileOperationError.Format(ex, "fetch and save screenshots");
         }
     }
 
@@ -2757,24 +2831,82 @@ public sealed class MainForm : Form
     private string? LocateContentDb()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
+        if (string.IsNullOrEmpty(gameData))
         {
-            MessageBox.Show(this, "Set a valid GameData folder first (content.db is found relative to it).",
+            MessageBox.Show(this, "Set a GameData folder first (content.db is found relative to it).",
                 "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return null;
         }
 
-        // GameData is at {AuroraRoot}\Data\GameData, so Databases is a sibling of GameData.
+        try
+        {
+            FileAttributes gameDataAttributes = File.GetAttributes(gameData);
+            if ((gameDataAttributes & FileAttributes.Directory) == 0)
+            {
+                MessageBox.Show(this, "The selected GameData path is a file, not a folder.",
+                    "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "access the GameData folder", gameData),
+                "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return null;
+        }
+
+        // GameData is at {AuroraRoot}\\Data\\GameData, so Databases is a sibling of GameData.
         string? dataDir = Path.GetDirectoryName(gameData.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         string? dbPath = dataDir is null ? null : Path.Combine(dataDir, "Databases", "content.db");
 
-        if (dbPath is null || !File.Exists(dbPath))
+        bool databaseExists = false;
+        if (dbPath is not null)
+        {
+            try
+            {
+                FileAttributes databaseAttributes = File.GetAttributes(dbPath);
+                if ((databaseAttributes & FileAttributes.Directory) != 0)
+                {
+                    MessageBox.Show(this, FileOperationError.Format(
+                            new InvalidDataException("The expected content.db path points to a folder, not a database file."),
+                            "access content.db", dbPath),
+                        "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return null;
+                }
+                databaseExists = true;
+            }
+            catch (FileNotFoundException)
+            {
+                // The database is not in Aurora's usual location. Offer the file picker below.
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // The Databases folder may not exist. Confirm GameData is still reachable before prompting.
+                try
+                {
+                    _ = File.GetAttributes(gameData);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, FileOperationError.Format(ex, "access the GameData folder", gameData),
+                        "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, FileOperationError.Format(ex, "access content.db", dbPath),
+                    "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return null;
+            }
+        }
+
+        if (!databaseExists)
         {
             using var dialog = new OpenFileDialog { Filter = "SQLite database (*.db)|*.db|All files (*.*)|*.*", Title = "Locate content.db" };
             if (dialog.ShowDialog() != DialogResult.OK) return null;
             dbPath = dialog.FileName;
         }
-
         return dbPath;
     }
 
@@ -2798,7 +2930,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to open database: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "open the database", dbPath), "Database open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -2822,7 +2954,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to load table: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "load the database table"), "Table load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -2884,7 +3016,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to save changes: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "save database changes"), "Database save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
