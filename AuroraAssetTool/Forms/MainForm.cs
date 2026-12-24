@@ -1788,7 +1788,7 @@ public sealed class MainForm : Form
                 : bitmap;
 
             string primaryAssetPath = Path.Combine(folder, $"GC{titleId}.asset");
-            var assetFile = AssetFile.LoadOrCreate(primaryAssetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(primaryAssetPath);
             try
             {
                 assetFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
@@ -1913,7 +1913,7 @@ public sealed class MainForm : Form
 
             string fileName = $"SS{titleId}.asset";
             string assetPath = Path.Combine(folder, fileName);
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
 
             int saved = 0;
             for (int i = 0; i < screenshots.Count && i < 20; i++)
@@ -1960,7 +1960,7 @@ public sealed class MainForm : Form
             // GL{TitleId}.asset holds both Icon and Banner - load existing so we don't
             // clobber a banner that's already there.
             string assetPath = Path.Combine(folder, $"GL{titleId}.asset");
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
             assetFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             int savedCount = SaveToAllGameFolders(assetFile, $"GL{titleId}.asset", AssetType.Icon);
 
@@ -2005,7 +2005,7 @@ public sealed class MainForm : Form
             string fileName = $"{filePrefix}{titleId}.asset";
             string assetPath = Path.Combine(folder, fileName);
             // GL holds both Icon and Banner - load existing so fetching one doesn't clobber the other.
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
             try
             {
                 assetFile.ReplaceImage(assetType, final, _useCompression);
