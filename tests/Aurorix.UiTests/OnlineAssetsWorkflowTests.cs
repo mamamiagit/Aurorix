@@ -69,6 +69,7 @@ public sealed class OnlineAssetsWorkflowTests
 
         using var fixtureServer = new XboxUnityFixtureServer();
         fixtureServer.Start();
+        AssertFixtureServerReady(fixtureServer);
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -118,7 +119,7 @@ public sealed class OnlineAssetsWorkflowTests
             const string expectedStatus =
                 "Done for 12345678. Saved: Background (2/2 folders), Icon (2/2 folders), Banner (2/2 folders).";
             Assert.True(WaitUntil(() => SafeName(status!) == expectedStatus, TimeSpan.FromSeconds(30)),
-                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Startup: {(File.Exists(diagnosticPath) ? File.ReadAllText(diagnosticPath) : "<missing>")}");
+                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}. Startup: {(File.Exists(diagnosticPath) ? File.ReadAllText(diagnosticPath) : "<missing>")}");
 
             VerifySavedArtwork(Path.Combine(firstFolder, "BK12345678.asset"), AssetType.Background,
                 Color.FromArgb(255, 32, 160, 224));
@@ -335,7 +336,7 @@ public sealed class OnlineAssetsWorkflowTests
 
             Assert.True(WaitUntil(() => SafeName(status!) == "Found 3 cover(s). Browse with Prev/Next or the list on the right.",
                 TimeSpan.FromSeconds(15)),
-                $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Startup: {(File.Exists(diagnosticPath) ? File.ReadAllText(diagnosticPath) : "<missing>")}");
+                $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}. Startup: {(File.Exists(diagnosticPath) ? File.ReadAllText(diagnosticPath) : "<missing>")}");
             Assert.True(WaitUntil(() => SafeName(counter!) == "1 of 3", TimeSpan.FromSeconds(15)),
                 $"The first result was not displayed. Counter: {SafeName(counter!)}");
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
@@ -422,6 +423,18 @@ public sealed class OnlineAssetsWorkflowTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static void AssertFixtureServerReady(XboxUnityFixtureServer server)
+    {
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+        using var response = client.GetAsync(new Uri(server.BaseUri, "CoverInfo.php?titleid=12345678"))
+            .GetAwaiter().GetResult();
+        response.EnsureSuccessStatusCode();
+        string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        Assert.Contains("fixture-cover-1", body, StringComparison.Ordinal);
+        Assert.Contains(server.Requests, request => request.Contains("CoverInfo.php", StringComparison.Ordinal));
+        server.ClearRequests();
     }
 
     private static void VerifySavedCover(string path, Color expectedColor)
@@ -600,6 +613,7 @@ public sealed class OnlineAssetsWorkflowTests
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
         private readonly ConcurrentQueue<string> _requests = new();
+        private readonly ConcurrentQueue<string> _serverErrors = new();
         private Task? _serverTask;
         private readonly byte[][] _coverImages =
         [
@@ -620,6 +634,12 @@ public sealed class OnlineAssetsWorkflowTests
 
         public Uri BaseUri { get; }
         public string[] Requests => _requests.ToArray();
+        public string[] ServerErrors => _serverErrors.ToArray();
+
+        public void ClearRequests()
+        {
+            while (_requests.TryDequeue(out _)) { }
+        }
 
         public void Start() => _serverTask = Task.Run(ServeAsync);
 
@@ -739,8 +759,9 @@ public sealed class OnlineAssetsWorkflowTests
                             await stream.WriteAsync(body);
                         await stream.FlushAsync();
                     }
-                    catch (IOException) { }
-                    catch (ObjectDisposedException) { }
+                    catch (IOException ex) { _serverErrors.Enqueue(ex.ToString()); }
+                    catch (ObjectDisposedException ex) { _serverErrors.Enqueue(ex.ToString()); }
+                    catch (Exception ex) { _serverErrors.Enqueue(ex.ToString()); }
                 }
             }
         }
