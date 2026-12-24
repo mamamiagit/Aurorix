@@ -2171,11 +2171,11 @@ public sealed class MainForm : Form
             return;
         }
 
-        string? titleName = originalInfo?.TitleName ?? x360Info?.TitleFull;
-        string? description = originalInfo?.Description ?? x360Info?.DescriptionFull;
-        string? publisher = originalInfo?.Publisher ?? x360Info?.Publisher;
-        string? developer = originalInfo?.Developer ?? x360Info?.Developer;
-        string? releaseDate = NormalizeReleaseDate(originalInfo?.ReleaseDate ?? x360Info?.ReleaseDate);
+        string? titleName = MetadataFallbackPolicy.FirstAvailable(originalInfo?.TitleName, x360Info?.TitleFull);
+        string? description = MetadataFallbackPolicy.FirstAvailable(originalInfo?.Description, x360Info?.DescriptionFull);
+        string? publisher = MetadataFallbackPolicy.FirstAvailable(originalInfo?.Publisher, x360Info?.Publisher);
+        string? developer = MetadataFallbackPolicy.FirstAvailable(originalInfo?.Developer, x360Info?.Developer);
+        string? releaseDate = NormalizeReleaseDate(MetadataFallbackPolicy.FirstAvailable(originalInfo?.ReleaseDate, x360Info?.ReleaseDate));
         double? liveRating = ParseLiveRating(x360Info?.UserRating);
 
         List<ContentDbFieldChange> changes;
@@ -2346,11 +2346,11 @@ public sealed class MainForm : Form
                 if (liveRating is not null) ratedCount++;
 
                 var metadata = new ContentDbMetadata(
-                    originalInfo?.TitleName ?? x360Info?.TitleFull,
-                    originalInfo?.Description ?? x360Info?.DescriptionFull,
-                    originalInfo?.Publisher ?? x360Info?.Publisher,
-                    originalInfo?.Developer ?? x360Info?.Developer,
-                    NormalizeReleaseDate(originalInfo?.ReleaseDate ?? x360Info?.ReleaseDate),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.TitleName, x360Info?.TitleFull),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.Description, x360Info?.DescriptionFull),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.Publisher, x360Info?.Publisher),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.Developer, x360Info?.Developer),
+                    NormalizeReleaseDate(MetadataFallbackPolicy.FirstAvailable(originalInfo?.ReleaseDate, x360Info?.ReleaseDate)),
                     liveRating,
                     LiveRaters: null);
 
