@@ -70,9 +70,7 @@ public sealed class RemainingArtworkWorkflowTests
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
             var desktop = automation.GetDesktop();
-            var window = WaitForElement(desktop,
-                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(30));
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
             var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));

@@ -26,13 +26,22 @@ public sealed record X360DbGameInfo(
 /// </summary>
 public sealed class X360DbClient : IDisposable
 {
-    private const string PrimaryBase = "https://xenia-manager.github.io/x360db";
-    private const string FallbackBase = "https://raw.githubusercontent.com/xenia-manager/x360db/main";
+    private const string ProductionPrimaryBase = "https://xenia-manager.github.io/x360db";
+    private const string ProductionFallbackBase = "https://raw.githubusercontent.com/xenia-manager/x360db/main";
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly string _primaryBase;
+    private readonly string _fallbackBase;
+    private readonly HttpClient _http;
 
-    public X360DbClient()
+    public X360DbClient(Uri? primaryBaseUri = null, Uri? fallbackBaseUri = null)
     {
+        _primaryBase = (primaryBaseUri?.ToString() ?? ProductionPrimaryBase).TrimEnd('/');
+        _fallbackBase = (fallbackBaseUri?.ToString() ?? ProductionFallbackBase).TrimEnd('/');
+        _http = new HttpClient(
+            primaryBaseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
 
@@ -116,11 +125,12 @@ public sealed class X360DbClient : IDisposable
 
     private async Task<string?> GetTextWithFallbackAsync(string relativePath)
     {
-        foreach (string baseUrl in new[] { PrimaryBase, FallbackBase })
+        foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
         {
             try
             {
-                using var response = await _http.GetAsync($"{baseUrl}/{relativePath}");
+                string url = $"{baseUrl}/{relativePath}";
+                using var response = await _http.GetAsync(url);
                 if (response.IsSuccessStatusCode)
                     return await response.Content.ReadAsStringAsync();
             }
@@ -134,11 +144,12 @@ public sealed class X360DbClient : IDisposable
 
     private async Task<byte[]?> GetBytesWithFallbackAsync(string relativePath)
     {
-        foreach (string baseUrl in new[] { PrimaryBase, FallbackBase })
+        foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
         {
             try
             {
-                using var response = await _http.GetAsync($"{baseUrl}/{relativePath}");
+                string url = $"{baseUrl}/{relativePath}";
+                using var response = await _http.GetAsync(url);
                 if (response.IsSuccessStatusCode)
                     return await response.Content.ReadAsByteArrayAsync();
             }

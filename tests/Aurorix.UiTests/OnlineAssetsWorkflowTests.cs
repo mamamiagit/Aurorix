@@ -1,0 +1,803 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
+using System.Text;
+using System.Text.Json;
+using AuroraAssetTool.AssetFormat;
+using FlaUI.Core;
+using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.UIA3;
+using Xunit;
+
+namespace Aurorix.UiTests;
+
+public sealed class OnlineAssetsWorkflowTests
+{
+    [Fact]
+    public void XboxUnity_search_browse_and_apply_cover_uses_fixture_server_and_saves_to_all_matching_folders()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunOnlineAssetsWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Online Assets UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void X360Db_download_saves_background_icon_and_banner_to_every_matching_folder()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunX360DbArtworkWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "x360db artwork UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunX360DbArtworkWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+
+        string root = Path.Combine(Path.GetTempPath(), "AurorixX360DbUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        string gameData = Path.Combine(root, "GameData");
+        string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
+        string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");
+        Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(firstFolder);
+        Directory.CreateDirectory(secondFolder);
+
+        using var fixtureServer = new XboxUnityFixtureServer();
+        fixtureServer.Start();
+        AssertFixtureServerReady(fixtureServer);
+
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
+        startInfo.Environment["AURORIX_UI_TEST_X360DB_BASE_URL"] = fixtureServer.BaseUri.ToString();
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
+            var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
+            Assert.NotNull(gameDataInput);
+            Assert.NotNull(titleIdInput);
+            gameDataInput!.Patterns.Value.Pattern.SetValue(gameData);
+            titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
+
+            var onlineTab = WaitForElement(window,
+                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(onlineTab);
+            onlineTab!.Click();
+
+            var downloadButton = WaitForElement(window, cf => cf.ByAutomationId("GetX360DbArtwork"), TimeSpan.FromSeconds(10));
+            var status = WaitForElement(window, cf => cf.ByAutomationId("OnlineAssetsStatus"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(downloadButton);
+            Assert.NotNull(status);
+            downloadButton!.Click();
+
+            const string expectedStatus =
+                "Done for 12345678. Saved: Background (2/2 folders), Icon (2/2 folders), Banner (2/2 folders).";
+            Assert.True(WaitUntil(() => SafeName(status!) == expectedStatus, TimeSpan.FromSeconds(30)),
+                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
+
+            VerifySavedArtwork(Path.Combine(firstFolder, "BK12345678.asset"), AssetType.Background,
+                Color.FromArgb(255, 32, 160, 224));
+            VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Icon,
+                Color.FromArgb(255, 220, 80, 40));
+            VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Banner,
+                Color.FromArgb(255, 40, 190, 90));
+
+            VerifySavedArtwork(Path.Combine(secondFolder, "BK12345678.asset"), AssetType.Background,
+                Color.FromArgb(255, 32, 160, 224));
+            VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Icon,
+                Color.FromArgb(255, 220, 80, 40));
+            VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Banner,
+                Color.FromArgb(255, 40, 190, 90));
+
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/background.jpg", StringComparison.Ordinal));
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/icon.png", StringComparison.Ordinal));
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/banner.png", StringComparison.Ordinal));
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void Igdb_screenshot_action_prompts_for_credentials_before_network_access()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunIgdbCredentialPromptWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "IGDB credential prompt UI workflow did not finish within two minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunIgdbCredentialPromptWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+
+        string appData = Path.Combine(Path.GetTempPath(), "AurorixIgdbUiTest", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(appData);
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var onlineTab = WaitForElement(window!,
+                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(onlineTab);
+            onlineTab!.Click();
+
+            var screenshotsButton = WaitForElement(window, cf => cf.ByAutomationId("GetIgdbScreenshots"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(screenshotsButton);
+            screenshotsButton!.Click();
+
+            var dialog = WaitForElement(desktop,
+                cf => cf.ByName("IGDB not configured").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(dialog);
+            var okButton = WaitForElement(dialog!,
+                cf => cf.ByName("OK").And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(okButton);
+            okButton!.Click();
+            Assert.True(WaitUntil(() =>
+                desktop.FindFirstDescendant(cf => cf.ByName("IGDB not configured").And(cf.ByControlType(ControlType.Window))) is null,
+                TimeSpan.FromSeconds(5)), "The IGDB credentials prompt did not close.");
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(appData, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void VerifySavedArtwork(string path, AssetType type, Color expectedColor)
+    {
+        Assert.True(File.Exists(path), $"The artwork asset was not created: {path}");
+        var asset = AssetFile.LoadOrCreate(path, out bool damaged);
+        Assert.False(damaged, $"The saved asset was reported as damaged: {path}");
+        Assert.True(asset.HasImage(type), $"The saved asset has no {type} image: {path}");
+
+        using Bitmap? decoded = asset.GetImage(type);
+        Assert.NotNull(decoded);
+        Color pixel = decoded!.GetPixel(decoded.Width / 2, decoded.Height / 2);
+        Assert.InRange(Math.Abs(pixel.R - expectedColor.R), 0, 24);
+        Assert.InRange(Math.Abs(pixel.G - expectedColor.G), 0, 24);
+        Assert.InRange(Math.Abs(pixel.B - expectedColor.B), 0, 24);
+        Assert.Equal(expectedColor.A, pixel.A);
+    }
+
+    private static void RunOnlineAssetsWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+
+        string root = Path.Combine(Path.GetTempPath(), "AurorixOnlineAssetsUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        string gameData = Path.Combine(root, "GameData");
+        string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
+        string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");
+        Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(firstFolder);
+        Directory.CreateDirectory(secondFolder);
+
+        using var fixtureServer = new XboxUnityFixtureServer();
+        fixtureServer.Start();
+
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
+            var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
+            Assert.NotNull(gameDataInput);
+            Assert.NotNull(titleIdInput);
+            gameDataInput!.Patterns.Value.Pattern.SetValue(gameData);
+            titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
+
+            var onlineTab = WaitForElement(window,
+                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(onlineTab);
+            onlineTab!.Click();
+
+            var searchButton = WaitForElement(window, cf => cf.ByAutomationId("SearchCovers"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(searchButton);
+            searchButton!.Click();
+
+            var status = WaitForElement(window, cf => cf.ByAutomationId("OnlineAssetsStatus"), TimeSpan.FromSeconds(10));
+            var counter = WaitForElement(window, cf => cf.ByAutomationId("CoverCounter"), TimeSpan.FromSeconds(10));
+            var previousButton = WaitForElement(window, cf => cf.ByAutomationId("PreviousCover"), TimeSpan.FromSeconds(10));
+            var nextButton = WaitForElement(window, cf => cf.ByAutomationId("NextCover"), TimeSpan.FromSeconds(10));
+            var useButton = WaitForElement(window, cf => cf.ByAutomationId("UseThisCover"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(status);
+            Assert.NotNull(counter);
+            Assert.NotNull(previousButton);
+            Assert.NotNull(nextButton);
+            Assert.NotNull(useButton);
+
+            Assert.True(WaitUntil(() => SafeName(status!) == "Found 3 cover(s). Browse with Prev/Next or the list on the right.",
+                TimeSpan.FromSeconds(15)),
+                $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
+            Assert.True(WaitUntil(() => SafeName(counter!) == "1 of 3", TimeSpan.FromSeconds(15)),
+                $"The first result was not displayed. Counter: {SafeName(counter!)}");
+            Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
+                "The first cover preview did not finish loading.");
+
+            Assert.False(previousButton!.IsEnabled, "Previous should be disabled on the first result.");
+            Assert.True(nextButton!.IsEnabled, "Next should be enabled when multiple results exist.");
+
+            nextButton.Click();
+            Assert.True(WaitUntil(() => SafeName(counter!) == "2 of 3", TimeSpan.FromSeconds(10)),
+                $"Next did not advance to result 2. Counter: {SafeName(counter!)}");
+
+            previousButton.Click();
+            Assert.True(WaitUntil(() => SafeName(counter!) == "1 of 3", TimeSpan.FromSeconds(10)),
+                $"Previous did not return to result 1. Counter: {SafeName(counter!)}");
+
+            var thirdThumbnail = WaitForElement(window,
+                cf => cf.ByAutomationId("CoverThumbnail_3"),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(thirdThumbnail);
+            thirdThumbnail!.Click();
+            Assert.True(WaitUntil(() => SafeName(counter!) == "3 of 3", TimeSpan.FromSeconds(10)),
+                $"Selecting a sidebar thumbnail did not show result 3. Counter: {SafeName(counter!)}");
+            Assert.False(nextButton.IsEnabled, "Next should be disabled on the final result.");
+            Assert.True(previousButton.IsEnabled, "Previous should be enabled on the final result.");
+
+            previousButton.Click();
+            Assert.True(WaitUntil(() => SafeName(counter!) == "2 of 3", TimeSpan.FromSeconds(10)),
+                $"Previous did not return from result 3 to result 2. Counter: {SafeName(counter!)}");
+            Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
+                "The selected cover preview did not finish loading.");
+
+            useButton!.Click();
+
+            // The application must ask before overwriting an existing GC asset.
+            var confirmDialog = WaitForElement(desktop,
+                cf => cf.ByName("Confirm").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(confirmDialog);
+            var yesButton = WaitForElement(confirmDialog!,
+                cf => cf.ByName("Yes").And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(yesButton);
+            yesButton!.Click();
+
+            Assert.True(WaitUntil(() => SafeName(status!) == "Saved cover for 12345678 to 2/2 matching folders.",
+                TimeSpan.FromSeconds(20)), $"Cover was not saved successfully. Status: {SafeName(status!)}");
+
+            string assetName = "GC12345678.asset";
+            VerifySavedCover(Path.Combine(firstFolder, assetName), Color.FromArgb(255, 220, 80, 40));
+            VerifySavedCover(Path.Combine(secondFolder, assetName), Color.FromArgb(255, 220, 80, 40));
+
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/CoverInfo.php?titleid=12345678", StringComparison.Ordinal));
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("cid=fixture-cover-2", StringComparison.Ordinal));
+            Assert.True(WaitUntil(() => fixtureServer.Requests.Any(request => request.Contains("size=small", StringComparison.Ordinal)),
+                TimeSpan.FromSeconds(10)), "The sidebar did not request thumbnail-sized cover images.");
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("size=large", StringComparison.Ordinal));
+
+            // A later search with no results must clear the previous slideshow and disable saving.
+            titleIdInput.Patterns.Value.Pattern.SetValue("87654321");
+            searchButton.Click();
+            Assert.True(WaitUntil(() => SafeName(status!) == "No covers found for this Title ID.",
+                TimeSpan.FromSeconds(15)), $"Empty search did not clear the previous results. Status: {SafeName(status!)}");
+            Assert.Equal("No covers found", SafeName(counter!));
+            Assert.False(useButton.IsEnabled, "Use this cover must be disabled after an empty search.");
+            Assert.False(previousButton.IsEnabled, "Previous must be disabled after an empty search.");
+            Assert.False(nextButton.IsEnabled, "Next must be disabled after an empty search.");
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/CoverInfo.php?titleid=87654321", StringComparison.Ordinal));
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void AssertFixtureServerReady(XboxUnityFixtureServer server)
+    {
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+        using var response = client.GetAsync(new Uri(server.BaseUri, "CoverInfo.php?titleid=12345678"))
+            .GetAwaiter().GetResult();
+        response.EnsureSuccessStatusCode();
+        string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        Assert.Contains("fixture-cover-1", body, StringComparison.Ordinal);
+        Assert.Contains(server.Requests, request => request.Contains("CoverInfo.php", StringComparison.Ordinal));
+        server.ClearRequests();
+    }
+
+    private static void VerifySavedCover(string path, Color expectedColor)
+    {
+        Assert.True(File.Exists(path), $"The cover asset was not created: {path}");
+        var asset = AssetFile.LoadOrCreate(path, out bool damaged);
+        Assert.False(damaged, $"The saved asset was reported as damaged: {path}");
+        Assert.True(asset.HasImage(AssetType.Boxart), $"The saved asset has no boxart image: {path}");
+
+        using Bitmap? decoded = asset.GetImage(AssetType.Boxart);
+        Assert.NotNull(decoded);
+        Assert.Equal(ImageIO.AuroraCoverWidth, decoded!.Width);
+        Assert.Equal(ImageIO.AuroraCoverHeight, decoded.Height);
+
+        Color pixel = decoded.GetPixel(decoded.Width / 2, decoded.Height / 2);
+        Assert.InRange(Math.Abs(pixel.R - expectedColor.R), 0, 24);
+        Assert.InRange(Math.Abs(pixel.G - expectedColor.G), 0, 24);
+        Assert.InRange(Math.Abs(pixel.B - expectedColor.B), 0, 24);
+        Assert.Equal(expectedColor.A, pixel.A);
+    }
+
+    private static string SafeName(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.Name; }
+        catch { return ""; }
+    }
+
+    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForElement(
+        FlaUI.Core.AutomationElements.AutomationElement parent,
+        Func<FlaUI.Core.Conditions.ConditionFactory, FlaUI.Core.Conditions.ConditionBase> condition,
+        TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            var element = parent.FindFirstDescendant(condition);
+            if (element is not null) return element;
+            Thread.Sleep(200);
+        }
+        return null;
+    }
+
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            if (condition()) return true;
+            Thread.Sleep(200);
+        }
+        return condition();
+    }
+
+    [Fact]
+    public void Igdb_credentials_dialog_saves_client_id_and_protects_secret()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunIgdbCredentialSaveWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "IGDB credential save UI workflow did not finish within two minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunIgdbCredentialSaveWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        string root = Path.Combine(Path.GetTempPath(), "AurorixIgdbCredentialSaveUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        Directory.CreateDirectory(appData);
+
+        const string clientId = "fixture-client-id";
+        const string clientSecret = "fixture-client-secret-never-store-plaintext";
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var settingsMenu = WaitForElement(window!,
+                cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.MenuItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(settingsMenu);
+            settingsMenu!.Click();
+
+            var credentialsItem = WaitForElement(desktop,
+                cf => cf.ByName("IGDB API Credentials..."),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(credentialsItem);
+            credentialsItem!.Click();
+
+            var dialog = WaitForElement(desktop,
+                cf => cf.ByName("IGDB API Credentials").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(dialog);
+
+            var clientIdBox = WaitForElement(dialog!,
+                cf => cf.ByAutomationId("IgdbClientId"),
+                TimeSpan.FromSeconds(5));
+            var clientSecretBox = WaitForElement(dialog!,
+                cf => cf.ByAutomationId("IgdbClientSecret"),
+                TimeSpan.FromSeconds(5));
+            var saveButton = WaitForElement(dialog!,
+                cf => cf.ByAutomationId("SaveIgdbCredentials"),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(clientIdBox);
+            Assert.NotNull(clientSecretBox);
+            Assert.NotNull(saveButton);
+
+            clientIdBox!.Patterns.Value.Pattern.SetValue(clientId);
+            clientSecretBox!.Patterns.Value.Pattern.SetValue(clientSecret);
+            saveButton!.Patterns.Invoke.Pattern.Invoke();
+            Assert.True(WaitUntil(() => desktop.FindFirstDescendant(
+                cf => cf.ByName("IGDB API Credentials").And(cf.ByControlType(ControlType.Window))) is null,
+                TimeSpan.FromSeconds(5)), "The Save button did not close the IGDB credentials dialog.");
+
+            string settingsPath = Path.Combine(appData, "AuroraAssetTool", "settings.json");
+            Assert.True(WaitUntil(() => File.Exists(settingsPath), TimeSpan.FromSeconds(5)),
+                $"Saving IGDB credentials did not create settings.json");
+            string json = File.ReadAllText(settingsPath);
+            using var document = JsonDocument.Parse(json);
+            var settings = document.RootElement;
+            Assert.Equal(clientId, settings.GetProperty("IgdbClientId").GetString());
+            Assert.True(settings.TryGetProperty("ProtectedIgdbClientSecret", out var protectedSecret));
+            Assert.False(string.IsNullOrWhiteSpace(protectedSecret.GetString()));
+            Assert.DoesNotContain(clientSecret, json, StringComparison.Ordinal);
+            Assert.False(settings.TryGetProperty("IgdbClientSecret", out _),
+                "The legacy plaintext secret property must not be serialized.");
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private sealed class XboxUnityFixtureServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly ConcurrentQueue<string> _requests = new();
+        private readonly ConcurrentQueue<string> _serverErrors = new();
+        private Task? _serverTask;
+        private readonly byte[][] _coverImages =
+        [
+            CreatePng(Color.FromArgb(255, 32, 160, 224), 128, 192),
+            CreatePng(Color.FromArgb(255, 220, 80, 40), 128, 192),
+            CreatePng(Color.FromArgb(255, 40, 190, 90), 128, 192),
+        ];
+        private readonly byte[] _x360DbBackground = CreateJpeg(Color.FromArgb(255, 32, 160, 224), 128, 128);
+        private readonly byte[] _x360DbIcon = CreatePng(Color.FromArgb(255, 220, 80, 40), 64, 64);
+        private readonly byte[] _x360DbBanner = CreatePng(Color.FromArgb(255, 40, 190, 90), 128, 64);
+
+        public XboxUnityFixtureServer()
+        {
+            _listener.Start();
+            int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            BaseUri = new Uri($"http://127.0.0.1:{port}/Resources/Lib/");
+        }
+
+        public Uri BaseUri { get; }
+        public string[] Requests => _requests.ToArray();
+        public string[] ServerErrors => _serverErrors.ToArray();
+
+        public void ClearRequests()
+        {
+            while (_requests.TryDequeue(out _)) { }
+        }
+
+        public void Start() => _serverTask = Task.Run(ServeAsync);
+
+        private async Task ServeAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                }
+                catch (OperationCanceledException) { break; }
+                catch (SocketException) { break; }
+                catch (ObjectDisposedException) { break; }
+
+                using (client)
+                {
+                    try
+                    {
+                        using NetworkStream stream = client.GetStream();
+                        using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, leaveOpen: true);
+                        string? requestLine = await reader.ReadLineAsync();
+                        if (string.IsNullOrWhiteSpace(requestLine)) continue;
+
+                        string[] requestParts = requestLine.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                        if (requestParts.Length < 2) continue;
+                        var requestUri = new Uri("http://localhost" + requestParts[1]);
+                        while (await reader.ReadLineAsync() is { Length: > 0 }) { }
+
+                        string pathAndQuery = requestUri.PathAndQuery;
+                        _requests.Enqueue(pathAndQuery);
+                        byte[] body;
+                        string contentType;
+                        int statusCode = 200;
+                        string statusText = "OK";
+
+                        if (requestUri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (!string.Equals(GetQueryValue(requestUri, "titleid"), "12345678", StringComparison.OrdinalIgnoreCase))
+                            {
+                                body = Encoding.UTF8.GetBytes("{\"Covers\":[]}");
+                                contentType = "application/json";
+                            }
+                            else
+                            {
+                                string json = JsonSerializer.Serialize(new
+                                {
+                                    Covers = new[]
+                                    {
+                                        new { CoverID = "fixture-cover-1", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
+                                        new { CoverID = "fixture-cover-2", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
+                                        new { CoverID = "fixture-cover-3", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
+                                    }
+                                });
+                                body = Encoding.UTF8.GetBytes(json);
+                                contentType = "application/json";
+                            }
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/background.jpg", StringComparison.OrdinalIgnoreCase))
+                        {
+                            body = _x360DbBackground;
+                            contentType = "image/jpeg";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/icon.png", StringComparison.OrdinalIgnoreCase))
+                        {
+                            body = _x360DbIcon;
+                            contentType = "image/png";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/banner.png", StringComparison.OrdinalIgnoreCase))
+                        {
+                            body = _x360DbBanner;
+                            contentType = "image/png";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/Cover.php", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string coverId = GetQueryValue(requestUri, "cid") ?? "";
+                            int index = coverId switch
+                            {
+                                "fixture-cover-1" => 0,
+                                "fixture-cover-2" => 1,
+                                "fixture-cover-3" => 2,
+                                _ => -1,
+                            };
+                            if (index < 0)
+                            {
+                                statusCode = 404;
+                                statusText = "Not Found";
+                                body = [];
+                            }
+                            else
+                            {
+                                body = _coverImages[index];
+                            }
+                            contentType = "image/png";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/Icon.php", StringComparison.OrdinalIgnoreCase))
+                        {
+                            body = _x360DbIcon;
+                            contentType = "image/png";
+                        }
+                        else
+                        {
+                            statusCode = 404;
+                            statusText = "Not Found";
+                            body = [];
+                            contentType = "text/plain";
+                        }
+
+                        byte[] headers = Encoding.ASCII.GetBytes(
+                            $"HTTP/1.1 {statusCode} {statusText}\r\n" +
+                            $"Content-Type: {contentType}\r\n" +
+                            $"Content-Length: {body.Length}\r\n" +
+                            "Connection: close\r\n\r\n");
+                        await stream.WriteAsync(headers);
+                        if (body.Length > 0)
+                            await stream.WriteAsync(body);
+                        await stream.FlushAsync();
+                    }
+                    catch (IOException ex) { _serverErrors.Enqueue(ex.ToString()); }
+                    catch (ObjectDisposedException ex) { _serverErrors.Enqueue(ex.ToString()); }
+                    catch (Exception ex) { _serverErrors.Enqueue(ex.ToString()); }
+                }
+            }
+        }
+
+        private static string? GetQueryValue(Uri uri, string name)
+        {
+            foreach (string pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] parts = pair.Split('=', 2);
+                if (Uri.UnescapeDataString(parts[0]).Equals(name, StringComparison.OrdinalIgnoreCase))
+                    return parts.Length > 1 ? Uri.UnescapeDataString(parts[1].Replace("+", " ", StringComparison.Ordinal)) : "";
+            }
+            return null;
+        }
+
+        private static byte[] CreateJpeg(Color color, int width, int height)
+        {
+            using var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+                graphics.Clear(color);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, ImageFormat.Jpeg);
+            return stream.ToArray();
+        }
+
+        private static byte[] CreatePng(Color color, int width, int height)
+        {
+            using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+                graphics.Clear(color);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, ImageFormat.Png);
+            return stream.ToArray();
+        }
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            try { _serverTask?.Wait(TimeSpan.FromSeconds(2)); }
+            catch (AggregateException) { }
+            _stop.Dispose();
+        }
+    }
+}
