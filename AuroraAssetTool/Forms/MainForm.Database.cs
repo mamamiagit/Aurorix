@@ -228,17 +228,23 @@ public sealed partial class MainForm
 
     private void LoadContentDatabase()
     {
-        // Resolve the replacement path before asking about unsaved edits. Cancelling the
-        // file picker must not discard or save the currently open table.
+        // Resolve and validate the replacement database before prompting about the current
+        // table. A bad file or cancelled prompt must leave the current editor untouched.
         string? dbPath = LocateContentDb();
         if (dbPath is null) return;
-        if (!ConfirmDatabaseTableTransition()) return;
 
         SqliteTableEditor? newEditor = null;
         try
         {
             newEditor = new SqliteTableEditor(dbPath);
             var tableNames = newEditor.GetTableNames();
+
+            if (!ConfirmDatabaseTableTransition())
+            {
+                newEditor.Dispose();
+                return;
+            }
+
             var previousEditor = _dbEditor;
             _dbEditor = newEditor;
             newEditor = null;
