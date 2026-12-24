@@ -86,6 +86,11 @@ public static class ContentDbUpdater
         string? titleName, string? description, string? publisher, string? developer, string? releaseDate)
     {
         long titleId = HexTitleIdToDecimal(hexTitleId);
+        if (PreviewChanges(databasePath, hexTitleId, titleName, description, publisher, developer, releaseDate).Count == 0)
+            return 0;
+
+        // Preserve a consistent recovery copy before changing the user's library database.
+        BackupDatabase(databasePath);
         int totalUpdated = 0;
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
@@ -129,6 +134,25 @@ public static class ContentDbUpdater
         cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name LIMIT 1";
         cmd.Parameters.AddWithValue("@name", table);
         return cmd.ExecuteScalar() is not null;
+    }
+
+
+    /// <summary>Creates a consistent SQLite backup next to the database before an edit.</summary>
+    public static string BackupDatabase(string databasePath)
+    {
+        string fullPath = Path.GetFullPath(databasePath);
+        string directory = Path.GetDirectoryName(fullPath)!;
+        string baseName = Path.GetFileNameWithoutExtension(fullPath);
+        string backupPath = Path.Combine(
+            directory,
+            $"{baseName}.backup-{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}.db");
+
+        using var source = new SqliteConnection($"Data Source={fullPath};Pooling=False");
+        using var destination = new SqliteConnection($"Data Source={backupPath};Pooling=False");
+        source.Open();
+        destination.Open();
+        source.BackupDatabase(destination);
+        return backupPath;
     }
 
 
