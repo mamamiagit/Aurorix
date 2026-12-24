@@ -26,7 +26,7 @@ public sealed class XboxUnityClient : IDisposable
     /// <summary>Looks up all covers available for the given 8-character hex Title ID.</summary>
     public async Task<List<CoverInfo>> GetCoversAsync(string titleId)
     {
-        string url = $"{BaseUrl}/CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}";
+        string url = $"{_baseUrl}/CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}";
         using var response = await _http.GetAsync(url);
         response.EnsureSuccessStatusCode();
 
@@ -63,14 +63,14 @@ public sealed class XboxUnityClient : IDisposable
     /// <summary>Downloads the raw PNG bytes for a given cover. size: "small", "medium", or "large".</summary>
     public async Task<byte[]> DownloadCoverAsync(string coverId, string size = "medium")
     {
-        string url = $"{BaseUrl}/Cover.php?cid={Uri.EscapeDataString(coverId)}&size={size}";
+        string url = $"{_baseUrl}/Cover.php?cid={Uri.EscapeDataString(coverId)}&size={size}";
         return await _http.GetByteArrayAsync(url);
     }
 
     /// <summary>Downloads the raw PNG icon (64x64) for the given Title ID.</summary>
     public async Task<byte[]> DownloadIconAsync(string titleId)
     {
-        string url = $"{BaseUrl}/Icon.php?tid={Uri.EscapeDataString(titleId)}";
+        string url = $"{_baseUrl}/Icon.php?tid={Uri.EscapeDataString(titleId)}";
         return await _http.GetByteArrayAsync(url);
     }
 
@@ -78,7 +78,7 @@ public sealed class XboxUnityClient : IDisposable
     /// Returns null if not found or the lookup fails.</summary>
     public async Task<string?> LookupTitleNameAsync(string titleId)
     {
-        string url = $"{BaseUrl}/TitleList.php?page=0&count=5&search={Uri.EscapeDataString(titleId)}" +
+        string url = $"{_baseUrl}/TitleList.php?page=0&count=5&search={Uri.EscapeDataString(titleId)}" +
                       "&sort=0&direction=0&category=0&filter=0";
         using var response = await _http.GetAsync(url);
         response.EnsureSuccessStatusCode();
