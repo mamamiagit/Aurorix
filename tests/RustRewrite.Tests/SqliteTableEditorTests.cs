@@ -79,6 +79,44 @@ public sealed class SqliteTableEditorTests : IDisposable
         Assert.True(reader.IsDBNull(0));
     }
 
+    [Fact]
+    public void SaveChanges_RejectsCellsChangedByAnotherWriter()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE Games (
+                    Id INTEGER PRIMARY KEY,
+                    TitleName TEXT,
+                    Publisher TEXT
+                );
+                INSERT INTO Games (TitleName, Publisher)
+                VALUES ('Original title', 'Original publisher');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using var editor = new SqliteTableEditor(_databasePath);
+        var table = editor.LoadTable("Games");
+        table.Rows[0]["TitleName"] = "My title";
+
+        using (var external = Open())
+        {
+            using var command = external.CreateCommand();
+            command.CommandText = "UPDATE Games SET TitleName = 'External title' WHERE Id = 1";
+            command.ExecuteNonQuery();
+        }
+
+        var error = Assert.Throws<InvalidOperationException>(() => editor.SaveChanges(table));
+        Assert.Contains("changed after it was loaded", error.Message);
+
+        using var verify = Open();
+        using var read = verify.CreateCommand();
+        read.CommandText = "SELECT TitleName FROM Games WHERE Id = 1";
+        Assert.Equal("External title", read.ExecuteScalar());
+    }
+
     public void Dispose()
     {
         try
