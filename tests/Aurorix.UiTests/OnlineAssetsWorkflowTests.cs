@@ -92,9 +92,9 @@ public sealed class OnlineAssetsWorkflowTests
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
             var desktop = automation.GetDesktop();
-            var window = WaitForElement(desktop,
-                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(30));
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
             var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
@@ -200,9 +200,9 @@ public sealed class OnlineAssetsWorkflowTests
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
             var desktop = automation.GetDesktop();
-            var window = WaitForElement(desktop,
-                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(30));
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
             var onlineTab = WaitForElement(window!,
@@ -301,9 +301,9 @@ public sealed class OnlineAssetsWorkflowTests
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
             var desktop = automation.GetDesktop();
-            var window = WaitForElement(desktop,
-                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(30));
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
             var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
@@ -534,9 +534,9 @@ public sealed class OnlineAssetsWorkflowTests
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
             var desktop = automation.GetDesktop();
-            var window = WaitForElement(desktop,
-                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(30));
+            // Scope the main window to the process started by this test. Searching the
+            // global desktop can accidentally attach to a leftover window from another test.
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
             var settingsMenu = WaitForElement(window!,
