@@ -2148,10 +2148,7 @@ public sealed class MainForm : Form
 
         // A Title ID match alone is not enough. The Original Xbox index may only have a title
         // and publisher, so ask x360db for any missing fields and merge the best available data.
-        bool needsFallback = originalInfo is null ||
-            string.IsNullOrWhiteSpace(originalInfo.Description) ||
-            string.IsNullOrWhiteSpace(originalInfo.Developer) ||
-            string.IsNullOrWhiteSpace(originalInfo.ReleaseDate);
+        bool needsFallback = MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfo);
         if (needsFallback)
         {
             _x360DbStatusLabel.Text = "Checking x360db for missing metadata and ratings...";
@@ -2302,10 +2299,7 @@ public sealed class MainForm : Form
             }
 
             var x360Indexes = Enumerable.Range(0, titleIds.Count)
-                .Where(i => originalInfos[i] is null ||
-                    string.IsNullOrWhiteSpace(originalInfos[i]!.Description) ||
-                    string.IsNullOrWhiteSpace(originalInfos[i]!.Developer) ||
-                    string.IsNullOrWhiteSpace(originalInfos[i]!.ReleaseDate))
+                .Where(i => MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfos[i]))
                 .ToList();
             var x360Infos = new X360DbGameInfo?[titleIds.Count];
             int x360Completed = 0;
