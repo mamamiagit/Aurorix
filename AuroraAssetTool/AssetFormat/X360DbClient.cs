@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 
 namespace AuroraAssetTool.AssetFormat;
@@ -33,12 +34,18 @@ public sealed class X360DbClient : IDisposable
     private readonly string _fallbackBase;
     private readonly HttpClient _http;
 
-    public X360DbClient(Uri? primaryBaseUri = null, Uri? fallbackBaseUri = null)
+    public X360DbClient(
+        Uri? primaryBaseUri = null,
+        Uri? fallbackBaseUri = null,
+        HttpMessageHandler? handler = null)
     {
         _primaryBase = (primaryBaseUri?.ToString() ?? ProductionPrimaryBase).TrimEnd('/');
         _fallbackBase = (fallbackBaseUri?.ToString() ?? ProductionFallbackBase).TrimEnd('/');
-        _http = new HttpClient(
-            primaryBaseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        // Marketplace URLs come from external metadata. Disable automatic redirects so a
+        // trusted Xbox CDN URL cannot redirect this desktop client to an arbitrary host.
+        _http = new HttpClient(handler ?? (primaryBaseUri?.IsLoopback == true
+            ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
+            : new HttpClientHandler { AllowAutoRedirect = false }))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
@@ -49,7 +56,8 @@ public sealed class X360DbClient : IDisposable
     /// title isn't in the database.</summary>
     public async Task<X360DbGameInfo?> GetGameInfoAsync(string titleId)
     {
-        string path = $"titles/{titleId.ToUpperInvariant()}/info.json";
+        titleId = NormalizeTitleId(titleId);
+        string path = $"titles/{titleId}/info.json";
         string? json = await GetTextWithFallbackAsync(path);
         if (json is null) return null;
 
@@ -84,6 +92,52 @@ public sealed class X360DbClient : IDisposable
         return new X360DbGameInfo(titleId, titleFull, genre, developer, publisher, releaseDate, userRating, descriptionFull, artwork);
     }
 
+    private static string NormalizeTitleId(string titleId)
+    {
+        ArgumentNullException.ThrowIfNull(titleId);
+        string normalized = titleId.Trim();
+        if (normalized.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            normalized = normalized[2..];
+
+        if (normalized.Length != 8 || !normalized.All(Uri.IsHexDigit))
+            throw new ArgumentException("Title ID must contain exactly eight hexadecimal characters.", nameof(titleId));
+
+        return normalized.ToUpperInvariant();
+    }
+
+    private static bool TryGetSafeMarketplaceUri(string value, out Uri? safeUri)
+    {
+        safeUri = null;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? parsed))
+            return false;
+
+        if (!string.Equals(parsed.Host, "download.xbox.com", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            // Upgrade only the ordinary HTTP endpoint. Do not silently normalize
+            // metadata-supplied credentials or custom ports into a trusted request.
+            if (parsed.Port != 80 || !string.IsNullOrEmpty(parsed.UserInfo))
+                return false;
+
+            var builder = new UriBuilder(parsed)
+            {
+                Scheme = Uri.UriSchemeHttps,
+                Port = -1,
+            };
+            parsed = builder.Uri;
+        }
+
+        if (!parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !parsed.IsDefaultPort ||
+            !string.IsNullOrEmpty(parsed.UserInfo))
+            return false;
+
+        safeUri = parsed;
+        return true;
+    }
+
     private static string? GetString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 
@@ -95,6 +149,10 @@ public sealed class X360DbClient : IDisposable
     /// </summary>
     public async Task<byte[]?> DownloadArtworkAsync(string titleId, string type)
     {
+        titleId = NormalizeTitleId(titleId);
+        if (type is not ("background" or "banner" or "boxart" or "icon"))
+            throw new ArgumentException("Artwork type must be background, banner, boxart, or icon.", nameof(type));
+
         string ext = type is "banner" or "icon" ? "png" : "jpg";
         string path = $"titles/{titleId.ToUpperInvariant()}/artwork/{type}.{ext}";
 
@@ -113,9 +171,16 @@ public sealed class X360DbClient : IDisposable
         };
         if (string.IsNullOrEmpty(marketplaceUrl)) return null;
 
+        if (!TryGetSafeMarketplaceUri(marketplaceUrl, out Uri? artworkUri))
+            return null;
+
         try
         {
-            return await _http.GetByteArrayAsync(marketplaceUrl);
+            using var timeout = new CancellationTokenSource(_http.Timeout);
+            using var response = await _http.GetAsync(artworkUri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode) return null;
+            return await HttpContentReader.ReadLimitedAsync(
+                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
         }
         catch
         {
@@ -130,9 +195,14 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                using var response = await _http.GetAsync(url);
+                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.IsSuccessStatusCode)
-                    return await response.Content.ReadAsStringAsync();
+                {
+                    byte[] bytes = await HttpContentReader.ReadLimitedAsync(
+                        response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+                    return Encoding.UTF8.GetString(bytes);
+                }
             }
             catch
             {
@@ -149,9 +219,11 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                using var response = await _http.GetAsync(url);
+                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.IsSuccessStatusCode)
-                    return await response.Content.ReadAsByteArrayAsync();
+                    return await HttpContentReader.ReadLimitedAsync(
+                        response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
             }
             catch
             {
