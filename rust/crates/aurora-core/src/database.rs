@@ -5,7 +5,7 @@ use crate::{AssetError, Result};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn { pub name: String, pub data_type: String, pub not_null: bool, pub primary_key: bool }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DatabasePage { pub columns: Vec<String>, pub row_ids: Vec<i64>, pub rows: Vec<Vec<Option<String>>>, pub total_rows: u64 }
+pub struct DatabasePage { pub columns: Vec<String>, pub row_ids: Vec<i64>, pub rows: Vec<Vec<Option<String>>>, pub blob_cells: Vec<Vec<bool>>, pub total_rows: u64 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetadataChange { pub table: String, pub row_id: i64, pub field: String, pub old_value: Option<String>, pub new_value: String }
 #[derive(Clone, Debug, Default)]
@@ -59,26 +59,42 @@ impl ContentDatabase {
         let records = statement.query_map(params![limit.clamp(1, 500), offset], |row| {
             let row_id = row.get::<_, i64>(0)?;
             let mut values = Vec::with_capacity(width);
+            let mut blob_cells = Vec::with_capacity(width);
             for index in 0..width {
-                values.push(match row.get_ref(index + 1)? {
-                    ValueRef::Null => None,
-                    ValueRef::Integer(v) => Some(v.to_string()),
-                    ValueRef::Real(v) => Some(v.to_string()),
-                    ValueRef::Text(v) => Some(String::from_utf8_lossy(v).into_owned()),
-                    ValueRef::Blob(v) => Some(format!("<{} bytes of binary data>", v.len())),
-                });
+                let (value, is_blob) = match row.get_ref(index + 1)? {
+                    ValueRef::Null => (None, false),
+                    ValueRef::Integer(v) => (Some(v.to_string()), false),
+                    ValueRef::Real(v) => (Some(v.to_string()), false),
+                    ValueRef::Text(v) => (Some(String::from_utf8_lossy(v).into_owned()), false),
+                    ValueRef::Blob(v) => (Some(format!("<{} bytes of binary data>", v.len())), true),
+                };
+                values.push(value);
+                blob_cells.push(is_blob);
             }
-            Ok((row_id, values))
+            Ok((row_id, values, blob_cells))
         }).map_err(db_error)?;
         let records = records.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?;
-        let (row_ids, rows): (Vec<_>, Vec<_>) = records.into_iter().unzip();
-        Ok(DatabasePage { columns: names, row_ids, rows, total_rows })
+        let mut row_ids = Vec::with_capacity(records.len());
+        let mut rows = Vec::with_capacity(records.len());
+        let mut blob_cells = Vec::with_capacity(records.len());
+        for (row_id, values, blobs) in records {
+            row_ids.push(row_id);
+            rows.push(values);
+            blob_cells.push(blobs);
+        }
+        Ok(DatabasePage { columns: names, row_ids, rows, blob_cells, total_rows })
     }
 
     /// Saves edited cell values for rows loaded by page(). Only changed cells are updated.
     pub fn save_changes(&mut self, table: &str, original: &DatabasePage, current: &DatabasePage) -> Result<usize> {
         validate_identifier(table)?;
-        if original.columns != current.columns || original.row_ids != current.row_ids || original.rows.len() != current.rows.len() {
+        if original.columns != current.columns
+            || original.row_ids != current.row_ids
+            || original.rows.len() != current.rows.len()
+            || original.blob_cells != current.blob_cells
+            || original.blob_cells.len() != original.rows.len()
+            || current.blob_cells.len() != current.rows.len()
+        {
             return Err(AssetError::Database("table snapshot does not match the loaded table".into()));
         }
         let tx = self.connection.transaction().map_err(db_error)?;
@@ -91,10 +107,9 @@ impl ContentDatabase {
             for (column_index, column) in current.columns.iter().enumerate() {
                 let original_value = original.rows[row_index][column_index].clone();
                 let current_value = current.rows[row_index][column_index].clone();
-                let is_blob_placeholder = original_value.as_deref()
-                    .is_some_and(|value| value.starts_with('<') && value.ends_with(" bytes of binary data>"));
+                let is_blob = original.blob_cells[row_index][column_index];
                 if original_value != current_value {
-                    if is_blob_placeholder {
+                    if is_blob {
                         return Err(AssetError::Database(format!(
                             "binary column '{column}' cannot be edited in the table grid"
                         )));
@@ -104,7 +119,7 @@ impl ContentDatabase {
                 }
                 // Compare every non-binary column, not just edited cells, so an external
                 // change elsewhere in the row cannot be silently overwritten.
-                if !is_blob_placeholder {
+                if !is_blob {
                     concurrency.push(format!("{} IS ?", quote_identifier(column)));
                     original_values.push(original_value);
                 }
@@ -341,6 +356,33 @@ mod tests {
             let actual = database.page("ContentItems", 10, 0).unwrap();
             assert_eq!(actual.rows[0][1].as_deref(), Some("External edit"));
             assert_eq!(actual.rows[0][2].as_deref(), Some("Original publisher"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn text_values_matching_blob_display_are_still_editable() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(
+                "CREATE TABLE ContentItems (TitleName TEXT, Artwork BLOB);
+                 INSERT INTO ContentItems VALUES ('<4 bytes of binary data>', X'01020304');"
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(original.blob_cells, vec![vec![false, true]]);
+            let mut edited = original.clone();
+            edited.rows[0][0] = Some("Edited text".into());
+            assert_eq!(database.save_changes("ContentItems", &original, &edited).unwrap(), 1);
+            let saved = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(saved.rows[0][0].as_deref(), Some("Edited text"));
+            assert!(saved.blob_cells[0][1]);
+            let mut invalid_blob_edit = saved.clone();
+            invalid_blob_edit.rows[0][1] = Some("Changed blob".into());
+            assert!(database.save_changes("ContentItems", &saved, &invalid_blob_edit).is_err());
         }
         let _ = std::fs::remove_file(path);
     }
