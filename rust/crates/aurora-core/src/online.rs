@@ -254,23 +254,23 @@ impl XboxUnityClient {
         let json: Value = response
             .json()
             .map_err(|e| AssetError::Online(format!("invalid XboxUnity JSON: {e}")))?;
-        let Some(items) = json.get("Items").and_then(Value::as_array) else {
-            return Ok(None);
-        };
-        let mut first = None;
-        for item in items {
-            let name = item.get("Name").and_then(Value::as_str).map(str::to_owned);
-            first.get_or_insert(name.clone().unwrap_or_default());
-            if item
-                .get("TitleID")
-                .and_then(Value::as_str)
-                .is_some_and(|value| value.eq_ignore_ascii_case(&id))
-            {
-                return Ok(name);
-            }
-        }
-        Ok(first.filter(|value| !value.is_empty()))
+        Ok(exact_xboxunity_title_name(&json, &id))
     }
+}
+
+/// Returns a title name only when XboxUnity returns the exact requested Title ID.
+/// Search results can contain similarly named games, so a near-match must not be assigned.
+fn exact_xboxunity_title_name(json: &Value, title_id: &str) -> Option<String> {
+    json.get("Items")?
+        .as_array()?
+        .iter()
+        .find(|item| {
+            item.get("TitleID")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.eq_ignore_ascii_case(title_id))
+        })
+        .and_then(|item| item.get("Name").and_then(Value::as_str))
+        .map(str::to_owned)
 }
 
 /// IGDB screenshot search. Requires a Twitch application Client ID and Client Secret.
@@ -461,6 +461,33 @@ mod tests {
         assert_eq!(ArtworkKind::Banner.asset_slot(), 1);
         assert_eq!(ArtworkKind::Boxart.asset_slot(), 2);
         assert_eq!(ArtworkKind::Background.asset_slot(), 4);
+    }
+
+    #[test]
+    fn xboxunity_title_lookup_rejects_near_matches() {
+        let response = serde_json::json!({
+            "Items": [
+                {"TitleID": "4D5307E7", "Name": "Different Halo game"},
+                {"TitleID": "4D5307E8", "Name": "Another game"}
+            ]
+        });
+
+        assert_eq!(exact_xboxunity_title_name(&response, "4D5307E6"), None);
+    }
+
+    #[test]
+    fn xboxunity_title_lookup_returns_the_exact_title_id_match() {
+        let response = serde_json::json!({
+            "Items": [
+                {"TitleID": "4D5307E7", "Name": "Near match"},
+                {"TitleID": "4D5307E6", "Name": "Exact match"}
+            ]
+        });
+
+        assert_eq!(
+            exact_xboxunity_title_name(&response, "4D5307E6").as_deref(),
+            Some("Exact match")
+        );
     }
 
     #[test]
