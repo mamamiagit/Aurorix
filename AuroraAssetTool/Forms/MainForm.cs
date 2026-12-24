@@ -806,8 +806,10 @@ public sealed class MainForm : Form
             {
                 foreach (string folder in folders)
                 {
-                    _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GC{titleId}.asset"));
-                    _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GL{titleId}.asset"));
+                    string coverPath = Path.Combine(folder, $"GC{titleId}.asset");
+                    string iconPath = Path.Combine(folder, $"GL{titleId}.asset");
+                    if (File.Exists(coverPath)) _ = AssetFile.Load(coverPath);
+                    if (File.Exists(iconPath)) _ = AssetFile.Load(iconPath);
                 }
             }).ConfigureAwait(false);
         }
