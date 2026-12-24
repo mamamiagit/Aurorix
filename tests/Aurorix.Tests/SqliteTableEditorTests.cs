@@ -8,17 +8,21 @@ public sealed class SqliteTableEditorTests : IDisposable
 {
     private readonly string _databasePath =
         Path.Combine(Path.GetTempPath(), $"aurorix-sqlite-editor-{Guid.NewGuid():N}.db");
+    private readonly List<string> _backupFiles = new();
 
     public void Dispose()
     {
-        try
+        foreach (string path in _backupFiles.Append(_databasePath))
         {
-            if (File.Exists(_databasePath))
-                File.Delete(_databasePath);
-        }
-        catch
-        {
-            // Best-effort cleanup for a temporary test database.
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch
+            {
+                // Best-effort cleanup for temporary test files.
+            }
         }
     }
 
@@ -53,6 +57,9 @@ public sealed class SqliteTableEditorTests : IDisposable
             table.Rows[0]["Display\"Name"] = "New title";
 
             Assert.Equal(1, editor.SaveChanges(table));
+            Assert.NotNull(editor.LastBackupPath);
+            Assert.True(File.Exists(editor.LastBackupPath));
+            _backupFiles.Add(editor.LastBackupPath!);
         }
 
         using var verify = Open();
@@ -95,6 +102,9 @@ public sealed class SqliteTableEditorTests : IDisposable
 
         var error = Assert.Throws<InvalidOperationException>(() => editor.SaveChanges(table));
         Assert.Contains("changed after it was loaded", error.Message);
+        Assert.NotNull(editor.LastBackupPath);
+        Assert.True(File.Exists(editor.LastBackupPath));
+        _backupFiles.Add(editor.LastBackupPath!);
 
         using var verify = Open();
         using var read = verify.CreateCommand();
