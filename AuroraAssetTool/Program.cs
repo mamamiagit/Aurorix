@@ -24,7 +24,16 @@ internal static class Program
             if (baseUrlIndex >= 0 && baseUrlIndex + 1 < args.Length)
                 xboxUnity = new XboxUnityClient(new Uri(args[baseUrlIndex + 1], UriKind.Absolute));
 
-            Application.Run(new MainForm(settings, xboxUnity));
+            int x360DbBaseUrlIndex = Array.FindIndex(args,
+                arg => arg.Equals("--x360db-base-url", StringComparison.OrdinalIgnoreCase));
+            X360DbClient? x360Db = null;
+            if (x360DbBaseUrlIndex >= 0 && x360DbBaseUrlIndex + 1 < args.Length)
+            {
+                var x360DbBaseUri = new Uri(args[x360DbBaseUrlIndex + 1], UriKind.Absolute);
+                x360Db = new X360DbClient(x360DbBaseUri, x360DbBaseUri);
+            }
+
+            Application.Run(new MainForm(settings, xboxUnity, x360Db));
             return;
         }
 
