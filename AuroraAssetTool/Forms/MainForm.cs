@@ -1981,7 +1981,7 @@ public sealed class MainForm : Form
                 return;
             }
 
-            using var bitmap = ImageIO.LoadBitmap(bytes);
+            using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
@@ -2124,7 +2124,7 @@ public sealed class MainForm : Form
                     _igdbStatusLabel.Text = "The Title ID changed during the screenshot download. Nothing was saved.";
                     return;
                 }
-                using var bitmap = ImageIO.LoadBitmap(bytes);
+                using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
                 saved++;
             }
@@ -2201,7 +2201,7 @@ public sealed class MainForm : Form
                 return;
             }
 
-            using var bitmap = ImageIO.LoadBitmap(bytes);
+            using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = assetType == AssetType.Boxart && _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
