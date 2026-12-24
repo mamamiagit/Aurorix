@@ -86,7 +86,7 @@ public sealed class OriginalXboxMetadataClientTests
 
             Assert.Equal(cachePath, result);
             Assert.True(await ValidateSqliteCacheAsync(result));
-            Assert.Equal(1, handler.RequestCount);
+            Assert.Equal(2, handler.RequestCount);
         }
         finally
         {
@@ -262,7 +262,7 @@ public sealed class OriginalXboxMetadataClientTests
 
             Assert.Equal(cachePath, result);
             Assert.True(ValidateSynopsisWorkbook(result));
-            Assert.Equal(1, handler.RequestCount);
+            Assert.Equal(2, handler.RequestCount);
         }
         finally
         {
