@@ -79,6 +79,29 @@ public sealed class IgdbClientTests
             client.SearchScreenshotsAsync("Halo 2", maxResults));
     }
 
+    [Fact]
+    public async Task SearchScreenshotsAsync_EscapesQuotesAndRemovesControlCharacters()
+    {
+        string? query = null;
+        using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+                return JsonResponse("{\\"access_token\\":\\"test-token\\",\\"expires_in\\":3600}");
+
+            query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return JsonResponse("[]");
+        }));
+
+        var results = await client.SearchScreenshotsAsync("Halo 2\n\\"; drop\\\\table");
+
+        Assert.Empty(results);
+        Assert.NotNull(query);
+        Assert.DoesNotContain('\n', query!);
+        Assert.DoesNotContain('\r', query!);
+        Assert.Contains("\\\"", query);
+        Assert.Contains("\\\\", query);
+    }
+
     private static HttpResponseMessage JsonResponse(string json) =>
         new(HttpStatusCode.OK)
         {
