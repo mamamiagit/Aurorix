@@ -614,7 +614,7 @@ mod artwork_result_tests {
 
     #[test]
     fn accepts_result_for_same_asset_and_title_id() {
-        assert!(artwork_result_is_current(4, 4, " 4D5307E6 ", " 4d5307e6 "));
+        assert!(artwork_result_is_current(4, 4, " 4D5307E6 ", " 4d5307e6 ", None, ""));
     }
 
     #[test]
