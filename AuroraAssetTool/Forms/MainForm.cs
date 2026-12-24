@@ -1561,7 +1561,7 @@ public sealed class MainForm : Form
         try
         {
             var covers = await _xboxUnity.GetCoversAsync(titleId);
-            if (searchGeneration != _coverSearchGeneration) return;
+            if (IsDisposed || searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
@@ -1582,7 +1582,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (searchGeneration != _coverSearchGeneration) return;
+            if (IsDisposed || searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
@@ -1790,8 +1790,13 @@ public sealed class MainForm : Form
         }
         finally
         {
-            if (!IsDisposed)
-                _useThisCoverButton.Enabled = _currentCoverIndex >= 0;
+            if (!IsDisposed &&
+                searchGeneration == _coverSearchGeneration &&
+                selectedIndex == _currentCoverIndex &&
+                titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _useThisCoverButton.Enabled = _slidePreview.Image is not null;
+            }
         }
     }
 
