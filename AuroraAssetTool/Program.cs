@@ -10,11 +10,13 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
 
+        bool isUiTestMode = args.Contains("--ui-test", StringComparer.OrdinalIgnoreCase);
+        AppSettings.IsUiTestMode = isUiTestMode;
         var settings = AppSettings.Load();
 
         // UI automation launches the real application but skips the network-dependent
         // welcome screen so startup tests remain deterministic and do not require internet.
-        if (args.Contains("--ui-test", StringComparer.OrdinalIgnoreCase))
+        if (isUiTestMode)
         {
             // UI tests can point service requests at local fixture servers. Normal launches
             // never read these test-only environment variables.
