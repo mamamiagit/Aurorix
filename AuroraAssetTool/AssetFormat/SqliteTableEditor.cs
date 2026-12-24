@@ -12,10 +12,14 @@ namespace AuroraAssetTool.AssetFormat;
 public sealed class SqliteTableEditor : IDisposable
 {
     private readonly SqliteConnection _connection;
+    private readonly string _databasePath;
     private DataTable? _originalSnapshot;
+
+    public string? LastBackupPath { get; private set; }
 
     public SqliteTableEditor(string databasePath)
     {
+        _databasePath = databasePath;
         _connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadWriteCreate;Pooling=False;");
         _connection.Open();
     }
@@ -68,17 +72,12 @@ public sealed class SqliteTableEditor : IDisposable
         var originalByRowId = _originalSnapshot.Rows.Cast<DataRow>()
             .ToDictionary(r => r["rowid"]!.ToString()!, r => r);
 
-        // Column NAMES, not DataColumn objects: the snapshot is a separate copy of the table,
-        // so its DataColumn objects are different from current's. Indexing a row with a column
-        // object from the other table throws "Column 'X' does not belong to table Y".
         var dataColumnNames = current.Columns.Cast<DataColumn>()
             .Select(c => c.ColumnName)
             .Where(name => name != "rowid")
             .ToList();
 
-        int updated = 0;
-        using var transaction = _connection.BeginTransaction();
-
+        var pendingUpdates = new List<(long RowId, DataRow Row, DataRow Original, List<string> ChangedColumns)>();
         foreach (DataRow row in current.Rows)
         {
             string rowIdText = row["rowid"]!.ToString()!;
@@ -88,24 +87,39 @@ public sealed class SqliteTableEditor : IDisposable
             var changedColumns = dataColumnNames
                 .Where(name => !Equals(row[name]?.ToString(), original[name]?.ToString()))
                 .ToList();
-            if (changedColumns.Count == 0) continue;
+            if (changedColumns.Count > 0)
+                pendingUpdates.Add((rowId, row, original, changedColumns));
+        }
 
+        if (pendingUpdates.Count == 0)
+        {
+            LastBackupPath = null;
+            return 0;
+        }
+
+        LastBackupPath = ContentDbUpdater.BackupDatabase(_databasePath);
+        int updated = 0;
+        using var transaction = _connection.BeginTransaction();
+
+        foreach (var pending in pendingUpdates)
+        {
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
-            string setClause = string.Join(", ", changedColumns.Select((name, i) => $"{QuoteIdentifier(name)} = @p{i}"));
-            string concurrencyClause = string.Join(" AND ", changedColumns.Select((name, i) => $"{QuoteIdentifier(name)} IS @original{i}"));
+            string setClause = string.Join(", ", pending.ChangedColumns.Select((name, i) => $"{QuoteIdentifier(name)} = @p{i}"));
+            string concurrencyClause = string.Join(" AND ", pending.ChangedColumns.Select((name, i) => $"{QuoteIdentifier(name)} IS @original{i}"));
             cmd.CommandText = $"UPDATE {QuoteIdentifier(current.TableName)} SET {setClause} WHERE rowid = @rowid AND {concurrencyClause}";
 
-            for (int i = 0; i < changedColumns.Count; i++)
+            for (int i = 0; i < pending.ChangedColumns.Count; i++)
             {
-                cmd.Parameters.AddWithValue($"@p{i}", row[changedColumns[i]]);
-                cmd.Parameters.AddWithValue($"@original{i}", original[changedColumns[i]]);
+                string name = pending.ChangedColumns[i];
+                cmd.Parameters.AddWithValue($"@p{i}", pending.Row[name]);
+                cmd.Parameters.AddWithValue($"@original{i}", pending.Original[name]);
             }
-            cmd.Parameters.AddWithValue("@rowid", rowId);
+            cmd.Parameters.AddWithValue("@rowid", pending.RowId);
 
             if (cmd.ExecuteNonQuery() != 1)
                 throw new InvalidOperationException(
-                    $"Row {rowId} in table '{current.TableName}' changed after it was loaded. Reload the table before saving.");
+                    $"Row {pending.RowId} in table '{current.TableName}' changed after it was loaded. Reload the table before saving.");
             updated++;
         }
 
