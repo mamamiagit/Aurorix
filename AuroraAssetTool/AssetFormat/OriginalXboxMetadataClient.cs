@@ -24,6 +24,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 {
     private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
+    private const long MaxMetadataDownloadBytes = 256L * 1024 * 1024;
+    private const long MaxWorkbookEntryBytes = 128L * 1024 * 1024;
+    private const long MaxWorkbookUncompressedBytes = 512L * 1024 * 1024;
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
     private readonly SemaphoreSlim _cacheGate = new(1, 1);
@@ -135,7 +138,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                         response.EnsureSuccessStatusCode();
                         await using (var output = File.Create(temp))
-                            await response.Content.CopyToAsync(output, cancellationToken);
+                            await CopyToFileLimitedAsync(
+                                response.Content, output, MaxMetadataDownloadBytes, cancellationToken);
 
                         bool isValidDownload = true;
                         if (validateSqlite)
@@ -221,6 +225,30 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         }
     }
 
+    private static async Task CopyToFileLimitedAsync(
+        HttpContent content, Stream destination, long maxBytes, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is long contentLength && contentLength > maxBytes)
+            throw new InvalidDataException(
+                $"Metadata download exceeds the {maxBytes:N0}-byte safety limit.");
+
+        await using var source = await content.ReadAsStreamAsync(cancellationToken);
+        byte[] buffer = new byte[81920];
+        long totalBytes = 0;
+        while (true)
+        {
+            int bytesRead = await source.ReadAsync(buffer.AsMemory(), cancellationToken);
+            if (bytesRead == 0) break;
+
+            totalBytes += bytesRead;
+            if (totalBytes > maxBytes)
+                throw new InvalidDataException(
+                    $"Metadata download exceeds the {maxBytes:N0}-byte safety limit.");
+
+            await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
+        }
+    }
+
     private static bool IsTransientDownloadFailure(Exception exception, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -245,6 +273,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         try
         {
+            if (new FileInfo(path).Length > MaxMetadataDownloadBytes)
+                return false;
+
             await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 byte[] header = new byte[16];
@@ -442,6 +473,16 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         try
         {
             using var archive = ZipFile.OpenRead(path);
+            long totalUncompressedBytes = 0;
+            foreach (var entry in archive.Entries)
+            {
+                if (entry.Length > MaxWorkbookEntryBytes)
+                    return false;
+                totalUncompressedBytes += entry.Length;
+                if (totalUncompressedBytes > MaxWorkbookUncompressedBytes)
+                    return false;
+            }
+
             var contentTypesEntry = archive.GetEntry("[Content_Types].xml");
             var workbookEntry = archive.GetEntry("xl/workbook.xml");
             var relationshipsEntry = archive.GetEntry("xl/_rels/workbook.xml.rels");
