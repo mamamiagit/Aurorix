@@ -166,8 +166,14 @@ impl ContentDatabase {
             || original.blob_cells != current.blob_cells
             || original.blob_cells.len() != original.rows.len()
             || current.blob_cells.len() != current.rows.len()
-            || original.rows.iter().any(|row| row.len() != original.columns.len())
-            || current.rows.iter().any(|row| row.len() != current.columns.len())
+            || original
+                .rows
+                .iter()
+                .any(|row| row.len() != original.columns.len())
+            || current
+                .rows
+                .iter()
+                .any(|row| row.len() != current.columns.len())
             || original
                 .blob_cells
                 .iter()
