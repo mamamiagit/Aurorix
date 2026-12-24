@@ -275,8 +275,8 @@ mod tests {
 
     #[test]
     fn rejects_non_asset_input() {
-        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
-        assert!(matches!(AssetFile::read(&mut bytes[..]), Err(AssetError::InvalidMagic)));
+        let bytes = vec![0u8; ASSET_HEADER_SIZE];
+        assert!(matches!(AssetFile::read(&bytes[..]), Err(AssetError::InvalidMagic)));
     }
 
     #[test]
