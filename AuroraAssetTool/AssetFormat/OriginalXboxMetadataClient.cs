@@ -153,10 +153,15 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 {
                     try
                     {
-                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                        using var downloadTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        if (_http.Timeout != Timeout.InfiniteTimeSpan)
+                            downloadTimeout.CancelAfter(_http.Timeout);
+
+                        using var response = await _http.GetAsync(
+                            url, HttpCompletionOption.ResponseHeadersRead, downloadTimeout.Token);
                         response.EnsureSuccessStatusCode();
                         await CopyResponseToFileAsync(
-                            response.Content, temp, MaxMetadataDownloadBytes, cancellationToken);
+                            response.Content, temp, MaxMetadataDownloadBytes, downloadTimeout.Token);
 
                         bool isValidDownload = true;
                         if (validateSqlite)
