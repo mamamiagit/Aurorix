@@ -86,13 +86,13 @@ public sealed class IgdbClientTests
         using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
         {
             if (request.RequestUri!.Host == "id.twitch.tv")
-                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
+                return JsonResponse("{\"access_token\":\"test-token\",\"expires_in\":3600}");
 
             query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             return JsonResponse("[]");
         }));
 
-        string maliciousName = "Halo 2" + "\n" + "\"; drop\\table";
+        string maliciousName = "Halo 2\n\"; drop\\table";
         var results = await client.SearchScreenshotsAsync(maliciousName);
 
         Assert.Empty(results);
