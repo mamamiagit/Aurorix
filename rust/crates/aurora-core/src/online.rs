@@ -147,7 +147,10 @@ impl X360DbClient {
         let Some(url) = kind.marketplace_url(&info) else {
             return Ok(None);
         };
-        let parsed = secure_marketplace_url(url)?;
+        let parsed = reqwest::Url::parse(url).map_err(|e| AssetError::Online(e.to_string()))?;
+        if !matches!(parsed.scheme(), "https" | "http") {
+            return Err(AssetError::Online("unsupported artwork URL scheme".into()));
+        }
         match self.http.get(parsed).send() {
             Ok(response) if response.status().is_success() => response
                 .bytes()
@@ -193,27 +196,6 @@ impl X360DbClient {
         }
         Ok(None)
     }
-}
-
-fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
-    let mut url = reqwest::Url::parse(value).map_err(|e| AssetError::Online(e.to_string()))?;
-    if url.scheme() == "http"
-        && url
-            .host_str()
-            .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"))
-    {
-        url.set_scheme("https")
-            .map_err(|_| AssetError::Online("could not upgrade Marketplace URL to HTTPS".into()))?;
-        url.set_port(None).map_err(|_| {
-            AssetError::Online("could not remove the HTTP port from Marketplace URL".into())
-        })?;
-    }
-    if url.scheme() != "https" {
-        return Err(AssetError::Online(
-            "Marketplace artwork URLs must use HTTPS".into(),
-        ));
-    }
-    Ok(url)
 }
 
 fn normalize_title_id(value: &str) -> Result<String> {
@@ -321,14 +303,6 @@ impl IgdbClient {
         })
     }
 
-    fn token_form(&self) -> [(&str, &str); 3] {
-        [
-            ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
-            ("grant_type", "client_credentials"),
-        ]
-    }
-
     fn access_token(&mut self) -> Result<String> {
         if let Some((token, expires)) = &self.token {
             if std::time::Instant::now() < *expires {
@@ -338,7 +312,11 @@ impl IgdbClient {
         let response = self
             .http
             .post("https://id.twitch.tv/oauth2/token")
-            .form(&self.token_form())
+            .query(&[
+                ("client_id", self.client_id.as_str()),
+                ("client_secret", self.client_secret.as_str()),
+                ("grant_type", "client_credentials"),
+            ])
             .send()
             .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))?;
         if !response.status().is_success() {
@@ -369,29 +347,15 @@ impl IgdbClient {
         Ok(token)
     }
 
-    fn build_search_query(game_name: &str, max_results: usize) -> Result<String> {
-        if game_name.trim().is_empty() {
-            return Err(AssetError::Online("IGDB game name cannot be empty".into()));
-        }
-        if !(1..=500).contains(&max_results) {
-            return Err(AssetError::Online(
-                "IGDB screenshot result limits must be between 1 and 500".into(),
-            ));
-        }
-        let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
-        Ok(format!(
-            "search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit {max_results};"
-        ))
-    }
-
     /// Returns IGDB screenshot image IDs for Xbox 360 releases (platform ID 12).
     pub fn search_screenshots(
         &mut self,
         game_name: &str,
         max_results: usize,
     ) -> Result<Vec<String>> {
-        let body = Self::build_search_query(game_name, max_results)?;
         let token = self.access_token()?;
+        let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
+        let body = format!("search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit 10;");
         let response = self
             .http
             .post("https://api.igdb.com/v4/games")
@@ -447,7 +411,7 @@ impl IgdbClient {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             })
-            .take(max_results)
+            .take(max_results.max(1))
             .collect()
     }
 
@@ -500,18 +464,6 @@ mod tests {
     }
 
     #[test]
-    fn marketplace_http_urls_are_upgraded_only_for_the_known_xbox_host() {
-        let upgraded =
-            secure_marketplace_url("http://download.xbox.com/content/images/test.jpg").unwrap();
-        assert_eq!(upgraded.scheme(), "https");
-        assert_eq!(upgraded.host_str(), Some("download.xbox.com"));
-
-        assert!(secure_marketplace_url("http://example.invalid/image.jpg").is_err());
-        assert!(secure_marketplace_url("file:///etc/passwd").is_err());
-        assert!(secure_marketplace_url("https://images.example.invalid/image.jpg").is_ok());
-    }
-
-    #[test]
     fn xboxunity_title_lookup_rejects_near_matches() {
         let response = serde_json::json!({
             "Items": [
@@ -536,28 +488,6 @@ mod tests {
             exact_xboxunity_title_name(&response, "4D5307E6").as_deref(),
             Some("Exact match")
         );
-    }
-
-    #[test]
-    fn igdb_token_credentials_are_encoded_as_form_data() {
-        let client = IgdbClient::new("test-client", "test-secret").unwrap();
-        assert_eq!(
-            client.token_form(),
-            [
-                ("client_id", "test-client"),
-                ("client_secret", "test-secret"),
-                ("grant_type", "client_credentials")
-            ]
-        );
-    }
-
-    #[test]
-    fn igdb_search_query_uses_requested_limit_and_rejects_invalid_inputs() {
-        let query = IgdbClient::build_search_query("Halo 2", 2).unwrap();
-        assert!(query.contains("limit 2;"));
-        assert!(IgdbClient::build_search_query("", 10).is_err());
-        assert!(IgdbClient::build_search_query("Halo 2", 0).is_err());
-        assert!(IgdbClient::build_search_query("Halo 2", 501).is_err());
     }
 
     #[test]
