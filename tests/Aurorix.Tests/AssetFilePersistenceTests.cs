@@ -43,7 +43,7 @@ public sealed class AssetFilePersistenceTests : IDisposable
         Assert.NotNull(decoded);
         for (int y = 0; y < source.Height; y++)
         for (int x = 0; x < source.Width; x++)
-            Assert.Equal(source.GetPixel(x, y), decoded!.GetPixel(x, y));
+            Assert.Equal(source.GetPixel(x, y).ToArgb(), decoded!.GetPixel(x, y).ToArgb());
     }
 
     [Fact]
