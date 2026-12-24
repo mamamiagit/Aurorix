@@ -86,13 +86,13 @@ public sealed class SqliteTableEditor : IDisposable
             if (!long.TryParse(rowIdText, out long rowId)) continue;
 
             var changedColumns = dataColumnNames
-                .Where(name => !Equals(row[name]?.ToString(), original[name]?.ToString()))
+                .Where(name => !Equals(row[name], original[name]))
                 .ToList();
             if (changedColumns.Count == 0) continue;
 
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
-            string setClause = string.Join(", ", changedColumns.Select((name, i) => $"\"{name}\" = @p{i}"));
+            string setClause = string.Join(", ", changedColumns.Select((name, i) => $"{QuoteIdentifier(name)} = @p{i}"));
             cmd.CommandText = $"UPDATE {QuoteIdentifier(current.TableName)} SET {setClause} WHERE rowid = @rowid";
 
             for (int i = 0; i < changedColumns.Count; i++)
@@ -109,7 +109,7 @@ public sealed class SqliteTableEditor : IDisposable
     }
 
     private static string QuoteIdentifier(string identifier) =>
-        $"\\\"{identifier.Replace("\\\"", "\\\"\\\"")}\\\"";
+        "\"" + identifier.Replace("\"", "\"\"") + "\"";
 
     public void Dispose() => _connection.Dispose();
 }
