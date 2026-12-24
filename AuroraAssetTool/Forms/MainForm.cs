@@ -1648,9 +1648,7 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
+            var image = ImageIO.LoadBitmap(bytes);
             if (box.IsDisposed || IsDisposed)
             {
                 image.Dispose();
@@ -1692,9 +1690,7 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
+            var image = ImageIO.LoadBitmap(bytes);
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
