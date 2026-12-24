@@ -383,7 +383,9 @@ public sealed class OriginalXboxMetadataClientTests
             object reusedIndex = indexField.GetValue(client)!;
             Assert.Same(firstIndex, reusedIndex);
 
-            CreateValidWorkbook(replacementPath);
+            // Preserve the exact ZIP bytes so the SHA-256 fingerprint stays unchanged.
+            // Rebuilding an equivalent workbook changes ZIP entry timestamps and therefore its hash.
+            File.Copy(path, replacementPath);
             File.Copy(replacementPath, path, true);
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
 
