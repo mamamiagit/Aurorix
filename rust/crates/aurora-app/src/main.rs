@@ -534,7 +534,8 @@ impl AuroraApp {
                 metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed();
                 if ui.button("Look up online metadata").clicked() { self.start_online_lookup(); }
             });
-            if let Some(info) = &self.game_info {
+            if let Some(info) = self.game_info.as_ref()
+                .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim())) {
                 ui.label(format!("Online result: {}", info.title.as_deref().unwrap_or(&info.title_id)));
                 if ui.button("Load online result into fields").clicked() {
                     self.metadata = GameMetadata {
@@ -612,6 +613,11 @@ fn slot_name(index: usize) -> &'static str {
     }
 }
 
+
+fn main() -> eframe::Result<()> {
+    eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
+}
 
 fn main() -> eframe::Result<()> {
     eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
