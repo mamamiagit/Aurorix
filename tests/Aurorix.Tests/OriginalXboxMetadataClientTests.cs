@@ -153,6 +153,52 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+    [Fact]
+    public void SynopsisLookup_ReusesParsedIndexAndRebuildsAfterWorkbookChanges()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-index-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "synopsis.xlsx");
+        string replacementPath = Path.Combine(directory, "replacement.xlsx");
+        try
+        {
+            CreateValidWorkbook(path);
+            using var client = new OriginalXboxMetadataClient(new HttpClient(), directory);
+
+            InvokeCachedSynopsisLookup(client, path, "Example Game");
+            var indexField = typeof(OriginalXboxMetadataClient).GetField(
+                "_synopsisIndex", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(indexField);
+            object firstIndex = indexField!.GetValue(client)!;
+
+            InvokeCachedSynopsisLookup(client, path, "Example Game");
+            object reusedIndex = indexField.GetValue(client)!;
+            Assert.Same(firstIndex, reusedIndex);
+
+            CreateValidWorkbook(replacementPath);
+            File.Copy(replacementPath, path, true);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
+
+            InvokeCachedSynopsisLookup(client, path, "Example Game");
+            object rebuiltIndex = indexField.GetValue(client)!;
+            Assert.NotSame(firstIndex, rebuiltIndex);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    private static object InvokeCachedSynopsisLookup(OriginalXboxMetadataClient client, string path, string title)
+    {
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "FindSynopsisCached", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(method);
+        object? result = method!.Invoke(client, new object[] { path, title });
+        Assert.NotNull(result);
+        return result!;
+    }
+
     private static Task<bool> ValidateSqliteCacheAsync(string path)
     {
         var method = typeof(OriginalXboxMetadataClient).GetMethod(
