@@ -47,8 +47,6 @@ public sealed class SqliteTableEditor : IDisposable
         for (int i = 0; i < reader.FieldCount; i++)
         {
             Type fieldType = reader.GetFieldType(i);
-            if (fieldType == typeof(object))
-                fieldType = typeof(string);
             table.Columns.Add(reader.GetName(i), fieldType);
         }
 
