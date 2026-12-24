@@ -29,42 +29,44 @@ public static class HttpContentReader
         HttpContent content,
         Stream destination,
         int maxBytes,
-        CancellationToken cancellationToken = default,
-        TimeSpan? timeout = null)
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(content);
-        ArgumentNullException.ThrowIfNull(destination);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        if (maxBytes <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxBytes));
 
         if (content.Headers.ContentLength is long contentLength && contentLength > maxBytes)
             throw new InvalidDataException($"HTTP response exceeded the {maxBytes}-byte size limit.");
 
-        TimeSpan effectiveTimeout = timeout ?? DefaultReadTimeout;
-        if (effectiveTimeout <= TimeSpan.Zero && effectiveTimeout != Timeout.InfiniteTimeSpan)
-            throw new ArgumentOutOfRangeException(nameof(timeout));
+        await using var source = await content.ReadAsStreamAsync(cancellationToken);
+        return await CopyStreamLimitedAsync(source, destination, maxBytes, cancellationToken);
+    }
 
-        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (effectiveTimeout != Timeout.InfiniteTimeSpan)
-            timeoutSource.CancelAfter(effectiveTimeout);
-        CancellationToken readToken = timeoutSource.Token;
+    public static async Task<long> CopyStreamLimitedAsync(
+        Stream source,
+        Stream destination,
+        long maxBytes,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
 
-        await using var source = await content.ReadAsStreamAsync(readToken);
         byte[] buffer = new byte[81920];
         long total = 0;
 
         while (true)
         {
-            int read = await source.ReadAsync(buffer.AsMemory(), readToken);
+            int read = await source.ReadAsync(buffer.AsMemory(), cancellationToken);
             if (read == 0)
                 break;
 
             if (total + read > maxBytes)
                 throw new InvalidDataException($"HTTP response exceeded the {maxBytes}-byte size limit.");
 
-            await destination.WriteAsync(buffer.AsMemory(0, read), readToken);
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
             total += read;
         }
 
         return total;
-    }
-}
+    }}
