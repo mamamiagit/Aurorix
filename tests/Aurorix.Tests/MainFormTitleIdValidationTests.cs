@@ -16,7 +16,7 @@ public sealed class MainFormTitleIdValidationTests
         {
             try
             {
-                using var gameData = Directory.CreateTempSubdirectory();
+                var gameData = Directory.CreateTempSubdirectory();
                 using var form = new MainForm();
 
                 var gameDataBox = (TextBox)typeof(MainForm)
@@ -38,6 +38,7 @@ public sealed class MainFormTitleIdValidationTests
 
                 Assert.Empty(folders);
                 Assert.Contains("hex", Assert.IsType<string>(arguments[0]).ToLowerInvariant());
+                gameData.Delete(recursive: true);
             }
             catch (Exception ex)
             {
