@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version, e.g. 0.6.0. Leave empty to just build (no release)."
+        description: "Release version matching the project and changelog, e.g. 0.9.1. Leave empty to just build."
         required: false
         type: string
 
