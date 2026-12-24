@@ -72,6 +72,7 @@ public sealed class MainForm : Form
     private readonly Label _igdbStatusLabel = new();
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
+    private readonly SemaphoreSlim _sidebarThumbnailThrottle = new(4, 4);
     private int _currentCoverIndex = -1;
     private int _coverSearchGeneration;
     private string? _searchTitleId;
@@ -1733,10 +1734,17 @@ public sealed class MainForm : Form
 
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
     {
+        if (IsDisposed || box.IsDisposed) return;
+
+        bool entered = false;
         try
         {
+            await _sidebarThumbnailThrottle.WaitAsync();
+            entered = true;
+            if (IsDisposed || box.IsDisposed) return;
+
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
-            var image = ImageIO.LoadBitmap(bytes);
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             if (box.IsDisposed || IsDisposed)
             {
                 image.Dispose();
@@ -1749,6 +1757,11 @@ public sealed class MainForm : Form
         catch
         {
             // leave the thumbnail blank on failure; it's still clickable
+        }
+        finally
+        {
+            if (entered)
+                _sidebarThumbnailThrottle.Release();
         }
     }
 
@@ -1778,7 +1791,7 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            var image = ImageIO.LoadBitmap(bytes);
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
