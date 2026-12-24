@@ -752,7 +752,6 @@ public sealed class MainForm : Form
         _batchDownloadButton.Enabled = false;
         int succeeded = 0, partial = 0, failed = 0, completed = 0;
         var errors = new ConcurrentQueue<string>();
-        CancellationToken cancellationToken = cancellationToken;
         bool autoResize = _autoResizeCoverArt;
         bool useCompression = _useCompression;
         using var throttle = new SemaphoreSlim(3);
