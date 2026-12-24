@@ -6,18 +6,17 @@
 
 **A Windows desktop tool for managing artwork and metadata in the Aurora dashboard on modded Xbox 360 consoles.**
 
-</div>
 
 Aurorix works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
 
 > [!WARNING]
 > This is beta software. Back up your Aurora `GameData` folder and `content.db` before using batch operations or editing assets. Metadata updates create a database backup before writing, but you should still keep your own copy.
 
-[**Download the latest release**](https://github.com/mamamiagit/aurora-asset-tool/releases/latest) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE) · [Report a bug](https://github.com/mamamiagit/aurora-asset-tool/issues)
+[**Download the latest release**](https://github.com/mamamiagit/Aurorix/releases/latest) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE) · [Report a bug](https://github.com/mamamiagit/Aurorix/issues)
 
 ## Quick start
 
-1. Download a Windows x64 package from [Releases](https://github.com/mamamiagit/aurora-asset-tool/releases/latest).
+1. Download a Windows x64 package from [Releases](https://github.com/mamamiagit/Aurorix/releases/latest).
 2. Choose the package that matches your setup:
    - **Framework-dependent:** smaller download. Requires the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
    - **Self-contained:** includes the runtime and does not require a separate .NET installation.
@@ -158,4 +157,4 @@ The xUnit tests cover asset/database behavior and metadata update logic. The int
 
 ## Contributing
 
-Bug reports and feature requests can be submitted through [GitHub Issues](https://github.com/mamamiagit/aurora-asset-tool/issues). Include your Windows version, the app version, relevant Title IDs, and the steps needed to reproduce the issue. Do not upload personal credentials or an unredacted database containing private information.
+Bug reports and feature requests can be submitted through [GitHub Issues](https://github.com/mamamiagit/Aurorix/issues). Include your Windows version, the app version, relevant Title IDs, and the steps needed to reproduce the issue. Do not upload personal credentials or an unredacted database containing private information.
