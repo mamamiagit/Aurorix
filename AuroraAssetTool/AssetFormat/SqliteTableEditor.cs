@@ -59,14 +59,29 @@ public sealed class SqliteTableEditor : IDisposable
         using var reader = cmd.ExecuteReader();
 
         for (int i = 0; i < reader.FieldCount; i++)
-            table.Columns.Add(reader.GetName(i), typeof(string));
+        {
+            Type fieldType = reader.GetFieldType(i);
+            if (fieldType == typeof(object))
+                fieldType = typeof(string);
+            table.Columns.Add(reader.GetName(i), fieldType);
+        }
 
         while (reader.Read())
         {
             var row = table.NewRow();
             for (int i = 0; i < reader.FieldCount; i++)
-                row[i] = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i).ToString();
+                row[i] = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i);
             table.Rows.Add(row);
+        }
+
+        // Keep the internal row key and binary values visible but non-editable. Stringifying
+        // every SQLite value silently changed integer/real values to TEXT and made BLOB editing
+        // write the literal "System.Byte[]" back to the database.
+        table.Columns["rowid"]!.ReadOnly = true;
+        foreach (DataColumn column in table.Columns)
+        {
+            if (column.DataType == typeof(byte[]))
+                column.ReadOnly = true;
         }
 
         _originalSnapshot = table.Copy();
