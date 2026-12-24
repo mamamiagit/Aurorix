@@ -216,6 +216,11 @@ public sealed class ContentDbBatchTests : IDisposable
         Assert.Equal(Path.GetDirectoryName(_dbPath), Path.GetDirectoryName(backupPath));
         Assert.Equal(5, Scalar<int>(backupPath, "SELECT COUNT(*) FROM ContentItems"));
         Assert.Equal("halo 3 (my name)", Scalar<string>(backupPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {HaloDecimal}"));
+
+        string secondBackupPath = ContentDbUpdater.BackupDatabase(_dbPath);
+        _extraFiles.Add(secondBackupPath);
+        Assert.NotEqual(backupPath, secondBackupPath);
+        Assert.True(File.Exists(secondBackupPath));
     }
 
     [Fact]
