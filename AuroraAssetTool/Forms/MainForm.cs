@@ -1690,10 +1690,7 @@ public sealed partial class MainForm : Form
         var previousSlideImage = _slidePreview.Image;
         _slidePreview.Image = null;
         previousSlideImage?.Dispose();
-        foreach (Control thumbnail in _coverSidebar.Controls)
-            thumbnail.Dispose();
-        _coverSidebar.Controls.Clear();
-        _sidebarThumbnails.Clear();
+        ClearSidebarThumbnails();
         _slideCounterLabel.Text = "Searching...";
         _slideCaptionLabel.Text = "";
         _slidePrevButton.Enabled = false;
@@ -1767,6 +1764,21 @@ public sealed partial class MainForm : Form
 
             _ = LoadSidebarThumbnailAsync(thumb, cover.CoverId);
         }
+    }
+
+    /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
+    private void ClearSidebarThumbnails()
+    {
+        foreach (PictureBox thumbnail in _sidebarThumbnails)
+        {
+            Image? image = thumbnail.Image;
+            thumbnail.Image = null;
+            image?.Dispose();
+            thumbnail.Dispose();
+        }
+
+        _sidebarThumbnails.Clear();
+        _coverSidebar.Controls.Clear();
     }
 
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
@@ -2849,6 +2861,7 @@ public sealed partial class MainForm : Form
             SetPreviewImage(_bannerPreview, null);
             SetPreviewImage(_screenshotPreview, null);
             SetPreviewImage(_slidePreview, null);
+            ClearSidebarThumbnails();
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _originalXbox.Dispose();
