@@ -1094,6 +1094,11 @@ public sealed partial class MainForm : Form
         if (changedTypes.Length == 0)
             throw new ArgumentException("At least one changed asset slot must be specified.", nameof(changedTypes));
 
+        // Preflight every destination before the first write so one damaged file cannot
+        // cause a partially completed multi-folder update.
+        foreach (string folder in folders)
+            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, fileName));
+
         foreach (string folder in folders)
         {
             string path = Path.Combine(folder, fileName);
