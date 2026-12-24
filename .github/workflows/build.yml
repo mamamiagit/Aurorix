@@ -28,11 +28,17 @@ jobs:
       - name: Restore
         run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
 
+      - name: Restore integration smoke-test project
+        run: dotnet restore Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj
+
       - name: Build
         run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
 
+      - name: Build integration smoke-test project
+        run: dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-restore
+
       - name: Test
-        run: dotnet test tests/AuroraAssetTool.Tests/AuroraAssetTool.Tests.csproj -c Release
+        run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 
       - name: Publish (framework-dependent, win-x64)
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish-framework
