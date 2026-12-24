@@ -942,13 +942,16 @@ public sealed class MainForm : Form
     /// to be loaded from. Returns how many folders were actually written to, so callers can
     /// reflect that in their status label.
     /// </summary>
-    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes)
+    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes) =>
+        SaveImagesToFolders(assetFile, fileName, FindAllGameFolders(out _), changedTypes);
+
+    private static int SaveImagesToFolders(
+        AssetFile assetFile, string fileName, IReadOnlyList<string> folders, params AssetType[] changedTypes)
     {
         if (changedTypes.Length == 0)
             throw new ArgumentException("At least one changed asset slot must be specified.", nameof(changedTypes));
 
-        var folders = FindAllGameFolders(out _);
-        foreach (var folder in folders)
+        foreach (string folder in folders)
         {
             string path = Path.Combine(folder, fileName);
             var target = AssetFile.LoadOrCreate(path);
@@ -1806,9 +1809,14 @@ public sealed class MainForm : Form
             return;
         }
 
-        string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        var targetFolders = FindAllGameFolders(out string error);
+        if (targetFolders.Count == 0)
+        {
+            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
+        string folder = targetFolders[0];
         string titleId = _titleIdBox.Text.Trim();
         _igdbStatusLabel.Text = "Resolving game name...";
         string? gameName = await ResolveGameNameAsync(titleId);
@@ -1843,7 +1851,7 @@ public sealed class MainForm : Form
                 saved++;
             }
 
-            int savedFolders = SaveToAllGameFolders(assetFile, fileName, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
+            int savedFolders = SaveImagesToFolders(assetFile, fileName, targetFolders, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
             _igdbStatusLabel.Text = savedFolders > 1
                 ? $"Saved {saved} screenshot(s) to {savedFolders} matching folders (Title ID {titleId})."
                 : $"Saved {saved} screenshot(s) to {assetPath}";
