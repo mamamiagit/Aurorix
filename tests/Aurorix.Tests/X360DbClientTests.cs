@@ -112,6 +112,41 @@ public sealed class X360DbClientTests
         Assert.Equal(0, requestCount);
     }
 
+    [Fact]
+    public async Task MarketplaceArtworkFallbackDoesNotFollowRedirectsToUntrustedHosts()
+    {
+        int marketplaceRequests = 0;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                var uri = request.RequestUri!;
+                if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/artwork/boxart.jpg", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                if (uri.Host == "fixture-fallback.test")
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\\"artwork\\":{\\"boxart\\":\\"https://download.xbox.com/content/images/test/boxartlg.jpg\\"}}")
+                    };
+                if (uri.Host == "download.xbox.com")
+                {
+                    marketplaceRequests++;
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                    redirect.Headers.Location = new Uri("http://127.0.0.1:8080/internal");
+                    return redirect;
+                }
+                throw new InvalidOperationException($"Unexpected request to {uri}");
+            }));
+
+        var bytes = await client.DownloadArtworkAsync("4D5307E6", "boxart");
+
+        Assert.Null(bytes);
+        Assert.Equal(1, marketplaceRequests);
+    }
+
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
