@@ -2048,16 +2048,37 @@ public sealed partial class MainForm : Form
                 return;
             }
             string assetPath = Path.Combine(folder, fileName);
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var expectedFingerprints = targetFolders.ToDictionary(
+                targetFolder => Path.Combine(targetFolder, fileName),
+                targetPath => FileFingerprint.Compute(targetPath),
+                StringComparer.OrdinalIgnoreCase);
 
-            int saved = 0;
+            var downloadedImages = new List<byte[]>();
             for (int i = 0; i < screenshots.Count && i < 20; i++)
             {
-                byte[] bytes = await igdb.DownloadImageAsync(screenshots[i].ImageId);
-                using var ms = new MemoryStream(bytes);
+                downloadedImages.Add(await igdb.DownloadImageAsync(screenshots[i].ImageId));
+            }
+            int saved = downloadedImages.Count;
+
+            foreach (var (targetPath, expectedFingerprint) in expectedFingerprints)
+            {
+                if (!string.Equals(expectedFingerprint, FileFingerprint.Compute(targetPath), StringComparison.Ordinal))
+                {
+                    _igdbStatusLabel.Text =
+                        $"Screenshot asset {Path.GetFileName(targetPath)} changed while IGDB was downloading. " +
+                        "The downloaded screenshots were not saved. Retry the download to avoid overwriting newer artwork.";
+                    return;
+                }
+            }
+
+            // Load the current file only after confirming it has not changed during the
+            // network awaits. This preserves edits made by another workflow or app instance.
+            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            for (int i = 0; i < saved; i++)
+            {
+                using var ms = new MemoryStream(downloadedImages[i]);
                 using var bitmap = new Bitmap(ms);
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
-                saved++;
             }
 
             int savedFolders = SaveImagesToFolders(assetFile, fileName, targetFolders, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
