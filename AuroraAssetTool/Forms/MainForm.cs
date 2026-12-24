@@ -2187,10 +2187,9 @@ public sealed partial class MainForm : Form
     /// <summary>
     /// Fetches x360db's metadata for the current Title ID, compares it against what's already
     /// in content.db, shows exactly what would change, and only writes if the user confirms.
-    /// GenreFlag/LiveRating are deliberately left untouched - those are Xbox Live's own encoded
-    /// bitflag/rating systems and there's no verified mapping from x360db's plain-text genre
-    /// list or user rating onto them, so guessing would risk writing wrong values into a real
-    /// library database rather than just a missing image.
+    /// GenreFlag and LiveRaters are deliberately left untouched because x360db does not
+    /// provide the verified encoded genre flags or a rating-count value. Its user_rating is an
+    /// average score and is written only to LiveRating after the user reviews the preview.
     /// </summary>
     private async Task ApplyX360DbMetadataToContentDbAsync()
     {
