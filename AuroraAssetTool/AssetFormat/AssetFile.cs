@@ -433,11 +433,14 @@ public sealed class AssetFile
     /// </summary>
     public void Save(string path)
     {
-        string tempPath = path + ".tmp";
+        string destinationPath = Path.GetFullPath(path);
+        string directory = Path.GetDirectoryName(destinationPath)!;
+        string tempPath = Path.Combine(directory,
+            $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.tmp");
         try
         {
             WriteTo(tempPath);
-            File.Move(tempPath, path, overwrite: true);
+            File.Move(tempPath, destinationPath, overwrite: true);
         }
         catch
         {
@@ -448,7 +451,7 @@ public sealed class AssetFile
 
     private void WriteTo(string path)
     {
-        using var stream = File.Create(path);
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         using var writer = new BinaryWriter(stream);
 
         uint assetTypesFlag = 0;
@@ -480,6 +483,8 @@ public sealed class AssetFile
 
         writer.BaseStream.Position = HeaderSize;
         writer.Write(_imageData);
+        writer.Flush();
+        stream.Flush(flushToDisk: true);
     }
 
     // --- endian swap helpers ---
