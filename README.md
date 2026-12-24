@@ -18,7 +18,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 1. Download a Windows x64 package from [Releases](https://github.com/mamamiagit/Aurorix/releases/latest).
 2. Choose the package that matches your setup:
-   - **Framework-dependent:** smaller download. Requires the [ .NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
+   - **Framework-dependent:** smaller download. Requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
    - **Self-contained:** includes the runtime and does not require a separate .NET installation.
 3. Extract the ZIP file to a folder.
 4. Run `Aurorix.exe`.
@@ -68,7 +68,7 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 | Use | Requirement |
 |---|---|
-| Run the framework-dependent package | Windows and [ .NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) |
+| Run the framework-dependent package | Windows and [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) |
 | Run the self-contained package | Windows x64 |
 | Build from source | Windows and .NET 10 SDK |
 | Retrieve IGDB screenshots | Twitch developer Client ID and Client Secret |
