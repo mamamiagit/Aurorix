@@ -112,7 +112,7 @@ public sealed class ContentDbBatchTests : IDisposable
             "Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
 
         Assert.Equal(15, changes.Count);
-        Assert.Contains(changes, change => change.Table == "ContentItems" && change.RowIndex == 2);
+        Assert.Contains(changes, change => change.Table == "ContentItems" && change.RowIndex == 2 && change.RowId == 6);
     }
 
     [Fact]
@@ -133,6 +133,8 @@ public sealed class ContentDbBatchTests : IDisposable
         Assert.Equal(15, halo.Changes.Count);
         Assert.Equal(10, halo.Changes.Count(c => c.Table == "ContentItems"));
         Assert.Equal(5, halo.Changes.Count(c => c.Table == "DvdCache"));
+        Assert.All(halo.Changes.Where(c => c.Table == "ContentItems" && c.RowIndex == 2),
+            change => Assert.Equal(6, change.RowId));
 
         var singlePreview = ContentDbUpdater.PreviewChanges(_dbPath, "4D5307E6",
             "Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
