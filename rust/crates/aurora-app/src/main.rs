@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
 
 enum OnlineResult {
     Info(Box<Option<GameInfo>>),
-    Artwork(Option<Vec<u8>>, usize),
+    Artwork(Option<Vec<u8>>, usize, u64, String),
     IgdbScreenshots(Vec<String>),
 }
 
@@ -16,6 +16,7 @@ enum OnlineResult {
 struct AuroraApp {
     active_tab: AppTab,
     asset: Option<AssetFile>,
+    asset_generation: u64,
     selected_slot: usize,
     preview: Option<egui::TextureHandle>,
     status: String,
@@ -79,6 +80,7 @@ impl AuroraApp {
         match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(AssetFile::read) {
             Ok(asset) => {
                 self.asset = Some(asset);
+                self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = format!("Loaded {}", path.display());
                 self.refresh_preview(ctx);
             }
@@ -111,6 +113,7 @@ impl AuroraApp {
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
+                self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = format!("Encoded {}x{} image into slot {}", image.width(), image.height(), self.selected_slot);
                 self.refresh_preview(ctx);
             }
@@ -167,10 +170,11 @@ impl AuroraApp {
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
         let id = self.title_id.clone();
         let destination_slot = kind.asset_slot();
+        let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.download_artwork(&id, kind))
-                .map(|bytes| OnlineResult::Artwork(bytes, destination_slot)).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, destination_slot, asset_generation, id.clone())).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -197,11 +201,13 @@ impl AuroraApp {
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
         let destination_slot = self.selected_slot;
+        let asset_generation = self.asset_generation;
+        let title_id = self.title_id.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
-                .map(|bytes| OnlineResult::Artwork(Some(bytes), destination_slot)).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(Some(bytes), destination_slot, asset_generation, title_id)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -210,10 +216,11 @@ impl AuroraApp {
 
     fn start_xboxunity_icon_download(&mut self) {
         let id = self.title_id.clone();
+        let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = XboxUnityClient::new().and_then(|client| client.download_icon(&id))
-                .map(|bytes| OnlineResult::Artwork(bytes, 0)).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone())).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -250,8 +257,13 @@ impl AuroraApp {
                 };
                 self.online_rx = None;
             }
-            Ok(Ok(OnlineResult::Artwork(bytes, destination_slot))) => {
+            Ok(Ok(OnlineResult::Artwork(bytes, destination_slot, asset_generation, request_title_id))) => {
                 self.online_rx = None;
+                if asset_generation != self.asset_generation ||
+                    !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+                    self.online_status = "The open asset or Title ID changed while the download was running. The result was discarded.".into();
+                    return;
+                }
                 match bytes {
                     Some(bytes) => match image::load_from_memory(&bytes) {
                         Ok(image) => {
