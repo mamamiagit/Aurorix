@@ -40,9 +40,11 @@ public sealed class X360DbClient : IDisposable
     {
         _primaryBase = (primaryBaseUri?.ToString() ?? ProductionPrimaryBase).TrimEnd('/');
         _fallbackBase = (fallbackBaseUri?.ToString() ?? ProductionFallbackBase).TrimEnd('/');
+        // Marketplace URLs come from external metadata. Disable automatic redirects so a
+        // trusted Xbox CDN URL cannot redirect this desktop client to an arbitrary host.
         _http = new HttpClient(handler ?? (primaryBaseUri?.IsLoopback == true
-            ? new HttpClientHandler { UseProxy = false }
-            : new HttpClientHandler()))
+            ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
+            : new HttpClientHandler { AllowAutoRedirect = false }))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
