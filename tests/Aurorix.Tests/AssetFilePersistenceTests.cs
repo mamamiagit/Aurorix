@@ -80,8 +80,11 @@ public sealed class AssetFilePersistenceTests : IDisposable
     public void LoadOrCreate_RejectsUnsupportedVersionWithoutTreatingFileAsDamage()
     {
         byte[] header = new byte[2048];
-        header[0..4] = [0x52, 0x58, 0x45, 0x41];
-        header[4..8] = [0x00, 0x00, 0x00, 0x02];
+        header[0] = 0x52;
+        header[1] = 0x58;
+        header[2] = 0x45;
+        header[3] = 0x41;
+        header[7] = 0x02;
         File.WriteAllBytes(_assetPath, header);
 
         bool wasDamaged = false;
