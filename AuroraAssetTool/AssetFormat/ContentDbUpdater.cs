@@ -90,12 +90,11 @@ public static class ContentDbUpdater
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
+        var existingTables = TablesWithMetadata.Where(table => TableExists(connection, table)).ToList();
         using var transaction = connection.BeginTransaction();
 
-        foreach (string table in TablesWithMetadata)
+        foreach (string table in existingTables)
         {
-            if (!TableExists(connection, table)) continue;
-
             using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
 
