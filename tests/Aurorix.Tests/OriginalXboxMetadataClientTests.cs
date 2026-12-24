@@ -4,11 +4,63 @@ using System.Security;
 using System.Text;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
+using Microsoft.Data.Sqlite;
 
 namespace AuroraAssetTool.Tests;
 
 public sealed class OriginalXboxMetadataClientTests
 {
+    [Fact]
+    public async Task SqliteCacheValidation_RejectsNonDatabaseContent()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-invalid-{Guid.NewGuid():N}.db");
+        try
+        {
+            await File.WriteAllTextAsync(path, "<html>upstream error</html>");
+            Assert.False(await ValidateSqliteCacheAsync(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteCacheValidation_AcceptsHealthyDatabase()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-valid-{Guid.NewGuid():N}.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE Metadata (Id INTEGER PRIMARY KEY);";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            Assert.True(await ValidateSqliteCacheAsync(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private static Task<bool> ValidateSqliteCacheAsync(string path)
+    {
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "IsValidSqliteDatabaseAsync", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+        return (Task<bool>)method!.Invoke(null, new object[] { path, CancellationToken.None })!;
+    }
+
     [Fact]
     public void SynopsisLookup_CleansRegionalSuffixesAndMergesAcrossWorksheets()
     {
