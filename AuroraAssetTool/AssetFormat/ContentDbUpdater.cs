@@ -230,6 +230,8 @@ public static class ContentDbUpdater
         foreach (var item in items)
         {
             long titleId = HexTitleIdToDecimal(item.HexTitleId);
+            string? currentName = null;
+            var changes = new List<ContentDbFieldChange>();
 
             foreach (string table in tables)
             {
@@ -243,8 +245,6 @@ public static class ContentDbUpdater
                 using var reader = cmd.ExecuteReader();
                 if (!reader.Read()) continue;
 
-                string? currentName = reader.IsDBNull(0) ? null : reader.GetString(0);
-                var changes = new List<ContentDbFieldChange>();
                 currentName ??= reader.IsDBNull(0) ? null : reader.GetString(0);
                 AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), item.Metadata.TitleName, table);
                 AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), item.Metadata.Description, table);
@@ -253,8 +253,10 @@ public static class ContentDbUpdater
                 AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), item.Metadata.ReleaseDate, table);
                 if (hasLiveRating || hasLiveRaters)
                     AddRatingChanges(changes, reader, columns, 5, item.Metadata, table);
-
             }
+
+            if (changes.Count > 0)
+                results.Add(new ContentDbBatchChange(item.HexTitleId, currentName, changes));
         }
 
         return results;
