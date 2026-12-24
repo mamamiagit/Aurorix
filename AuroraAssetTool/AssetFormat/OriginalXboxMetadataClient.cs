@@ -22,7 +22,7 @@ public sealed record OriginalXboxGameInfo(
 /// </summary>
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
-    private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
+    private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
