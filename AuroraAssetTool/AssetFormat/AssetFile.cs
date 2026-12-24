@@ -70,6 +70,19 @@ public sealed class AssetFile
         }
     }
 
+    /// <summary>
+    /// Loads an existing asset without silently treating corruption as an empty file.
+    /// Use this when an operation must preserve unrelated artwork slots.
+    /// </summary>
+    public static AssetFile LoadOrCreatePreservingExisting(string path)
+    {
+        var file = LoadOrCreate(path, out bool wasDamaged);
+        if (wasDamaged)
+            throw new InvalidDataException(
+                $"'{path}' is damaged. Refusing to replace it because unrelated artwork could be lost.");
+        return file;
+    }
+
     public static AssetFile Load(string path)
     {
         using var stream = File.OpenRead(path);
