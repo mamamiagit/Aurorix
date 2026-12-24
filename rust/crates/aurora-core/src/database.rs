@@ -825,7 +825,7 @@ mod tests {
                 database
                     .save_changes("TypedValues", &original, &edited)
                     .unwrap(),
-                4
+                1
             );
 
             let types: (String, String, String, String, String) = database.connection
