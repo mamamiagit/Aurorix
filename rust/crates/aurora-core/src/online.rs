@@ -198,6 +198,32 @@ impl X360DbClient {
     }
 }
 
+fn normalize_search_name(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn build_igdb_search_query(game_name: &str, max_results: usize) -> Result<String> {
+    if !(1..=500).contains(&max_results) {
+        return Err(AssetError::Online(
+            "IGDB screenshot result limits must be between 1 and 500".into(),
+        ));
+    }
+    let normalized = normalize_search_name(game_name);
+    if normalized.is_empty() {
+        return Err(AssetError::Online("a game name is required for IGDB search".into()));
+    }
+    let escaped = normalized.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!(
+        "search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit {max_results};"
+    ))
+}
+
 fn normalize_title_id(value: &str) -> Result<String> {
     let value = value.trim();
     let value = value
@@ -358,9 +384,8 @@ impl IgdbClient {
         game_name: &str,
         max_results: usize,
     ) -> Result<Vec<String>> {
+        let body = build_igdb_search_query(game_name, max_results)?;
         let token = self.access_token()?;
-        let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
-        let body = format!("search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit 10;");
         let response = self
             .http
             .post("https://api.igdb.com/v4/games")
@@ -381,7 +406,7 @@ impl IgdbClient {
             .map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
         Ok(Self::extract_exact_game_screenshots(
             &json,
-            game_name,
+            &normalize_search_name(game_name),
             max_results,
         ))
     }
@@ -451,6 +476,22 @@ impl IgdbClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn igdb_search_query_escapes_control_characters_and_uses_requested_limit() {
+        let query = build_igdb_search_query("Halo 2\n\"; drop\\table", 4).unwrap();
+        assert!(!query.contains('\n'));
+        assert!(query.contains("limit 4;"));
+        assert!(query.contains("\\\""));
+        assert!(query.contains("\\\\"));
+    }
+
+    #[test]
+    fn igdb_search_query_rejects_empty_names_and_invalid_limits() {
+        assert!(build_igdb_search_query("Halo 2", 0).is_err());
+        assert!(build_igdb_search_query("Halo 2", 501).is_err());
+        assert!(build_igdb_search_query("\n\t", 10).is_err());
+    }
 
     #[test]
     fn title_ids_are_normalized_and_validated() {
