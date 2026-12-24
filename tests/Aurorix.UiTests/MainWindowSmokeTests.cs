@@ -58,8 +58,7 @@ public sealed class MainWindowSmokeTests
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
 
-            var desktop = automation.GetDesktop();
-            var window = WaitForMainWindow(desktop, TimeSpan.FromSeconds(30));
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
             Assert.Equal("Aurorix", window!.Name);
 
@@ -122,22 +121,4 @@ public sealed class MainWindowSmokeTests
         }
     }
 
-    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForMainWindow(
-        FlaUI.Core.AutomationElements.AutomationElement desktop,
-        TimeSpan timeout)
-    {
-        var timer = Stopwatch.StartNew();
-        while (timer.Elapsed < timeout)
-        {
-            var element = desktop.FindFirstDescendant(cf =>
-                cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)));
-
-            if (element is not null)
-                return element;
-
-            Thread.Sleep(250);
-        }
-
-        return null;
-    }
 }
