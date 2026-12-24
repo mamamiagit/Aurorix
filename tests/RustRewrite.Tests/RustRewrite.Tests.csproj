@@ -30,6 +30,7 @@
     <Compile Include="..\Aurorix.Tests\Bc3CodecTests.cs" Link="Bc3CodecTests.cs" />
     <Compile Include="..\Aurorix.Tests\Bc3ColorQualityTests.cs" Link="Bc3ColorQualityTests.cs" />
     <Compile Include="..\Aurorix.Tests\ImageIOTests.cs" Link="ImageIOTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AppSettingsTests.cs" Link="AppSettingsTests.cs" />
     <Compile Include="SqliteTableEditorTests.cs" />
     <Compile Include="SqliteTableEditorTypeTests.cs" />
     <Compile Include="ContentDbTitleIdTests.cs" />
