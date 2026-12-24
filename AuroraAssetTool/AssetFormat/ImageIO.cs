@@ -68,10 +68,10 @@ public static class ImageIO
     private static Bitmap ToBitmap(SKBitmap skBitmap)
     {
         var bitmap = new Bitmap(skBitmap.Width, skBitmap.Height, PixelFormat.Format32bppArgb);
-        var rect = new Rectangle(0, 0, skBitmap.Width, skBitmap.Height);
-        var bitmapData = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         try
         {
+            var rect = new Rectangle(0, 0, skBitmap.Width, skBitmap.Height);
+            var bitmapData = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             try
             {
                 for (int y = 0; y < skBitmap.Height; y++)
