@@ -27,6 +27,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private readonly bool _ownsHttpClient;
     private readonly SemaphoreSlim _cacheGate = new(1, 1);
     private readonly string _cache;
+    private readonly object _synopsisIndexLock = new();
+    private Dictionary<string, SynopsisFields>? _synopsisIndex;
+    private DateTime _synopsisIndexLastWriteUtc;
+    private long _synopsisIndexLength = -1;
 
     public OriginalXboxMetadataClient()
         : this(null, null)
@@ -58,7 +62,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
         string gameName = CleanDisplayName(title.Name);
         string workbookPath = await GetCachedFileAsync("XboxWorldwideGameInfo.xlsx", SynopsisUrl, cancellationToken);
-        var metadata = await Task.Run(() => FindSynopsis(workbookPath, gameName), cancellationToken);
+        var metadata = await Task.Run(() => FindSynopsisCached(workbookPath, gameName), cancellationToken);
 
         return new OriginalXboxGameInfo(id, gameName, metadata.Description,
             metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
@@ -128,6 +132,14 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         }
 
                         File.Move(temp, path, true);
+                        if (validateWorkbook)
+                        {
+                            lock (_synopsisIndexLock)
+                            {
+                                _synopsisIndex = null;
+                                _synopsisIndexLength = -1;
+                            }
+                        }
                         return path;
                     }
                     catch
@@ -341,15 +353,41 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     private sealed record SynopsisFields(string? Description, string? Publisher, string? Developer, string? ReleaseDate, string? Genre);
 
+    private SynopsisFields FindSynopsisCached(string workbookPath, string gameName)
+    {
+        var file = new FileInfo(workbookPath);
+        lock (_synopsisIndexLock)
+        {
+            if (_synopsisIndex is null ||
+                _synopsisIndexLength != file.Length ||
+                _synopsisIndexLastWriteUtc != file.LastWriteTimeUtc)
+            {
+                _synopsisIndex = BuildSynopsisIndex(workbookPath);
+                _synopsisIndexLength = file.Length;
+                _synopsisIndexLastWriteUtc = file.LastWriteTimeUtc;
+            }
+
+            return _synopsisIndex.TryGetValue(NormalizeSynopsisTitle(gameName), out var metadata)
+                ? metadata
+                : new SynopsisFields(null, null, null, null, null);
+        }
+    }
+
     private static SynopsisFields FindSynopsis(string workbookPath, string gameName)
+    {
+        var index = BuildSynopsisIndex(workbookPath);
+        return index.TryGetValue(NormalizeSynopsisTitle(gameName), out var metadata)
+            ? metadata
+            : new SynopsisFields(null, null, null, null, null);
+    }
+
+    private static Dictionary<string, SynopsisFields> BuildSynopsisIndex(string workbookPath)
     {
         using var archive = ZipFile.OpenRead(workbookPath);
         var shared = ReadSharedStrings(archive);
-        string target = NormalizeSynopsisTitle(gameName);
-        SynopsisFields? best = null;
+        var index = new Dictionary<string, SynopsisFields>(StringComparer.Ordinal);
 
-        // The workbook is regional. Search every worksheet and merge non-empty values.
-        // Returning the first match loses metadata when that region's row is incomplete.
+        // Parse each worksheet once and merge regional rows into a normalized title index.
         foreach (var sheetEntry in archive.Entries
             .Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
                      && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
@@ -390,27 +428,33 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
             foreach (var row in rows.Skip(headerIndex + 1))
             {
-                if (!row.TryGetValue(titleCol, out string? candidate) ||
-                    !string.Equals(NormalizeSynopsisTitle(candidate), target, StringComparison.Ordinal))
+                if (!row.TryGetValue(titleCol, out string? candidate))
+                    continue;
+
+                string normalizedTitle = NormalizeSynopsisTitle(candidate);
+                if (normalizedTitle.Length == 0)
                     continue;
 
                 var found = new SynopsisFields(Get(row, descriptionCol), Get(row, publisherCol),
                     Get(row, developerCol), Get(row, releaseCol), Get(row, genreCol));
 
-                best = new SynopsisFields(
-                    best?.Description ?? found.Description,
-                    best?.Publisher ?? found.Publisher,
-                    best?.Developer ?? found.Developer,
-                    best?.ReleaseDate ?? found.ReleaseDate,
-                    best?.Genre ?? found.Genre);
-
-                if (best.Description is not null && best.Publisher is not null &&
-                    best.Developer is not null && best.ReleaseDate is not null && best.Genre is not null)
-                    return best;
+                if (index.TryGetValue(normalizedTitle, out var previous))
+                {
+                    index[normalizedTitle] = new SynopsisFields(
+                        previous.Description ?? found.Description,
+                        previous.Publisher ?? found.Publisher,
+                        previous.Developer ?? found.Developer,
+                        previous.ReleaseDate ?? found.ReleaseDate,
+                        previous.Genre ?? found.Genre);
+                }
+                else
+                {
+                    index.Add(normalizedTitle, found);
+                }
             }
         }
 
-        return best ?? new SynopsisFields(null, null, null, null, null);
+        return index;
     }
 
     private static string? Get(Dictionary<int, string?> row, int column) =>
