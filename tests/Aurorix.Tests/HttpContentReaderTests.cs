@@ -57,6 +57,40 @@ public sealed class HttpContentReaderTests
         Assert.Equal(8, destination.Length);
     }
 
+    [Fact]
+    public async Task ReadLimitedAsync_TimesOutWhenTheResponseBodyStopsProducingBytes()
+    {
+        using var content = new StreamContent(new StallingReadStream());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            HttpContentReader.ReadLimitedAsync(
+                content,
+                8,
+                timeout: TimeSpan.FromMilliseconds(50)));
+    }
+
+    private sealed class StallingReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
     private sealed class NonSeekableReadStream(byte[] bytes) : Stream
     {
         private readonly MemoryStream _inner = new(bytes);
