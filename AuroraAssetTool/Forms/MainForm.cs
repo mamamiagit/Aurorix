@@ -78,6 +78,7 @@ public sealed partial class MainForm : Form
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
     private string? _searchTitleId;
+    private int _coverSearchGeneration;
     private int _currentCoverIndex = -1;
 
     // Top-level menu / tab tracking
@@ -1131,11 +1132,12 @@ public sealed partial class MainForm : Form
 
     private void ApplyCoverFile(string path)
     {
-        if (_loadedCoverFile is null)
-        {
-            LoadCoverAsset();
-            if (_loadedCoverFile is null) return; // LoadCoverAsset already showed the error
-        }
+        // Always reload the file for the current Title ID and GameData folder. The cached
+        // object may belong to a previously selected game.
+        _loadedCoverFile = null;
+        _loadedCoverPath = null;
+        LoadCoverAsset();
+        if (_loadedCoverFile is null) return; // LoadCoverAsset already showed the error
 
         try
         {
@@ -1154,6 +1156,8 @@ public sealed partial class MainForm : Form
             _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
+            if (savedCount == 0)
+                throw new IOException("No matching GameData folders were found. The cover was not saved.");
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
             _coverStatusLabel.Text = savedCount > 1
                 ? $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}) to {savedCount} matching folders."
@@ -1232,11 +1236,11 @@ public sealed partial class MainForm : Form
 
     private void ApplyBackgroundFile(string path)
     {
-        if (_loadedBackgroundFile is null)
-        {
-            LoadBackgroundAsset();
-            if (_loadedBackgroundFile is null) return;
-        }
+        // Reload for the currently selected game instead of reusing a previous game's asset.
+        _loadedBackgroundFile = null;
+        _loadedBackgroundPath = null;
+        LoadBackgroundAsset();
+        if (_loadedBackgroundFile is null) return;
 
         try
         {
@@ -1245,6 +1249,8 @@ public sealed partial class MainForm : Form
             _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
+            if (savedCount == 0)
+                throw new IOException("No matching GameData folders were found. The background was not saved.");
             _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1618,6 +1624,7 @@ public sealed partial class MainForm : Form
             return;
         }
 
+        int searchGeneration = ++_coverSearchGeneration;
         _searchResults = new List<CoverInfo>();
         _searchTitleId = titleId;
         _currentCoverIndex = -1;
@@ -1638,6 +1645,13 @@ public sealed partial class MainForm : Form
         try
         {
             var covers = await _xboxUnity.GetCoversAsync(titleId);
+            if (searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             if (covers.Count == 0)
             {
                 _onlineStatusLabel.Text = "No covers found for this Title ID.";
@@ -1652,6 +1666,13 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
+            if (searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             _onlineStatusLabel.Text = $"Search failed: {ex.Message} (XboxUnity may be down right now - try again later)";
             _slideCounterLabel.Text = "Search failed";
         }
