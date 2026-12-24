@@ -7,20 +7,13 @@ namespace AuroraAssetTool.AssetFormat;
 
 /// <summary>
 /// Loads image files into a System.Drawing.Bitmap for use with PictureBox/AssetFile.
-/// Windows' built-in image codecs (what System.Drawing uses on its own) don't understand
-/// WebP at all, so this goes through SkiaSharp - a long-established, stable cross-platform
-/// image library - for decoding, then converts the result into a normal Bitmap.
+/// SkiaSharp handles formats such as WebP that the Windows GDI+ codecs do not support.
 /// </summary>
 public static class ImageIO
 {
     public const string OpenFileDialogFilter =
         "Images (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif";
 
-    /// <summary>
-    /// Standard size for Aurora cover art. This matches XboxUnity's own "Large" cover archive
-    /// size (900x600) - the same size covers already arrive at when fetched via Online Assets -
-    /// so manually-supplied covers end up consistent with those.
-    /// </summary>
     public const int AuroraCoverWidth = 900;
     public const int AuroraCoverHeight = 600;
 
@@ -44,7 +37,8 @@ public static class ImageIO
     }
 
     /// <summary>
-    /// Decodes image bytes into a bitmap that no longer depends on the source stream's lifetime.
+    /// Decodes image bytes into a detached bitmap. Dimensions are inspected before the full
+    /// image is decoded, and the returned bitmap does not depend on the input buffer's lifetime.
     /// </summary>
     public static Bitmap LoadBitmap(byte[] imageBytes)
     {
@@ -54,9 +48,9 @@ public static class ImageIO
             ?? throw new InvalidDataException("Couldn't read image data.");
         ValidateDimensions(codec.Info.Width, codec.Info.Height, "image data");
 
-        using var bitmap = SKBitmap.Decode(imageBytes)
+        using var skBitmap = SKBitmap.Decode(imageBytes)
             ?? throw new InvalidDataException("Couldn't decode image data.");
-        return ToBitmap(bitmap);
+        return ToBitmap(skBitmap);
     }
 
     /// <summary>Loads any supported image format (including WebP) into a System.Drawing.Bitmap.</summary>
@@ -66,9 +60,9 @@ public static class ImageIO
             ?? throw new InvalidDataException($"Couldn't read image header: {path}");
         ValidateDimensions(codec.Info.Width, codec.Info.Height, path);
 
-        using var bitmap = SKBitmap.Decode(path)
+        using var skBitmap = SKBitmap.Decode(path)
             ?? throw new InvalidDataException($"Couldn't decode image: {path}");
-        return ToBitmap(bitmap);
+        return ToBitmap(skBitmap);
     }
 
     private static Bitmap ToBitmap(SKBitmap skBitmap)
@@ -107,28 +101,37 @@ public static class ImageIO
 
     /// <summary>
     /// Scales the source image to fit within targetWidth x targetHeight while preserving its
-    /// aspect ratio (no stretching/distortion), then centers it on a canvas of exactly that
-    /// size with transparent padding on whichever sides are needed.
+    /// aspect ratio, then centers it on a transparent canvas of exactly that size.
     /// </summary>
     public static Bitmap ResizeToFit(Bitmap source, int targetWidth, int targetHeight)
     {
+        ArgumentNullException.ThrowIfNull(source);
+        if (targetWidth <= 0) throw new ArgumentOutOfRangeException(nameof(targetWidth));
+        if (targetHeight <= 0) throw new ArgumentOutOfRangeException(nameof(targetHeight));
+
         double scale = Math.Min((double)targetWidth / source.Width, (double)targetHeight / source.Height);
         int newWidth = Math.Max(1, (int)Math.Round(source.Width * scale));
         int newHeight = Math.Max(1, (int)Math.Round(source.Height * scale));
 
         var result = new Bitmap(targetWidth, targetHeight, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(result))
+        try
         {
-            g.Clear(Color.Transparent);
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.CompositingQuality = CompositingQuality.HighQuality;
-            g.SmoothingMode = SmoothingMode.HighQuality;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using var graphics = Graphics.FromImage(result);
+            graphics.Clear(Color.Transparent);
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.CompositingQuality = CompositingQuality.HighQuality;
+            graphics.SmoothingMode = SmoothingMode.HighQuality;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
             int x = (targetWidth - newWidth) / 2;
             int y = (targetHeight - newHeight) / 2;
-            g.DrawImage(source, x, y, newWidth, newHeight);
+            graphics.DrawImage(source, x, y, newWidth, newHeight);
+            return result;
         }
-        return result;
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 }
