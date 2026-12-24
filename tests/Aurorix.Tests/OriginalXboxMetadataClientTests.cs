@@ -12,36 +12,6 @@ namespace AuroraAssetTool.Tests;
 public sealed class OriginalXboxMetadataClientTests
 {
     [Fact]
-    public async Task OriginalXboxLookup_UsesCanonicalMobCatDatabaseHost()
-    {
-        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-host-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(cacheDirectory);
-        try
-        {
-            Uri? requestedUri = null;
-            using var handler = new StubHttpMessageHandler((request, _) =>
-            {
-                requestedUri = request.RequestUri;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-            });
-            using var http = new HttpClient(handler);
-            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
-
-            await Assert.ThrowsAsync<HttpRequestException>(() =>
-                client.GetGameInfoAsync("4D530004"));
-
-            Assert.NotNull(requestedUri);
-            Assert.Equal("www.mobcat.zip", requestedUri!.Host);
-            Assert.Equal("/XboxIDs/titleIDs.db", requestedUri.AbsolutePath);
-            Assert.Equal(Uri.UriSchemeHttps, requestedUri.Scheme);
-        }
-        finally
-        {
-            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
-        }
-    }
-
-    [Fact]
     public async Task SqliteCacheValidation_RejectsNonDatabaseContent()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-invalid-{Guid.NewGuid():N}.db");
@@ -81,6 +51,163 @@ public sealed class OriginalXboxMetadataClientTests
         finally
         {
             if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_TimesOutWhenResponseBodyStopsProducingBytes()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-stalled-body-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new BlockingReadStream())
+                }));
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(150) };
+            using var client = new OriginalXboxMetadataClient(http, directory);
+
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Equal(2, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(directory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_RejectsUnknownLengthStreamsThatExceedTheConfiguredLimit()
+    {
+        using var input = new MemoryStream(new byte[9]);
+        using var output = new MemoryStream();
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "CopyStreamBoundedAsync", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        var copy = (Task)method!.Invoke(null,
+            new object[] { input, output, 8L, CancellationToken.None })!;
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => copy);
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public async Task MetadataDownload_AllowsPayloadExactlyAtConfiguredLimit()
+    {
+        byte[] payload = Enumerable.Range(0, 8).Select(value => (byte)value).ToArray();
+        using var input = new MemoryStream(payload);
+        using var output = new MemoryStream();
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "CopyStreamBoundedAsync", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        await (Task)method!.Invoke(null,
+            new object[] { input, output, 8L, CancellationToken.None })!;
+
+        Assert.Equal(payload, output.ToArray());
+    }
+
+    [Fact]
+    public async Task OriginalXboxLookup_UsesCanonicalMobCatPrimaryHostBeforeFallback()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-primary-host-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        var requestedUris = new List<Uri>();
+        try
+        {
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                requestedUris.Add(request.RequestUri!);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.GetGameInfoAsync("4D530004"));
+
+            Assert.NotEmpty(requestedUris);
+            Assert.Equal("www.mobcat.zip", requestedUris[0].Host);
+            Assert.Contains(requestedUris, uri => uri.Host == "raw.githubusercontent.com");
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MobCatDatabase_UsesGitHubFallbackWhenWebsiteReturnsInvalidContent()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-source-fallback-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string sourcePath = Path.Combine(directory, "source.db");
+        string cacheDirectory = Path.Combine(directory, "cache");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            await using (var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder { DataSource = sourcePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT, Publisher TEXT);
+                    INSERT INTO TitleIDs (TitleId, Full_Name, Publisher)
+                    VALUES ('4D530004', 'Halo: Combat Evolved', 'Microsoft');
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            byte[] validDatabase = await File.ReadAllBytesAsync(sourcePath);
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri!.Host == "www.mobcat.zip")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("<html>provider maintenance</html>")
+                    });
+                }
+
+                if (request.RequestUri.Host == "raw.githubusercontent.com")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(validDatabase)
+                    });
+                }
+
+                throw new InvalidOperationException($"Unexpected metadata URL: {request.RequestUri}");
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var method = typeof(OriginalXboxMetadataClient).GetMethod(
+                "GetMobCatDatabaseAsync", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(method);
+            string result = await (Task<string>)method!.Invoke(client, new object[] { CancellationToken.None })!;
+
+            Assert.Equal(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db"), result);
+            Assert.True(await ValidateSqliteCacheAsync(result));
+            Assert.Equal(3, handler.RequestCount);
+            Assert.Equal(2, handler.Requests.Count(url => url.Contains("mobcat.zip", StringComparison.Ordinal)));
+            Assert.Single(handler.Requests.Where(url => url.Contains("raw.githubusercontent.com", StringComparison.Ordinal)));
+            await using var verify = new SqliteConnection($"Data Source={result};Mode=ReadOnly;Pooling=False");
+            await verify.OpenAsync();
+            await using var query = verify.CreateCommand();
+            query.CommandText = "SELECT Full_Name FROM TitleIDs WHERE TitleId = '4D530004'";
+            Assert.Equal("Halo: Combat Evolved", await query.ExecuteScalarAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
     }
 
@@ -375,6 +502,38 @@ public sealed class OriginalXboxMetadataClientTests
             new[] { "Game Name", "Synopsis" },
             new[] { "Example Game", "Example synopsis" }
         });
+    }
+
+    private sealed class BlockingReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class StubHttpMessageHandler(
