@@ -119,7 +119,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     return false;
             }
 
-            await using var connection = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            };
+            await using var connection = new SqliteConnection(connectionString.ToString());
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA quick_check";
