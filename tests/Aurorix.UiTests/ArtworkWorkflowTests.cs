@@ -119,8 +119,10 @@ public sealed class ArtworkWorkflowTests
                     $"The selected file-name control did not contain the fixture path. Expected '{sourceImage}', actual '{enteredPath}'. Dialog controls:{Environment.NewLine}{controls}");
             }
 
+            // The common dialog also exposes a separate "Open" drop-down button.
+            // Native button ID 1 is the actual confirmation button.
             var openButton = WaitForElement(fileDialog,
-                cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Button)),
+                cf => cf.ByAutomationId("1").And(cf.ByName("Open")).And(cf.ByControlType(ControlType.Button)),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(openButton);
             openButton!.Patterns.Invoke.Pattern.Invoke();
