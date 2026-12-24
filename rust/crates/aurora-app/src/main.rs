@@ -274,7 +274,8 @@ impl AuroraApp {
 
     fn block_if_online_request_running(&mut self) -> bool {
         if self.online_rx.is_some() {
-            self.online_status = "An online request is already running. Wait for it to finish.".into();
+            self.online_status =
+                "An online request is already running. Wait for it to finish.".into();
             true
         } else {
             false
@@ -1070,8 +1071,8 @@ mod database_backup_path_tests {
 
 #[cfg(test)]
 mod online_poll_tests {
-    use eframe::egui;
     use super::AuroraApp;
+    use eframe::egui;
     use std::{sync::mpsc, time::Duration};
 
     #[test]
