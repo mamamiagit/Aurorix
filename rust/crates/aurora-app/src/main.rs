@@ -1072,7 +1072,6 @@ mod database_backup_path_tests {
 #[cfg(test)]
 mod online_poll_tests {
     use super::AuroraApp;
-    use eframe::egui;
     use std::{sync::mpsc, time::Duration};
 
     #[test]
