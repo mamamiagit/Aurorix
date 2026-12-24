@@ -204,8 +204,9 @@ fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
     {
         url.set_scheme("https")
             .map_err(|_| AssetError::Online("could not upgrade Marketplace URL to HTTPS".into()))?;
-        url.set_port(None)
-            .map_err(|_| AssetError::Online("could not remove the HTTP port from Marketplace URL".into()))?;
+        url.set_port(None).map_err(|_| {
+            AssetError::Online("could not remove the HTTP port from Marketplace URL".into())
+        })?;
     }
     if url.scheme() != "https" {
         return Err(AssetError::Online(
