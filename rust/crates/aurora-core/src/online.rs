@@ -209,6 +209,12 @@ fn normalize_title_id(value: &str) -> Result<String> {
 }
 
 /// XboxUnity's public artwork endpoints. These endpoints are community-operated and may be unavailable.
+const XBOXUNITY_RESOURCES_BASE: &str = "https://xboxunity.net/Resources/Lib";
+
+fn xboxunity_resource_url(resource: &str) -> String {
+    format!("{XBOXUNITY_RESOURCES_BASE}/{resource}")
+}
+
 pub struct XboxUnityClient {
     http: Client,
 }
@@ -226,7 +232,7 @@ impl XboxUnityClient {
     /// Downloads the public 64x64 PNG icon for a Title ID, if the service has one.
     pub fn download_icon(&self, title_id: &str) -> Result<Option<Vec<u8>>> {
         let id = normalize_title_id(title_id)?;
-        let url = format!("https://xboxunity.net/Resources/Lib/Icon.php?tid={id}");
+        let url = xboxunity_resource_url(&format!("Icon.php?tid={id}"));
         match self.http.get(url).send() {
             Ok(response) if response.status().is_success() => response
                 .bytes()
@@ -242,7 +248,9 @@ impl XboxUnityClient {
     /// Resolves the display name for a Title ID, preferring an exact ID match.
     pub fn lookup_title_name(&self, title_id: &str) -> Result<Option<String>> {
         let id = normalize_title_id(title_id)?;
-        let url = format!("https://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0");
+        let url = xboxunity_resource_url(&format!(
+            "TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0"
+        ));
         let response = self
             .http
             .get(url)
@@ -446,6 +454,15 @@ impl IgdbClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xboxunity_resource_urls_use_https() {
+        let url = reqwest::Url::parse(&xboxunity_resource_url("Icon.php?tid=4D5307E6"))
+            .expect("valid XboxUnity URL");
+
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("xboxunity.net"));
+    }
 
     #[test]
     fn title_ids_are_normalized_and_validated() {
