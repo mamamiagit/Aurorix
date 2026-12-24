@@ -72,7 +72,7 @@ public sealed partial class MainForm : Form
     // The Online Assets tab has ONE status line; these two names just point at it.
     private Label _x360DbStatusLabel => _onlineStatusLabel;
     private readonly XboxUnityClient _xboxUnity;
-    private readonly X360DbClient _x360Db = new();
+    private readonly X360DbClient _x360Db;
     private readonly OriginalXboxMetadataClient _originalXbox = new();
     private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
@@ -91,10 +91,14 @@ public sealed partial class MainForm : Form
     private SqliteTableEditor? _dbEditor;
     private DataTable? _dbCurrentTable;
 
-    public MainForm(AppSettings settings, XboxUnityClient? xboxUnityClient = null)
+    public MainForm(
+        AppSettings settings,
+        XboxUnityClient? xboxUnityClient = null,
+        X360DbClient? x360DbClient = null)
     {
         _settings = settings;
         _xboxUnity = xboxUnityClient ?? new XboxUnityClient();
+        _x360Db = x360DbClient ?? new X360DbClient();
         _darkMode = settings.DarkMode;
         _autoResizeCoverArt = settings.AutoResizeCoverArt;
         _useCompression = settings.UseCompression;
@@ -1655,6 +1659,7 @@ public sealed partial class MainForm : Form
         var x360DbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 10, 0, 0) };
         x360DbRow.Controls.Add(Heading("Artwork and info (x360db)"));
 
+        _getArtworkButton.Name = "GetX360DbArtwork";
         _getArtworkButton.Text = "Get Background, Icon + Banner";
         _getArtworkButton.AutoSize = true;
         _getArtworkButton.Click += async (_, _) => await FetchAllX360DbArtworkAsync();
@@ -1672,6 +1677,7 @@ public sealed partial class MainForm : Form
         // --- Screenshots (IGDB) ---
         var igdbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
         igdbRow.Controls.Add(Heading("Screenshots (IGDB)"));        var screenshotsButton = new Button { Text = "Get Screenshots", AutoSize = true };
+        screenshotsButton.Name = "GetIgdbScreenshots";
         screenshotsButton.Click += async (_, _) => await FetchIgdbScreenshotsAsync();
         tips.SetToolTip(screenshotsButton, "Downloads screenshots from IGDB. Needs a free Twitch Client ID/Secret (Settings > IGDB API Credentials...) " +
             "and works best after \"Scan For Games\", so IGDB has a real game name to search for.");
