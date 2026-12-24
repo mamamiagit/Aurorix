@@ -96,7 +96,7 @@ public sealed class DatabaseWorkflowTests
 
             // WinForms DataGridView exposes cell accessibility names by column and row,
             // not by the cell's current value. Target the TitleName cell in the first data row.
-            var titleCell = WaitForElement(grid!, cf => cf.ByName("TitleName Row 0, Not sorted."), TimeSpan.FromSeconds(15));
+            var titleCell = WaitForElementByNamePrefix(grid!, "TitleName Row ", TimeSpan.FromSeconds(15));
             if (titleCell is null)
             {
                 string visibleTree = string.Join(" | ", grid!.FindAllDescendants()
@@ -190,6 +190,22 @@ public sealed class DatabaseWorkflowTests
         while (timer.Elapsed < timeout)
         {
             var element = parent.FindFirstDescendant(condition);
+            if (element is not null) return element;
+            Thread.Sleep(200);
+        }
+        return null;
+    }
+
+    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForElementByNamePrefix(
+        FlaUI.Core.AutomationElements.AutomationElement parent,
+        string namePrefix,
+        TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            var element = parent.FindAllDescendants()
+                .FirstOrDefault(candidate => SafeName(candidate).StartsWith(namePrefix, StringComparison.Ordinal));
             if (element is not null) return element;
             Thread.Sleep(200);
         }
