@@ -174,8 +174,22 @@ public static class Bc3Codec
         Span<byte> palette = stackalloc byte[8];
         palette[0] = a0;
         palette[1] = a1;
-        for (int i = 1; i <= 6; i++)
-            palette[1 + i] = (byte)(((7 - i) * a0 + i * a1) / 7);
+
+        if (a0 > a1)
+        {
+            // Eight-alpha mode: six interpolated values between the endpoints.
+            for (int i = 1; i <= 6; i++)
+                palette[1 + i] = (byte)(((7 - i) * a0 + i * a1) / 7);
+        }
+        else
+        {
+            // Six-alpha mode: four interpolated values plus explicit 0 and 255 entries.
+            for (int i = 1; i <= 4; i++)
+                palette[1 + i] = (byte)(((5 - i) * a0 + i * a1) / 5);
+
+            palette[6] = 0;
+            palette[7] = 255;
+        }
 
         ulong indices = 0;
         for (int i = 0; i < 6; i++)
