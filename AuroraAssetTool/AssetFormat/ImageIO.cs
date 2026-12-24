@@ -19,6 +19,7 @@ public static class ImageIO
 
     private const int MaxAssetImageDimension = 8192;
     private const long MaxAssetImagePixels = 32L * 1024 * 1024;
+    private const long MaxAssetImageBytes = 128L * 1024 * 1024;
     private static readonly string[] SupportedExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif" };
 
     private static void ValidateDimensions(int width, int height, string source)
@@ -51,6 +52,7 @@ public static class ImageIO
     public static Bitmap LoadBitmap(byte[] imageBytes)
     {
         ArgumentNullException.ThrowIfNull(imageBytes);
+        ValidateEncodedSize(imageBytes.LongLength, "image data");
         using var stream = new SKMemoryStream(imageBytes);
         using var codec = SKCodec.Create(stream)
             ?? throw new InvalidDataException("Couldn't read image data.");
@@ -64,13 +66,29 @@ public static class ImageIO
     /// <summary>Loads any supported image format (including WebP) into a System.Drawing.Bitmap.</summary>
     public static Bitmap LoadBitmap(string path)
     {
-        using var codec = SKCodec.Create(path)
-            ?? throw new InvalidDataException($"Couldn't read image header: {path}");
-        ValidateDimensions(codec.Info.Width, codec.Info.Height, path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        ValidateEncodedSize(stream.Length, path);
 
-        using var skBitmap = SKBitmap.Decode(path)
-            ?? throw new InvalidDataException($"Couldn't decode image: {path}");
-        return ToBitmap(skBitmap);
+        using var buffer = new MemoryStream(stream.CanSeek ? (int)stream.Length : 0);
+        byte[] chunk = new byte[81920];
+        long totalBytes = 0;
+        while (true)
+        {
+            int read = stream.Read(chunk, 0, chunk.Length);
+            if (read == 0) break;
+            totalBytes += read;
+            ValidateEncodedSize(totalBytes, path);
+            buffer.Write(chunk, 0, read);
+        }
+
+        return LoadBitmap(buffer.ToArray());
+    }
+
+    private static void ValidateEncodedSize(long size, string source)
+    {
+        if (size > MaxAssetImageBytes)
+            throw new InvalidDataException(
+                $"Image '{source}' is {size:N0} bytes, exceeding the {MaxAssetImageBytes:N0}-byte safety limit.");
     }
 
     private static Bitmap ToBitmap(SKBitmap skBitmap)
