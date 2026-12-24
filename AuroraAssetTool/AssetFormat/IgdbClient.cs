@@ -46,9 +46,13 @@ public sealed class IgdbClient : IDisposable
         if (_accessToken != null && DateTime.UtcNow < _tokenExpiresAtUtc)
             return _accessToken;
 
-        string url = $"{TwitchTokenUrl}?client_id={Uri.EscapeDataString(_clientId)}" +
-                      $"&client_secret={Uri.EscapeDataString(_clientSecret)}&grant_type=client_credentials";
-        using var response = await _http.PostAsync(url, null);
+        using var content = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("client_id", _clientId),
+            new KeyValuePair<string, string>("client_secret", _clientSecret),
+            new KeyValuePair<string, string>("grant_type", "client_credentials"),
+        });
+        using var response = await _http.PostAsync(TwitchTokenUrl, content);
         response.EnsureSuccessStatusCode();
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
@@ -84,13 +88,13 @@ public sealed class IgdbClient : IDisposable
     {
         if (string.IsNullOrWhiteSpace(gameName))
             throw new ArgumentException("A game name is required.", nameof(gameName));
-        if (maxResults <= 0)
-            throw new ArgumentOutOfRangeException(nameof(maxResults), "At least one screenshot result must be requested.");
+        if (maxResults is < 1 or > 500)
+            throw new ArgumentOutOfRangeException(nameof(maxResults), "Screenshot result limits must be between 1 and 500.");
 
         string escapedName = gameName.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal);
         string body = $"search \"{escapedName}\"; fields name, screenshots.image_id; " +
-                       $"where platforms = ({Xbox360PlatformId}); limit 5;";
+                       $"where platforms = ({Xbox360PlatformId}); limit {maxResults};";
 
         using var doc = await QueryAsync("games", body);
 
