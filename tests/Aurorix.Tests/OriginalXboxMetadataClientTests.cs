@@ -168,7 +168,7 @@ public sealed class OriginalXboxMetadataClientTests
             byte[] validDatabase = await File.ReadAllBytesAsync(sourcePath);
             using var handler = new StubHttpMessageHandler((request, _) =>
             {
-                if (request.RequestUri!.Host == "mobcat.zip")
+                if (request.RequestUri!.Host == "www.mobcat.zip")
                 {
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                     {
