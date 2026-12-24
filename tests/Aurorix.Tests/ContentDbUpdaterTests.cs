@@ -17,7 +17,10 @@ public sealed class ContentDbUpdaterTests
                 path, titleId, "Updated title", null, null, null, null);
 
             Assert.Equal(3, changes.Count);
-            Assert.Equal(3, changes.Select(change => (change.Table, change.RowId)).Distinct().Count());
+            var identities = changes.Select(change => (change.Table, change.RowId)).Distinct().ToList();
+            Assert.True(identities.Count == 3,
+                $"Expected three distinct table/row identities, got {identities.Count}: " +
+                string.Join(", ", changes.Select(change => $"{change.Table}:{change.RowId}:{change.Field}")));
             Assert.Contains(changes, change => change.Table == "ContentItems");
             Assert.Contains(changes, change => change.Table == "DvdCache");
 
