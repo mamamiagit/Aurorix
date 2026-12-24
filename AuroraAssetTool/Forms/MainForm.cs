@@ -2503,22 +2503,6 @@ public sealed class MainForm : Form
         }
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            _xboxUnity.Dispose();
-            _x360Db.Dispose();
-            _igdb?.Dispose();
-            _dbEditor?.Dispose();
-        }
-        base.Dispose(disposing);
-    }
-
-    /// <summary>SetWindowTheme(hwnd, "", "") turns off Windows visual-style theming for a
-    /// specific control without affecting anything else - used on the TabControl so its
-    /// BackColor actually governs the header strip instead of being silently overridden by the
-    /// current OS theme.</summary>
     /// <summary>Replaces a preview image and releases the previous decoded bitmap.</summary>
     private static void SetPreviewImage(PictureBox preview, Image? image)
     {
