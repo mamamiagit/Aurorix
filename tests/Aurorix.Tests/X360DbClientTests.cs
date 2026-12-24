@@ -23,7 +23,7 @@ public sealed class X360DbClientTests
                 if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
-                        Content = new StringContent("{\"artwork\":{\"boxart\":\"http://download.xbox.com/content/images/test/boxartlg.jpg\"}}")
+                        Content = new StringContent("{\"artwork\":{\"boxart\":\"http://download.xbox.com:80/content/images/test/boxartlg.jpg\"}}")
                     };
                 if (uri.Host == "download.xbox.com")
                 {
@@ -39,6 +39,7 @@ public sealed class X360DbClientTests
         Assert.NotNull(marketplaceRequest);
         Assert.Equal(Uri.UriSchemeHttps, marketplaceRequest!.Scheme);
         Assert.Equal("download.xbox.com", marketplaceRequest.Host);
+        Assert.True(marketplaceRequest.IsDefaultPort);
     }
 
     [Fact]
