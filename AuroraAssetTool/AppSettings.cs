@@ -38,11 +38,22 @@ public sealed class AppSettings
         }
     }
 
-    public static AppSettings Load()
+    public static AppSettings Load() => LoadFromFile(FilePath);
+
+    internal static AppSettings LoadFromFile(string path)
     {
         try
         {
-            return Deserialize(File.ReadAllText(FilePath));
+            string json = File.ReadAllText(path);
+            AppSettings settings = Deserialize(json);
+
+            // Immediately rewrite legacy plaintext secrets as DPAPI-protected values so they
+            // are not left in the settings file until the user next changes a preference.
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.TryGetProperty(nameof(IgdbClientSecret), out _))
+                settings.SaveToFile(path);
+
+            return settings;
         }
         catch
         {
@@ -50,11 +61,12 @@ public sealed class AppSettings
         }
     }
 
-    public void Save()
+    public void Save() => SaveToFile(FilePath);
+
+    internal void SaveToFile(string path)
     {
         try
         {
-            string path = FilePath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string json = SerializeForStorage();
             string tempPath = path + $".{Guid.NewGuid():N}.tmp";

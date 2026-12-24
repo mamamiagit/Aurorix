@@ -85,6 +85,40 @@ public sealed class Bc3CodecTests
         Assert.InRange(Math.Abs(decoded[((4 * width) + 4) * 4] - rgba[((4 * width) + 4) * 4]), 0, 8);
     }
 
+    [Fact]
+    public void Encode_RejectsRgbaBuffersWithIncorrectLength()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            Bc3Codec.Encode(new byte[15], 2, 2, out _, out _));
+    }
+
+    [Fact]
+    public void Decode_RejectsTruncatedBlockData()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            Bc3Codec.Decode(new byte[15], 4, 4));
+    }
+
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(4, 0)]
+    [InlineData(-1, 4)]
+    public void Encode_RejectsNonPositiveDimensions(int width, int height)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(Array.Empty<byte>(), width, height, out _, out _));
+    }
+
+    [Theory]
+    [InlineData(5, 4)]
+    [InlineData(5, 6)]
+    public void Encode_RejectsInvalidStride(int width, int stride)
+    {
+        byte[] rgba = CreateSolidImage(width, 4, 1, 2, 3, 255);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(rgba, width, 4, out _, out _, stride));
+    }
+
     private static byte[] CreateSolidImage(int width, int height, byte red, byte green, byte blue, byte alpha)
     {
         byte[] pixels = new byte[width * height * 4];

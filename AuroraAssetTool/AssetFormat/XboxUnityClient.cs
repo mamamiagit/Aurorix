@@ -13,15 +13,17 @@ public sealed record CoverInfo(string CoverId, int Rating, bool Official, string
 /// </summary>
 public sealed class XboxUnityClient : IDisposable
 {
-    private const string ProductionBaseUrl = "http://xboxunity.net/Resources/Lib";
+    private const int MaxCoverResults = 100;
+    private const string ProductionBaseUrl = "https://xboxunity.net/Resources/Lib";
     private readonly string _baseUrl;
     private readonly HttpClient _http;
 
-    public XboxUnityClient(Uri? baseUri = null)
+    public XboxUnityClient(Uri? baseUri = null, HttpMessageHandler? handler = null)
     {
         _baseUrl = (baseUri?.ToString() ?? ProductionBaseUrl).TrimEnd('/');
-        _http = new HttpClient(
-            baseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        _http = new HttpClient(handler ?? (baseUri?.IsLoopback == true
+            ? new HttpClientHandler { UseProxy = false }
+            : new HttpClientHandler()))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
@@ -31,12 +33,15 @@ public sealed class XboxUnityClient : IDisposable
     /// <summary>Looks up all covers available for the given 8-character hex Title ID.</summary>
     public async Task<List<CoverInfo>> GetCoversAsync(string titleId)
     {
+        titleId = NormalizeTitleId(titleId);
         string url = $"{_baseUrl}/CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}";
-        using var response = await _http.GetAsync(url);
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        await using var stream = await response.Content.ReadAsStreamAsync();
-        using var doc = await JsonDocument.ParseAsync(stream);
+        byte[] json = await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        using var doc = JsonDocument.Parse(json);
 
         var results = new List<CoverInfo>();
         if (!doc.RootElement.TryGetProperty("Covers", out var coversElement))
@@ -44,6 +49,9 @@ public sealed class XboxUnityClient : IDisposable
 
         foreach (var item in coversElement.EnumerateArray())
         {
+            if (results.Count >= MaxCoverResults)
+                break;
+
             string coverId = item.GetProperty("CoverID").GetString() ?? "";
             int rating = TryGetInt(item, "Rating");
             bool official = item.TryGetProperty("Official", out var o) && o.GetString() == "1";
@@ -67,28 +75,37 @@ public sealed class XboxUnityClient : IDisposable
     /// <summary>Downloads the raw PNG bytes for a given cover. size: "small", "medium", or "large".</summary>
     public async Task<byte[]> DownloadCoverAsync(string coverId, string size = "medium")
     {
+        if (string.IsNullOrWhiteSpace(coverId))
+            throw new ArgumentException("A cover ID is required.", nameof(coverId));
+        if (size is not ("small" or "medium" or "large"))
+            throw new ArgumentOutOfRangeException(nameof(size), "Cover size must be small, medium, or large.");
+
         string url = $"{_baseUrl}/Cover.php?cid={Uri.EscapeDataString(coverId)}&size={size}";
-        return await _http.GetByteArrayAsync(url);
+        return await DownloadBytesAsync(url);
     }
 
     /// <summary>Downloads the raw PNG icon (64x64) for the given Title ID.</summary>
     public async Task<byte[]> DownloadIconAsync(string titleId)
     {
+        titleId = NormalizeTitleId(titleId);
         string url = $"{_baseUrl}/Icon.php?tid={Uri.EscapeDataString(titleId)}";
-        return await _http.GetByteArrayAsync(url);
+        return await DownloadBytesAsync(url);
     }
 
     /// <summary>Looks up the display name for a Title ID (e.g. "SONIC UNLEASHED" for 53450812).
     /// Returns null if not found or the lookup fails.</summary>
     public async Task<string?> LookupTitleNameAsync(string titleId)
     {
+        titleId = NormalizeTitleId(titleId);
         string url = $"{_baseUrl}/TitleList.php?page=0&count=5&search={Uri.EscapeDataString(titleId)}" +
                       "&sort=0&direction=0&category=0&filter=0";
-        using var response = await _http.GetAsync(url);
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        await using var stream = await response.Content.ReadAsStreamAsync();
-        using var doc = await JsonDocument.ParseAsync(stream);
+        byte[] json = await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        using var doc = JsonDocument.Parse(json);
 
         if (!doc.RootElement.TryGetProperty("Items", out var items))
             return null;
@@ -104,6 +121,22 @@ public sealed class XboxUnityClient : IDisposable
         }
 
         return null;
+    }
+
+    private async Task<byte[]> DownloadBytesAsync(string url)
+    {
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        return await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+    }
+
+    private static string NormalizeTitleId(string titleId)
+    {
+        if (titleId is null || titleId.Length != 8 || !titleId.All(Uri.IsHexDigit))
+            throw new ArgumentException("Title ID must contain exactly eight hexadecimal characters.", nameof(titleId));
+        return titleId.ToUpperInvariant();
     }
 
     public void Dispose() => _http.Dispose();

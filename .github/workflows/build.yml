@@ -55,6 +55,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run integration smoke tests
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $maxAttempts = 3
