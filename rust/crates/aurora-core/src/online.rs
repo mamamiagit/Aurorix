@@ -282,6 +282,29 @@ impl XboxUnityClient {
 }
 
 /// IGDB screenshot search. Requires a Twitch application Client ID and Client Secret.
+fn build_twitch_token_request(
+    client: &Client,
+    client_id: &str,
+    client_secret: &str,
+) -> Result<reqwest::blocking::Request> {
+    client
+        .post("https://id.twitch.tv/oauth2/token")
+        .form(&[
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("grant_type", "client_credentials"),
+        ])
+        .build()
+        .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))
+}
+
+fn build_igdb_search_query(game_name: &str, max_results: usize) -> String {
+    let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit {max_results};"
+    )
+}
+
 pub struct IgdbClient {
     http: Client,
     client_id: String,
@@ -317,15 +340,10 @@ impl IgdbClient {
                 return Ok(token.clone());
             }
         }
+        let request = build_twitch_token_request(&self.http, &self.client_id, &self.client_secret)?;
         let response = self
             .http
-            .post("https://id.twitch.tv/oauth2/token")
-            .query(&[
-                ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.as_str()),
-                ("grant_type", "client_credentials"),
-            ])
-            .send()
+            .execute(request)
             .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
@@ -362,8 +380,12 @@ impl IgdbClient {
         max_results: usize,
     ) -> Result<Vec<String>> {
         let token = self.access_token()?;
-        let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
-        let body = format!("search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit 10;");
+        if max_results == 0 || max_results > 500 {
+            return Err(AssetError::Online(
+                "IGDB screenshot result limits must be between 1 and 500".into(),
+            ));
+        }
+        let body = build_igdb_search_query(game_name, max_results);
         let response = self
             .http
             .post("https://api.igdb.com/v4/games")
@@ -419,7 +441,7 @@ impl IgdbClient {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             })
-            .take(max_results.max(1))
+            .take(max_results)
             .collect()
     }
 
@@ -454,6 +476,35 @@ impl IgdbClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn twitch_client_secret_is_sent_in_the_post_body_not_the_url() {
+        let request = build_twitch_token_request(&Client::new(), "client-id", "client-secret")
+            .expect("build Twitch token request");
+
+        assert!(request.url().query().is_none());
+        let body = request
+            .body()
+            .and_then(reqwest::blocking::Body::as_bytes)
+            .expect("form body");
+        let body = std::str::from_utf8(body).expect("UTF-8 form body");
+        assert!(body.contains("client_id=client-id"));
+        assert!(body.contains("client_secret=client-secret"));
+        assert!(body.contains("grant_type=client_credentials"));
+    }
+
+    #[test]
+    fn igdb_query_uses_the_requested_result_limit() {
+        assert!(build_igdb_search_query("Halo 2", 3).ends_with("limit 3;"));
+    }
+
+    #[test]
+    fn igdb_screenshot_extraction_returns_no_results_for_zero_limit() {
+        let response = serde_json::json!([
+            {"name":"Halo 2","screenshots":[{"image_id":"halo2_a"}]}
+        ]);
+        assert!(IgdbClient::extract_exact_game_screenshots(&response, "Halo 2", 0).is_empty());
+    }
 
     #[test]
     fn xboxunity_resource_urls_use_https() {
