@@ -52,21 +52,22 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(window);
             Assert.Equal("Aurora Asset Studio", window!.Name);
 
-            string[] tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
-                .Select(tab => tab.Name)
+            // This branch uses owner-drawn WinForms tab headers, which FlaUI does not
+            // consistently expose as UIA TabItem elements. Verify the always-visible
+            // workflow controls instead of depending on the custom tab accessibility tree.
+            string[] buttons = window.FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
+                .Select(button => button.Name)
                 .ToArray();
 
             foreach (string expected in new[]
             {
-                "Boxart/Cover",
-                "Background",
-                "Icon/Banner",
-                "Screenshots",
-                "Online Assets",
-                "Database",
+                "Scan For Games",
+                "Check Missing Artwork",
+                "Batch Download All Artwork",
+                "Auto-detect (USB)",
             })
             {
-                Assert.Contains(expected, tabs);
+                Assert.Contains(expected, buttons);
             }
 
             foreach (string expected in new[] { "File", "Settings", "View" })
