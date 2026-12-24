@@ -158,6 +158,7 @@ impl AuroraApp {
     }
 
     fn start_online_lookup(&mut self) {
+        self.game_info = None;
         let id = self.title_id.trim().to_owned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
