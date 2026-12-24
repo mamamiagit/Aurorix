@@ -50,9 +50,13 @@ public static class ImageIO
     public static Bitmap LoadBitmap(byte[] imageBytes)
     {
         ArgumentNullException.ThrowIfNull(imageBytes);
+        using var skStream = new SKMemoryStream(imageBytes);
+        using var codec = SKCodec.Create(skStream)
+            ?? throw new InvalidDataException("Couldn't read image data.");
+        ValidateDimensions(codec.Info.Width, codec.Info.Height, "image data");
+
         using var stream = new MemoryStream(imageBytes, writable: false);
         using var source = Image.FromStream(stream);
-        ValidateDimensions(source.Width, source.Height, "image data");
         return new Bitmap(source);
     }
 
