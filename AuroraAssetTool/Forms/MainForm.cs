@@ -2840,7 +2840,13 @@ public sealed class MainForm : Form
 
         try
         {
-            _ = File.GetAttributes(gameData);
+            FileAttributes gameDataAttributes = File.GetAttributes(gameData);
+            if ((gameDataAttributes & FileAttributes.Directory) == 0)
+            {
+                MessageBox.Show(this, "The selected GameData path is a file, not a folder.",
+                    "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
         }
         catch (Exception ex)
         {
@@ -2858,7 +2864,15 @@ public sealed class MainForm : Form
         {
             try
             {
-                _ = File.GetAttributes(dbPath);
+                FileAttributes databaseAttributes = File.GetAttributes(dbPath);
+                if ((databaseAttributes & FileAttributes.Directory) != 0)
+                {
+                    MessageBox.Show(this, FileOperationError.Format(
+                            new InvalidDataException("The expected content.db path points to a folder, not a database file."),
+                            "access content.db", dbPath),
+                        "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return null;
+                }
                 databaseExists = true;
             }
             catch (FileNotFoundException)
