@@ -76,11 +76,9 @@ public sealed class OnlineAssetsWorkflowTests
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
         startInfo.ArgumentList.Add("--ui-test");
-        startInfo.ArgumentList.Add("--xboxunity-base-url");
-        startInfo.ArgumentList.Add(fixtureServer.BaseUri.ToString());
-        startInfo.ArgumentList.Add("--x360db-base-url");
-        startInfo.ArgumentList.Add(fixtureServer.BaseUri.ToString());
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
+        startInfo.Environment["AURORIX_UI_TEST_X360DB_BASE_URL"] = fixtureServer.BaseUri.ToString();
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
@@ -284,9 +282,8 @@ public sealed class OnlineAssetsWorkflowTests
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
         startInfo.ArgumentList.Add("--ui-test");
-        startInfo.ArgumentList.Add("--xboxunity-base-url");
-        startInfo.ArgumentList.Add(fixtureServer.BaseUri.ToString());
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
