@@ -18,7 +18,7 @@ public sealed class X360DbClientTests
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
 
             if (request.RequestUri.Host == "xenia-manager.github.io")
-                return JsonResponse("{\\"artwork\\":{\\"boxart\\":\\"http://download.xbox.com/content/boxart.jpg\\"}}");
+                return JsonResponse("""{"artwork":{"boxart":"http://download.xbox.com/content/boxart.jpg"}}""");
 
             if (request.RequestUri.Host == "download.xbox.com")
                 return new HttpResponseMessage(HttpStatusCode.OK)
@@ -26,7 +26,7 @@ public sealed class X360DbClientTests
                     Content = new ByteArrayContent([1, 2, 3, 4])
                 };
 
-            return JsonResponse("{\\"artwork\\":{}}");
+            return JsonResponse("""{"artwork":{}}""");
         });
         using var client = new X360DbClient(handler: handler);
 
@@ -49,9 +49,9 @@ public sealed class X360DbClientTests
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
 
             if (request.RequestUri.Host == "xenia-manager.github.io")
-                return JsonResponse("{\\"artwork\\":{\\"boxart\\":\\"http://127.0.0.1:8080/admin\\"}}");
+                return JsonResponse("""{"artwork":{"boxart":"http://127.0.0.1:8080/admin"}}""");
 
-            return JsonResponse("{\\"artwork\\":{}}");
+            return JsonResponse("""{"artwork":{}}""");
         });
         using var client = new X360DbClient(handler: handler);
 
