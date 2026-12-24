@@ -77,6 +77,22 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void LoadOrCreate_RejectsUnsupportedVersionWithoutTreatingFileAsDamage()
+    {
+        byte[] header = new byte[2048];
+        header[0..4] = [0x52, 0x58, 0x45, 0x41];
+        header[4..8] = [0x00, 0x00, 0x00, 0x02];
+        File.WriteAllBytes(_assetPath, header);
+
+        bool wasDamaged = false;
+        Assert.Throws<NotSupportedException>(() =>
+            AssetFile.LoadOrCreate(_assetPath, out wasDamaged));
+
+        Assert.False(wasDamaged);
+        Assert.Equal(header, File.ReadAllBytes(_assetPath));
+    }
+
+    [Fact]
     public void AssetSlots_RejectCombinedFlags()
     {
         var asset = AssetFile.CreateNew();
