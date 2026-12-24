@@ -21,10 +21,7 @@ fn read_limited<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn response_bytes(
-    response: reqwest::blocking::Response,
-    max_bytes: usize,
-) -> Result<Vec<u8>> {
+fn response_bytes(response: reqwest::blocking::Response, max_bytes: usize) -> Result<Vec<u8>> {
     if response
         .content_length()
         .is_some_and(|length| length > max_bytes as u64)
@@ -157,7 +154,10 @@ impl X360DbClient {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
-        Ok(Self { http, marketplace_http })
+        Ok(Self {
+            http,
+            marketplace_http,
+        })
     }
 
     pub fn get_game_info(&self, title_id: &str) -> Result<Option<GameInfo>> {
@@ -250,8 +250,9 @@ impl X360DbClient {
             match self.http.get(format!("{base}/{path}")).send() {
                 Ok(response) if response.status().is_success() => {
                     let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
-                    let text = String::from_utf8(bytes)
-                        .map_err(|error| AssetError::Online(format!("metadata was not UTF-8: {error}")))?;
+                    let text = String::from_utf8(bytes).map_err(|error| {
+                        AssetError::Online(format!("metadata was not UTF-8: {error}"))
+                    })?;
                     return Ok(Some(text));
                 }
                 Ok(_) | Err(_) => {}
