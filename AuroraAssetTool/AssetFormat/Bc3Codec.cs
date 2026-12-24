@@ -249,32 +249,42 @@ public static class Bc3Codec
             bb += b * b;
         }
 
-        // Seed with the channel that has the greatest variance so the power
-        // iteration cannot start orthogonal to the principal direction.
+        // A single seed can be orthogonal to the true principal axis even when
+        // its channel has the largest individual variance. Try all three basis
+        // vectors and keep the converged direction with the largest Rayleigh quotient.
         double axisR = 1, axisG = 0, axisB = 0;
-        if (gg > rr && gg >= bb)
+        double bestEigenvalue = double.NegativeInfinity;
+        for (int seed = 0; seed < 3; seed++)
         {
-            axisR = 0;
-            axisG = 1;
-        }
-        else if (bb > rr && bb > gg)
-        {
-            axisR = 0;
-            axisB = 1;
-        }
+            double candidateR = seed == 0 ? 1 : 0;
+            double candidateG = seed == 1 ? 1 : 0;
+            double candidateB = seed == 2 ? 1 : 0;
 
-        for (int iteration = 0; iteration < 8; iteration++)
-        {
-            double nextR = rr * axisR + rg * axisG + rb * axisB;
-            double nextG = rg * axisR + gg * axisG + gb * axisB;
-            double nextB = rb * axisR + gb * axisG + bb * axisB;
-            double length = Math.Sqrt(nextR * nextR + nextG * nextG + nextB * nextB);
-            if (length < 1e-12)
-                break;
+            for (int iteration = 0; iteration < 12; iteration++)
+            {
+                double nextR = rr * candidateR + rg * candidateG + rb * candidateB;
+                double nextG = rg * candidateR + gg * candidateG + gb * candidateB;
+                double nextB = rb * candidateR + gb * candidateG + bb * candidateB;
+                double length = Math.Sqrt(nextR * nextR + nextG * nextG + nextB * nextB);
+                if (length < 1e-12)
+                    break;
 
-            axisR = nextR / length;
-            axisG = nextG / length;
-            axisB = nextB / length;
+                candidateR = nextR / length;
+                candidateG = nextG / length;
+                candidateB = nextB / length;
+            }
+
+            double eigenvalue =
+                candidateR * (rr * candidateR + rg * candidateG + rb * candidateB) +
+                candidateG * (rg * candidateR + gg * candidateG + gb * candidateB) +
+                candidateB * (rb * candidateR + gb * candidateG + bb * candidateB);
+            if (eigenvalue > bestEigenvalue)
+            {
+                bestEigenvalue = eigenvalue;
+                axisR = candidateR;
+                axisG = candidateG;
+                axisB = candidateB;
+            }
         }
 
         double minProjection = double.PositiveInfinity;
