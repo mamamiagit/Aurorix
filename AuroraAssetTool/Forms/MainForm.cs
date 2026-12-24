@@ -2166,7 +2166,7 @@ public sealed partial class MainForm : Form
                     try
                     {
                         string path = Path.Combine(targetFolder, $"GL{titleId}.asset");
-                        var file = AssetFile.LoadOrCreate(path);
+                        var file = AssetFile.LoadOrCreatePreservingExisting(path);
                         bool changed = false;
                         bool iconChanged = false;
                         bool bannerChanged = false;
