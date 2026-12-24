@@ -27,6 +27,8 @@ public static class FileOperationError
                 "The file contents are invalid, incomplete, or damaged. Keep a copy of the original before replacing it, if you may need to recover its data.",
             NotSupportedException =>
                 "The file format or operation is not supported. Check that this is a valid Aurora asset or database file.",
+            HttpRequestException or TaskCanceledException or TimeoutException =>
+                "The online request failed or timed out. Check your internet connection and try again. If the problem continues, the provider may be temporarily unavailable.",
             IOException =>
                 "The drive may have disconnected, or another program may be using the file. Reconnect the drive, close other programs accessing it, and try again.",
             _ =>
