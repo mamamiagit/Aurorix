@@ -137,6 +137,16 @@ public sealed class Bc3CodecTests
     }
 
     [Fact]
+    public void EncodeAndDecode_RejectNonBlockAlignedStride()
+    {
+        byte[] rgba = new byte[4 * 4 * 4];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(rgba, 4, 4, out _, out _, strideTexels: 6));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Decode(new byte[32], 4, 4, strideTexels: 6));
+    }
+
+    [Fact]
     public void EncodeAndDecode_RejectDimensionsBeyondAssetFormatLimit()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() =>
