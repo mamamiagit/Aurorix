@@ -1,7 +1,6 @@
-# Aurora Asset Studio
+# Aurorix developer notes
 
-A minimal WinForms + C# tool for reading/replacing the cover art (`GC{TitleId}.asset`) inside
-an Aurora dashboard `GameData` folder, similar to the "Boxart/Cover" tab of Aurora Asset Editor.
+Aurorix is a WinForms + C# desktop application for managing artwork and metadata in an Aurora dashboard `GameData` folder on a modded Xbox 360. The application handles multiple artwork files and slots, online artwork providers, game metadata, and Aurora's `content.db` SQLite database.
 
 ## What's here
 
@@ -10,7 +9,8 @@ an Aurora dashboard `GameData` folder, similar to the "Boxart/Cover" tab of Auro
 - `AssetFormat/AssetPackEntry.cs` — one of the 25 fixed image slots in a header; handles the
   bit-packed GPU texture-fetch fields (width/height/format/endian).
 - `AssetFormat/AssetFile.cs` — loads/saves a whole `.asset` file (2048-byte header + image data
-  blob), and exposes `GetImage(AssetType)` / `ReplaceImage(AssetType, Bitmap)`.
+  blob), and exposes image-slot read, replace, and lossless slot-copy operations. When copying
+  artwork between installations, copy only the changed slot so other local artwork is preserved.
 - `AssetFormat/Bc3Codec.cs` — hand-written BC3 (DXT5) encoder/decoder, no external dependency.
 - `AssetFormat/ImageIO.cs` — loads image files (including WebP/GIF, via SkiaSharp) into a
   Bitmap for use everywhere else in the app.
@@ -166,16 +166,15 @@ columns are detected by name before use.
 The Online Assets tab has a metadata writer that fills title info from x360db for the current
 game; it shows exactly what will change before anything is written.
 
-**Batch Apply Metadata (All Games)** (tools row, next to Batch Download All Artwork) does the same
-for every game in content.db: it lists the Title IDs from ContentItems/DvdCache (skipping 0 and
-NULL), checks the Original Xbox index first, then uses x360db to fill missing fields (5 at a time).
-It also imports x360db's average user rating where available. It shows one scrollable review list with Apply/Cancel
-(Cancel is the default), then saves `content.backup-yyyyMMdd-HHmmss.db` next to content.db using
-SQLite's backup routine and applies everything in a single transaction. The logic lives in
-`ContentDbUpdater` (`GetAllTitleIdsHex`, `PreviewBatch`, `ApplyBatch`, `BackupDatabase`) and
-follows the single-game rules exactly (existing rows only, non-empty values only). Existing
-values that differ from x360db, including names you edited by hand, are overwritten when you
-click Apply, which is why the review list and the backup exist.
+**Batch Apply Metadata (All Games)** (tools row, next to Batch Download All Artwork) processes
+Title IDs from ContentItems/DvdCache (skipping 0 and NULL), checks the Original Xbox index first,
+then uses x360db to fill missing fields. It also imports x360db's average user rating where
+available. The review list previews changes across both tables and every matching row, including
+duplicate Title IDs. Cancel is the default. Before applying, Aurorix creates a uniquely named
+backup beside content.db through SQLite's backup API, then applies the updates in a transaction.
+The logic lives in `ContentDbUpdater` (`GetAllTitleIdsHex`, `PreviewBatch`, `ApplyBatch`,
+`BackupDatabase`). Only existing rows and non-empty provider values are used. Existing values
+that differ from the provider, including names edited by hand, are overwritten only after Apply.
 
 Tests for this code are in `tests/Aurorix.Tests` (xUnit, run with `dotnet test`; the
 GitHub Build workflow runs them before publishing).
@@ -207,9 +206,10 @@ field by field instead of stopping at the first regional match. If no synopsis r
 provider still returns the MobCat title and publisher but leaves the other fields empty. Empty
 source values are never proposed as replacements.
 
-The UI previews every proposed change before writing. It creates a timestamped copy of
-`content.db` beside the original before applying changes. The existing targeted content updater
-writes only the matching Title ID rows and supported metadata columns. Genre is exposed by the
+The UI previews every proposed change before writing. The preview includes all matching rows in
+both metadata tables, not just the first row for a Title ID. It creates a uniquely named SQLite
+backup beside `content.db` before applying changes. The targeted updater writes only matching
+Title ID rows and supported metadata columns. Genre is exposed by the
 provider but is not written to `GenreFlag`, whose Aurora bit encoding is not verified. x360db's
 `user_rating` is written to `LiveRating` as a 0-5 average. The current x360db schema does not
 provide the number of ratings, so `LiveRaters` remains unchanged. The Original Xbox synopsis
@@ -283,6 +283,11 @@ The tab has three sections and one status line:
 - **Screenshots (IGDB):** Get Screenshots. Credentials are set once under Settings > IGDB API
   Credentials...
 
+When artwork is saved across multiple detected GameData folders, each destination asset file is
+loaded independently and only the selected image slot is copied into it. Existing unrelated
+slots in each installation are preserved. The target Title ID and folder list are captured before
+long-running downloads so changing the selected game during a download cannot redirect the save.
+
 The XboxUnity cover search uses these free, no-account-required endpoints:
 
 - `CoverInfo.php?titleid=...` — lists available covers for a Title ID
@@ -313,7 +318,9 @@ forget. The status label next to each Replace button confirms once it's written.
 - No validation that a replacement boxart matches Aurora's expected cover dimensions/aspect
   ratio beyond the built-in 900x600 auto-resize — worth adding if your skin needs something
   different.
-- The Database tab is a plain table editor, not a full SQL client (see above).
+- The Database tab is a plain table editor, not a full SQL client (see above). Its save operation
+uses quoted SQLite identifiers and checks original cell values before updating, so a concurrent
+change to an edited cell is reported instead of silently overwritten.
 - Screenshots need an IGDB key (free Twitch credentials) and match by game name, so results can
   be wrong for similarly named games.
 
