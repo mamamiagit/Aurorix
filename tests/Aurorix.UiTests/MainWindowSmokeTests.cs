@@ -122,7 +122,7 @@ public sealed class MainWindowSmokeTests
         }
     }
 
-    private static FlaUI.Core.AutomationElements.Window? WaitForMainWindow(
+    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForMainWindow(
         FlaUI.Core.AutomationElements.AutomationElement desktop,
         TimeSpan timeout)
     {
@@ -133,7 +133,7 @@ public sealed class MainWindowSmokeTests
                 cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)));
 
             if (element is not null)
-                return element.AsWindow();
+                return element;
 
             Thread.Sleep(250);
         }
