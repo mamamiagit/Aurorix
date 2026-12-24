@@ -62,6 +62,95 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public void SynopsisCacheValidation_AcceptsValidWorkbookPackage()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-valid-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                AddTextEntry(archive, "[Content_Types].xml",
+                    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/></Types>");
+                AddTextEntry(archive, "xl/workbook.xml",
+                    "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+                AddTextEntry(archive, "xl/_rels/workbook.xml.rels",
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+                AddWorksheet(archive, "xl/worksheets/sheet1.xml", new[]
+                {
+                    new[] { "Game Name", "Synopsis" },
+                    new[] { "Example Game", "Example synopsis" }
+                });
+            }
+
+            Assert.True(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task SynopsisCacheValidation_RejectsNonWorkbookResponse()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-invalid-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            await File.WriteAllTextAsync(path, "<html>upstream error</html>");
+            Assert.False(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SynopsisCacheValidation_RejectsIncompleteOrMalformedWorkbook()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-bad-package-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+                AddTextEntry(archive, "xl/worksheets/sheet1.xml", "<worksheet/>");
+            Assert.False(ValidateSynopsisWorkbook(path));
+
+            File.Delete(path);
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                AddTextEntry(archive, "[Content_Types].xml",
+                    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>");
+                AddTextEntry(archive, "xl/workbook.xml",
+                    "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\"/></sheets></workbook>");
+                AddTextEntry(archive, "xl/_rels/workbook.xml.rels",
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>");
+                AddTextEntry(archive, "xl/worksheets/sheet1.xml", "<worksheet><sheetData>");
+            }
+
+            Assert.False(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private static bool ValidateSynopsisWorkbook(string path)
+    {
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "IsValidSynopsisWorkbook", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+        return (bool)method!.Invoke(null, new object[] { path })!;
+    }
+
+    private static void AddTextEntry(ZipArchive archive, string path, string content)
+    {
+        var entry = archive.CreateEntry(path);
+        using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+        writer.Write(content);
+    }
+
+    [Fact]
     public void SynopsisLookup_CleansRegionalSuffixesAndMergesAcrossWorksheets()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-synopsis-{Guid.NewGuid():N}.xlsx");
