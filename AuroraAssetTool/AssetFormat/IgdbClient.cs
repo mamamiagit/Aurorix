@@ -79,7 +79,13 @@ public sealed class IgdbClient : IDisposable
     /// </summary>
     public async Task<List<IgdbScreenshot>> SearchScreenshotsAsync(string gameName, int maxResults = 10)
     {
-        string escapedName = gameName.Replace("\"", "\\\"");
+        if (string.IsNullOrWhiteSpace(gameName))
+            throw new ArgumentException("A game name is required.", nameof(gameName));
+        if (maxResults <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxResults), "At least one screenshot result must be requested.");
+
+        string escapedName = gameName.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal);
         string body = $"search \"{escapedName}\"; fields screenshots.image_id; " +
                        $"where platforms = ({Xbox360PlatformId}); limit 5;";
 
@@ -102,7 +108,14 @@ public sealed class IgdbClient : IDisposable
     /// <summary>Downloads one screenshot image at a given IGDB size (e.g. "screenshot_huge").</summary>
     public async Task<byte[]> DownloadImageAsync(string imageId, string size = "screenshot_huge")
     {
-        string url = $"https://images.igdb.com/igdb/image/upload/t_{size}/{imageId}.jpg";
+        if (string.IsNullOrWhiteSpace(imageId) ||
+            imageId.Any(ch => !char.IsLetterOrDigit(ch) && ch != '_' && ch != '-'))
+            throw new ArgumentException("The IGDB image ID contains invalid characters.", nameof(imageId));
+        if (string.IsNullOrWhiteSpace(size) ||
+            size.Any(ch => !char.IsLetterOrDigit(ch) && ch != '_' && ch != '-'))
+            throw new ArgumentException("The IGDB image size contains invalid characters.", nameof(size));
+
+        string url = $"https://images.igdb.com/igdb/image/upload/t_{Uri.EscapeDataString(size)}/{Uri.EscapeDataString(imageId)}.jpg";
         return await _http.GetByteArrayAsync(url);
     }
 
