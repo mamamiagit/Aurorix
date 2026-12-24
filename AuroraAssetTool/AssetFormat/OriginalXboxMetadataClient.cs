@@ -246,11 +246,16 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 if (string.IsNullOrWhiteSpace(relationshipId))
                     return false;
 
-                var relationship = relationships.Root.Elements(packageRelationships + "Relationship")
-                    .SingleOrDefault(entry => string.Equals(
-                        (string?)entry.Attribute("Id"), relationshipId, StringComparison.Ordinal));
-                if (relationship is null ||
-                    !string.Equals((string?)relationship.Attribute("Type"),
+                var matchingRelationships = relationships.Root.Elements(packageRelationships + "Relationship")
+                    .Where(entry => string.Equals(
+                        (string?)entry.Attribute("Id"), relationshipId, StringComparison.Ordinal))
+                    .Take(2)
+                    .ToList();
+                if (matchingRelationships.Count != 1)
+                    return false;
+
+                var relationship = matchingRelationships[0];
+                if (!string.Equals((string?)relationship.Attribute("Type"),
                         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
                         StringComparison.Ordinal) ||
                     string.Equals((string?)relationship.Attribute("TargetMode"), "External",
