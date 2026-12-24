@@ -130,7 +130,7 @@ impl AssetFile {
             };
             if slot.has_image {
                 let end = (slot.image_data_index as u64) + (slot.image_data_length as u64);
-                if end > image_data.len() as u64 {
+                if slot.image_data_length == 0 || end > image_data.len() as u64 {
                     return Err(AssetError::InvalidImageRange { slot: index });
                 }
             }
@@ -564,6 +564,23 @@ mod tests {
         assert!(matches!(
             AssetFile::read(&bytes[..]),
             Err(AssetError::UnsupportedVersion(2))
+        ));
+    }
+
+    #[test]
+    fn rejects_zero_length_image_ranges()
+    {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        let start = PACK_ARRAY_OFFSET + 4 * ENTRY_SIZE;
+        bytes[start..start + 4].copy_from_slice(&0u32.to_be_bytes());
+        bytes[start + 4..start + 8].copy_from_slice(&0u32.to_be_bytes());
+        bytes[start + 16..start + 20].copy_from_slice(&1u32.to_be_bytes());
+
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::InvalidImageRange { slot: 4 })
         ));
     }
 
