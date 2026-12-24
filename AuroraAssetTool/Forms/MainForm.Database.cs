@@ -194,7 +194,7 @@ public sealed partial class MainForm
         if (_dbCurrentTable is null || _dbEditor is null) return true;
 
         if (!_dbGrid.EndEdit()) return false;
-        _dbGrid.BindingContext[_dbCurrentTable].EndCurrentEdit();
+        _dbGrid.BindingContext[_dbCurrentTable]?.EndCurrentEdit();
         if (_dbCurrentTable.GetChanges() is null) return true;
 
         var choice = MessageBox.Show(this,
