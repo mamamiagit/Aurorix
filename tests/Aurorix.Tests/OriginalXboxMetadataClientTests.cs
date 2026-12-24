@@ -22,6 +22,7 @@ public sealed class OriginalXboxMetadataClientTests
                     new[] { "Game Name", "Publisher", "Synopsis", "Developer", "Release Date", "Genre" },
                     new[] { "Grand Theft Auto - Vice City (USA)", "Rockstar Games", "", "", "", "" },
                     new[] { "Scarface - The World Is Yours (USA)", "Vivendi Universal Games", "", "", "", "" },
+                    new[] { "Simpsons Hit & Run", "Vivendi Universal Games", "A Springfield adventure", "Radical Entertainment", "2003-09-16", "Action" },
                 });
                 AddWorksheet(archive, "xl/worksheets/sheet2.xml", new[]
                 {
@@ -35,11 +36,29 @@ public sealed class OriginalXboxMetadataClientTests
                 "Vice City synopsis", "Rockstar Games", "Rockstar North", "2002-10-29");
             AssertSynopsis(path, "Scarface: The World Is Yours",
                 "Scarface synopsis", "Vivendi Universal Games", "Radical Entertainment", "2006-10-08");
+            AssertSynopsis(path, "The Simpsons: Hit & Run",
+                "A Springfield adventure", "Vivendi Universal Games", "Radical Entertainment", "2003-09-16");
         }
         finally
         {
             if (File.Exists(path)) File.Delete(path);
         }
+    }
+
+
+    [Fact]
+    public void FallbackPolicy_QueriesXbox360WhenAnyImportantFieldIsMissing()
+    {
+        Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(null));
+        Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(
+            new OriginalXboxGameInfo("12345678", "Game", "Description", null, "Developer", "2000-01-01", "Action")));
+        Assert.True(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(
+            new OriginalXboxGameInfo("12345678", "Game", null, "Publisher", "Developer", "2000-01-01", "Action")));
+        Assert.False(MetadataFallbackPolicy.ShouldQueryXbox360Fallback(
+            new OriginalXboxGameInfo("12345678", "Game", "Description", "Publisher", "Developer", "2000-01-01", "Action")));
+        Assert.Equal("Fallback", MetadataFallbackPolicy.FirstAvailable(" ", "Fallback"));
+        Assert.Equal("Primary", MetadataFallbackPolicy.FirstAvailable("Primary", "Fallback"));
+        Assert.Null(MetadataFallbackPolicy.FirstAvailable(null, null));
     }
 
     private static void AssertSynopsis(string workbookPath, string title, string description,

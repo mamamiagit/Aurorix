@@ -2148,10 +2148,7 @@ public sealed class MainForm : Form
 
         // A Title ID match alone is not enough. The Original Xbox index may only have a title
         // and publisher, so ask x360db for any missing fields and merge the best available data.
-        bool needsFallback = originalInfo is null ||
-            string.IsNullOrWhiteSpace(originalInfo.Description) ||
-            string.IsNullOrWhiteSpace(originalInfo.Developer) ||
-            string.IsNullOrWhiteSpace(originalInfo.ReleaseDate);
+        bool needsFallback = MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfo);
         if (needsFallback)
         {
             _x360DbStatusLabel.Text = "Checking x360db for missing metadata and ratings...";
@@ -2174,11 +2171,11 @@ public sealed class MainForm : Form
             return;
         }
 
-        string? titleName = originalInfo?.TitleName ?? x360Info?.TitleFull;
-        string? description = originalInfo?.Description ?? x360Info?.DescriptionFull;
-        string? publisher = originalInfo?.Publisher ?? x360Info?.Publisher;
-        string? developer = originalInfo?.Developer ?? x360Info?.Developer;
-        string? releaseDate = NormalizeReleaseDate(originalInfo?.ReleaseDate ?? x360Info?.ReleaseDate);
+        string? titleName = MetadataFallbackPolicy.FirstAvailable(originalInfo?.TitleName, x360Info?.TitleFull);
+        string? description = MetadataFallbackPolicy.FirstAvailable(originalInfo?.Description, x360Info?.DescriptionFull);
+        string? publisher = MetadataFallbackPolicy.FirstAvailable(originalInfo?.Publisher, x360Info?.Publisher);
+        string? developer = MetadataFallbackPolicy.FirstAvailable(originalInfo?.Developer, x360Info?.Developer);
+        string? releaseDate = NormalizeReleaseDate(MetadataFallbackPolicy.FirstAvailable(originalInfo?.ReleaseDate, x360Info?.ReleaseDate));
         double? liveRating = ParseLiveRating(x360Info?.UserRating);
 
         List<ContentDbFieldChange> changes;
@@ -2302,10 +2299,7 @@ public sealed class MainForm : Form
             }
 
             var x360Indexes = Enumerable.Range(0, titleIds.Count)
-                .Where(i => originalInfos[i] is null ||
-                    string.IsNullOrWhiteSpace(originalInfos[i]!.Description) ||
-                    string.IsNullOrWhiteSpace(originalInfos[i]!.Developer) ||
-                    string.IsNullOrWhiteSpace(originalInfos[i]!.ReleaseDate))
+                .Where(i => MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfos[i]))
                 .ToList();
             var x360Infos = new X360DbGameInfo?[titleIds.Count];
             int x360Completed = 0;
@@ -2352,11 +2346,11 @@ public sealed class MainForm : Form
                 if (liveRating is not null) ratedCount++;
 
                 var metadata = new ContentDbMetadata(
-                    originalInfo?.TitleName ?? x360Info?.TitleFull,
-                    originalInfo?.Description ?? x360Info?.DescriptionFull,
-                    originalInfo?.Publisher ?? x360Info?.Publisher,
-                    originalInfo?.Developer ?? x360Info?.Developer,
-                    NormalizeReleaseDate(originalInfo?.ReleaseDate ?? x360Info?.ReleaseDate),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.TitleName, x360Info?.TitleFull),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.Description, x360Info?.DescriptionFull),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.Publisher, x360Info?.Publisher),
+                    MetadataFallbackPolicy.FirstAvailable(originalInfo?.Developer, x360Info?.Developer),
+                    NormalizeReleaseDate(MetadataFallbackPolicy.FirstAvailable(originalInfo?.ReleaseDate, x360Info?.ReleaseDate)),
                     liveRating,
                     LiveRaters: null);
 
