@@ -3,7 +3,6 @@
 [![Latest release](https://img.shields.io/github/v/release/mamamiagit/Aurorix?display_name=tag&sort=semver)](https://github.com/mamamiagit/Aurorix/releases/latest)
 [![Build](https://github.com/mamamiagit/Aurorix/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/mamamiagit/Aurorix/actions/workflows/build.yml)
 [![License](https://img.shields.io/github/license/mamamiagit/Aurorix)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/mamamiagit/Aurorix?style=flat)](https://github.com/mamamiagit/Aurorix/stargazers)
 
 **A Windows desktop tool for managing artwork and metadata in the Aurora dashboard on modded Xbox 360 consoles.**
 
