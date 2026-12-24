@@ -31,12 +31,17 @@ public sealed class X360DbClient : IDisposable
 
     private readonly string _primaryBase;
     private readonly string _fallbackBase;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _http;
 
     public X360DbClient(Uri? primaryBaseUri = null, Uri? fallbackBaseUri = null)
     {
         _primaryBase = (primaryBaseUri?.ToString() ?? ProductionPrimaryBase).TrimEnd('/');
         _fallbackBase = (fallbackBaseUri?.ToString() ?? ProductionFallbackBase).TrimEnd('/');
+        _http = new HttpClient(
+            primaryBaseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
 
