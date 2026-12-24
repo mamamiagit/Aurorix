@@ -77,12 +77,10 @@ public sealed class OnlineAssetsWorkflowTests
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
         startInfo.ArgumentList.Add("--ui-test");
-        string diagnosticPath = Path.Combine(root, "startup-diagnostics.txt");
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_X360DB_BASE_URL"] = fixtureServer.BaseUri.ToString();
-        startInfo.Environment["AURORIX_UI_TEST_DIAGNOSTIC_PATH"] = diagnosticPath;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
@@ -119,7 +117,7 @@ public sealed class OnlineAssetsWorkflowTests
             const string expectedStatus =
                 "Done for 12345678. Saved: Background (2/2 folders), Icon (2/2 folders), Banner (2/2 folders).";
             Assert.True(WaitUntil(() => SafeName(status!) == expectedStatus, TimeSpan.FromSeconds(30)),
-                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}. Startup: {(File.Exists(diagnosticPath) ? File.ReadAllText(diagnosticPath) : "<missing>")}");
+                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
 
             VerifySavedArtwork(Path.Combine(firstFolder, "BK12345678.asset"), AssetType.Background,
                 Color.FromArgb(255, 32, 160, 224));
@@ -287,11 +285,9 @@ public sealed class OnlineAssetsWorkflowTests
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
         startInfo.ArgumentList.Add("--ui-test");
-        string diagnosticPath = Path.Combine(root, "startup-diagnostics.txt");
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
-        startInfo.Environment["AURORIX_UI_TEST_DIAGNOSTIC_PATH"] = diagnosticPath;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
@@ -336,7 +332,7 @@ public sealed class OnlineAssetsWorkflowTests
 
             Assert.True(WaitUntil(() => SafeName(status!) == "Found 3 cover(s). Browse with Prev/Next or the list on the right.",
                 TimeSpan.FromSeconds(15)),
-                $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}. Startup: {(File.Exists(diagnosticPath) ? File.ReadAllText(diagnosticPath) : "<missing>")}");
+                $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
             Assert.True(WaitUntil(() => SafeName(counter!) == "1 of 3", TimeSpan.FromSeconds(15)),
                 $"The first result was not displayed. Counter: {SafeName(counter!)}");
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
@@ -515,7 +511,6 @@ public sealed class OnlineAssetsWorkflowTests
 
         const string clientId = "fixture-client-id";
         const string clientSecret = "fixture-client-secret-never-store-plaintext";
-        string diagnosticPath = Path.Combine(root, "startup-diagnostics.txt");
         var startInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
@@ -524,7 +519,6 @@ public sealed class OnlineAssetsWorkflowTests
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
-        startInfo.Environment["AURORIX_UI_TEST_DIAGNOSTIC_PATH"] = diagnosticPath;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
@@ -578,7 +572,7 @@ public sealed class OnlineAssetsWorkflowTests
 
             string settingsPath = Path.Combine(appData, "AuroraAssetTool", "settings.json");
             Assert.True(WaitUntil(() => File.Exists(settingsPath), TimeSpan.FromSeconds(5)),
-                $"Saving IGDB credentials did not create settings.json. Diagnostics: {(File.Exists(diagnosticPath) ? File.ReadAllText(diagnosticPath) : "<missing>")}");
+                $"Saving IGDB credentials did not create settings.json");
             string json = File.ReadAllText(settingsPath);
             using var document = JsonDocument.Parse(json);
             var settings = document.RootElement;
