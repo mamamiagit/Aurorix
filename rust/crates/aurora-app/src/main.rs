@@ -61,7 +61,6 @@ fn decode_image_bytes(bytes: &[u8]) -> Result<image::RgbaImage, String> {
         .map_err(|error| error.to_string())
 }
 
-
 /// Creates a new backup filename for each database write instead of overwriting one
 /// fixed .bak file and silently discarding the previous recovery point.
 fn unique_database_backup_path(path: &Path) -> PathBuf {
