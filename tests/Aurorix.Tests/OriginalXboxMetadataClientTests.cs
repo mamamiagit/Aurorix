@@ -298,7 +298,7 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
-    public void SynopsisLookup_ReusesParsedIndexAndRebuildsAfterWorkbookChanges()
+    public void SynopsisLookup_ReusesParsedIndexWhenContentIsUnchanged()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-index-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -324,8 +324,8 @@ public sealed class OriginalXboxMetadataClientTests
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
 
             InvokeCachedSynopsisLookup(client, path, "Example Game");
-            object rebuiltIndex = indexField.GetValue(client)!;
-            Assert.NotSame(firstIndex, rebuiltIndex);
+            object unchangedIndex = indexField.GetValue(client)!;
+            Assert.Same(firstIndex, unchangedIndex);
         }
         finally
         {
