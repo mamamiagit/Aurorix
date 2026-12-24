@@ -43,6 +43,24 @@ pub struct AssetFile {
     image_data: Vec<u8>,
 }
 
+fn read_header<R: Read>(reader: &mut R, header: &mut [u8]) -> Result<()> {
+    let mut actual = 0;
+    while actual < header.len() {
+        match reader.read(&mut header[actual..]) {
+            Ok(0) => {
+                return Err(AssetError::TruncatedHeader {
+                    expected: header.len(),
+                    actual,
+                });
+            }
+            Ok(count) => actual += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(AssetError::Io(error)),
+        }
+    }
+    Ok(())
+}
+
 impl AssetFile {
     pub fn read<R: Read>(mut reader: R) -> Result<Self> {
         let mut header = [0u8; ASSET_HEADER_SIZE];
