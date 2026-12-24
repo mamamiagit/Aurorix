@@ -714,12 +714,27 @@ public sealed class MainForm : Form
             return;
         }
 
-        var titleIds = Directory.GetDirectories(gameData)
-            .Select(Path.GetFileName)
-            .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-            .Select(name => name![..8])
-            .Distinct()
-            .ToList();
+        List<string> titleIds;
+        try
+        {
+            titleIds = await Task.Run(() => Directory.GetDirectories(gameData)
+                .Select(Path.GetFileName)
+                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+                .Select(name => name![..8])
+                .Distinct()
+                .ToList(), _lifetimeCts.Token);
+            if (IsDisposed) return;
+        }
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                _toolsStatusLabel.Text = $"Batch scan failed: {ex.Message}";
+            return;
+        }
 
         if (titleIds.Count == 0)
         {
