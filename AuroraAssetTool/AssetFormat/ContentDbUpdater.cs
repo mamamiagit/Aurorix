@@ -28,7 +28,13 @@ public static class ContentDbUpdater
 
     /// <summary>Converts an 8-character hex Title ID (e.g. "4D5307E6") to the decimal value
     /// content.db actually stores in its TitleId column.</summary>
-    public static long HexTitleIdToDecimal(string hexTitleId) => Convert.ToUInt32(hexTitleId, 16);
+    public static long HexTitleIdToDecimal(string hexTitleId)
+    {
+        if (hexTitleId is null || hexTitleId.Length != 8 || !hexTitleId.All(Uri.IsHexDigit))
+            throw new ArgumentException("Title ID must contain exactly eight hexadecimal characters.", nameof(hexTitleId));
+
+        return Convert.ToUInt32(hexTitleId, 16);
+    }
 
     /// <summary>
     /// Compares proposed metadata against what's currently in content.db for this Title ID and
