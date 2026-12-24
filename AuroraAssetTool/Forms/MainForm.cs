@@ -844,6 +844,17 @@ public sealed partial class MainForm : Form
         if (folders.Count == 0) return false;
         string primaryFolder = folders[0];
 
+        // Validate every destination before downloading or writing anything. LoadOrCreate's
+        // recovery mode intentionally returns an empty asset for damaged files, but doing that
+        // in a batch update could erase a different image slot (for example, a banner in GL).
+        foreach (string folder in folders)
+        {
+            _ = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(folder, $"GC{titleId}.asset"));
+            _ = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(folder, $"GL{titleId}.asset"));
+        }
+
         bool coverOk = false;
         try
         {
@@ -857,12 +868,12 @@ public sealed partial class MainForm : Form
                 Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
                 {
-                    var gcFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
+                    var gcFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                     foreach (var folder in folders)
                     {
                         string path = Path.Combine(folder, $"GC{titleId}.asset");
-                        var target = AssetFile.LoadOrCreate(path);
+                        var target = AssetFile.LoadOrCreatePreservingExisting(path);
                         target.CopyImageFrom(gcFile, AssetType.Boxart);
                         target.Save(path);
                     }
@@ -881,12 +892,12 @@ public sealed partial class MainForm : Form
             byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId);
             using var ms = new MemoryStream(iconBytes);
             using var bitmap = new Bitmap(ms);
-            var glFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
+            var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
             {
                 string path = Path.Combine(folder, $"GL{titleId}.asset");
-                var target = AssetFile.LoadOrCreate(path);
+                var target = AssetFile.LoadOrCreatePreservingExisting(path);
                 target.CopyImageFrom(glFile, AssetType.Icon);
                 target.Save(path);
             }
