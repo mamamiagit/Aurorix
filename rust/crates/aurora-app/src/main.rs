@@ -499,6 +499,9 @@ impl eframe::App for AuroraApp {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
 
+            let mut discard_database = false;
+            let mut discard_asset = false;
+
             if self.table_has_unsaved_edits() {
                 match rfd::MessageDialog::new()
                     .set_title("Unsaved database changes")
@@ -513,11 +516,7 @@ impl eframe::App for AuroraApp {
                             "Save the database table edits before closing Aurorix.".into();
                         return;
                     }
-                    rfd::MessageDialogResult::No => {
-                        self.table_page = self.original_table_page.clone();
-                        self.db_status =
-                            "Unsaved database table edits were discarded.".into();
-                    }
+                    rfd::MessageDialogResult::No => discard_database = true,
                     rfd::MessageDialogResult::Cancel => return,
                     _ => return,
                 }
@@ -536,12 +535,18 @@ impl eframe::App for AuroraApp {
                             return;
                         }
                     }
-                    rfd::MessageDialogResult::No => {
-                        self.asset_dirty = false;
-                    }
+                    rfd::MessageDialogResult::No => discard_asset = true,
                     rfd::MessageDialogResult::Cancel => return,
                     _ => return,
                 }
+            }
+
+            if discard_database {
+                self.table_page = self.original_table_page.clone();
+                self.db_status = "Unsaved database table edits were discarded.".into();
+            }
+            if discard_asset {
+                self.asset_dirty = false;
             }
 
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
