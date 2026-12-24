@@ -21,7 +21,10 @@ public static class Bc3Codec
     public static byte[] Encode(byte[] rgba, int width, int height, out int paddedWidth, out int paddedHeight, int? strideTexels = null)
     {
         ArgumentNullException.ThrowIfNull(rgba);
-        (paddedWidth, paddedHeight, int expectedRgbaLength) = ValidateDimensions(width, height, strideTexels);
+        var dimensions = ValidateDimensions(width, height, strideTexels);
+        paddedWidth = dimensions.PaddedWidth;
+        paddedHeight = dimensions.PaddedHeight;
+        int expectedRgbaLength = dimensions.RgbaLength;
         if (rgba.Length != expectedRgbaLength)
             throw new ArgumentException(
                 $"RGBA input must contain exactly {expectedRgbaLength} bytes for a {width}x{height} image.",
@@ -59,7 +62,9 @@ public static class Bc3Codec
     public static byte[] Decode(byte[] bc3Data, int width, int height, int? strideTexels = null)
     {
         ArgumentNullException.ThrowIfNull(bc3Data);
-        (int paddedWidth, int paddedHeight, _) = ValidateDimensions(width, height, strideTexels);
+        var dimensions = ValidateDimensions(width, height, strideTexels);
+        int paddedWidth = dimensions.PaddedWidth;
+        int paddedHeight = dimensions.PaddedHeight;
         int blocksX = paddedWidth / 4;
         int blocksY = paddedHeight / 4;
         int requiredBc3Length;
