@@ -206,15 +206,81 @@ public static class Bc3Codec
 
     private static void EncodeColorBlock((byte r, byte g, byte b, byte a)[] block, byte[] output, int offset)
     {
-        // Simple min/max-luminance endpoint selection (not exhaustive-search quality,
-        // but correct and fast).
-        int maxLum = -1, minLum = int.MaxValue;
-        (byte r, byte g, byte b) cMax = (0, 0, 0), cMin = (255, 255, 255);
+        // Select endpoints along the block's principal color axis. Luminance-only
+        // extrema can miss the dominant color variation when RGB channels move in
+        // different directions (for example, a yellow-green gradient).
+        double meanR = 0, meanG = 0, meanB = 0;
         foreach (var p in block)
         {
-            int lum = p.r * 299 + p.g * 587 + p.b * 114;
-            if (lum > maxLum) { maxLum = lum; cMax = (p.r, p.g, p.b); }
-            if (lum < minLum) { minLum = lum; cMin = (p.r, p.g, p.b); }
+            meanR += p.r;
+            meanG += p.g;
+            meanB += p.b;
+        }
+
+        meanR /= 16;
+        meanG /= 16;
+        meanB /= 16;
+
+        double rr = 0, rg = 0, rb = 0, gg = 0, gb = 0, bb = 0;
+        foreach (var p in block)
+        {
+            double r = p.r - meanR;
+            double g = p.g - meanG;
+            double b = p.b - meanB;
+            rr += r * r;
+            rg += r * g;
+            rb += r * b;
+            gg += g * g;
+            gb += g * b;
+            bb += b * b;
+        }
+
+        // Seed with the channel that has the greatest variance so the power
+        // iteration cannot start orthogonal to the principal direction.
+        double axisR = 1, axisG = 0, axisB = 0;
+        if (gg > rr && gg >= bb)
+        {
+            axisR = 0;
+            axisG = 1;
+        }
+        else if (bb > rr && bb > gg)
+        {
+            axisR = 0;
+            axisB = 1;
+        }
+
+        for (int iteration = 0; iteration < 8; iteration++)
+        {
+            double nextR = rr * axisR + rg * axisG + rb * axisB;
+            double nextG = rg * axisR + gg * axisG + gb * axisB;
+            double nextB = rb * axisR + gb * axisG + bb * axisB;
+            double length = Math.Sqrt(nextR * nextR + nextG * nextG + nextB * nextB);
+            if (length < 1e-12)
+                break;
+
+            axisR = nextR / length;
+            axisG = nextG / length;
+            axisB = nextB / length;
+        }
+
+        double minProjection = double.PositiveInfinity;
+        double maxProjection = double.NegativeInfinity;
+        (byte r, byte g, byte b) cMin = (0, 0, 0), cMax = (0, 0, 0);
+        foreach (var p in block)
+        {
+            double projection = (p.r - meanR) * axisR
+                + (p.g - meanG) * axisG
+                + (p.b - meanB) * axisB;
+            if (projection < minProjection)
+            {
+                minProjection = projection;
+                cMin = (p.r, p.g, p.b);
+            }
+            if (projection > maxProjection)
+            {
+                maxProjection = projection;
+                cMax = (p.r, p.g, p.b);
+            }
         }
 
         ushort c0 = ToRgb565(cMax.r, cMax.g, cMax.b);
