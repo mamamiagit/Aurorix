@@ -11,6 +11,7 @@ public sealed class AssetFile
 {
     private const uint Magic = 0x52584541; // 'RXEA'
     private const int HeaderSize = 2048;
+    private const uint MaxImageDataLength = 512u * 1024 * 1024;
     private const int PackEntryCount = 25;
     private const int PackArrayOffset = 0x14;
 
@@ -98,6 +99,9 @@ public sealed class AssetFile
                 $"'{path}' uses Aurora asset version {version}, but this version of Aurorix supports version 1 only.");
 
         uint imageDataLength = reader.ReadUInt32BE();
+        if (imageDataLength > MaxImageDataLength)
+            throw new InvalidDataException(
+                $"'{path}' declares {imageDataLength} bytes of image data, exceeding the {MaxImageDataLength}-byte safety limit.");
         reader.ReadUInt32BE(); // assetTypesFlag - re-derived from entries, not trusted on read
         reader.ReadUInt32BE(); // screenshotCount - re-derived on write
 
