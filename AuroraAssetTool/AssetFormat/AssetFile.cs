@@ -120,7 +120,12 @@ public sealed class AssetFile
         for (int i = 0; i < PackEntryCount; i++)
         {
             var e = file._entries[i];
-            if (e is { HasImage: true } && (long)e.ImageDataIndex + e.ImageDataLength > file._imageData.Length)
+            if (e is not { HasImage: true }) continue;
+
+            bool rangeIsInvalid = (long)e.ImageDataIndex + e.ImageDataLength > file._imageData.Length;
+            bool supportedTextureIsTruncated = IsSupportedTextureFormat(e.Format) &&
+                e.Width > 0 && e.Height > 0 && !HasEnoughImageData(e);
+            if (rangeIsInvalid || supportedTextureIsTruncated)
             {
                 file._entries[i] = null;
                 file.HadDamage = true;
@@ -224,6 +229,27 @@ public sealed class AssetFile
     /// <summary>Returns true if this asset file contains image data for the given slot.</summary>
     public bool HasImage(AssetType type) => _entries[IndexForType(type)] is { HasImage: true };
 
+    private static bool IsSupportedTextureFormat(TextureFormat format) =>
+        format is TextureFormat.Bc3 or TextureFormat.Rgba8;
+
+    private static bool HasEnoughImageData(AssetPackEntry entry)
+    {
+        int strideTexels = StrideTexelsFor(entry);
+        if (strideTexels < entry.Width) return false;
+
+        try
+        {
+            int requiredLength = entry.Format == TextureFormat.Bc3
+                ? checked((strideTexels / 4) * ((entry.Height + 3) / 4) * 16)
+                : checked(strideTexels * entry.Height * 4);
+            return entry.ImageDataLength >= requiredLength;
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// The row stride (in texels) implied by an entry's declared Pitch (pitch * 32) - always
     /// use the entry's own Pitch when one is known (i.e. when decoding a loaded file, including
@@ -241,10 +267,17 @@ public sealed class AssetFile
         if (entry is null || !entry.HasImage)
             return null;
 
+        if (entry.Width <= 0 || entry.Height <= 0)
+            throw new NotSupportedException("Stacked or non-2D Xbox textures cannot be previewed by this editor.");
+        if (!IsSupportedTextureFormat(entry.Format))
+            throw new NotSupportedException($"Texture format 0x{(uint)entry.Format:X2} is not supported for preview.");
+
         byte[] raw = _imageData.AsSpan((int)entry.ImageDataIndex, (int)entry.ImageDataLength).ToArray();
         byte[] undone = UndoEndianSwap(raw, entry.Endian);
 
         int strideTexels = StrideTexelsFor(entry);
+        if (strideTexels < entry.Width)
+            throw new InvalidDataException("Texture pitch is smaller than the declared image width.");
         byte[] rgba = entry.Format == TextureFormat.Bc3
             ? Bc3Codec.Decode(undone, entry.Width, entry.Height, strideTexels)
             : UnpadRowsFromStride(undone, entry.Width, entry.Height, strideTexels);
