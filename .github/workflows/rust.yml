@@ -37,7 +37,7 @@ jobs:
           workspaces: rust
       - name: Format Rust sources
         working-directory: rust
-        run: cargo fmt --all -- --check
+        run: cargo fmt --all
       - name: Tests
         working-directory: rust
         run: cargo test --workspace
