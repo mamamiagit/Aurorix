@@ -272,7 +272,19 @@ impl AuroraApp {
         }
     }
 
+    fn block_if_online_request_running(&mut self) -> bool {
+        if self.online_rx.is_some() {
+            self.online_status = "An online request is already running. Wait for it to finish.".into();
+            true
+        } else {
+            false
+        }
+    }
+
     fn start_online_lookup(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         self.clear_metadata_preview();
         self.game_info = None;
         let id = self.title_id.trim().to_owned();
@@ -289,6 +301,9 @@ impl AuroraApp {
     }
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         if self.asset.is_none() {
             self.online_status = "Open an asset file before downloading artwork.".into();
             return;
@@ -317,6 +332,9 @@ impl AuroraApp {
     }
 
     fn start_igdb_search(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         self.igdb_screenshots.clear();
         self.igdb_result_game_name = None;
         self.igdb_result_title_id = None;
@@ -338,6 +356,9 @@ impl AuroraApp {
     }
 
     fn start_igdb_download(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         if self.asset.is_none() {
             self.online_status = "Open an asset file before downloading a screenshot.".into();
             return;
@@ -382,6 +403,9 @@ impl AuroraApp {
     }
 
     fn start_xboxunity_icon_download(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         if self.asset.is_none() {
             self.online_status = "Open an asset file before downloading artwork.".into();
             return;
@@ -1073,6 +1097,29 @@ mod online_poll_tests {
 mod metadata_preview_tests {
     use super::AuroraApp;
     use aurora_core::database::MetadataChange;
+
+    #[test]
+    fn overlapping_online_requests_are_rejected_without_replacing_the_receiver() {
+        let mut app = AuroraApp::default();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.online_rx = Some(receiver);
+
+        assert!(app.block_if_online_request_running());
+        assert!(app.online_rx.is_some());
+        assert_eq!(
+            app.online_status,
+            "An online request is already running. Wait for it to finish."
+        );
+
+        drop(sender);
+    }
+
+    #[test]
+    fn online_request_guard_allows_a_request_when_idle() {
+        let mut app = AuroraApp::default();
+        assert!(!app.block_if_online_request_running());
+        assert!(app.online_rx.is_none());
+    }
 
     #[test]
     fn invalidating_preview_removes_changes_from_the_previous_context() {
