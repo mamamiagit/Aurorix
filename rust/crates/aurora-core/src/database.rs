@@ -141,7 +141,7 @@ impl ContentDatabase {
                         ValueRef::Null => (None, false, DatabaseValueType::Null),
                         ValueRef::Integer(v) => {
                             (Some(v.to_string()), false, DatabaseValueType::Integer)
-                        },
+                        }
                         ValueRef::Real(v) => (Some(v.to_string()), false, DatabaseValueType::Real),
                         ValueRef::Text(v) => (
                             Some(String::from_utf8_lossy(v).into_owned()),
