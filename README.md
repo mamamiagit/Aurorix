@@ -60,7 +60,7 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 - Apply metadata to the selected game or run a batch lookup across the database.
 - Review proposed changes before applying them.
 - Batch metadata updates let you choose which fields to update using individual checkboxes.
-- Create a timestamped backup of `content.db` before metadata changes are written.
+- Create a uniquely named SQLite backup of `content.db` before metadata changes are written.
 
 **Rating fields:** x360db's average user rating can populate Aurora's `LiveRating` field. The current provider does not supply a rating count, so `LiveRaters` is preserved. The tool does not write to `GenreFlag`, whose Aurora bit encoding has not been verified.
 
