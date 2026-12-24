@@ -745,15 +745,34 @@ public sealed class MainForm : Form
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (IsHandleCreated)
-                    BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text = $"Batch downloading... {done}/{titleIds.Count}"));
+                if (!IsDisposed && !Disposing && IsHandleCreated)
+                {
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)(() =>
+                            _toolsStatusLabel.Text = $"Batch downloading... {done}/{titleIds.Count}"));
+                    }
+                    catch (InvalidOperationException) { /* the window closed during the batch */ }
+                }
             }
         });
 
-        await Task.WhenAll(tasks);
-
-        _toolsStatusLabel.Text = $"Batch download complete: {succeeded} succeeded, {failed} failed/not found.";
-        _batchDownloadButton.Enabled = true;
+        try
+        {
+            await Task.WhenAll(tasks);
+            if (!IsDisposed)
+                _toolsStatusLabel.Text = $"Batch download complete: {succeeded} succeeded, {failed} failed/not found.";
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                _toolsStatusLabel.Text = $"Batch download stopped after an unexpected error: {ex.Message}";
+        }
+        finally
+        {
+            if (!IsDisposed)
+                _batchDownloadButton.Enabled = true;
+        }
     }
 
     /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
@@ -795,13 +814,19 @@ public sealed class MainForm : Form
                 {
                     var gcFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
+
+                    // Stage every destination before the first write. A late read or copy failure
+                    // must not leave only some duplicate game folders updated.
+                    var pendingTargets = new List<(string Path, AssetFile Asset)>();
                     foreach (var folder in folders)
                     {
                         string path = Path.Combine(folder, $"GC{titleId}.asset");
                         var target = AssetFile.LoadOrCreatePreservingExisting(path);
                         target.CopyImageFrom(gcFile, AssetType.Boxart);
-                        target.Save(path);
+                        pendingTargets.Add((path, target));
                     }
+                    foreach (var pending in pendingTargets)
+                        pending.Asset.Save(pending.Path);
                     coverOk = true;
                 }
                 finally
@@ -818,13 +843,17 @@ public sealed class MainForm : Form
             using var bitmap = ImageIO.LoadBitmap(iconBytes);
             var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
+
+            var pendingTargets = new List<(string Path, AssetFile Asset)>();
             foreach (var folder in folders)
             {
                 string path = Path.Combine(folder, $"GL{titleId}.asset");
                 var target = AssetFile.LoadOrCreatePreservingExisting(path);
                 target.CopyImageFrom(glFile, AssetType.Icon);
-                target.Save(path);
+                pendingTargets.Add((path, target));
             }
+            foreach (var pending in pendingTargets)
+                pending.Asset.Save(pending.Path);
         }
         catch { /* icon is best-effort */ }
 
@@ -962,18 +991,23 @@ public sealed class MainForm : Form
     private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes)
     {
         var folders = FindAllGameFolders(out _);
-        foreach (var folder in folders)
-            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, fileName));
+        var pendingTargets = new List<(string Path, AssetFile Asset)>();
 
+        // Read and prepare every destination before writing any of them. This avoids a
+        // predictable partial update when a later duplicate folder is damaged or unreadable.
         foreach (var folder in folders)
         {
             string path = Path.Combine(folder, fileName);
             var target = AssetFile.LoadOrCreatePreservingExisting(path);
             foreach (AssetType type in changedTypes)
                 target.CopyImageFrom(assetFile, type);
-            target.Save(path);
+            pendingTargets.Add((path, target));
         }
-        return folders.Count;
+
+        foreach (var pending in pendingTargets)
+            pending.Asset.Save(pending.Path);
+
+        return pendingTargets.Count;
     }
 
     // ---------------- Drag-and-drop support ----------------
