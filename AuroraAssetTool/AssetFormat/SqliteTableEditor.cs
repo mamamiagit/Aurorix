@@ -93,13 +93,20 @@ public sealed class SqliteTableEditor : IDisposable
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
             string setClause = string.Join(", ", changedColumns.Select((name, i) => $"{QuoteIdentifier(name)} = @p{i}"));
-            cmd.CommandText = $"UPDATE {QuoteIdentifier(current.TableName)} SET {setClause} WHERE rowid = @rowid";
+            string concurrencyClause = string.Join(" AND ", changedColumns.Select((name, i) => $"{QuoteIdentifier(name)} IS @original{i}"));
+            cmd.CommandText = $"UPDATE {QuoteIdentifier(current.TableName)} SET {setClause} WHERE rowid = @rowid AND {concurrencyClause}";
 
             for (int i = 0; i < changedColumns.Count; i++)
-                cmd.Parameters.AddWithValue($"@p{i}", row[changedColumns[i]]);
+            {
+                string name = changedColumns[i];
+                cmd.Parameters.AddWithValue($"@p{i}", row[name]);
+                cmd.Parameters.AddWithValue($"@original{i}", original[name]);
+            }
             cmd.Parameters.AddWithValue("@rowid", rowId);
 
-            cmd.ExecuteNonQuery();
+            if (cmd.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException(
+                    $"Row {rowId} in table '{current.TableName}' changed after it was loaded. Reload the table before saving.");
             updated++;
         }
 
