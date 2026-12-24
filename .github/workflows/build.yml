@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Restore
         run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
@@ -43,7 +43,7 @@ jobs:
 
       - name: Run Windows UI automation tests
         env:
-          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net8.0-windows/Aurorix.exe
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net10.0-windows/Aurorix.exe
         run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
 
       - name: Upload Windows UI test results
