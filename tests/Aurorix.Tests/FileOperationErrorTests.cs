@@ -10,7 +10,8 @@ public sealed class FileOperationErrorTests
     [InlineData(typeof(DirectoryNotFoundException), "folder could not be found")]
     [InlineData(typeof(FileNotFoundException), "file no longer exists")]
     [InlineData(typeof(UnauthorizedAccessException), "Windows denied access")]
-    [InlineData(typeof(InvalidDataException), "invalid or damaged")]
+    [InlineData(typeof(InvalidDataException), "invalid, incomplete, or damaged")]
+    [InlineData(typeof(EndOfStreamException), "invalid, incomplete, or damaged")]
     [InlineData(typeof(NotSupportedException), "not supported")]
     [InlineData(typeof(IOException), "drive may have disconnected")]
     public void Format_ProvidesSpecificRecoveryGuidance(Type exceptionType, string expected)
