@@ -128,7 +128,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 }
             }
 
-            string temp = path + ".download";
+            // Unique temp names avoid collisions between separate Aurorix processes sharing this cache.
+            string temp = path + $".{Guid.NewGuid():N}.download";
             try
             {
                 for (int attempt = 1; attempt <= 2; attempt++)
@@ -137,7 +138,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     {
                         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                         response.EnsureSuccessStatusCode();
-                        await using (var output = File.Create(temp))
+                        await using (var output = new FileStream(
+                            temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                             await CopyToFileLimitedAsync(
                                 response.Content, output, MaxMetadataDownloadBytes, cancellationToken);
 
@@ -472,6 +474,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         try
         {
+            if (new FileInfo(path).Length > MaxMetadataDownloadBytes)
+                return false;
+
             using var archive = ZipFile.OpenRead(path);
             long totalUncompressedBytes = 0;
             foreach (var entry in archive.Entries)
