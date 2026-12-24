@@ -16,7 +16,7 @@ public sealed class ImageIOTests
 
         Assert.Equal(8, decoded.Width);
         Assert.Equal(6, decoded.Height);
-        Assert.True(decoded.GetPixel(4, 3).A > 0);
+        Assert.Equal(Color.FromArgb(255, 40, 120, 200).ToArgb(), decoded.GetPixel(4, 3).ToArgb());
     }
 
     [Theory]
@@ -50,6 +50,8 @@ public sealed class ImageIOTests
     private static byte[] CreatePng(int width, int height)
     {
         using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(bitmap))
+            graphics.Clear(Color.FromArgb(255, 40, 120, 200));
         using var stream = new MemoryStream();
         bitmap.Save(stream, ImageFormat.Png);
         return stream.ToArray();
