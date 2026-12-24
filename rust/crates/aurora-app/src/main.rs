@@ -240,7 +240,7 @@ impl AuroraApp {
             self.online_status = "Open an asset file before downloading artwork.".into();
             return;
         }
-        let id = self.title_id.clone();
+        let id = self.title_id.trim().to_owned();
         let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
