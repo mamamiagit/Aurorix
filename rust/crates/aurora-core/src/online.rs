@@ -413,6 +413,7 @@ impl IgdbClient {
             ));
         }
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
