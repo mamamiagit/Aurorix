@@ -381,8 +381,17 @@ fn build_twitch_token_request(
         .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))
 }
 
+fn normalize_igdb_search_name(game_name: &str) -> String {
+    let without_controls = game_name
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect::<String>();
+    without_controls.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn build_igdb_search_query(game_name: &str, max_results: usize) -> Result<String> {
-    if game_name.trim().is_empty() {
+    let normalized = normalize_igdb_search_name(game_name);
+    if normalized.is_empty() {
         return Err(AssetError::Online("IGDB game name cannot be empty".into()));
     }
     if !(1..=500).contains(&max_results) {
@@ -390,7 +399,7 @@ fn build_igdb_search_query(game_name: &str, max_results: usize) -> Result<String
             "IGDB screenshot result limits must be between 1 and 500".into(),
         ));
     }
-    let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = normalized.replace('\\', "\\\\").replace('"', "\\\"");
     Ok(format!(
         "search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit {max_results};"
     ))
@@ -471,7 +480,8 @@ impl IgdbClient {
         game_name: &str,
         max_results: usize,
     ) -> Result<Vec<String>> {
-        let body = build_igdb_search_query(game_name, max_results)?;
+        let normalized_name = normalize_igdb_search_name(game_name);
+        let body = build_igdb_search_query(&normalized_name, max_results)?;
         let token = self.access_token()?;
         let response = self
             .http
@@ -493,7 +503,7 @@ impl IgdbClient {
             .map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
         Ok(Self::extract_exact_game_screenshots(
             &json,
-            game_name,
+            &normalized_name,
             max_results,
         ))
     }
@@ -575,6 +585,14 @@ mod tests {
         assert!(body.contains("client_id=client-id"));
         assert!(body.contains("client_secret=client-secret"));
         assert!(body.contains("grant_type=client_credentials"));
+    }
+
+    #[test]
+    fn igdb_query_escapes_quotes_and_removes_control_characters() {
+        let query = build_igdb_search_query("Halo\n\"2\"\\ Deluxe", 5).expect("valid query");
+
+        assert!(query.starts_with(r#"search "Halo \"2\"\\ Deluxe";"#));
+        assert!(!query.contains('\n'));
     }
 
     #[test]
