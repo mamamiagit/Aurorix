@@ -129,7 +129,7 @@ public sealed class X360DbClientTests
                 if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
-                        Content = new StringContent("{\"artwork\":{\"boxart\":\"https://download.xbox.com/content/images/test/boxartlg.jpg\"}}")
+                        Content = new StringContent("""{"artwork":{"boxart":"https://download.xbox.com/content/images/test/boxartlg.jpg"}}""")
                     };
                 if (uri.Host == "download.xbox.com")
                 {
