@@ -10,8 +10,8 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm : Form
 {
     // Shared across all tabs
-    private readonly TextBox _gameDataPathBox = new();
-    private readonly TextBox _titleIdBox = new();
+    private readonly TextBox _gameDataPathBox = new() { Name = "GameDataPath" };
+    private readonly TextBox _titleIdBox = new() { Name = "TitleId" };
     private readonly ComboBox _gameSelector = new();
     private readonly Button _scanGamesButton = new();
     private readonly Label _gameScanStatusLabel = new();
