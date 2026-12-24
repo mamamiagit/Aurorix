@@ -387,7 +387,7 @@ impl AuroraApp {
             });
             if let Some(info) = self.game_info.as_ref()
                 .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim())) {
-                ui.label(format("{} · {}", info.title.as_deref().unwrap_or("Unknown title"), info.title_id));
+                ui.label(format!("{} · {}", info.title.as_deref().unwrap_or("Unknown title"), info.title_id));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Download boxart").clicked() { self.start_artwork_download(ArtworkKind::Boxart); }
                     if ui.button("Download background").clicked() { self.start_artwork_download(ArtworkKind::Background); }
