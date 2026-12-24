@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Net.Http;
-using System.Text.Json;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -39,7 +39,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private string? _workbookFingerprint;
     private long _workbookFingerprintLength = -1;
     private DateTime _workbookFingerprintLastWriteUtc;
-    private bool _workbookFingerprintDirty = true;
+    private long _workbookChangeVersion;
+    private long _workbookFingerprintVersion = -1;
 
     public OriginalXboxMetadataClient()
         : this(null, null)
@@ -267,11 +268,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private void OnWorkbookWatcherError(object sender, ErrorEventArgs args) =>
         MarkWorkbookFingerprintDirty();
 
-    private void MarkWorkbookFingerprintDirty()
-    {
-        lock (_synopsisIndexLock)
-            _workbookFingerprintDirty = true;
-    }
+    private void MarkWorkbookFingerprintDirty() =>
+        Interlocked.Increment(ref _workbookChangeVersion);
 
     // Called while _synopsisIndexLock is held. Hash only on first use, a watcher event,
     // or a cheap metadata change. Normal game lookups therefore do not reread the workbook.
@@ -281,7 +279,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (!before.Exists)
             throw new FileNotFoundException("Original Xbox synopsis workbook was not found.", path);
 
-        if (!_workbookFingerprintDirty &&
+        long changeVersion = Volatile.Read(ref _workbookChangeVersion);
+        if (_workbookFingerprintVersion == changeVersion &&
             string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) &&
             _workbookFingerprintLength == before.Length &&
             _workbookFingerprintLastWriteUtc == before.LastWriteTimeUtc &&
@@ -300,9 +299,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (!after.Exists || before.Length != after.Length ||
             before.LastWriteTimeUtc != after.LastWriteTimeUtc)
         {
-            _workbookFingerprintDirty = true;
             throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
         }
+
+        if (Volatile.Read(ref _workbookChangeVersion) != changeVersion)
+            throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
 
         bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(_workbookFingerprint, fingerprint, StringComparison.Ordinal);
@@ -318,7 +319,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         _workbookFingerprint = fingerprint;
         _workbookFingerprintLength = after.Length;
         _workbookFingerprintLastWriteUtc = after.LastWriteTimeUtc;
-        _workbookFingerprintDirty = false;
+        _workbookFingerprintVersion = changeVersion;
         return fingerprint;
     }
 
@@ -331,7 +332,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         _workbookFingerprint = null;
         _workbookFingerprintPath = null;
         _workbookFingerprintLength = -1;
-        _workbookFingerprintDirty = true;
+        _workbookFingerprintVersion = -1;
     }
 
     private static bool IsValidSynopsisWorkbook(string path)
