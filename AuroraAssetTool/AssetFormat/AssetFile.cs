@@ -347,6 +347,47 @@ public sealed class AssetFile
         _imageData = newBlob.ToArray();
     }
 
+    /// <summary>
+    /// Copies one already-encoded image slot from another asset file without decoding or
+    /// recompressing it. Other slots in this file are preserved.
+    /// </summary>
+    public void CopyImageFrom(AssetFile source, AssetType type)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        int index = IndexForType(type);
+        var sourceEntry = source._entries[index];
+        if (sourceEntry is not { HasImage: true })
+            throw new InvalidOperationException($"The source asset has no image in slot {type}.");
+
+        byte[] sourceBytes = source._imageData
+            .AsSpan((int)sourceEntry.ImageDataIndex, (int)sourceEntry.ImageDataLength)
+            .ToArray();
+        var copiedEntry = CopyEntryForSlot(sourceEntry, type);
+        var existing = _entries[index];
+        var newBlob = new List<byte>(_imageData.Length + sourceBytes.Length);
+
+        if (existing is { HasImage: true })
+        {
+            newBlob.AddRange(_imageData.AsSpan(0, (int)existing.ImageDataIndex).ToArray());
+            int tailStart = (int)(existing.ImageDataIndex + existing.ImageDataLength);
+            newBlob.AddRange(sourceBytes);
+            newBlob.AddRange(_imageData.AsSpan(tailStart).ToArray());
+
+            copiedEntry.ImageDataIndex = existing.ImageDataIndex;
+            ShiftOtherEntries(index, existing.ImageDataIndex, existing.ImageDataLength, sourceEntry.ImageDataLength);
+        }
+        else
+        {
+            copiedEntry.ImageDataIndex = (uint)_imageData.Length;
+            newBlob.AddRange(_imageData);
+            newBlob.AddRange(sourceBytes);
+        }
+
+        copiedEntry.ImageDataLength = sourceEntry.ImageDataLength;
+        _entries[index] = copiedEntry;
+        _imageData = newBlob.ToArray();
+    }
+
     private void ShiftOtherEntries(int changedIndex, uint oldOffset, uint oldLength, uint newLength)
     {
         int delta = (int)newLength - (int)oldLength;
