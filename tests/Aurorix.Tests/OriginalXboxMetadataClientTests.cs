@@ -12,6 +12,36 @@ namespace AuroraAssetTool.Tests;
 public sealed class OriginalXboxMetadataClientTests
 {
     [Fact]
+    public async Task OriginalXboxLookup_UsesCanonicalMobCatDatabaseHost()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-host-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            Uri? requestedUri = null;
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                requestedUri = request.RequestUri;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.GetGameInfoAsync("4D530004"));
+
+            Assert.NotNull(requestedUri);
+            Assert.Equal("www.mobcat.zip", requestedUri!.Host);
+            Assert.Equal("/XboxIDs/titleIDs.db", requestedUri.AbsolutePath);
+            Assert.Equal(Uri.UriSchemeHttps, requestedUri.Scheme);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task SqliteCacheValidation_RejectsNonDatabaseContent()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-invalid-{Guid.NewGuid():N}.db");
