@@ -41,6 +41,19 @@ jobs:
       - name: Test
         run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 
+      - name: Run Windows UI automation tests
+        env:
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}\\AuroraAssetTool\\bin\\Release\\net8.0-windows\\Aurorix.exe
+        run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+
+      - name: Upload Windows UI test results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Aurorix-windows-ui-test-results
+          path: TestResults
+          if-no-files-found: ignore
+
       - name: Run integration smoke tests
         shell: pwsh
         run: |
