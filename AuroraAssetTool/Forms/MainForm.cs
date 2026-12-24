@@ -1112,7 +1112,7 @@ public sealed class MainForm : Form
             error = "Set a valid GameData folder first.";
             return new List<string>();
         }
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             error = "Title ID must be 8 hex characters (e.g. 4B4D0800).";
             return new List<string>();
@@ -1757,7 +1757,7 @@ public sealed class MainForm : Form
     private async Task SearchCoversAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -2237,7 +2237,7 @@ public sealed class MainForm : Form
     private async Task PreviewX360DbMetadataAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -2300,7 +2300,7 @@ public sealed class MainForm : Form
     private async Task ApplyX360DbMetadataToContentDbAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
