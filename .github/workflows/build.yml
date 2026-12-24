@@ -19,8 +19,283 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      project_version: \${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Validate project and changelog versions
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$project = Get-Content AuroraAssetTool/AuroraAssetTool.csproj
+          $versions = @($project.Project.PropertyGroup.Version | Where-Object { $_ })
+          if ($versions.Count -ne 1) {
+            throw "Expected exactly one Version property in AuroraAssetTool.csproj."
+          }
+          $projectVersion = $versions[0].Trim()
+          if ($projectVersion -notmatch '^\\d+\\.\\d+\\.\\d+
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
+
+      - name: Restore integration smoke-test project
+        run: dotnet restore Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj
+
+      - name: Build
+        run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
+
+      - name: Build integration smoke-test project
+        run: dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
+
+      - name: Run Windows UI automation tests
+        env:
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net10.0-windows/Aurorix.exe
+        run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+
+      - name: Upload Windows UI test results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Aurorix-windows-ui-test-results
+          path: TestResults
+          if-no-files-found: ignore
+
+      - name: Run integration smoke tests
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            Write-Host "Integration smoke-test attempt $attempt of $maxAttempts"
+            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore
+            if ($LASTEXITCODE -eq 0) {
+              exit 0
+            }
+
+            if ($attempt -lt $maxAttempts) {
+              $delaySeconds = 10 * $attempt
+              Write-Warning "Integration smoke tests failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+
+          throw "Integration smoke tests failed after $maxAttempts attempts."
+
+      - name: Publish (framework-dependent, win-x64)
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish-framework
+
+      - name: Publish (self-contained, win-x64)
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -o publish-self-contained
+
+      - name: Package release files and checksums
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish-framework/* -DestinationPath Aurorix-win-x64.zip
+          Compress-Archive -Path publish-self-contained/* -DestinationPath Aurorix-win-x64-self-contained.zip
+          $files = @("Aurorix-win-x64.zip", "Aurorix-win-x64-self-contained.zip")
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Aurorix-win-x64-release
+          path: |
+            Aurorix-win-x64.zip
+            Aurorix-win-x64-self-contained.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        env:
+          REF_TYPE: \${{ github.ref_type }}
+          REF_NAME: \${{ github.ref_name }}
+          VERSION: \${{ inputs.version }}
+          PROJECT_VERSION: \${{ needs.build.outputs.project_version }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+            version="\${tag#v}"
+          else
+            version="$VERSION"
+            tag="v$VERSION"
+          fi
+
+          if [[ ! "$version" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+            echo "Version must look like x.y.z, got '$version'" >&2
+            exit 1
+          fi
+          if [ "$version" != "$PROJECT_VERSION" ]; then
+            echo "Release version $version does not match project/changelog version $PROJECT_VERSION." >&2
+            exit 1
+          fi
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: Aurorix-win-x64-release
+
+      - name: Release
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: Aurorix ${{ steps.tag.outputs.name }}
+          files: |
+            Aurorix-win-x64.zip
+            Aurorix-win-x64-self-contained.zip
+            SHA256SUMS.txt
+          generate_release_notes: true
+) {
+            throw "Project version '$projectVersion' is not a stable x.y.z version."
+          }
+
+          $heading = Select-String -Path CHANGELOG.md -Pattern '^## (\\d+\\.\\d+\\.\\d+)
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
+
+      - name: Restore integration smoke-test project
+        run: dotnet restore Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj
+
+      - name: Build
+        run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
+
+      - name: Build integration smoke-test project
+        run: dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
+
+      - name: Run Windows UI automation tests
+        env:
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net10.0-windows/Aurorix.exe
+        run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+
+      - name: Upload Windows UI test results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Aurorix-windows-ui-test-results
+          path: TestResults
+          if-no-files-found: ignore
+
+      - name: Run integration smoke tests
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            Write-Host "Integration smoke-test attempt $attempt of $maxAttempts"
+            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore
+            if ($LASTEXITCODE -eq 0) {
+              exit 0
+            }
+
+            if ($attempt -lt $maxAttempts) {
+              $delaySeconds = 10 * $attempt
+              Write-Warning "Integration smoke tests failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+
+          throw "Integration smoke tests failed after $maxAttempts attempts."
+
+      - name: Publish (framework-dependent, win-x64)
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish-framework
+
+      - name: Publish (self-contained, win-x64)
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -o publish-self-contained
+
+      - name: Package release files and checksums
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish-framework/* -DestinationPath Aurorix-win-x64.zip
+          Compress-Archive -Path publish-self-contained/* -DestinationPath Aurorix-win-x64-self-contained.zip
+          $files = @("Aurorix-win-x64.zip", "Aurorix-win-x64-self-contained.zip")
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Aurorix-win-x64-release
+          path: |
+            Aurorix-win-x64.zip
+            Aurorix-win-x64-self-contained.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+          else
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Version must look like 0.6.0, got '$VERSION'" >&2
+              exit 1
+            fi
+            tag="v$VERSION"
+          fi
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: Aurorix-win-x64-release
+
+      - name: Release
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: Aurorix ${{ steps.tag.outputs.name }}
+          files: |
+            Aurorix-win-x64.zip
+            Aurorix-win-x64-self-contained.zip
+            SHA256SUMS.txt
+          generate_release_notes: true
+ |
+            Select-Object -First 1
+          if (-not $heading) {
+            throw "CHANGELOG.md has no version heading."
+          }
+          $changelogVersion = $heading.Matches[0].Groups[1].Value
+          if ($changelogVersion -ne $projectVersion) {
+            throw "Project version $projectVersion does not match CHANGELOG.md $changelogVersion."
+          }
+          "value=$projectVersion" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
