@@ -3,9 +3,9 @@ namespace AuroraAssetTool.AssetFormat;
 /// <summary>
 /// A minimal, self-contained BC3 (DXT5) encoder/decoder. Written from scratch so this project
 /// has zero external NuGet dependencies for image compression - no third-party API to drift
-/// out from under us. Not the highest-quality encoder in the world (it uses a simple
-/// min/max-luminance approach rather than exhaustive search), but it produces valid,
-/// spec-compliant BC3 data that any BC3 decoder (including the Xbox 360's GPU) can read.
+/// out from under us. Its encoder uses principal-axis endpoint selection with nearest-palette
+/// assignment rather than exhaustive search. It produces valid, spec-compliant BC3 data that
+/// any BC3 decoder (including the Xbox 360's GPU) can read.
 /// </summary>
 public static class Bc3Codec
 {
