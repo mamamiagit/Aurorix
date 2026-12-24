@@ -60,20 +60,89 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         try
         {
             string path = Path.Combine(_cache, fileName);
-            if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
-                return path;
+            bool validateSqlite = string.Equals(Path.GetExtension(path), ".db", StringComparison.OrdinalIgnoreCase);
 
-            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            if (File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+            {
+                if (!validateSqlite || await IsValidSqliteDatabaseAsync(path, cancellationToken))
+                    return path;
+
+                File.Delete(path);
+            }
+
             string temp = path + ".download";
-            await using (var output = File.Create(temp))
-                await response.Content.CopyToAsync(output, cancellationToken);
-            File.Move(temp, path, true);
-            return path;
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                try
+                {
+                    using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                    response.EnsureSuccessStatusCode();
+                    await using (var output = File.Create(temp))
+                        await response.Content.CopyToAsync(output, cancellationToken);
+
+                    if (validateSqlite && !await IsValidSqliteDatabaseAsync(temp, cancellationToken))
+                    {
+                        File.Delete(temp);
+                        if (attempt == 2)
+                            throw new InvalidDataException($"Downloaded metadata file '{fileName}' is not a valid SQLite database after two attempts.");
+                        continue;
+                    }
+
+                    File.Move(temp, path, true);
+                    return path;
+                }
+                catch
+                {
+                    if (File.Exists(temp)) File.Delete(temp);
+                    throw;
+                }
+            }
+
+            throw new InvalidDataException($"Unable to download a valid metadata file: {fileName}.");
         }
         finally
         {
             _cacheGate.Release();
+        }
+    }
+
+    private static async Task<bool> IsValidSqliteDatabaseAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                byte[] header = new byte[16];
+                int bytesRead = await stream.ReadAsync(header.AsMemory(), cancellationToken);
+                if (bytesRead != header.Length ||
+                    !header.AsSpan().SequenceEqual("SQLite format 3\0"u8))
+                    return false;
+            }
+
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            };
+            await using var connection = new SqliteConnection(connectionString.ToString());
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA quick_check";
+            object? result = await command.ExecuteScalarAsync(cancellationToken);
+            return string.Equals(Convert.ToString(result), "ok", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
