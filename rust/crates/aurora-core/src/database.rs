@@ -2,7 +2,7 @@ use crate::{AssetError, Result};
 use rusqlite::{
     params,
     types::{Value, ValueRef},
-    Connection,
+    Connection, OpenFlags,
 };
 use std::path::Path;
 
