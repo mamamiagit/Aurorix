@@ -1,10 +1,14 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
-    online::{ArtworkKind, GameInfo, IgdbClient, XboxUnityClient, X360DbClient},
+    online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     AssetFile, Compression,
 };
 use eframe::egui;
-use std::{path::{Path, PathBuf}, sync::mpsc::{self, Receiver}, thread};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+    thread,
+};
 
 enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
@@ -45,16 +49,27 @@ struct AuroraApp {
 }
 
 #[derive(Default, PartialEq, Eq)]
-enum ImageCompression { #[default] Bc3, Argb }
+enum ImageCompression {
+    #[default]
+    Bc3,
+    Argb,
+}
 
 impl ImageCompression {
     fn texture_mode(&self) -> Compression {
-        match self { Self::Bc3 => Compression::Dxt, Self::Argb => Compression::None }
+        match self {
+            Self::Bc3 => Compression::Dxt,
+            Self::Argb => Compression::None,
+        }
     }
 }
 
 #[derive(Default, PartialEq, Eq)]
-enum AppTab { #[default] Assets, Database }
+enum AppTab {
+    #[default]
+    Assets,
+    Database,
+}
 
 impl AuroraApp {
     fn clear_metadata_preview(&mut self) {
@@ -64,10 +79,10 @@ impl AuroraApp {
     fn table_has_unsaved_edits(&self) -> bool {
         match (&self.original_table_page, &self.table_page) {
             (Some(original), Some(current)) => {
-                original.columns != current.columns ||
-                original.row_ids != current.row_ids ||
-                original.rows != current.rows ||
-                original.blob_cells != current.blob_cells
+                original.columns != current.columns
+                    || original.row_ids != current.row_ids
+                    || original.rows != current.rows
+                    || original.blob_cells != current.blob_cells
             }
             _ => false,
         }
@@ -75,16 +90,23 @@ impl AuroraApp {
 
     fn refresh_preview(&mut self, ctx: &egui::Context) {
         self.preview = self.asset.as_ref().and_then(|asset| {
-            asset.preview_image(self.selected_slot).ok().flatten().map(|image| {
-                let size = [image.width() as usize, image.height() as usize];
-                let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-                ctx.load_texture("asset-preview", color, egui::TextureOptions::LINEAR)
-            })
+            asset
+                .preview_image(self.selected_slot)
+                .ok()
+                .flatten()
+                .map(|image| {
+                    let size = [image.width() as usize, image.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+                    ctx.load_texture("asset-preview", color, egui::TextureOptions::LINEAR)
+                })
         });
     }
 
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
-        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(AssetFile::read) {
+        match std::fs::File::open(&path)
+            .map_err(aurora_core::AssetError::from)
+            .and_then(AssetFile::read)
+        {
             Ok(asset) => {
                 self.asset = Some(asset);
                 self.asset_generation = self.asset_generation.wrapping_add(1);
@@ -97,7 +119,13 @@ impl AuroraApp {
 
     fn save_asset_copy(&mut self) {
         let Some(asset) = &self.asset else { return };
-        let Some(path) = rfd::FileDialog::new().add_filter("Aurora asset", &["asset"]).set_file_name("asset-copy.asset").save_file() else { return };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Aurora asset", &["asset"])
+            .set_file_name("asset-copy.asset")
+            .save_file()
+        else {
+            return;
+        };
         let temp = path.with_extension("asset.tmp");
         let result = std::fs::File::create(&temp)
             .map_err(aurora_core::AssetError::from)
@@ -108,23 +136,42 @@ impl AuroraApp {
         match result {
             Ok(()) => match replace_file(&temp, &path) {
                 Ok(()) => self.status = format!("Saved {}", path.display()),
-                Err(error) => { let _ = std::fs::remove_file(&temp); self.status = format!("Save failed: {error}"); }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp);
+                    self.status = format!("Save failed: {error}");
+                }
             },
-            Err(error) => { let _ = std::fs::remove_file(&temp); self.status = format!("Save failed: {error}"); }
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp);
+                self.status = format!("Save failed: {error}");
+            }
         }
     }
 
     fn import_image(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "bmp", "gif", "webp"]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "gif", "webp"])
+            .pick_file()
+        else {
+            return;
+        };
         let image = match image::open(&path) {
             Ok(image) => image.to_rgba8(),
-            Err(error) => { self.status = format!("Image import failed: {error}"); return; }
+            Err(error) => {
+                self.status = format!("Image import failed: {error}");
+                return;
+            }
         };
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
                 self.asset_generation = self.asset_generation.wrapping_add(1);
-                self.status = format!("Encoded {}x{} image into slot {}", image.width(), image.height(), self.selected_slot);
+                self.status = format!(
+                    "Encoded {}x{} image into slot {}",
+                    image.width(),
+                    image.height(),
+                    self.selected_slot
+                );
                 self.refresh_preview(ctx);
             }
             Err(error) => self.status = format!("Image replacement failed: {error}"),
@@ -160,8 +207,14 @@ impl AuroraApp {
         }
         if let Some(database) = &self.database {
             match database.page(&self.selected_table, 100, self.table_offset) {
-                Ok(page) => { self.original_table_page = Some(page.clone()); self.table_page = Some(page); },
-                Err(error) => { self.table_page = None; self.db_status = error.to_string(); }
+                Ok(page) => {
+                    self.original_table_page = Some(page.clone());
+                    self.table_page = Some(page);
+                }
+                Err(error) => {
+                    self.table_page = None;
+                    self.db_status = error.to_string();
+                }
             }
         }
     }
@@ -172,8 +225,10 @@ impl AuroraApp {
         let id = self.title_id.trim().to_owned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let result = X360DbClient::new().and_then(|client| client.get_game_info(&id))
-                .map(|info| OnlineResult::Info(Box::new(info), id.clone())).map_err(|error| error.to_string());
+            let result = X360DbClient::new()
+                .and_then(|client| client.get_game_info(&id))
+                .map(|info| OnlineResult::Info(Box::new(info), id.clone()))
+                .map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -190,8 +245,18 @@ impl AuroraApp {
         let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let result = X360DbClient::new().and_then(|client| client.download_artwork(&id, kind))
-                .map(|bytes| OnlineResult::Artwork(bytes, destination_slot, asset_generation, id.clone(), None)).map_err(|error| error.to_string());
+            let result = X360DbClient::new()
+                .and_then(|client| client.download_artwork(&id, kind))
+                .map(|bytes| {
+                    OnlineResult::Artwork(
+                        bytes,
+                        destination_slot,
+                        asset_generation,
+                        id.clone(),
+                        None,
+                    )
+                })
+                .map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -211,7 +276,8 @@ impl AuroraApp {
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|mut client| client.search_screenshots(&game_name, 10))
-                .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone())).map_err(|error| error.to_string());
+                .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone()))
+                .map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -223,11 +289,18 @@ impl AuroraApp {
             self.online_status = "Open an asset file before downloading a screenshot.".into();
             return;
         }
-        let Some(image_id) = self.igdb_screenshots.get(self.igdb_selected).cloned() else { return };
-        let Some(game_name) = self.igdb_result_game_name.clone() else { return };
-        let Some(title_id) = self.igdb_result_title_id.clone() else { return };
-        if !game_name.eq_ignore_ascii_case(self.igdb_game_name.trim()) ||
-            !title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+        let Some(image_id) = self.igdb_screenshots.get(self.igdb_selected).cloned() else {
+            return;
+        };
+        let Some(game_name) = self.igdb_result_game_name.clone() else {
+            return;
+        };
+        let Some(title_id) = self.igdb_result_title_id.clone() else {
+            return;
+        };
+        if !game_name.eq_ignore_ascii_case(self.igdb_game_name.trim())
+            || !title_id.eq_ignore_ascii_case(self.title_id.trim())
+        {
             self.online_status = "The IGDB results belong to a different game or Title ID. Search again before downloading.".into();
             return;
         }
@@ -239,7 +312,16 @@ impl AuroraApp {
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
-                .map(|bytes| OnlineResult::Artwork(Some(bytes), destination_slot, asset_generation, title_id, Some(game_name))).map_err(|error| error.to_string());
+                .map(|bytes| {
+                    OnlineResult::Artwork(
+                        Some(bytes),
+                        destination_slot,
+                        asset_generation,
+                        title_id,
+                        Some(game_name),
+                    )
+                })
+                .map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -255,8 +337,10 @@ impl AuroraApp {
         let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let result = XboxUnityClient::new().and_then(|client| client.download_icon(&id))
-                .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None)).map_err(|error| error.to_string());
+            let result = XboxUnityClient::new()
+                .and_then(|client| client.download_icon(&id))
+                .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None))
+                .map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -285,14 +369,18 @@ impl AuroraApp {
                         developer: info.developer.clone(),
                         release_date: info.release_date.clone(),
                     };
-                    self.online_status = format!("Found {}", info.title.as_deref().unwrap_or(&info.title_id));
-                } else { self.online_status = "No matching game found in x360db.".into(); }
+                    self.online_status =
+                        format!("Found {}", info.title.as_deref().unwrap_or(&info.title_id));
+                } else {
+                    self.online_status = "No matching game found in x360db.".into();
+                }
                 self.online_rx = None;
             }
             Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
                 self.online_rx = None;
-                if !request_game_name.eq_ignore_ascii_case(self.igdb_game_name.trim()) ||
-                    !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+                if !request_game_name.eq_ignore_ascii_case(self.igdb_game_name.trim())
+                    || !request_title_id.eq_ignore_ascii_case(self.title_id.trim())
+                {
                     self.online_status = "The IGDB game name or Title ID changed while the search was running. The results were discarded.".into();
                     return;
                 }
@@ -307,11 +395,21 @@ impl AuroraApp {
                 };
                 self.online_rx = None;
             }
-            Ok(Ok(OnlineResult::Artwork(bytes, destination_slot, asset_generation, request_title_id, request_game_name))) => {
+            Ok(Ok(OnlineResult::Artwork(
+                bytes,
+                destination_slot,
+                asset_generation,
+                request_title_id,
+                request_game_name,
+            ))) => {
                 self.online_rx = None;
                 if !artwork_result_is_current(
-                    asset_generation, self.asset_generation, &request_title_id, &self.title_id,
-                    request_game_name.as_deref(), &self.igdb_game_name
+                    asset_generation,
+                    self.asset_generation,
+                    &request_title_id,
+                    &self.title_id,
+                    request_game_name.as_deref(),
+                    &self.igdb_game_name,
                 ) {
                     self.online_status = "The open asset or Title ID changed while the download was running. The result was discarded.".into();
                     return;
@@ -320,19 +418,42 @@ impl AuroraApp {
                     Some(bytes) => match image::load_from_memory(&bytes) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
-                                match asset.replace_image(destination_slot, &image.to_rgba8(), self.compression.texture_mode()) {
-                                    Ok(()) => { self.online_status = "Artwork encoded into the requested asset slot.".into(); self.refresh_preview(ctx); }
-                                    Err(error) => self.online_status = format!("Could not encode artwork: {error}"),
+                                match asset.replace_image(
+                                    destination_slot,
+                                    &image.to_rgba8(),
+                                    self.compression.texture_mode(),
+                                ) {
+                                    Ok(()) => {
+                                        self.online_status =
+                                            "Artwork encoded into the requested asset slot.".into();
+                                        self.refresh_preview(ctx);
+                                    }
+                                    Err(error) => {
+                                        self.online_status =
+                                            format!("Could not encode artwork: {error}")
+                                    }
                                 }
-                            } else { self.online_status = "Open an asset file before importing artwork.".into(); }
+                            } else {
+                                self.online_status =
+                                    "Open an asset file before importing artwork.".into();
+                            }
                         }
-                        Err(error) => self.online_status = format!("Downloaded data was not a supported image: {error}"),
+                        Err(error) => {
+                            self.online_status =
+                                format!("Downloaded data was not a supported image: {error}")
+                        }
                     },
                     None => self.online_status = "No artwork was available for that title.".into(),
                 }
             }
-            Ok(Err(error)) => { self.online_status = error; self.online_rx = None; }
-            Err(mpsc::TryRecvError::Disconnected) => { self.online_status = "Online request stopped unexpectedly.".into(); self.online_rx = None; }
+            Ok(Err(error)) => {
+                self.online_status = error;
+                self.online_rx = None;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.online_status = "Online request stopped unexpectedly.".into();
+                self.online_rx = None;
+            }
             Err(mpsc::TryRecvError::Empty) => {}
         }
     }
@@ -362,56 +483,112 @@ impl AuroraApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Open .asset").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().add_filter("Aurora asset", &["asset"]).pick_file() { self.open_asset(path, ctx); }
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Aurora asset", &["asset"])
+                        .pick_file()
+                    {
+                        self.open_asset(path, ctx);
+                    }
                 }
-                if ui.add_enabled(self.asset.is_some(), egui::Button::new("Import image")).clicked() { self.import_image(ctx); }
-                if ui.add_enabled(self.asset.is_some(), egui::Button::new("Save copy")).clicked() { self.save_asset_copy(); }
+                if ui
+                    .add_enabled(self.asset.is_some(), egui::Button::new("Import image"))
+                    .clicked()
+                {
+                    self.import_image(ctx);
+                }
+                if ui
+                    .add_enabled(self.asset.is_some(), egui::Button::new("Save copy"))
+                    .clicked()
+                {
+                    self.save_asset_copy();
+                }
             });
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label("Asset slot:");
-                egui::ComboBox::from_id_salt("asset-slot").selected_text(slot_name(self.selected_slot)).show_ui(ui, |ui| {
-                    for index in 0..25 {
-                        if ui.selectable_value(&mut self.selected_slot, index, slot_name(index)).changed() { self.refresh_preview(ctx); }
-                    }
-                });
+                egui::ComboBox::from_id_salt("asset-slot")
+                    .selected_text(slot_name(self.selected_slot))
+                    .show_ui(ui, |ui| {
+                        for index in 0..25 {
+                            if ui
+                                .selectable_value(&mut self.selected_slot, index, slot_name(index))
+                                .changed()
+                            {
+                                self.refresh_preview(ctx);
+                            }
+                        }
+                    });
             });
             ui.horizontal(|ui| {
                 ui.label("Encoding:");
-                ui.selectable_value(&mut self.compression, ImageCompression::Bc3, "BC3 compressed");
-                ui.selectable_value(&mut self.compression, ImageCompression::Argb, "Uncompressed ARGB");
+                ui.selectable_value(
+                    &mut self.compression,
+                    ImageCompression::Bc3,
+                    "BC3 compressed",
+                );
+                ui.selectable_value(
+                    &mut self.compression,
+                    ImageCompression::Argb,
+                    "Uncompressed ARGB",
+                );
             });
             ui.label(&self.status);
             ui.separator();
             if let Some(preview) = &self.preview {
                 let available = ui.available_size();
                 let image_size = preview.size_vec2();
-                let scale = (available.x / image_size.x).min((available.y - 32.0).max(1.0) / image_size.y).min(1.0);
+                let scale = (available.x / image_size.x)
+                    .min((available.y - 32.0).max(1.0) / image_size.y)
+                    .min(1.0);
                 ui.image((preview.id(), image_size * scale));
             } else {
-                ui.centered_and_justified(|ui| ui.label("Select an asset slot containing an image to preview it."));
+                ui.centered_and_justified(|ui| {
+                    ui.label("Select an asset slot containing an image to preview it.")
+                });
             }
             ui.separator();
             ui.heading("Online artwork");
             ui.horizontal(|ui| {
                 ui.label("Title ID");
                 ui.text_edit_singleline(&mut self.title_id);
-                if ui.button("Look up x360db").clicked() { self.start_online_lookup(); }
+                if ui.button("Look up x360db").clicked() {
+                    self.start_online_lookup();
+                }
             });
-            if let Some(info) = self.game_info.as_ref()
-                .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim())) {
-                ui.label(format!("{} · {}", info.title.as_deref().unwrap_or("Unknown title"), info.title_id));
+            if let Some(info) = self
+                .game_info
+                .as_ref()
+                .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim()))
+            {
+                ui.label(format!(
+                    "{} · {}",
+                    info.title.as_deref().unwrap_or("Unknown title"),
+                    info.title_id
+                ));
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Download boxart").clicked() { self.start_artwork_download(ArtworkKind::Boxart); }
-                    if ui.button("Download background").clicked() { self.start_artwork_download(ArtworkKind::Background); }
-                    if ui.button("Download banner").clicked() { self.start_artwork_download(ArtworkKind::Banner); }
-                    if ui.button("Download x360db icon").clicked() { self.start_artwork_download(ArtworkKind::Icon); }
-                    if ui.button("Download XboxUnity icon").clicked() { self.start_xboxunity_icon_download(); }
+                    if ui.button("Download boxart").clicked() {
+                        self.start_artwork_download(ArtworkKind::Boxart);
+                    }
+                    if ui.button("Download background").clicked() {
+                        self.start_artwork_download(ArtworkKind::Background);
+                    }
+                    if ui.button("Download banner").clicked() {
+                        self.start_artwork_download(ArtworkKind::Banner);
+                    }
+                    if ui.button("Download x360db icon").clicked() {
+                        self.start_artwork_download(ArtworkKind::Icon);
+                    }
+                    if ui.button("Download XboxUnity icon").clicked() {
+                        self.start_xboxunity_icon_download();
+                    }
                 });
             }
             ui.separator();
             ui.heading("IGDB screenshots");
-            ui.horizontal(|ui| { ui.label("Game name"); ui.text_edit_singleline(&mut self.igdb_game_name); });
+            ui.horizontal(|ui| {
+                ui.label("Game name");
+                ui.text_edit_singleline(&mut self.igdb_game_name);
+            });
             ui.horizontal(|ui| {
                 ui.label("Twitch Client ID");
                 ui.text_edit_singleline(&mut self.igdb_client_id);
@@ -419,22 +596,36 @@ impl AuroraApp {
             ui.horizontal(|ui| {
                 ui.label("Client Secret");
                 ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true));
-                if ui.button("Search IGDB").clicked() { self.start_igdb_search(); }
+                if ui.button("Search IGDB").clicked() {
+                    self.start_igdb_search();
+                }
             });
             let igdb_results_match =
-                self.igdb_result_game_name.as_deref().is_some_and(|name|
-                    name.trim().eq_ignore_ascii_case(self.igdb_game_name.trim())) &&
-                self.igdb_result_title_id.as_deref().is_some_and(|id|
-                    id.trim().eq_ignore_ascii_case(self.title_id.trim()));
+                self.igdb_result_game_name.as_deref().is_some_and(|name| {
+                    name.trim().eq_ignore_ascii_case(self.igdb_game_name.trim())
+                }) && self
+                    .igdb_result_title_id
+                    .as_deref()
+                    .is_some_and(|id| id.trim().eq_ignore_ascii_case(self.title_id.trim()));
             if igdb_results_match && !self.igdb_screenshots.is_empty() {
                 egui::ComboBox::from_id_salt("igdb-screenshot")
-                    .selected_text(self.igdb_screenshots.get(self.igdb_selected).map(String::as_str).unwrap_or("Select screenshot"))
+                    .selected_text(
+                        self.igdb_screenshots
+                            .get(self.igdb_selected)
+                            .map(String::as_str)
+                            .unwrap_or("Select screenshot"),
+                    )
                     .show_ui(ui, |ui| {
                         for (index, image_id) in self.igdb_screenshots.iter().enumerate() {
                             ui.selectable_value(&mut self.igdb_selected, index, image_id);
                         }
                     });
-                if ui.button("Download selected screenshot into asset slot").clicked() { self.start_igdb_download(); }
+                if ui
+                    .button("Download selected screenshot into asset slot")
+                    .clicked()
+                {
+                    self.start_igdb_download();
+                }
             }
             ui.label(&self.online_status);
         });
@@ -620,22 +811,43 @@ fn artwork_result_is_current(
     request_game_name: Option<&str>,
     current_game_name: &str,
 ) -> bool {
-    request_generation == current_generation &&
-        request_title_id.trim().eq_ignore_ascii_case(current_title_id.trim()) &&
-        request_game_name.is_none_or(|name| name.trim().eq_ignore_ascii_case(current_game_name.trim()))
+    request_generation == current_generation
+        && request_title_id
+            .trim()
+            .eq_ignore_ascii_case(current_title_id.trim())
+        && request_game_name
+            .is_none_or(|name| name.trim().eq_ignore_ascii_case(current_game_name.trim()))
 }
 
 fn slot_name(index: usize) -> &'static str {
     match index {
-        0 => "Icon", 1 => "Banner", 2 => "Boxart", 3 => "Slot", 4 => "Background",
-        5 => "Screenshot 1", 6 => "Screenshot 2", 7 => "Screenshot 3", 8 => "Screenshot 4",
-        9 => "Screenshot 5", 10 => "Screenshot 6", 11 => "Screenshot 7", 12 => "Screenshot 8",
-        13 => "Screenshot 9", 14 => "Screenshot 10", 15 => "Screenshot 11", 16 => "Screenshot 12",
-        17 => "Screenshot 13", 18 => "Screenshot 14", 19 => "Screenshot 15", 20 => "Screenshot 16",
-        21 => "Screenshot 17", 22 => "Screenshot 18", 23 => "Screenshot 19", _ => "Screenshot 20",
+        0 => "Icon",
+        1 => "Banner",
+        2 => "Boxart",
+        3 => "Slot",
+        4 => "Background",
+        5 => "Screenshot 1",
+        6 => "Screenshot 2",
+        7 => "Screenshot 3",
+        8 => "Screenshot 4",
+        9 => "Screenshot 5",
+        10 => "Screenshot 6",
+        11 => "Screenshot 7",
+        12 => "Screenshot 8",
+        13 => "Screenshot 9",
+        14 => "Screenshot 10",
+        15 => "Screenshot 11",
+        16 => "Screenshot 12",
+        17 => "Screenshot 13",
+        18 => "Screenshot 14",
+        19 => "Screenshot 15",
+        20 => "Screenshot 16",
+        21 => "Screenshot 17",
+        22 => "Screenshot 18",
+        23 => "Screenshot 19",
+        _ => "Screenshot 20",
     }
 }
-
 
 #[cfg(windows)]
 fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
@@ -644,8 +856,16 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
 
-    let source_wide = source.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
-    let destination_wide = destination.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+    let source_wide = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let destination_wide = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
 
     #[link(name = "Kernel32")]
     extern "system" {
@@ -672,11 +892,12 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
 }
 
 fn main() -> eframe::Result<()> {
-    eframe::run_native("Aurora Asset Tool", eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())))
+    eframe::run_native(
+        "Aurora Asset Tool",
+        eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
+    )
 }
-
-
 
 #[cfg(test)]
 mod metadata_preview_tests {
@@ -734,23 +955,39 @@ mod artwork_result_tests {
 
     #[test]
     fn accepts_result_for_same_asset_and_title_id() {
-        assert!(artwork_result_is_current(4, 4, " 4D5307E6 ", " 4d5307e6 ", None, ""));
+        assert!(artwork_result_is_current(
+            4,
+            4,
+            " 4D5307E6 ",
+            " 4d5307e6 ",
+            None,
+            ""
+        ));
     }
 
     #[test]
     fn rejects_result_for_replaced_asset() {
-        assert!(!artwork_result_is_current(4, 5, "4D5307E6", "4D5307E6", None, ""));
+        assert!(!artwork_result_is_current(
+            4, 5, "4D5307E6", "4D5307E6", None, ""
+        ));
     }
 
     #[test]
     fn rejects_result_for_changed_title_id() {
-        assert!(!artwork_result_is_current(4, 4, "4D5307E6", "4D5307E7", None, ""));
+        assert!(!artwork_result_is_current(
+            4, 4, "4D5307E6", "4D5307E7", None, ""
+        ));
     }
 
     #[test]
     fn rejects_igdb_result_for_changed_game_name() {
         assert!(!artwork_result_is_current(
-            4, 4, "4D5307E6", "4D5307E6", Some("Halo 2"), "Halo 3"
+            4,
+            4,
+            "4D5307E6",
+            "4D5307E6",
+            Some("Halo 2"),
+            "Halo 3"
         ));
     }
 }

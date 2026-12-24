@@ -7,7 +7,7 @@
 // Derived from AuroraAsset.dll for interoperability: the frame and constants before the palette.
 
 use super::{
-    BLUE, GREEN, MIN_AXIS_LENGTH_SQUARED, NewtonSums, RED, Rgb, StepRead,
+    NewtonSums, Rgb, StepRead, BLUE, GREEN, MIN_AXIS_LENGTH_SQUARED, RED,
     TWO_COLOR_AXIS_LENGTH_SQUARED,
 };
 

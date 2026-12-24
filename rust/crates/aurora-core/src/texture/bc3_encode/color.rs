@@ -27,10 +27,10 @@
 //! mode). Endpoints are searched in a perceptually weighted color space.
 
 use super::x87::{Fpu, X87};
-use super::{Bc3Options, TEXELS_PER_BLOCK, Texel, diffuse_error, end_weights, spread_error};
+use super::{diffuse_error, end_weights, spread_error, Bc3Options, Texel, TEXELS_PER_BLOCK};
 use crate::texture::channel::{
-    BLUE_LEVEL_STEP, BLUE_LEVELS, GREEN_LEVEL_STEP, GREEN_LEVELS, GREEN_SHIFT, RED_LEVEL_STEP,
-    RED_LEVELS, RED_SHIFT, expand_565,
+    expand_565, BLUE_LEVELS, BLUE_LEVEL_STEP, GREEN_LEVELS, GREEN_LEVEL_STEP, GREEN_SHIFT,
+    RED_LEVELS, RED_LEVEL_STEP, RED_SHIFT,
 };
 
 mod underrun;

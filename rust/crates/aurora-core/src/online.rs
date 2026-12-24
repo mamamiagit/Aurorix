@@ -1,7 +1,7 @@
+use crate::{AssetError, Result};
 use reqwest::blocking::Client;
 use serde_json::Value;
 use std::time::Duration;
-use crate::{AssetError, Result};
 
 #[derive(Clone, Debug, Default)]
 pub struct GameInfo {
@@ -19,7 +19,12 @@ pub struct GameInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArtworkKind { Background, Banner, Boxart, Icon }
+pub enum ArtworkKind {
+    Background,
+    Banner,
+    Boxart,
+    Icon,
+}
 
 impl ArtworkKind {
     /// Returns the asset-file slot assigned to this artwork type.
@@ -33,10 +38,20 @@ impl ArtworkKind {
     }
 
     fn file_name(self) -> &'static str {
-        match self { Self::Background => "background.jpg", Self::Banner => "banner.png", Self::Boxart => "boxart.jpg", Self::Icon => "icon.png" }
+        match self {
+            Self::Background => "background.jpg",
+            Self::Banner => "banner.png",
+            Self::Boxart => "boxart.jpg",
+            Self::Icon => "icon.png",
+        }
     }
     fn marketplace_url(self, info: &GameInfo) -> Option<&str> {
-        match self { Self::Background => info.background_url.as_deref(), Self::Banner => info.banner_url.as_deref(), Self::Boxart => info.boxart_url.as_deref(), Self::Icon => info.icon_url.as_deref() }
+        match self {
+            Self::Background => info.background_url.as_deref(),
+            Self::Banner => info.banner_url.as_deref(),
+            Self::Boxart => info.boxart_url.as_deref(),
+            Self::Icon => info.icon_url.as_deref(),
+        }
     }
 }
 
@@ -45,13 +60,17 @@ pub struct X360DbClient {
 }
 
 impl Default for X360DbClient {
-    fn default() -> Self { Self::new().expect("valid HTTP client defaults") }
+    fn default() -> Self {
+        Self::new().expect("valid HTTP client defaults")
+    }
 }
 
 impl X360DbClient {
     pub fn new() -> Result<Self> {
-        let http = Client::builder().timeout(Duration::from_secs(15))
-            .user_agent("AuroraAssetTool-Rust/0.1").build()
+        let http = Client::builder()
+            .timeout(Duration::from_secs(15))
+            .user_agent("AuroraAssetTool-Rust/0.1")
+            .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
         Ok(Self { http })
     }
@@ -59,45 +78,101 @@ impl X360DbClient {
     pub fn get_game_info(&self, title_id: &str) -> Result<Option<GameInfo>> {
         let id = normalize_title_id(title_id)?;
         let path = format!("titles/{id}/info.json");
-        let Some(body) = self.get_text_fallback(&path)? else { return Ok(None) };
-        let json: Value = serde_json::from_str(&body).map_err(|e| AssetError::Online(format!("invalid x360db JSON: {e}")))?;
-        let title = json.get("title").and_then(|v| v.get("full")).and_then(Value::as_str).map(str::to_owned);
-        let description = json.get("description").and_then(|v| v.get("full")).and_then(Value::as_str).map(str::to_owned);
-        let genre = json.get("genre").and_then(Value::as_array).map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
+        let Some(body) = self.get_text_fallback(&path)? else {
+            return Ok(None);
+        };
+        let json: Value = serde_json::from_str(&body)
+            .map_err(|e| AssetError::Online(format!("invalid x360db JSON: {e}")))?;
+        let title = json
+            .get("title")
+            .and_then(|v| v.get("full"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let description = json
+            .get("description")
+            .and_then(|v| v.get("full"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let genre = json
+            .get("genre")
+            .and_then(Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         let artwork = json.get("artwork");
-        let art = |key: &str| artwork.and_then(|v| v.get(key)).and_then(Value::as_str).map(str::to_owned);
+        let art = |key: &str| {
+            artwork
+                .and_then(|v| v.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
         Ok(Some(GameInfo {
             title_id: id,
             title,
             description,
-            developer: json.get("developer").and_then(Value::as_str).map(str::to_owned),
-            publisher: json.get("publisher").and_then(Value::as_str).map(str::to_owned),
-            release_date: json.get("release_date").and_then(Value::as_str).map(str::to_owned),
+            developer: json
+                .get("developer")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            publisher: json
+                .get("publisher")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            release_date: json
+                .get("release_date")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             genre,
-            background_url: art("background"), banner_url: art("banner"),
-            boxart_url: art("boxart"), icon_url: art("icon"),
+            background_url: art("background"),
+            banner_url: art("banner"),
+            boxart_url: art("boxart"),
+            icon_url: art("icon"),
         }))
     }
 
     pub fn download_artwork(&self, title_id: &str, kind: ArtworkKind) -> Result<Option<Vec<u8>>> {
         let id = normalize_title_id(title_id)?;
         let path = format!("titles/{id}/artwork/{}", kind.file_name());
-        if let Some(bytes) = self.get_bytes_fallback(&path)? { return Ok(Some(bytes)); }
-        let Some(info) = self.get_game_info(&id)? else { return Ok(None) };
-        let Some(url) = kind.marketplace_url(&info) else { return Ok(None) };
+        if let Some(bytes) = self.get_bytes_fallback(&path)? {
+            return Ok(Some(bytes));
+        }
+        let Some(info) = self.get_game_info(&id)? else {
+            return Ok(None);
+        };
+        let Some(url) = kind.marketplace_url(&info) else {
+            return Ok(None);
+        };
         let parsed = reqwest::Url::parse(url).map_err(|e| AssetError::Online(e.to_string()))?;
-        if !matches!(parsed.scheme(), "https" | "http") { return Err(AssetError::Online("unsupported artwork URL scheme".into())); }
+        if !matches!(parsed.scheme(), "https" | "http") {
+            return Err(AssetError::Online("unsupported artwork URL scheme".into()));
+        }
         match self.http.get(parsed).send() {
-            Ok(response) if response.status().is_success() => response.bytes().map(|b| Some(b.to_vec())).map_err(|e| AssetError::Online(e.to_string())),
+            Ok(response) if response.status().is_success() => response
+                .bytes()
+                .map(|b| Some(b.to_vec()))
+                .map_err(|e| AssetError::Online(e.to_string())),
             Ok(_) => Ok(None),
             Err(_) => Ok(None),
         }
     }
 
     fn get_text_fallback(&self, path: &str) -> Result<Option<String>> {
-        for base in ["https://xenia-manager.github.io/x360db", "https://raw.githubusercontent.com/xenia-manager/x360db/main"] {
+        for base in [
+            "https://xenia-manager.github.io/x360db",
+            "https://raw.githubusercontent.com/xenia-manager/x360db/main",
+        ] {
             match self.http.get(format!("{base}/{path}")).send() {
-                Ok(response) if response.status().is_success() => return response.text().map(Some).map_err(|e| AssetError::Online(e.to_string())),
+                Ok(response) if response.status().is_success() => {
+                    return response
+                        .text()
+                        .map(Some)
+                        .map_err(|e| AssetError::Online(e.to_string()))
+                }
                 Ok(_) | Err(_) => {}
             }
         }
@@ -105,9 +180,17 @@ impl X360DbClient {
     }
 
     fn get_bytes_fallback(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        for base in ["https://xenia-manager.github.io/x360db", "https://raw.githubusercontent.com/xenia-manager/x360db/main"] {
+        for base in [
+            "https://xenia-manager.github.io/x360db",
+            "https://raw.githubusercontent.com/xenia-manager/x360db/main",
+        ] {
             match self.http.get(format!("{base}/{path}")).send() {
-                Ok(response) if response.status().is_success() => return response.bytes().map(|b| Some(b.to_vec())).map_err(|e| AssetError::Online(e.to_string())),
+                Ok(response) if response.status().is_success() => {
+                    return response
+                        .bytes()
+                        .map(|b| Some(b.to_vec()))
+                        .map_err(|e| AssetError::Online(e.to_string()))
+                }
                 Ok(_) | Err(_) => {}
             }
         }
@@ -118,19 +201,24 @@ impl X360DbClient {
 fn normalize_title_id(value: &str) -> Result<String> {
     let id = value.trim().trim_start_matches("0x").to_ascii_uppercase();
     if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(AssetError::Online("Title ID must contain exactly eight hexadecimal characters".into()));
+        return Err(AssetError::Online(
+            "Title ID must contain exactly eight hexadecimal characters".into(),
+        ));
     }
     Ok(id)
 }
 
-
 /// XboxUnity's public artwork endpoints. These endpoints are community-operated and may be unavailable.
-pub struct XboxUnityClient { http: Client }
+pub struct XboxUnityClient {
+    http: Client,
+}
 
 impl XboxUnityClient {
     pub fn new() -> Result<Self> {
-        let http = Client::builder().timeout(Duration::from_secs(15))
-            .user_agent("AuroraAssetTool-Rust/0.1").build()
+        let http = Client::builder()
+            .timeout(Duration::from_secs(15))
+            .user_agent("AuroraAssetTool-Rust/0.1")
+            .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
         Ok(Self { http })
     }
@@ -140,10 +228,14 @@ impl XboxUnityClient {
         let id = normalize_title_id(title_id)?;
         let url = format!("http://xboxunity.net/Resources/Lib/Icon.php?tid={id}");
         match self.http.get(url).send() {
-            Ok(response) if response.status().is_success() => response.bytes()
-                .map(|bytes| Some(bytes.to_vec())).map_err(|e| AssetError::Online(e.to_string())),
+            Ok(response) if response.status().is_success() => response
+                .bytes()
+                .map(|bytes| Some(bytes.to_vec()))
+                .map_err(|e| AssetError::Online(e.to_string())),
             Ok(_) => Ok(None),
-            Err(error) => Err(AssetError::Online(format!("XboxUnity request failed: {error}"))),
+            Err(error) => Err(AssetError::Online(format!(
+                "XboxUnity request failed: {error}"
+            ))),
         }
     }
 
@@ -151,22 +243,35 @@ impl XboxUnityClient {
     pub fn lookup_title_name(&self, title_id: &str) -> Result<Option<String>> {
         let id = normalize_title_id(title_id)?;
         let url = format!("http://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0");
-        let response = self.http.get(url).send().map_err(|e| AssetError::Online(format!("XboxUnity request failed: {e}")))?;
-        if !response.status().is_success() { return Ok(None); }
-        let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid XboxUnity JSON: {e}")))?;
-        let Some(items) = json.get("Items").and_then(Value::as_array) else { return Ok(None) };
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .map_err(|e| AssetError::Online(format!("XboxUnity request failed: {e}")))?;
+        if !response.status().is_success() {
+            return Ok(None);
+        }
+        let json: Value = response
+            .json()
+            .map_err(|e| AssetError::Online(format!("invalid XboxUnity JSON: {e}")))?;
+        let Some(items) = json.get("Items").and_then(Value::as_array) else {
+            return Ok(None);
+        };
         let mut first = None;
         for item in items {
             let name = item.get("Name").and_then(Value::as_str).map(str::to_owned);
             first.get_or_insert(name.clone().unwrap_or_default());
-            if item.get("TitleID").and_then(Value::as_str).is_some_and(|value| value.eq_ignore_ascii_case(&id)) {
+            if item
+                .get("TitleID")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.eq_ignore_ascii_case(&id))
+            {
                 return Ok(name);
             }
         }
         Ok(first.filter(|value| !value.is_empty()))
     }
 }
-
 
 /// IGDB screenshot search. Requires a Twitch application Client ID and Client Secret.
 pub struct IgdbClient {
@@ -181,84 +286,162 @@ impl IgdbClient {
         let client_id = client_id.into();
         let client_secret = client_secret.into();
         if client_id.trim().is_empty() || client_secret.trim().is_empty() {
-            return Err(AssetError::Online("IGDB requires a Twitch Client ID and Client Secret".into()));
+            return Err(AssetError::Online(
+                "IGDB requires a Twitch Client ID and Client Secret".into(),
+            ));
         }
-        let http = Client::builder().timeout(Duration::from_secs(20))
-            .user_agent("AuroraAssetTool-Rust/0.1").build()
+        let http = Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent("AuroraAssetTool-Rust/0.1")
+            .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
-        Ok(Self { http, client_id, client_secret, token: None })
+        Ok(Self {
+            http,
+            client_id,
+            client_secret,
+            token: None,
+        })
     }
 
     fn access_token(&mut self) -> Result<String> {
         if let Some((token, expires)) = &self.token {
-            if std::time::Instant::now() < *expires { return Ok(token.clone()); }
+            if std::time::Instant::now() < *expires {
+                return Ok(token.clone());
+            }
         }
-        let response = self.http.post("https://id.twitch.tv/oauth2/token")
+        let response = self
+            .http
+            .post("https://id.twitch.tv/oauth2/token")
             .query(&[
                 ("client_id", self.client_id.as_str()),
                 ("client_secret", self.client_secret.as_str()),
                 ("grant_type", "client_credentials"),
-            ]).send().map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))?;
+            ])
+            .send()
+            .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))?;
         if !response.status().is_success() {
-            return Err(AssetError::Online(format!("Twitch token request returned {}", response.status())));
+            return Err(AssetError::Online(format!(
+                "Twitch token request returned {}",
+                response.status()
+            )));
         }
-        let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid Twitch token response: {e}")))?;
-        let token = json.get("access_token").and_then(Value::as_str)
-            .ok_or_else(|| AssetError::Online("Twitch token response did not contain access_token".into()))?.to_owned();
-        let expires_in = json.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
+        let json: Value = response
+            .json()
+            .map_err(|e| AssetError::Online(format!("invalid Twitch token response: {e}")))?;
+        let token = json
+            .get("access_token")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                AssetError::Online("Twitch token response did not contain access_token".into())
+            })?
+            .to_owned();
+        let expires_in = json
+            .get("expires_in")
+            .and_then(Value::as_u64)
+            .unwrap_or(3600);
         let safe_lifetime = expires_in.saturating_sub(60).max(1);
-        self.token = Some((token.clone(), std::time::Instant::now() + Duration::from_secs(safe_lifetime)));
+        self.token = Some((
+            token.clone(),
+            std::time::Instant::now() + Duration::from_secs(safe_lifetime),
+        ));
         Ok(token)
     }
 
     /// Returns IGDB screenshot image IDs for Xbox 360 releases (platform ID 12).
-    pub fn search_screenshots(&mut self, game_name: &str, max_results: usize) -> Result<Vec<String>> {
+    pub fn search_screenshots(
+        &mut self,
+        game_name: &str,
+        max_results: usize,
+    ) -> Result<Vec<String>> {
         let token = self.access_token()?;
         let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
         let body = format!("search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit 10;");
-        let response = self.http.post("https://api.igdb.com/v4/games")
+        let response = self
+            .http
+            .post("https://api.igdb.com/v4/games")
             .header("Client-ID", &self.client_id)
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, "text/plain")
-            .body(body).send().map_err(|e| AssetError::Online(format!("IGDB search failed: {e}")))?;
+            .body(body)
+            .send()
+            .map_err(|e| AssetError::Online(format!("IGDB search failed: {e}")))?;
         if !response.status().is_success() {
-            return Err(AssetError::Online(format!("IGDB search returned {}", response.status())));
+            return Err(AssetError::Online(format!(
+                "IGDB search returned {}",
+                response.status()
+            )));
         }
-        let json: Value = response.json().map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
-        Ok(Self::extract_exact_game_screenshots(&json, game_name, max_results))
+        let json: Value = response
+            .json()
+            .map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
+        Ok(Self::extract_exact_game_screenshots(
+            &json,
+            game_name,
+            max_results,
+        ))
     }
 
-
-fn extract_exact_game_screenshots(json: &Value, game_name: &str, max_results: usize) -> Vec<String> {
-    let requested = game_name.trim();
-    if requested.is_empty() { return Vec::new(); }
-    let Some(games) = json.as_array() else { return Vec::new() };
-    // Use one exact Xbox 360 game record. Never combine screenshots from separate
-    // editions or similarly named games returned by IGDB search.
-    let Some(game) = games.iter().find(|game| {
-        game.get("name").and_then(Value::as_str)
-            .is_some_and(|name| name.trim().eq_ignore_ascii_case(requested))
-    }) else { return Vec::new() };
-    game.get("screenshots").and_then(Value::as_array)
-        .into_iter().flatten()
-        .filter_map(|shot| shot.get("image_id").and_then(Value::as_str).map(str::to_owned))
-        .take(max_results.max(1))
-        .collect()
-}
+    fn extract_exact_game_screenshots(
+        json: &Value,
+        game_name: &str,
+        max_results: usize,
+    ) -> Vec<String> {
+        let requested = game_name.trim();
+        if requested.is_empty() {
+            return Vec::new();
+        }
+        let Some(games) = json.as_array() else {
+            return Vec::new();
+        };
+        // Use one exact Xbox 360 game record. Never combine screenshots from separate
+        // editions or similarly named games returned by IGDB search.
+        let Some(game) = games.iter().find(|game| {
+            game.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case(requested))
+        }) else {
+            return Vec::new();
+        };
+        game.get("screenshots")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|shot| {
+                shot.get("image_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .take(max_results.max(1))
+            .collect()
+    }
 
     pub fn download_screenshot(&self, image_id: &str) -> Result<Vec<u8>> {
-        if image_id.is_empty() || !image_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        if image_id.is_empty()
+            || !image_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
             return Err(AssetError::Online("invalid IGDB image ID".into()));
         }
-        let url = format!("https://images.igdb.com/igdb/image/upload/t_screenshot_huge/{image_id}.jpg");
-        let response = self.http.get(url).send().map_err(|e| AssetError::Online(format!("IGDB image download failed: {e}")))?;
+        let url =
+            format!("https://images.igdb.com/igdb/image/upload/t_screenshot_huge/{image_id}.jpg");
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .map_err(|e| AssetError::Online(format!("IGDB image download failed: {e}")))?;
         if !response.status().is_success() {
-            return Err(AssetError::Online(format!("IGDB image download returned {}", response.status())));
+            return Err(AssetError::Online(format!(
+                "IGDB image download returned {}",
+                response.status()
+            )));
         }
-        response.bytes().map(|bytes| bytes.to_vec()).map_err(|e| AssetError::Online(e.to_string()))
+        response
+            .bytes()
+            .map(|bytes| bytes.to_vec())
+            .map_err(|e| AssetError::Online(e.to_string()))
     }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -25,7 +25,7 @@
 //! The alpha half of a BC3 block: two 8-bit endpoints and sixteen 3-bit indices.
 
 use super::x87::Fpu;
-use super::{Bc3Options, TEXELS_PER_BLOCK, Texel, diffuse_error, end_weights, spread_error};
+use super::{diffuse_error, end_weights, spread_error, Bc3Options, Texel, TEXELS_PER_BLOCK};
 
 const ALPHA_HALF_BYTES: usize = 8;
 /// The two endpoint bytes come first, then the indices.

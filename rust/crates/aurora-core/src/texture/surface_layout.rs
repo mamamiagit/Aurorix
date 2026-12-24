@@ -1,7 +1,7 @@
-use super::DecodeError;
 use super::compression::Compression;
 use super::texture_format::TextureFormat;
 use super::texture_header::TextureHeader;
+use super::DecodeError;
 
 /// One GPU pitch unit is 32 texels: 128 bytes of ARGB, or 8 compressed blocks (128 bytes of
 /// BC3, 64 bytes of DXT1).
