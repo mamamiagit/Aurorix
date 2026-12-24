@@ -114,6 +114,35 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task OriginalXboxLookup_UsesCanonicalMobCatPrimaryHostBeforeFallback()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-primary-host-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        var requestedUris = new List<Uri>();
+        try
+        {
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                requestedUris.Add(request.RequestUri!);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.GetGameInfoAsync("4D530004"));
+
+            Assert.NotEmpty(requestedUris);
+            Assert.Equal("www.mobcat.zip", requestedUris[0].Host);
+            Assert.Contains(requestedUris, uri => uri.Host == "raw.githubusercontent.com");
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task MobCatDatabase_UsesGitHubFallbackWhenWebsiteReturnsInvalidContent()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-source-fallback-{Guid.NewGuid():N}");
