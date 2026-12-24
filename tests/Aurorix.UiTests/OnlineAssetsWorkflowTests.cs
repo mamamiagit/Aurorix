@@ -158,7 +158,8 @@ public sealed class OnlineAssetsWorkflowTests
 
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/CoverInfo.php?titleid=12345678", StringComparison.Ordinal));
             Assert.Contains(fixtureServer.Requests, request => request.Contains("cid=fixture-cover-2", StringComparison.Ordinal));
-            Assert.Contains(fixtureServer.Requests, request => request.Contains("size=small", StringComparison.Ordinal));
+            Assert.True(WaitUntil(() => fixtureServer.Requests.Any(request => request.Contains("size=small", StringComparison.Ordinal)),
+                TimeSpan.FromSeconds(10)), "The sidebar did not request thumbnail-sized cover images.");
             Assert.Contains(fixtureServer.Requests, request => request.Contains("size=large", StringComparison.Ordinal));
         }
         finally
