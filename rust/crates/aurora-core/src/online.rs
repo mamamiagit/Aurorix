@@ -147,10 +147,7 @@ impl X360DbClient {
         let Some(url) = kind.marketplace_url(&info) else {
             return Ok(None);
         };
-        let parsed = reqwest::Url::parse(url).map_err(|e| AssetError::Online(e.to_string()))?;
-        if !matches!(parsed.scheme(), "https" | "http") {
-            return Err(AssetError::Online("unsupported artwork URL scheme".into()));
-        }
+        let parsed = secure_marketplace_url(url)?;
         match self.http.get(parsed).send() {
             Ok(response) if response.status().is_success() => response
                 .bytes()
@@ -196,6 +193,26 @@ impl X360DbClient {
         }
         Ok(None)
     }
+}
+
+fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
+    let mut url = reqwest::Url::parse(value).map_err(|e| AssetError::Online(e.to_string()))?;
+    if url.scheme() == "http"
+        && url
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"))
+    {
+        url.set_scheme("https")
+            .map_err(|_| AssetError::Online("could not upgrade Marketplace URL to HTTPS".into()))?;
+        url.set_port(None)
+            .map_err(|_| AssetError::Online("could not remove the HTTP port from Marketplace URL".into()))?;
+    }
+    if url.scheme() != "https" {
+        return Err(AssetError::Online(
+            "Marketplace artwork URLs must use HTTPS".into(),
+        ));
+    }
+    Ok(url)
 }
 
 fn normalize_title_id(value: &str) -> Result<String> {
@@ -479,6 +496,18 @@ mod tests {
         assert_eq!(ArtworkKind::Banner.asset_slot(), 1);
         assert_eq!(ArtworkKind::Boxart.asset_slot(), 2);
         assert_eq!(ArtworkKind::Background.asset_slot(), 4);
+    }
+
+    #[test]
+    fn marketplace_http_urls_are_upgraded_only_for_the_known_xbox_host() {
+        let upgraded =
+            secure_marketplace_url("http://download.xbox.com/content/images/test.jpg").unwrap();
+        assert_eq!(upgraded.scheme(), "https");
+        assert_eq!(upgraded.host_str(), Some("download.xbox.com"));
+
+        assert!(secure_marketplace_url("http://example.invalid/image.jpg").is_err());
+        assert!(secure_marketplace_url("file:///etc/passwd").is_err());
+        assert!(secure_marketplace_url("https://images.example.invalid/image.jpg").is_ok());
     }
 
     #[test]
