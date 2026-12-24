@@ -905,8 +905,8 @@ public sealed class MainForm : Form
                         Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, useCompression);
 
-                    // Stage every destination before the first write so read/copy failures do not
-                    // leave only some duplicate game folders updated.
+                    // Prepare every destination in memory before the first write so read/copy
+                    // failures do not leave only some duplicate game folders updated.
                     var pendingTargets = new List<(string Path, AssetFile Asset)>();
                     foreach (string folder in folders)
                     {
