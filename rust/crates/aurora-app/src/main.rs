@@ -964,6 +964,8 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
         fn MoveFileExW(existing_name: *const u16, new_name: *const u16, flags: u32) -> i32;
     }
 
+    // SAFETY: both pointers refer to live, NUL-terminated UTF-16 buffers for the duration of
+    // the call. MoveFileExW does not retain either pointer after it returns.
     let succeeded = unsafe {
         MoveFileExW(
             source_wide.as_ptr(),
