@@ -2262,14 +2262,14 @@ public sealed class MainForm : Form
             // Warm the Original Xbox client's cached source files before concurrent lookups.
             // This avoids multiple first-run downloads racing to the same temporary cache file.
             var originalInfos = new OriginalXboxGameInfo?[titleIds.Count];
-            int originalErrors = 0;
+            var originalLookupFailed = new bool[titleIds.Count];
             try
             {
                 originalInfos[0] = await _originalXbox.GetGameInfoAsync(titleIds[0]);
             }
             catch
             {
-                originalErrors++;
+                originalLookupFailed[0] = true;
             }
 
             int originalCompleted = 1;
@@ -2284,7 +2284,7 @@ public sealed class MainForm : Form
                     }
                     catch
                     {
-                        Interlocked.Increment(ref originalErrors);
+                        originalLookupFailed[offset + 1] = true;
                     }
                     finally
                     {
@@ -2302,6 +2302,7 @@ public sealed class MainForm : Form
                 .Where(i => MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfos[i]))
                 .ToList();
             var x360Infos = new X360DbGameInfo?[titleIds.Count];
+            var x360LookupFailed = new bool[titleIds.Count];
             int x360Completed = 0;
             using (var throttle = new SemaphoreSlim(5))
             {
@@ -2314,7 +2315,7 @@ public sealed class MainForm : Form
                     }
                     catch
                     {
-                        // A failed lookup is left alone, just like a title absent from x360db.
+                        x360LookupFailed[index] = true;
                     }
                     finally
                     {
@@ -2329,6 +2330,7 @@ public sealed class MainForm : Form
             }
 
             var items = new List<ContentDbBatchItem>();
+            var metadataFound = new bool[titleIds.Count];
             var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             int originalCount = 0;
             int x360Count = 0;
@@ -2339,6 +2341,7 @@ public sealed class MainForm : Form
                 var originalInfo = originalInfos[i];
                 var x360Info = x360Infos[i];
                 if (originalInfo is null && x360Info is null) continue;
+                metadataFound[i] = true;
 
                 // Prefer Original Xbox values, then fill any gaps from x360db. x360db's
                 // user_rating is an average score, not a rating count.
@@ -2369,11 +2372,18 @@ public sealed class MainForm : Form
                 }
             }
 
-            int notFound = titleIds.Count - items.Count;
+            int originalLookupErrors = originalLookupFailed.Count(failed => failed);
+            int x360LookupErrors = x360LookupFailed.Count(failed => failed);
+            int lookupErrorGames = MetadataLookupDiagnostics.CountGamesWithErrors(originalLookupFailed, x360LookupFailed);
+            int unresolvedErrorGames = MetadataLookupDiagnostics.CountUnresolvedGamesWithErrors(
+                metadataFound, originalLookupFailed, x360LookupFailed);
+            int notFound = MetadataLookupDiagnostics.CountNotFoundGames(
+                metadataFound, originalLookupFailed, x360LookupFailed);
             if (items.Count == 0)
             {
-                _toolsStatusLabel.Text = $"Neither metadata source found these {titleIds.Count} games. " +
-                    "If you're online, try again later.";
+                _toolsStatusLabel.Text = lookupErrorGames > 0
+                    ? $"No metadata was returned for {titleIds.Count} games. {unresolvedErrorGames} game(s) had lookup errors, so absence from the databases could not be confirmed."
+                    : $"Neither metadata source found these {titleIds.Count} games. If you're online, try again later.";
                 return;
             }
 
@@ -2491,8 +2501,12 @@ public sealed class MainForm : Form
             report.AppendLine($"x360db supplied an average LiveRating for {ratedCount} game(s).");
             report.AppendLine("LiveRaters is left unchanged because the current x360db data provides no rating-count field.");
             report.AppendLine($"{notFound} of {titleIds.Count} game(s) were not found by either source and will be left alone.");
-            if (originalErrors > 0)
-                report.AppendLine($"Original Xbox lookup errors: {originalErrors}. Those IDs were also checked against x360db.");
+            if (originalLookupErrors > 0)
+                report.AppendLine($"Original Xbox lookup errors: {originalLookupErrors}.");
+            if (x360LookupErrors > 0)
+                report.AppendLine($"x360db lookup errors: {x360LookupErrors}. These may be temporary network or provider errors, not missing games.");
+            if (lookupErrorGames > 0)
+                report.AppendLine($"{lookupErrorGames} unique game(s) had at least one provider lookup error. {unresolvedErrorGames} had no metadata from either source.");
             report.AppendLine($"{changes.Count} game(s) would change, {fieldCount} field(s) in total.");
             report.AppendLine("A backup copy of content.db is saved next to it before anything is written.");
             report.AppendLine();

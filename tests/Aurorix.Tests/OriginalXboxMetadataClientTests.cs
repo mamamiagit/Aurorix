@@ -61,6 +61,27 @@ public sealed class OriginalXboxMetadataClientTests
         Assert.Null(MetadataFallbackPolicy.FirstAvailable(null, null));
     }
 
+    [Fact]
+    public void LookupDiagnostics_SeparateMissingGamesFromProviderErrors()
+    {
+        bool[] metadataFound = { true, false, false, false, false };
+        bool[] originalFailures = { true, false, true, false, false };
+        bool[] x360Failures = { true, true, false, false, false };
+
+        Assert.Equal(3, MetadataLookupDiagnostics.CountGamesWithErrors(originalFailures, x360Failures));
+        Assert.Equal(2, MetadataLookupDiagnostics.CountUnresolvedGamesWithErrors(
+            metadataFound, originalFailures, x360Failures));
+        Assert.Equal(2, MetadataLookupDiagnostics.CountNotFoundGames(
+            metadataFound, originalFailures, x360Failures));
+    }
+
+    [Fact]
+    public void LookupDiagnostics_RejectMismatchedProviderLists()
+    {
+        Assert.Throws<ArgumentException>(() => MetadataLookupDiagnostics.CountGamesWithErrors(
+            new[] { true }, Array.Empty<bool>()));
+    }
+
     private static void AssertSynopsis(string workbookPath, string title, string description,
         string publisher, string developer, string releaseDate)
     {
