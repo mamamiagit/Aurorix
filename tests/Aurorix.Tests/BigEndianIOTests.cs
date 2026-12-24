@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
 
