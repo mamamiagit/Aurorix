@@ -1097,7 +1097,7 @@ public sealed partial class MainForm : Form
         foreach (string folder in folders)
         {
             string path = Path.Combine(folder, fileName);
-            var target = AssetFile.LoadOrCreate(path);
+            var target = AssetFile.LoadOrCreatePreservingExisting(path);
             foreach (AssetType type in changedTypes)
                 target.CopyImageFrom(assetFile, type);
             target.Save(path);
@@ -1910,6 +1910,10 @@ public sealed partial class MainForm : Form
         if (confirm != DialogResult.Yes) return;
 
         var cover = _searchResults[_currentCoverIndex];
+        foreach (string targetFolder in targetFolders)
+            _ = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(targetFolder, $"GC{titleId}.asset"));
+
         _onlineStatusLabel.Text = "Saving cover...";
         _useThisCoverButton.Enabled = false;
         try
@@ -1933,7 +1937,7 @@ public sealed partial class MainForm : Form
                     try
                     {
                         // Keep each install's existing asset data instead of cloning one folder.
-                        var assetFile = AssetFile.LoadOrCreate(path);
+                        var assetFile = AssetFile.LoadOrCreatePreservingExisting(path);
                         assetFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                         assetFile.Save(path);
                         savedCount++;
@@ -2058,7 +2062,7 @@ public sealed partial class MainForm : Form
                 return;
             }
             string assetPath = Path.Combine(folder, fileName);
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
 
             int saved = 0;
             for (int i = 0; i < screenshots.Count && i < 20; i++)
@@ -2140,7 +2144,7 @@ public sealed partial class MainForm : Form
                     try
                     {
                         string path = Path.Combine(targetFolder, $"BK{titleId}.asset");
-                        var file = AssetFile.LoadOrCreate(path);
+                        var file = AssetFile.LoadOrCreatePreservingExisting(path);
                         if (TryReplaceImage(file, AssetType.Background, background))
                         {
                             file.Save(path);
