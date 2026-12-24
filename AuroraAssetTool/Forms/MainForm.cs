@@ -761,9 +761,18 @@ public sealed class MainForm : Form
             await throttle.WaitAsync(cancellationToken);
             try
             {
-                bool ok = await DownloadArtworkForTitleAsync(
+                BatchArtworkResult result = await DownloadArtworkForTitleAsync(
                     gameData, titleId, autoResize, useCompression, cancellationToken);
-                if (ok) Interlocked.Increment(ref succeeded); else Interlocked.Increment(ref failed);
+
+                if (result.CoverSaved && result.IconSaved)
+                    Interlocked.Increment(ref succeeded);
+                else if (result.CoverSaved || result.IconSaved)
+                    Interlocked.Increment(ref partial);
+                else
+                    Interlocked.Increment(ref failed);
+
+                if (!string.IsNullOrWhiteSpace(result.Error))
+                    errors.Enqueue($"{titleId}: {result.Error}");
             }
             finally
             {
@@ -785,7 +794,12 @@ public sealed class MainForm : Form
         {
             await Task.WhenAll(tasks);
             if (!IsDisposed)
-                _toolsStatusLabel.Text = $"Batch download complete: {succeeded} succeeded, {failed} failed/not found.";
+            {
+                _toolsStatusLabel.Text = $"Batch complete: {succeeded} complete, {partial} partial, {failed} failed.";
+                string errorSummary = string.Join(" | ", errors.Take(3));
+                if (!string.IsNullOrWhiteSpace(errorSummary))
+                    _toolsStatusLabel.Text += " " + errorSummary;
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -804,9 +818,10 @@ public sealed class MainForm : Form
         }
     }
 
-    /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
-    /// every GameData folder matching that Title ID (a Title ID can appear more than once).
-    /// Returns true if at least the cover succeeded.</summary>
+    /// <summary>
+    /// Downloads cover art and an icon for one Title ID into every matching GameData folder.
+    /// File reads, decoding, encoding, and network continuations run away from the UI thread.
+    /// </summary>
     private async Task<BatchArtworkResult> DownloadArtworkForTitleAsync(
         string gameData, string titleId, bool autoResize, bool useCompression,
         CancellationToken cancellationToken)
@@ -822,20 +837,18 @@ public sealed class MainForm : Form
         {
             throw;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
         catch (Exception ex)
         {
             return new BatchArtworkResult(false, false, $"Folder scan failed: {ex.Message}");
         }
+
         if (folders.Count == 0)
             return new BatchArtworkResult(false, false, "No matching game folders were found.");
+
         string primaryFolder = folders[0];
 
-        // Validate every destination before downloading or writing anything. Recovery-oriented
-        // loading could otherwise treat a damaged GL file as empty and erase its banner.
+        // Validate existing destinations before downloading. Do not create empty asset files
+        // until the corresponding download has succeeded.
         try
         {
             await Task.Run(() =>
@@ -854,36 +867,48 @@ public sealed class MainForm : Form
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
-            // Count this title as a failed batch item instead of faulting the entire batch task.
             return new BatchArtworkResult(false, false, $"Existing asset validation failed: {ex.Message}");
         }
 
         bool coverOk = false;
         bool iconOk = false;
         var itemErrors = new List<string>();
+
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             var covers = await _xboxUnity.GetCoversAsync(titleId).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (covers.Count > 0)
+
+            if (covers.Count == 0)
             {
-                var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
-                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large").ConfigureAwait(false);
+                itemErrors.Add("No XboxUnity cover was returned.");
+            }
+            else
+            {
+                var best = covers.OrderByDescending(c => c.Official)
+                    .ThenByDescending(c => c.Rating)
+                    .First();
+                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large")
+                    .ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
+
                 using var bitmap = ImageIO.LoadBitmap(coverBytes);
-                Bitmap final = autoResize ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
+                Bitmap final = autoResize
+                    ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
+                    : bitmap;
                 try
                 {
-                    var gcFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
+                    var gcFile = AssetFile.LoadOrCreatePreservingExisting(
+                        Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, useCompression);
 
-                    // Stage every destination before the first write. A late read or copy failure
-                    // must not leave only some duplicate game folders updated.
+                    // Stage every destination before the first write so read/copy failures do not
+                    // leave only some duplicate game folders updated.
                     var pendingTargets = new List<(string Path, AssetFile Asset)>();
-                    foreach (var folder in folders)
+                    foreach (string folder in folders)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         string path = Path.Combine(folder, $"GC{titleId}.asset");
@@ -891,6 +916,7 @@ public sealed class MainForm : Form
                         target.CopyImageFrom(gcFile, AssetType.Boxart);
                         pendingTargets.Add((path, target));
                     }
+
                     foreach (var pending in pendingTargets)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -900,7 +926,8 @@ public sealed class MainForm : Form
                 }
                 finally
                 {
-                    if (!ReferenceEquals(final, bitmap)) final.Dispose();
+                    if (!ReferenceEquals(final, bitmap))
+                        final.Dispose();
                 }
             }
         }
@@ -908,19 +935,24 @@ public sealed class MainForm : Form
         {
             throw;
         }
-        catch { /* leave coverOk = false */ }
+        catch (Exception ex)
+        {
+            itemErrors.Add($"Cover download/save failed: {ex.Message}");
+        }
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+
             using var bitmap = ImageIO.LoadBitmap(iconBytes);
-            var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
+            var glFile = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, useCompression);
 
             var pendingTargets = new List<(string Path, AssetFile Asset)>();
-            foreach (var folder in folders)
+            foreach (string folder in folders)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string path = Path.Combine(folder, $"GL{titleId}.asset");
@@ -928,19 +960,27 @@ public sealed class MainForm : Form
                 target.CopyImageFrom(glFile, AssetType.Icon);
                 pendingTargets.Add((path, target));
             }
+
             foreach (var pending in pendingTargets)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 pending.Asset.Save(pending.Path);
             }
+            iconOk = true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch { /* icon is best-effort */ }
+        catch (Exception ex)
+        {
+            itemErrors.Add($"Icon download/save failed: {ex.Message}");
+        }
 
-        return coverOk;
+        return new BatchArtworkResult(
+            coverOk,
+            iconOk,
+            itemErrors.Count == 0 ? null : string.Join("; ", itemErrors));
     }
 
     /// <summary>Display item for the Games dropdown - shows the resolved name, carries the Title ID.</summary>
