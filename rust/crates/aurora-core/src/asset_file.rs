@@ -52,6 +52,8 @@ impl AssetFile {
 
         let magic = u32::from_be_bytes(header[0..4].try_into().expect("fixed header range"));
         if magic != MAGIC { return Err(AssetError::InvalidMagic); }
+        let version = u32::from_be_bytes(header[4..8].try_into().expect("fixed header range"));
+        if version != 1 { return Err(AssetError::UnsupportedVersion(version)); }
         let image_len = u32::from_be_bytes(header[8..12].try_into().expect("fixed header range")) as usize;
 
         let mut image_data = Vec::new();
@@ -311,6 +313,18 @@ mod tests {
         }).expect("replace first slot");
         assert_eq!(file.slots()[1].image_data_index, 5);
         assert_eq!(file.image_bytes(1).expect("slot").expect("image"), &[0x22; 3]);
+    }
+
+    #[test]
+    fn rejects_unsupported_asset_versions() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&2u32.to_be_bytes());
+
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::UnsupportedVersion(2))
+        ));
     }
 
     #[test]
