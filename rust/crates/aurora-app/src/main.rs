@@ -7,9 +7,9 @@ use eframe::egui;
 use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
 
 enum OnlineResult {
-    Info(Box<Option<GameInfo>>),
+    Info(Box<Option<GameInfo>>, String),
     Artwork(Option<Vec<u8>>, usize, u64, String),
-    IgdbScreenshots(Vec<String>),
+    IgdbScreenshots(Vec<String>, String, String),
 }
 
 #[derive(Default)]
@@ -37,6 +37,8 @@ struct AuroraApp {
     igdb_client_secret: String,
     igdb_game_name: String,
     igdb_screenshots: Vec<String>,
+    igdb_result_game_name: Option<String>,
+    igdb_result_title_id: Option<String>,
     igdb_selected: usize,
     compression: ImageCompression,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
@@ -160,7 +162,7 @@ impl AuroraApp {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.get_game_info(&id))
-                .map(|info| OnlineResult::Info(Box::new(info))).map_err(|error| error.to_string());
+                .map(|info| OnlineResult::Info(Box::new(info), id.clone())).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -185,11 +187,12 @@ impl AuroraApp {
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
         let game_name = self.igdb_game_name.clone();
+        let title_id = self.title_id.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|mut client| client.search_screenshots(&game_name, 10))
-                .map(OnlineResult::IgdbScreenshots).map_err(|error| error.to_string());
+                .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone())).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -198,11 +201,17 @@ impl AuroraApp {
 
     fn start_igdb_download(&mut self) {
         let Some(image_id) = self.igdb_screenshots.get(self.igdb_selected).cloned() else { return };
+        let Some(game_name) = self.igdb_result_game_name.clone() else { return };
+        let Some(title_id) = self.igdb_result_title_id.clone() else { return };
+        if !game_name.eq_ignore_ascii_case(self.igdb_game_name.trim()) ||
+            !title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+            self.online_status = "The IGDB results belong to a different game or Title ID. Search again before downloading.".into();
+            return;
+        }
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
         let destination_slot = self.selected_slot;
         let asset_generation = self.asset_generation;
-        let title_id = self.title_id.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
@@ -233,7 +242,12 @@ impl AuroraApp {
             None => return,
         };
         match received {
-            Ok(Ok(OnlineResult::Info(info))) => {
+            Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
+                self.online_rx = None;
+                if !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+                    self.online_status = "The Title ID changed while the lookup was running. The result was discarded.".into();
+                    return;
+                }
                 self.game_info = *info;
                 if let Some(info) = &self.game_info {
                     self.metadata = GameMetadata {
@@ -247,7 +261,15 @@ impl AuroraApp {
                 } else { self.online_status = "No matching game found in x360db.".into(); }
                 self.online_rx = None;
             }
-            Ok(Ok(OnlineResult::IgdbScreenshots(ids))) => {
+            Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
+                self.online_rx = None;
+                if !request_game_name.eq_ignore_ascii_case(self.igdb_game_name.trim()) ||
+                    !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+                    self.online_status = "The IGDB game name or Title ID changed while the search was running. The results were discarded.".into();
+                    return;
+                }
+                self.igdb_result_game_name = Some(request_game_name);
+                self.igdb_result_title_id = Some(request_title_id);
                 self.igdb_screenshots = ids;
                 self.igdb_selected = 0;
                 self.online_status = if self.igdb_screenshots.is_empty() {
