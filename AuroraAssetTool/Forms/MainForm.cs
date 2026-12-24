@@ -2597,10 +2597,9 @@ public sealed class MainForm : Form
 
         try
         {
-            // Take a timestamped copy before touching the USB database. The connection used
-            // for PreviewChanges is already closed at this point.
-            string backupPath = $"{dbPath}.{DateTime.UtcNow:yyyyMMdd_HHmmss}.bak";
-            File.Copy(dbPath, backupPath, overwrite: false);
+            // Use SQLite's backup API so the copy remains consistent if the database is
+            // using a journal/WAL file, and so repeated backups never overwrite each other.
+            string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
 
             int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
                 info.TitleName, info.Description, info.Publisher, info.Developer, normalizedDate);
