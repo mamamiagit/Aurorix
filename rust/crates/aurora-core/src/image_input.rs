@@ -1,4 +1,8 @@
-use std::{fs::File, io::{Cursor, Read}, path::Path};
+use std::{
+    fs::File,
+    io::{Cursor, Read},
+    path::Path,
+};
 
 use image::{DynamicImage, ImageReader};
 
