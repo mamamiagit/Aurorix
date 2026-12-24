@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension, types::ValueRef};
+use rusqlite::{params, types::ValueRef, Connection};
 use std::path::Path;
 use crate::{AssetError, Result};
 
@@ -25,7 +25,7 @@ impl ContentDatabase {
     /// Creates a consistent SQLite backup, including committed WAL contents.
     pub fn backup_to(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut destination = Connection::open(path).map_err(db_error)?;
-        let mut backup = rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
+        let backup = rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
         backup.run_to_completion(8, std::time::Duration::from_millis(100), None).map_err(db_error)
     }
 
