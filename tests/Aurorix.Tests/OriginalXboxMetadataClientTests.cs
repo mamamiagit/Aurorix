@@ -55,6 +55,33 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task MetadataDownload_TimesOutWhenResponseBodyStopsProducingBytes()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-stalled-body-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new BlockingReadStream())
+                }));
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(150) };
+            using var client = new OriginalXboxMetadataClient(http, directory);
+
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Equal(2, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(directory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task MetadataDownload_RejectsUnknownLengthStreamsThatExceedTheConfiguredLimit()
     {
         using var input = new MemoryStream(new byte[9]);
@@ -446,6 +473,38 @@ public sealed class OriginalXboxMetadataClientTests
             new[] { "Game Name", "Synopsis" },
             new[] { "Example Game", "Example synopsis" }
         });
+    }
+
+    private sealed class BlockingReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class StubHttpMessageHandler(
