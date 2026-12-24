@@ -10,7 +10,7 @@ public static class HttpContentReader
 {
     public const int MaxJsonResponseBytes = 4 * 1024 * 1024;
     public const int MaxArtworkResponseBytes = 32 * 1024 * 1024;
-    public const int MaxOriginalXboxMetadataBytes = 128 * 1024 * 1024;
+    public const int MaxOriginalXboxMetadataBytes = 64 * 1024 * 1024;
     public const int MaxTokenResponseBytes = 64 * 1024;
     public static readonly TimeSpan DefaultReadTimeout = TimeSpan.FromMinutes(2);
 
