@@ -31,6 +31,12 @@ jobs:
       - name: Build
         run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
 
+      - name: Restore C# regression tests
+        run: dotnet restore tests/Aurorix.Tests/Aurorix.Tests.csproj
+
+      - name: Run C# regression tests
+        run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release --no-restore
+
       - name: Publish (framework-dependent, win-x64)
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish
 
