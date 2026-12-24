@@ -313,6 +313,24 @@ public sealed class OriginalXboxMetadataClientTests
             new object[] { fileName, url, cancellationToken ?? CancellationToken.None })!;
     }
 
+    private static void CreateValidWorkbookWithSynopsis(string path, string synopsis)
+    {
+        using var archive = new ZipArchive(File.Create(path), ZipArchiveMode.Create);
+        AddTextEntry(archive, "[Content_Types].xml",
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>",
+            CompressionLevel.NoCompression);
+        AddTextEntry(archive, "xl/workbook.xml",
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+            CompressionLevel.NoCompression);
+        AddTextEntry(archive, "xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+            CompressionLevel.NoCompression);
+        AddWorksheet(archive, "xl/worksheets/sheet1.xml", new[]
+        {
+            new[] { "Game Name", "Synopsis" },
+            new[] { "Example Game", synopsis }
+        }, CompressionLevel.NoCompression);
+    }
     private static void CreateValidWorkbook(string path, string worksheetTarget = "worksheets/sheet1.xml")
     {
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
@@ -344,7 +362,7 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
-    public void SynopsisLookup_ReusesParsedIndexAndRebuildsAfterWorkbookChanges()
+    public void SynopsisLookup_ReusesParsedIndexWhenContentIsUnchanged()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-index-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -370,8 +388,8 @@ public sealed class OriginalXboxMetadataClientTests
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
 
             InvokeCachedSynopsisLookup(client, path, "Example Game");
-            object rebuiltIndex = indexField.GetValue(client)!;
-            Assert.NotSame(firstIndex, rebuiltIndex);
+            object unchangedIndex = indexField.GetValue(client)!;
+            Assert.Same(firstIndex, unchangedIndex);
         }
         finally
         {
@@ -455,6 +473,91 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task SynopsisLookup_ConcurrentLookupsShareTheParsedIndexSafely()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-concurrent-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "synopsis.xlsx");
+        try
+        {
+            CreateValidWorkbook(path);
+            using var client = new OriginalXboxMetadataClient(new HttpClient(), directory);
+            var lookups = Enumerable.Range(0, 24)
+                .Select(_ => Task.Run(() => InvokeCachedSynopsisLookup(client, path, "Example Game")))
+                .ToArray();
+            object[] results = await Task.WhenAll(lookups);
+
+            Assert.All(results, result =>
+                Assert.Equal("Example synopsis", GetSynopsisDescription(result)));
+            var indexField = typeof(OriginalXboxMetadataClient).GetField(
+                "_synopsisIndex", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(indexField);
+            Assert.NotNull(indexField!.GetValue(client));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+    [Fact]
+    public async Task SynopsisCacheFingerprint_InvalidatesBothCachesForSameSizeReplacementWithPreservedTimestamp()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-fingerprint-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "synopsis.xlsx");
+        string replacementPath = Path.Combine(directory, "replacement.xlsx");
+        try
+        {
+            CreateValidWorkbookWithSynopsis(path, "Example synopsis");
+            CreateValidWorkbookWithSynopsis(replacementPath, "Changed synopsis");
+            Assert.Equal(new FileInfo(path).Length, new FileInfo(replacementPath).Length);
+
+            using var client = new OriginalXboxMetadataClient(new HttpClient(), directory);
+            Assert.True(ValidateCachedSynopsisWorkbook(client, path));
+            var originalResult = InvokeCachedSynopsisLookup(client, path, "Example Game");
+            Assert.Equal("Example synopsis", GetSynopsisDescription(originalResult));
+
+            DateTime originalTimestamp = File.GetLastWriteTimeUtc(path);
+            long watcherVersion = GetWorkbookWatcherVersion(client);
+            File.Copy(replacementPath, path, true);
+            File.SetLastWriteTimeUtc(path, originalTimestamp);
+            await WaitForWorkbookWatcherAsync(client, watcherVersion);
+
+            Assert.True(ValidateCachedSynopsisWorkbook(client, path));
+            var replacementResult = InvokeCachedSynopsisLookup(client, path, "Example Game");
+            Assert.Equal("Changed synopsis", GetSynopsisDescription(replacementResult));
+            Assert.NotSame(originalResult, replacementResult);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    private static string? GetSynopsisDescription(object result) =>
+        (string?)result.GetType().GetProperty("Description")!.GetValue(result);
+
+    private static long GetWorkbookWatcherVersion(OriginalXboxMetadataClient client)
+    {
+        var field = typeof(OriginalXboxMetadataClient).GetField(
+            "_workbookChangeVersion", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(field);
+        return (long)field!.GetValue(client)!;
+    }
+
+    private static async Task WaitForWorkbookWatcherAsync(OriginalXboxMetadataClient client, long previousVersion)
+    {
+        for (int attempt = 0; attempt < 40; attempt++)
+        {
+            if (GetWorkbookWatcherVersion(client) > previousVersion)
+                return;
+            await Task.Delay(50);
+        }
+        Assert.True(GetWorkbookWatcherVersion(client) > previousVersion,
+            "Workbook file watcher did not invalidate the fingerprint.");
+    }
+
+    [Fact]
     public void SynopsisCacheValidation_RejectsMissingWorksheetRelationshipTarget()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-missing-sheet-{Guid.NewGuid():N}.xlsx");
@@ -530,9 +633,10 @@ public sealed class OriginalXboxMetadataClientTests
         return (bool)method!.Invoke(client, new object[] { path })!;
     }
 
-    private static void AddTextEntry(ZipArchive archive, string path, string content)
+    private static void AddTextEntry(ZipArchive archive, string path, string content,
+        CompressionLevel compressionLevel = CompressionLevel.Optimal)
     {
-        var entry = archive.CreateEntry(path);
+        var entry = archive.CreateEntry(path, compressionLevel);
         using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
         writer.Write(content);
     }
@@ -627,9 +731,10 @@ public sealed class OriginalXboxMetadataClientTests
         Assert.Equal(releaseDate, resultType.GetProperty("ReleaseDate")!.GetValue(result));
     }
 
-    private static void AddWorksheet(ZipArchive archive, string path, string[][] rows)
+    private static void AddWorksheet(ZipArchive archive, string path, string[][] rows,
+        CompressionLevel compressionLevel = CompressionLevel.Optimal)
     {
-        var entry = archive.CreateEntry(path);
+        var entry = archive.CreateEntry(path, compressionLevel);
         using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
         writer.Write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
         for (int rowIndex = 0; rowIndex < rows.Length; rowIndex++)

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -29,12 +30,17 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private readonly string _cache;
     private readonly object _synopsisIndexLock = new();
     private Dictionary<string, SynopsisFields>? _synopsisIndex;
-    private DateTime _synopsisIndexLastWriteUtc;
-    private long _synopsisIndexLength = -1;
+    private string? _synopsisIndexFingerprint;
     private string? _validatedSynopsisWorkbookPath;
-    private DateTime _validatedSynopsisWorkbookLastWriteUtc;
-    private long _validatedSynopsisWorkbookLength = -1;
+    private string? _validatedSynopsisWorkbookFingerprint;
     private bool _validatedSynopsisWorkbookIsValid;
+    private readonly FileSystemWatcher _workbookWatcher;
+    private string? _workbookFingerprintPath;
+    private string? _workbookFingerprint;
+    private long _workbookFingerprintLength = -1;
+    private DateTime _workbookFingerprintLastWriteUtc;
+    private long _workbookChangeVersion;
+    private long _workbookFingerprintVersion = -1;
 
     public OriginalXboxMetadataClient()
         : this(null, null)
@@ -52,6 +58,20 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AuroraAssetTool", "MetadataCache");
         Directory.CreateDirectory(_cache);
+
+        _workbookWatcher = new FileSystemWatcher(_cache, "*.xlsx")
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite |
+                NotifyFilters.Size | NotifyFilters.CreationTime,
+            IncludeSubdirectories = false,
+            EnableRaisingEvents = false
+        };
+        _workbookWatcher.Changed += OnWorkbookFileChanged;
+        _workbookWatcher.Created += OnWorkbookFileChanged;
+        _workbookWatcher.Deleted += OnWorkbookFileChanged;
+        _workbookWatcher.Renamed += OnWorkbookFileRenamed;
+        _workbookWatcher.Error += OnWorkbookWatcherError;
+        _workbookWatcher.EnableRaisingEvents = true;
     }
 
     public async Task<OriginalXboxGameInfo?> GetGameInfoAsync(string titleId, CancellationToken cancellationToken = default)
@@ -142,10 +162,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                             lock (_synopsisIndexLock)
                             {
                                 File.Move(temp, path, true);
-                                _synopsisIndex = null;
-                                _synopsisIndexLength = -1;
-                                _validatedSynopsisWorkbookPath = null;
-                                _validatedSynopsisWorkbookLength = -1;
+                                InvalidateWorkbookCaches();
                             }
                         }
                         else
@@ -268,30 +285,97 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         lock (_synopsisIndexLock)
         {
-            var file = new FileInfo(path);
-            if (!file.Exists)
-                return false;
-
+            string fingerprint = GetWorkbookFingerprintLocked(path);
             if (string.Equals(_validatedSynopsisWorkbookPath, path, StringComparison.OrdinalIgnoreCase) &&
-                _validatedSynopsisWorkbookLength == file.Length &&
-                _validatedSynopsisWorkbookLastWriteUtc == file.LastWriteTimeUtc)
+                string.Equals(_validatedSynopsisWorkbookFingerprint, fingerprint, StringComparison.Ordinal))
                 return _validatedSynopsisWorkbookIsValid;
 
             bool isValid = IsValidSynopsisWorkbook(path);
-            var validatedFile = new FileInfo(path);
-            if (!validatedFile.Exists)
-            {
-                _validatedSynopsisWorkbookPath = null;
-                _validatedSynopsisWorkbookLength = -1;
-                return false;
-            }
+            string finalFingerprint = GetWorkbookFingerprintLocked(path);
+            if (!string.Equals(fingerprint, finalFingerprint, StringComparison.Ordinal))
+                isValid = IsValidSynopsisWorkbook(path);
 
             _validatedSynopsisWorkbookPath = path;
-            _validatedSynopsisWorkbookLength = validatedFile.Length;
-            _validatedSynopsisWorkbookLastWriteUtc = validatedFile.LastWriteTimeUtc;
+            _validatedSynopsisWorkbookFingerprint = finalFingerprint;
             _validatedSynopsisWorkbookIsValid = isValid;
             return isValid;
         }
+    }
+
+    private void OnWorkbookFileChanged(object sender, FileSystemEventArgs args) =>
+        MarkWorkbookFingerprintDirty();
+
+    private void OnWorkbookFileRenamed(object sender, RenamedEventArgs args) =>
+        MarkWorkbookFingerprintDirty();
+
+    private void OnWorkbookWatcherError(object sender, ErrorEventArgs args) =>
+        MarkWorkbookFingerprintDirty();
+
+    private void MarkWorkbookFingerprintDirty() =>
+        Interlocked.Increment(ref _workbookChangeVersion);
+
+    // Called while _synopsisIndexLock is held. Hash only on first use, a watcher event,
+    // or a cheap metadata change. Normal game lookups therefore do not reread the workbook.
+    private string GetWorkbookFingerprintLocked(string path)
+    {
+        var before = new FileInfo(path);
+        if (!before.Exists)
+            throw new FileNotFoundException("Original Xbox synopsis workbook was not found.", path);
+
+        long changeVersion = Volatile.Read(ref _workbookChangeVersion);
+        if (_workbookFingerprintVersion == changeVersion &&
+            string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) &&
+            _workbookFingerprintLength == before.Length &&
+            _workbookFingerprintLastWriteUtc == before.LastWriteTimeUtc &&
+            _workbookFingerprint is not null)
+            return _workbookFingerprint;
+
+        string fingerprint;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete))
+        {
+            fingerprint = Convert.ToHexString(SHA256.HashData(stream));
+        }
+
+        var after = new FileInfo(path);
+        after.Refresh();
+        if (!after.Exists || before.Length != after.Length ||
+            before.LastWriteTimeUtc != after.LastWriteTimeUtc)
+        {
+            throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
+        }
+
+        if (Volatile.Read(ref _workbookChangeVersion) != changeVersion)
+            throw new IOException("Original Xbox synopsis workbook changed while its cache fingerprint was being calculated.");
+
+        bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(_workbookFingerprint, fingerprint, StringComparison.Ordinal);
+        if (changed)
+        {
+            _synopsisIndex = null;
+            _synopsisIndexFingerprint = null;
+            _validatedSynopsisWorkbookPath = null;
+            _validatedSynopsisWorkbookFingerprint = null;
+        }
+
+        _workbookFingerprintPath = path;
+        _workbookFingerprint = fingerprint;
+        _workbookFingerprintLength = after.Length;
+        _workbookFingerprintLastWriteUtc = after.LastWriteTimeUtc;
+        _workbookFingerprintVersion = changeVersion;
+        return fingerprint;
+    }
+
+    private void InvalidateWorkbookCaches()
+    {
+        _synopsisIndex = null;
+        _synopsisIndexFingerprint = null;
+        _validatedSynopsisWorkbookPath = null;
+        _validatedSynopsisWorkbookFingerprint = null;
+        _workbookFingerprint = null;
+        _workbookFingerprintPath = null;
+        _workbookFingerprintLength = -1;
+        _workbookFingerprintVersion = -1;
     }
 
     private static bool IsValidSynopsisWorkbook(string path)
@@ -486,14 +570,19 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         lock (_synopsisIndexLock)
         {
-            var file = new FileInfo(workbookPath);
+            string fingerprint = GetWorkbookFingerprintLocked(workbookPath);
             if (_synopsisIndex is null ||
-                _synopsisIndexLength != file.Length ||
-                _synopsisIndexLastWriteUtc != file.LastWriteTimeUtc)
+                !string.Equals(_synopsisIndexFingerprint, fingerprint, StringComparison.Ordinal))
             {
                 _synopsisIndex = BuildSynopsisIndex(workbookPath);
-                _synopsisIndexLength = file.Length;
-                _synopsisIndexLastWriteUtc = file.LastWriteTimeUtc;
+                string finalFingerprint = GetWorkbookFingerprintLocked(workbookPath);
+                if (!string.Equals(fingerprint, finalFingerprint, StringComparison.Ordinal))
+                {
+                    _synopsisIndex = BuildSynopsisIndex(workbookPath);
+                    fingerprint = GetWorkbookFingerprintLocked(workbookPath);
+                }
+
+                _synopsisIndexFingerprint = fingerprint;
             }
 
             return _synopsisIndex.TryGetValue(NormalizeSynopsisTitle(gameName), out var metadata)
@@ -644,6 +733,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     public void Dispose()
     {
+        _workbookWatcher.Dispose();
         if (_ownsHttpClient)
             _http.Dispose();
     }
