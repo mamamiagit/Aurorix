@@ -117,8 +117,6 @@ public sealed class ArtworkWorkflowTests
             WaitUntil(() => File.Exists(firstAssetPath) && File.Exists(secondAssetPath),
                 TimeSpan.FromSeconds(20), "The cover import did not create the asset in every matching GameData folder.");
 
-            string firstAssetPath = Path.Combine(firstGameFolder, coverAssetName);
-            string secondAssetPath = Path.Combine(secondGameFolder, coverAssetName);
             Assert.True(File.Exists(firstAssetPath), "The first matching GameData folder did not receive the cover asset.");
             Assert.True(File.Exists(secondAssetPath), "The second matching GameData folder did not receive the cover asset.");
 
