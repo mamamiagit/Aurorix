@@ -1771,7 +1771,9 @@ public sealed class MainForm : Form
             if (_loadedCoverPath == primaryAssetPath)
             {
                 _loadedCoverFile = assetFile;
+                var previousCoverPreview = _coverPreview.Image;
                 _coverPreview.Image = assetFile.GetImage(AssetType.Boxart);
+                previousCoverPreview?.Dispose();
                 _coverStatusLabel.Text = "Updated from Online Assets.";
             }
 
