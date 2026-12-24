@@ -92,7 +92,11 @@ public sealed class AssetFile
         if (magic != Magic)
             throw new InvalidDataException($"'{path}' is not a valid Aurora .asset file (bad magic).");
 
-        reader.ReadUInt32BE(); // version
+        uint version = reader.ReadUInt32BE();
+        if (version != 1)
+            throw new NotSupportedException(
+                $"'{path}' uses Aurora asset version {version}, but this version of Aurorix supports version 1 only.");
+
         uint imageDataLength = reader.ReadUInt32BE();
         reader.ReadUInt32BE(); // assetTypesFlag - re-derived from entries, not trusted on read
         reader.ReadUInt32BE(); // screenshotCount - re-derived on write
