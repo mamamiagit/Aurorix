@@ -10,6 +10,7 @@ namespace AuroraAssetTool.Forms;
 public sealed class MainForm : Form
 {
     // Shared across all tabs
+    private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly TextBox _gameDataPathBox = new();
     private readonly TextBox _titleIdBox = new();
     private readonly ComboBox _gameSelector = new();
@@ -733,16 +734,18 @@ public sealed class MainForm : Form
 
         _batchDownloadButton.Enabled = false;
         int succeeded = 0, failed = 0, completed = 0;
+        CancellationToken cancellationToken = _lifetimeCts.Token;
         bool autoResize = _autoResizeCoverArt;
         bool useCompression = _useCompression;
         using var throttle = new SemaphoreSlim(3);
 
         var tasks = titleIds.Select(async titleId =>
         {
-            await throttle.WaitAsync().ConfigureAwait(false);
+            await throttle.WaitAsync(cancellationToken);
             try
             {
-                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId, autoResize, useCompression);
+                bool ok = await DownloadArtworkForTitleAsync(
+                    gameData, titleId, autoResize, useCompression, cancellationToken);
                 if (ok) Interlocked.Increment(ref succeeded); else Interlocked.Increment(ref failed);
             }
             finally
@@ -767,6 +770,11 @@ public sealed class MainForm : Form
             if (!IsDisposed)
                 _toolsStatusLabel.Text = $"Batch download complete: {succeeded} succeeded, {failed} failed/not found.";
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!IsDisposed)
+                _toolsStatusLabel.Text = "Batch download cancelled.";
+        }
         catch (Exception ex)
         {
             if (!IsDisposed)
@@ -783,13 +791,15 @@ public sealed class MainForm : Form
     /// every GameData folder matching that Title ID (a Title ID can appear more than once).
     /// Returns true if at least the cover succeeded.</summary>
     private async Task<bool> DownloadArtworkForTitleAsync(
-        string gameData, string titleId, bool autoResize, bool useCompression)
+        string gameData, string titleId, bool autoResize, bool useCompression,
+        CancellationToken cancellationToken)
     {
         List<string> folders;
         try
         {
-            folders = await Task.Run(() => Directory.GetDirectories(gameData, $"{titleId}_*").ToList())
-                .ConfigureAwait(false);
+            folders = await Task.Run(
+                () => Directory.GetDirectories(gameData, $"{titleId}_*").ToList(),
+                cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -806,12 +816,17 @@ public sealed class MainForm : Form
             {
                 foreach (string folder in folders)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string coverPath = Path.Combine(folder, $"GC{titleId}.asset");
                     string iconPath = Path.Combine(folder, $"GL{titleId}.asset");
                     if (File.Exists(coverPath)) _ = AssetFile.Load(coverPath);
                     if (File.Exists(iconPath)) _ = AssetFile.Load(iconPath);
                 }
-            }).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -822,11 +837,14 @@ public sealed class MainForm : Form
         bool coverOk = false;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var covers = await _xboxUnity.GetCoversAsync(titleId).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (covers.Count > 0)
             {
                 var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
                 byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large").ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 using var bitmap = ImageIO.LoadBitmap(coverBytes);
                 Bitmap final = autoResize ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
@@ -839,13 +857,17 @@ public sealed class MainForm : Form
                     var pendingTargets = new List<(string Path, AssetFile Asset)>();
                     foreach (var folder in folders)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         string path = Path.Combine(folder, $"GC{titleId}.asset");
                         var target = AssetFile.LoadOrCreatePreservingExisting(path);
                         target.CopyImageFrom(gcFile, AssetType.Boxart);
                         pendingTargets.Add((path, target));
                     }
                     foreach (var pending in pendingTargets)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
                         pending.Asset.Save(pending.Path);
+                    }
                     coverOk = true;
                 }
                 finally
@@ -866,13 +888,21 @@ public sealed class MainForm : Form
             var pendingTargets = new List<(string Path, AssetFile Asset)>();
             foreach (var folder in folders)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string path = Path.Combine(folder, $"GL{titleId}.asset");
                 var target = AssetFile.LoadOrCreatePreservingExisting(path);
                 target.CopyImageFrom(glFile, AssetType.Icon);
                 pendingTargets.Add((path, target));
             }
             foreach (var pending in pendingTargets)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 pending.Asset.Save(pending.Path);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch { /* icon is best-effort */ }
 
@@ -2547,6 +2577,8 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
+            if (!_lifetimeCts.IsCancellationRequested)
+                _lifetimeCts.Cancel();
             SetPreviewImage(_coverPreview, null);
             SetPreviewImage(_backgroundPreview, null);
             SetPreviewImage(_iconPreview, null);
@@ -2558,6 +2590,7 @@ public sealed class MainForm : Form
             _x360Db.Dispose();
             _igdb?.Dispose();
             _dbEditor?.Dispose();
+            _lifetimeCts.Dispose();
         }
         base.Dispose(disposing);
     }
