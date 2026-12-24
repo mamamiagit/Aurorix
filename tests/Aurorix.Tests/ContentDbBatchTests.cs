@@ -117,6 +117,10 @@ public sealed class ContentDbBatchTests : IDisposable
         Assert.Equal(15, halo.Changes.Count);
         Assert.Equal(10, halo.Changes.Count(c => c.Table == "ContentItems"));
         Assert.Equal(5, halo.Changes.Count(c => c.Table == "DvdCache"));
+
+        var singlePreview = ContentDbUpdater.PreviewChanges(_dbPath, "4D5307E6",
+            "Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
+        Assert.Equal(15, singlePreview.Count);
     }
 
     [Fact]
