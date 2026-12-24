@@ -49,14 +49,14 @@ public static class ImageIO
     public static Bitmap LoadBitmap(byte[] imageBytes)
     {
         ArgumentNullException.ThrowIfNull(imageBytes);
-        using var skStream = new SKMemoryStream(imageBytes);
-        using var codec = SKCodec.Create(skStream)
+        using var stream = new SKMemoryStream(imageBytes);
+        using var codec = SKCodec.Create(stream)
             ?? throw new InvalidDataException("Couldn't read image data.");
         ValidateDimensions(codec.Info.Width, codec.Info.Height, "image data");
 
-        using var stream = new MemoryStream(imageBytes, writable: false);
-        using var source = Image.FromStream(stream);
-        return new Bitmap(source);
+        using var bitmap = SKBitmap.Decode(imageBytes)
+            ?? throw new InvalidDataException("Couldn't decode image data.");
+        return ToBitmap(bitmap);
     }
 
     /// <summary>Loads any supported image format (including WebP) into a System.Drawing.Bitmap.</summary>
@@ -66,30 +66,39 @@ public static class ImageIO
             ?? throw new InvalidDataException($"Couldn't read image header: {path}");
         ValidateDimensions(codec.Info.Width, codec.Info.Height, path);
 
-        using var skBitmap = SKBitmap.Decode(path)
+        using var bitmap = SKBitmap.Decode(path)
             ?? throw new InvalidDataException($"Couldn't decode image: {path}");
+        return ToBitmap(bitmap);
+    }
 
-        var bmp = new Bitmap(skBitmap.Width, skBitmap.Height, PixelFormat.Format32bppArgb);
+    private static Bitmap ToBitmap(SKBitmap skBitmap)
+    {
+        var bitmap = new Bitmap(skBitmap.Width, skBitmap.Height, PixelFormat.Format32bppArgb);
         var rect = new Rectangle(0, 0, skBitmap.Width, skBitmap.Height);
-        var bmpData = bmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        var bitmapData = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         try
         {
             for (int y = 0; y < skBitmap.Height; y++)
             {
-                IntPtr rowPtr = bmpData.Scan0 + y * bmpData.Stride;
+                IntPtr rowPtr = bitmapData.Scan0 + y * bitmapData.Stride;
                 for (int x = 0; x < skBitmap.Width; x++)
                 {
-                    SKColor c = skBitmap.GetPixel(x, y);
-                    int argb = (c.Alpha << 24) | (c.Red << 16) | (c.Green << 8) | c.Blue;
+                    SKColor color = skBitmap.GetPixel(x, y);
+                    int argb = (color.Alpha << 24) | (color.Red << 16) | (color.Green << 8) | color.Blue;
                     System.Runtime.InteropServices.Marshal.WriteInt32(rowPtr, x * 4, argb);
                 }
             }
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
         }
         finally
         {
-            bmp.UnlockBits(bmpData);
+            bitmap.UnlockBits(bitmapData);
         }
-        return bmp;
     }
 
     /// <summary>
