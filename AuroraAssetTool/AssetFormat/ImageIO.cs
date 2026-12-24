@@ -78,26 +78,30 @@ public static class ImageIO
         var bitmapData = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         try
         {
-            for (int y = 0; y < skBitmap.Height; y++)
+            try
             {
-                IntPtr rowPtr = bitmapData.Scan0 + y * bitmapData.Stride;
-                for (int x = 0; x < skBitmap.Width; x++)
+                for (int y = 0; y < skBitmap.Height; y++)
                 {
-                    SKColor color = skBitmap.GetPixel(x, y);
-                    int argb = (color.Alpha << 24) | (color.Red << 16) | (color.Green << 8) | color.Blue;
-                    System.Runtime.InteropServices.Marshal.WriteInt32(rowPtr, x * 4, argb);
+                    IntPtr rowPtr = bitmapData.Scan0 + y * bitmapData.Stride;
+                    for (int x = 0; x < skBitmap.Width; x++)
+                    {
+                        SKColor color = skBitmap.GetPixel(x, y);
+                        int argb = (color.Alpha << 24) | (color.Red << 16) | (color.Green << 8) | color.Blue;
+                        System.Runtime.InteropServices.Marshal.WriteInt32(rowPtr, x * 4, argb);
+                    }
                 }
             }
+            finally
+            {
+                bitmap.UnlockBits(bitmapData);
+            }
+
             return bitmap;
         }
         catch
         {
             bitmap.Dispose();
             throw;
-        }
-        finally
-        {
-            bitmap.UnlockBits(bitmapData);
         }
     }
 
