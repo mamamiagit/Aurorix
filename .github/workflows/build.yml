@@ -76,10 +76,18 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path publish/* -DestinationPath AuroraAssetStudio-win-x64.zip
 
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "AuroraAssetStudio-win-x64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  AuroraAssetStudio-win-x64.zip" | Set-Content -Encoding ascii "SHA256SUMS.txt"
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: AuroraAssetStudio-win-x64
-          path: AuroraAssetStudio-win-x64.zip
+          path: |
+            AuroraAssetStudio-win-x64.zip
+            SHA256SUMS.txt
           if-no-files-found: error
 
   release:
@@ -118,5 +126,7 @@ jobs:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
           name: Aurora Asset Studio ${{ steps.tag.outputs.name }}
-          files: AuroraAssetStudio-win-x64.zip
+          files: |
+            AuroraAssetStudio-win-x64.zip
+            SHA256SUMS.txt
           generate_release_notes: true
