@@ -1030,6 +1030,41 @@ public sealed partial class MainForm : Form
     private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes) =>
         SaveImagesToFolders(assetFile, fileName, FindAllGameFolders(out _), changedTypes);
 
+    private bool ConfirmArtworkOverwrite(
+        IReadOnlyList<string> targetFolders, string fileName, params AssetType[] assetTypes)
+    {
+        var occupied = new List<string>();
+        foreach (string folder in targetFolders)
+        {
+            string path = Path.Combine(folder, fileName);
+            if (!File.Exists(path)) continue;
+
+            try
+            {
+                var asset = AssetFile.LoadOrCreate(path);
+                foreach (AssetType type in assetTypes)
+                {
+                    using var image = asset.GetImage(type);
+                    if (image is not null)
+                        occupied.Add($"{type} in {Path.GetFileName(folder)}");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    $"Aurorix couldn't verify the existing artwork in '{path}'. No files were changed. {ex.Message}",
+                    "Cannot verify artwork", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+        }
+
+        if (occupied.Count == 0) return true;
+        string details = string.Join(Environment.NewLine, occupied.Distinct());
+        return MessageBox.Show(this,
+            $"The following artwork slots already contain images and will be replaced:{Environment.NewLine}{details}{Environment.NewLine}{Environment.NewLine}Continue?",
+            "Confirm artwork overwrite", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+    }
+
     private static int SaveImagesToFolders(
         AssetFile assetFile, string fileName, IReadOnlyList<string> folders, params AssetType[] changedTypes)
     {
@@ -1943,6 +1978,12 @@ public sealed partial class MainForm : Form
             }
 
             string fileName = $"SS{titleId}.asset";
+            var screenshotSlots = Enumerable.Range(0, 20).Select(ScreenshotTypeForIndex).ToArray();
+            if (!ConfirmArtworkOverwrite(targetFolders, fileName, screenshotSlots))
+            {
+                _igdbStatusLabel.Text = "Screenshot download cancelled. Existing artwork was left unchanged.";
+                return;
+            }
             string assetPath = Path.Combine(folder, fileName);
             var assetFile = AssetFile.LoadOrCreate(assetPath);
 
@@ -1979,6 +2020,13 @@ public sealed partial class MainForm : Form
         }
 
         string titleId = _titleIdBox.Text.Trim();
+        if (!ConfirmArtworkOverwrite(targetFolders, $"BK{titleId}.asset", AssetType.Background) ||
+            !ConfirmArtworkOverwrite(targetFolders, $"GL{titleId}.asset", AssetType.Icon, AssetType.Banner))
+        {
+            _onlineStatusLabel.Text = "Artwork download cancelled. Existing assets were left unchanged.";
+            return;
+        }
+
         _getArtworkButton.Enabled = false;
         _onlineStatusLabel.Text = $"Downloading Background, Icon and Banner for {titleId} from x360db...";
         try
