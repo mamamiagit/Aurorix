@@ -788,7 +788,12 @@ public sealed class MainForm : Form
                     var gcFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                     foreach (var folder in folders)
-                        gcFile.Save(Path.Combine(folder, $"GC{titleId}.asset"));
+                    {
+                        string path = Path.Combine(folder, $"GC{titleId}.asset");
+                        var target = AssetFile.LoadOrCreate(path);
+                        target.CopyImageFrom(gcFile, AssetType.Boxart);
+                        target.Save(path);
+                    }
                     coverOk = true;
                 }
                 finally
@@ -807,7 +812,12 @@ public sealed class MainForm : Form
             var glFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
-                glFile.Save(Path.Combine(folder, $"GL{titleId}.asset"));
+            {
+                string path = Path.Combine(folder, $"GL{titleId}.asset");
+                var target = AssetFile.LoadOrCreate(path);
+                target.CopyImageFrom(glFile, AssetType.Icon);
+                target.Save(path);
+            }
         }
         catch { /* icon is best-effort */ }
 
