@@ -81,7 +81,7 @@ public sealed class ArtworkWorkflowTests
 
             var replaceButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ReplaceCoverFromFile"));
             Assert.NotNull(replaceButton);
-            replaceButton!.Patterns.Invoke.Pattern.Invoke();
+            replaceButton!.Click();
 
             var fileDialog = WaitForElement(desktop,
                 cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Window)),
