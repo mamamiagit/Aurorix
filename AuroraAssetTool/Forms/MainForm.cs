@@ -1870,9 +1870,12 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
+            var image = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream(bytes);
+                using var source = Image.FromStream(ms);
+                return new Bitmap(source);
+            });
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
@@ -1920,8 +1923,12 @@ public sealed partial class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream(bytes);
+                using var source = Image.FromStream(ms);
+                return new Bitmap(source);
+            });
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
