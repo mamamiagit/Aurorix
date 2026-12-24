@@ -117,6 +117,44 @@ public sealed class SqliteTableEditorTests : IDisposable
         Assert.Equal("External title", read.ExecuteScalar());
     }
 
+    [Fact]
+    public void CreateBackup_CapturesConsistentDatabaseSnapshot()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE Games (Id INTEGER PRIMARY KEY, TitleName TEXT);
+                INSERT INTO Games (TitleName) VALUES ('Original title');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        string backupPath;
+        using (var editor = new SqliteTableEditor(_databasePath))
+            backupPath = editor.CreateBackup();
+
+        try
+        {
+            using (var external = Open())
+            {
+                using var command = external.CreateCommand();
+                command.CommandText = "UPDATE Games SET TitleName = 'Later title' WHERE Id = 1";
+                command.ExecuteNonQuery();
+            }
+
+            using var backup = new SqliteConnection($"Data Source={backupPath};Pooling=False");
+            backup.Open();
+            using var read = backup.CreateCommand();
+            read.CommandText = "SELECT TitleName FROM Games WHERE Id = 1";
+            Assert.Equal("Original title", read.ExecuteScalar());
+        }
+        finally
+        {
+            if (File.Exists(backupPath)) File.Delete(backupPath);
+        }
+    }
+
     public void Dispose()
     {
         try
