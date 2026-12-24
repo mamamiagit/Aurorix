@@ -54,4 +54,33 @@ public sealed class Bc3ColorQualityTests
         Assert.True(meanSquaredError <= 400,
             $"Expected mean squared RGB error <= 400, got {meanSquaredError:F2}.");
     }
+
+    [Fact]
+    public void EncodeDecode_SolidColor_PreservesColorWithinRgb565Precision()
+    {
+        const byte red = 40;
+        const byte green = 120;
+        const byte blue = 210;
+        byte[] rgba = new byte[16 * 4];
+
+        for (int i = 0; i < 16; i++)
+        {
+            rgba[i * 4] = red;
+            rgba[i * 4 + 1] = green;
+            rgba[i * 4 + 2] = blue;
+            rgba[i * 4 + 3] = 255;
+        }
+
+        byte[] encoded = Bc3Codec.Encode(rgba, 4, 4, out _, out _);
+        byte[] decoded = Bc3Codec.Decode(encoded, 4, 4);
+
+        Assert.Equal(16, encoded.Length);
+        for (int i = 0; i < 16; i++)
+        {
+            Assert.InRange(Math.Abs(decoded[i * 4] - red), 0, 4);
+            Assert.InRange(Math.Abs(decoded[i * 4 + 1] - green), 0, 4);
+            Assert.InRange(Math.Abs(decoded[i * 4 + 2] - blue), 0, 7);
+            Assert.Equal(255, decoded[i * 4 + 3]);
+        }
+    }
 }
