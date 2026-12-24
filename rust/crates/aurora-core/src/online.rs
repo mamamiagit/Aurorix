@@ -226,7 +226,7 @@ impl XboxUnityClient {
     /// Downloads the public 64x64 PNG icon for a Title ID, if the service has one.
     pub fn download_icon(&self, title_id: &str) -> Result<Option<Vec<u8>>> {
         let id = normalize_title_id(title_id)?;
-        let url = format!("http://xboxunity.net/Resources/Lib/Icon.php?tid={id}");
+        let url = format!("https://xboxunity.net/Resources/Lib/Icon.php?tid={id}");
         match self.http.get(url).send() {
             Ok(response) if response.status().is_success() => response
                 .bytes()
@@ -242,7 +242,7 @@ impl XboxUnityClient {
     /// Resolves the display name for a Title ID, preferring an exact ID match.
     pub fn lookup_title_name(&self, title_id: &str) -> Result<Option<String>> {
         let id = normalize_title_id(title_id)?;
-        let url = format!("http://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0");
+        let url = format!("https://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0");
         let response = self
             .http
             .get(url)
