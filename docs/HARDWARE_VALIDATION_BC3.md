@@ -12,8 +12,8 @@ successful [Build run on `main`](https://github.com/mamamiagit/Aurorix/actions/w
 
 1. Back up your Aurora `GameData` folder.
 2. In Aurorix, open **Settings**: turn **Use BC3 Compression** on and **Auto-Resize Cover Art** off.
-3. Pick four games you can spare and drag one of `images/1` to `images/4` onto each game's cover.
-4. On another game, drag `images/5-background` onto Background and `images/6-icon` onto Icon.
+3. Pick four games you can spare and drag `1-cover-gradients.png`, `2-cover-edges.png`, `3-cover-text.png`, and `4-cover-transparency.png` from `tools/bc3-hardware-kit/images/` onto their covers.
+4. On another game, drag `5-background.png` from that folder onto Background and `6-icon.png` onto Icon.
 5. Put the drive back in the console and view each game in Aurora.
 6. Compare with the same file name in `tools/bc3-hardware-kit/expected/`. That is what a correct decode looks like.
    Photograph anything different.
