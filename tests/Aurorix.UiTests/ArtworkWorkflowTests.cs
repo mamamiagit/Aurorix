@@ -5,6 +5,8 @@ using System.Runtime.ExceptionServices;
 using AuroraAssetTool.AssetFormat;
 using FlaUI.Core;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Xunit;
 
@@ -92,12 +94,11 @@ public sealed class ArtworkWorkflowTests
                 cf => cf.ByControlType(ControlType.Edit),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(fileNameInput);
-            fileNameInput!.Patterns.Value.Pattern.SetValue(sourceImage);
-
-            var openButton = fileDialog.FindFirstDescendant(cf =>
-                cf.ByName("Open").And(cf.ByControlType(ControlType.Button)));
-            Assert.NotNull(openButton);
-            openButton!.Patterns.Invoke.Pattern.Invoke();
+            // The Windows common file dialog can expose a ValuePattern that stalls on hosted
+            // runners. Focus the field and type through the keyboard instead.
+            fileNameInput!.Click();
+            Keyboard.Type(sourceImage);
+            Keyboard.Press(VirtualKeyShort.ENTER);
 
             string coverAssetName = "GC12345678.asset";
             var status = window.FindFirstDescendant(cf => cf.ByAutomationId("CoverStatus"));
