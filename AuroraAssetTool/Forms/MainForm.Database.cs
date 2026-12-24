@@ -191,29 +191,31 @@ public sealed partial class MainForm
 
     private bool ConfirmDatabaseTableTransition()
     {
-        if (_dbCurrentTable is null || _dbEditor is null) return true;
+        var currentTable = _dbCurrentTable;
+        var editor = _dbEditor;
+        if (currentTable is null || editor is null) return true;
 
         if (!_dbGrid.EndEdit()) return false;
-        _dbGrid.BindingContext[_dbCurrentTable]?.EndCurrentEdit();
-        if (_dbCurrentTable.GetChanges() is null) return true;
+        _dbGrid.BindingContext?[currentTable]?.EndCurrentEdit();
+        if (currentTable.GetChanges() is null) return true;
 
         var choice = MessageBox.Show(this,
-            $"Save changes to '{_dbCurrentTable.TableName}' before leaving it? Choose No to discard the edits, or Cancel to stay.",
+            $"Save changes to '{currentTable.TableName}' before leaving it? Choose No to discard the edits, or Cancel to stay.",
             "Unsaved database edits", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
         if (choice == DialogResult.Cancel) return false;
         if (choice == DialogResult.No)
         {
-            _dbCurrentTable.RejectChanges();
+            currentTable.RejectChanges();
             _dbGrid.Refresh();
             return true;
         }
 
         try
         {
-            int saved = _dbEditor.SaveChanges(_dbCurrentTable);
-            _dbCurrentTable.AcceptChanges();
-            _dbStatusLabel.Text = $"Saved {saved} changed row(s) before leaving '{_dbCurrentTable.TableName}'.";
+            int saved = editor.SaveChanges(currentTable);
+            currentTable.AcceptChanges();
+            _dbStatusLabel.Text = $"Saved {saved} changed row(s) before leaving '{currentTable.TableName}'.";
             return true;
         }
         catch (Exception ex)
@@ -342,19 +344,21 @@ public sealed partial class MainForm
 
     private void SaveDatabaseChanges()
     {
-        if (_dbEditor is null || _dbCurrentTable is null)
+        var editor = _dbEditor;
+        var currentTable = _dbCurrentTable;
+        if (editor is null || currentTable is null)
         {
             MessageBox.Show(this, "Load a table first.", "Nothing to save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
         if (!_dbGrid.EndEdit()) return;
-        _dbGrid.BindingContext[_dbCurrentTable]?.EndCurrentEdit();
+        _dbGrid.BindingContext?[currentTable]?.EndCurrentEdit();
 
         try
         {
-            int updated = _dbEditor.SaveChanges(_dbCurrentTable);
-            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s). Backup: {Path.GetFileName(_dbEditor.LastBackupPath ?? "content.db backup")}";
+            int updated = editor.SaveChanges(currentTable);
+            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s). Backup: {Path.GetFileName(editor.LastBackupPath ?? "content.db backup")}";
         }
         catch (Exception ex)
         {
