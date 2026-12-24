@@ -154,6 +154,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         }
                         return path;
                     }
+                    catch (Exception ex) when (IsTransientDownloadFailure(ex, cancellationToken) && attempt < 2)
+                    {
+                        if (File.Exists(temp)) File.Delete(temp);
+                        // Retry only transport failures, timeouts, rate limits, and server errors.
+                        // Caller cancellation and permanent client/data errors are never retried.
+                        await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
+                    }
                     catch
                     {
                         if (File.Exists(temp)) File.Delete(temp);
@@ -179,6 +186,26 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         {
             _cacheGate.Release();
         }
+    }
+
+    private static bool IsTransientDownloadFailure(Exception exception, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return false;
+
+        if (exception is TaskCanceledException)
+            return true;
+
+        if (exception is HttpRequestException requestException)
+        {
+            if (requestException.StatusCode is null)
+                return true;
+
+            int statusCode = (int)requestException.StatusCode.Value;
+            return statusCode == 429 || statusCode >= 500;
+        }
+
+        return false;
     }
 
     private static async Task<bool> IsValidSqliteDatabaseAsync(string path, CancellationToken cancellationToken)
