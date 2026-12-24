@@ -325,7 +325,7 @@ public sealed class OriginalXboxMetadataClientTests
             var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
                 GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx", "https://metadata.invalid/oversized.xlsx"));
 
-            Assert.Contains("safety limit", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("safety limit", error.Message.ToLowerInvariant());
             Assert.False(File.Exists(Path.Combine(cacheDirectory, "XboxWorldwideGameInfo.xlsx")));
             Assert.Empty(Directory.GetFiles(cacheDirectory, "*.download"));
             Assert.Equal(1, handler.RequestCount);
