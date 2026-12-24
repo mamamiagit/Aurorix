@@ -306,4 +306,7 @@ public static class MetadataFallbackPolicy
         string.IsNullOrWhiteSpace(originalInfo.Publisher) ||
         string.IsNullOrWhiteSpace(originalInfo.Developer) ||
         string.IsNullOrWhiteSpace(originalInfo.ReleaseDate);
+
+    public static string? FirstAvailable(string? preferred, string? fallback) =>
+        !string.IsNullOrWhiteSpace(preferred) ? preferred : fallback;
 }
