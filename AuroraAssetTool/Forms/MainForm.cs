@@ -1134,9 +1134,10 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(_coverPreview, 0, 1);
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var replaceButton = new Button { Text = "Replace Cover from file...", AutoSize = true };
+        var replaceButton = new Button { Name = "ReplaceCoverFromFile", Text = "Replace Cover from file...", AutoSize = true };
         replaceButton.Click += (_, _) => ReplaceCoverFromFile();        buttonRow.Controls.Add(replaceButton);
 
+        _coverStatusLabel.Name = "CoverStatus";
         buttonRow.Controls.Add(_coverStatusLabel);
         _coverStatusLabel.Margin = new Padding(12, 8, 0, 0);
         _coverStatusLabel.AutoSize = true;
@@ -1239,10 +1240,11 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(_backgroundPreview, 0, 1);
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var replaceButton = new Button { Text = "Replace Background from file...", AutoSize = true };
+        var replaceButton = new Button { Name = "ReplaceBackgroundFromFile", Text = "Replace Background from file...", AutoSize = true };
         replaceButton.Click += (_, _) => ReplaceBackgroundFromFile();
         buttonRow.Controls.Add(replaceButton);
 
+        _backgroundStatusLabel.Name = "BackgroundStatus";
         buttonRow.Controls.Add(_backgroundStatusLabel);
         _backgroundStatusLabel.Margin = new Padding(12, 8, 0, 0);
         _backgroundStatusLabel.AutoSize = true;
@@ -1328,6 +1330,7 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(loadRow, 0, 0);
 
         layout.Controls.Add(new Label { Text = "Icon Preview (click to select)", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, 0, 1);
+        _iconPreview.Name = "IconPreview";
         _iconPreview.BorderStyle = BorderStyle.Fixed3D;
         _iconPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _iconPreview.Width = 96;
@@ -1339,6 +1342,7 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(_iconPreview, 0, 2);
 
         layout.Controls.Add(new Label { Text = "Banner Preview (click to select)", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, 0, 3);
+        _bannerPreview.Name = "BannerPreview";
         _bannerPreview.BorderStyle = BorderStyle.FixedSingle;
         _bannerPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _bannerPreview.Width = 430;
@@ -1350,10 +1354,11 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(_bannerPreview, 0, 4);
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 12, 0, 0) };
-        var replaceButton = new Button { Text = "Replace selected...", AutoSize = true };
+        var replaceButton = new Button { Name = "ReplaceSelectedIconBanner", Text = "Replace selected...", AutoSize = true };
         replaceButton.Click += (_, _) => ReplaceIconOrBanner();
         buttonRow.Controls.Add(replaceButton);
 
+        _iconBannerStatusLabel.Name = "IconBannerStatus";
         buttonRow.Controls.Add(_iconBannerStatusLabel);
         _iconBannerStatusLabel.Margin = new Padding(12, 8, 0, 0);
         _iconBannerStatusLabel.AutoSize = true;
@@ -1453,6 +1458,7 @@ public sealed partial class MainForm : Form
 
         var selectRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         selectRow.Controls.Add(new Label { Text = "Select screenshot:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
+        _screenshotSelector.Name = "ScreenshotSelector";
         _screenshotSelector.DropDownStyle = ComboBoxStyle.DropDownList;
         _screenshotSelector.Width = 160;
         for (int i = 1; i <= 20; i++)
@@ -1470,10 +1476,11 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(_screenshotPreview, 0, 2);
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var replaceButton = new Button { Text = "Replace selected screenshot from file...", AutoSize = true };
+        var replaceButton = new Button { Name = "ReplaceSelectedScreenshot", Text = "Replace selected screenshot from file...", AutoSize = true };
         replaceButton.Click += (_, _) => ReplaceScreenshotFromFile();
         buttonRow.Controls.Add(replaceButton);
 
+        _screenshotStatusLabel.Name = "ScreenshotStatus";
         buttonRow.Controls.Add(_screenshotStatusLabel);
         _screenshotStatusLabel.Margin = new Padding(12, 8, 0, 0);
         _screenshotStatusLabel.AutoSize = true;
