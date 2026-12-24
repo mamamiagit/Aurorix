@@ -1832,6 +1832,9 @@ public sealed class MainForm : Form
 
     /// <summary>Builds the IGDB client from current settings on first use, or reuses the
     /// existing one (rebuilt automatically if the credentials dialog just changed them).</summary>
+    private bool IsCurrentTitleId(string titleId) =>
+        titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+
     private IgdbClient GetIgdbClient() => _igdb ??= new IgdbClient(_settings.IgdbClientId, _settings.IgdbClientSecret);
 
     /// <summary>
@@ -1881,6 +1884,11 @@ public sealed class MainForm : Form
         string titleId = _titleIdBox.Text.Trim();
         _igdbStatusLabel.Text = "Resolving game name...";
         string? gameName = await ResolveGameNameAsync(titleId);
+        if (!IsCurrentTitleId(titleId))
+        {
+            _igdbStatusLabel.Text = "The Title ID changed while resolving the game name. Nothing was saved.";
+            return;
+        }
         if (gameName is null)
         {
             _igdbStatusLabel.Text = "Couldn't resolve a game name for this Title ID - " +
@@ -1892,6 +1900,11 @@ public sealed class MainForm : Form
         try
         {
             var screenshots = await igdb.SearchScreenshotsAsync(gameName);
+            if (!IsCurrentTitleId(titleId))
+            {
+                _igdbStatusLabel.Text = "The Title ID changed during the screenshot search. Nothing was saved.";
+                return;
+            }
             if (screenshots.Count == 0)
             {
                 _igdbStatusLabel.Text = $"No Xbox 360 screenshots found on IGDB for \"{gameName}\".";
@@ -1906,6 +1919,11 @@ public sealed class MainForm : Form
             for (int i = 0; i < screenshots.Count && i < 20; i++)
             {
                 byte[] bytes = await igdb.DownloadImageAsync(screenshots[i].ImageId);
+                if (!IsCurrentTitleId(titleId))
+                {
+                    _igdbStatusLabel.Text = "The Title ID changed during the screenshot download. Nothing was saved.";
+                    return;
+                }
                 using var bitmap = ImageIO.LoadBitmap(bytes);
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
                 saved++;
@@ -1932,6 +1950,11 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadIconAsync(titleId);
+            if (!IsCurrentTitleId(titleId))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the icon download. Nothing was saved.";
+                return;
+            }
             using var bitmap = ImageIO.LoadBitmap(bytes);
 
             // GL{TitleId}.asset holds both Icon and Banner - load existing so we don't
@@ -1963,6 +1986,11 @@ public sealed class MainForm : Form
         try
         {
             byte[]? bytes = await _x360Db.DownloadArtworkAsync(titleId, x360DbType);
+            if (!IsCurrentTitleId(titleId))
+            {
+                _x360DbStatusLabel.Text = "The Title ID changed during the artwork download. Nothing was saved.";
+                return;
+            }
             if (bytes is null)
             {
                 _x360DbStatusLabel.Text = $"x360db has no {x360DbType} for Title ID {titleId} (or this title isn't in its database).";
