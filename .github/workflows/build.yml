@@ -32,7 +32,7 @@ jobs:
         run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
 
       - name: Restore tests
-        run: dotnet restore tests/Aurorix.Tests/Aurorix.Tests.csproj
+        run: dotnet restore tests/RustRewrite.Tests/RustRewrite.Tests.csproj
 
       - name: Validate project and changelog versions
         shell: pwsh
@@ -62,7 +62,7 @@ jobs:
         run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
 
       - name: Run unit tests
-        run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release --no-restore
+        run: dotnet test tests/RustRewrite.Tests/RustRewrite.Tests.csproj -c Release --no-restore
 
       - name: Publish (framework-dependent, win-x64)
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish
