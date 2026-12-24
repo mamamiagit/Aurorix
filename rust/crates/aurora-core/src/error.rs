@@ -16,6 +16,8 @@ pub enum AssetError {
         height: u32,
         max_pixels: u64,
     },
+    #[error("encoded image size {size} bytes exceeds the supported {max_bytes}-byte limit")]
+    ImageFileTooLarge { size: u64, max_bytes: u64 },
     #[error("SQLite error: {0}")]
     Database(String),
     #[error("I/O error: {0}")]
