@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\AuroraAssetTool\AuroraAssetTool.csproj" />
+    <Compile Include="..\Aurorix.Tests\BigEndianIOTests.cs" Link="BigEndianIOTests.cs" />
     <Compile Include="..\Aurorix.Tests\AppSettingsTests.cs" Link="AppSettingsTests.cs" />
     <Compile Include="..\Aurorix.Tests\AssetFilePersistenceTests.cs" Link="AssetFilePersistenceTests.cs" />
     <Compile Include="..\Aurorix.Tests\AssetFilePreservationTests.cs" Link="AssetFilePreservationTests.cs" />
