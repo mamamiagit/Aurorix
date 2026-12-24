@@ -177,7 +177,7 @@ follows the single-game rules exactly (existing rows only, non-empty values only
 values that differ from x360db, including names you edited by hand, are overwritten when you
 click Apply, which is why the review list and the backup exist.
 
-Tests for this code are in `tests/AuroraAssetTool.Tests` (xUnit, run with `dotnet test`; the
+Tests for this code are in `tests/Aurorix.Tests` (xUnit, run with `dotnet test`; the
 GitHub Build workflow runs them before publishing).
 
 ## Original Xbox metadata source

@@ -80,7 +80,8 @@ Clone the repository, then run these commands from its root:
 ```powershell
 dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
 dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release
-dotnet test tests/AuroraAssetTool.Tests/AuroraAssetTool.Tests.csproj -c Release
+dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release
+dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 ```
 
 The project targets .NET 8 WinForms. GitHub Actions runs the test suite and builds framework-dependent and self-contained Windows x64 packages.
@@ -138,13 +139,13 @@ Close other applications that may be using `content.db`, confirm the USB drive i
 
 ## Testing
 
-Automated tests are in `tests/AuroraAssetTool.Tests`. Run them with:
+Automated tests are in `tests/Aurorix.Tests`. Run them with:
 
 ```powershell
-dotnet test tests/AuroraAssetTool.Tests/AuroraAssetTool.Tests.csproj -c Release
+dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 ```
 
-The tests cover asset/database behavior and metadata update logic. The GitHub Actions build workflow runs the tests before packaging the Windows builds.
+The xUnit tests cover asset/database behavior and metadata update logic. The integration smoke-test project also builds in GitHub Actions. You can run it manually with `dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj`. It contacts live Original Xbox metadata sources, so it requires internet access.
 
 ## Project documentation
 
