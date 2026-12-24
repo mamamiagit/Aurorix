@@ -2717,7 +2717,7 @@ public sealed class MainForm : Form
     private static string FormatChangeLabel(ContentDbFieldChange change)
     {
         if (change.Table is null) return change.Field;
-        string rowSuffix = change.RowIndex is int row ? $", row {row}" : "";
+        string rowSuffix = change.RowId is long rowId ? $", rowid {rowId}" : "";
         return $"{change.Field} ({change.Table}{rowSuffix})";
     }
 
