@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, upstream-desktop-upgrades]
+    branches: [main, upstream-desktop-upgrades, rust-rewrite]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
