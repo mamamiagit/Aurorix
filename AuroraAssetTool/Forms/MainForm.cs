@@ -760,6 +760,7 @@ public sealed class MainForm : Form
         int succeeded = 0, failed = 0, completed = 0;
         using var throttle = new SemaphoreSlim(3);
 
+        string? firstError = null;
         var tasks = titleIds.Select(async titleId =>
         {
             await throttle.WaitAsync();
@@ -768,19 +769,38 @@ public sealed class MainForm : Form
                 bool ok = await DownloadArtworkForTitleAsync(gameData, titleId);
                 if (ok) Interlocked.Increment(ref succeeded); else Interlocked.Increment(ref failed);
             }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref failed);
+                Interlocked.CompareExchange(ref firstError,
+                    FileOperationError.Format(ex, $"download artwork for {titleId}", gameData), null);
+            }
             finally
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (IsHandleCreated)
+                if (IsHandleCreated && !IsDisposed)
                     BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text = $"Batch downloading... {done}/{titleIds.Count}"));
             }
         });
 
-        await Task.WhenAll(tasks);
+        try
+        {
+            await Task.WhenAll(tasks);
+        }
+        catch (Exception ex)
+        {
+            Interlocked.CompareExchange(ref firstError,
+                FileOperationError.Format(ex, "complete the batch artwork download", gameData), null);
+        }
+        finally
+        {
+            _batchDownloadButton.Enabled = true;
+        }
 
         _toolsStatusLabel.Text = $"Batch download complete: {succeeded} succeeded, {failed} failed/not found.";
-        _batchDownloadButton.Enabled = true;
+        if (firstError is not null)
+            MessageBox.Show(this, firstError, "Batch download encountered an error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
