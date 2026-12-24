@@ -99,6 +99,11 @@ public static class ContentDbUpdater
         double? metadataLiveRating = null, int? metadataLiveRaters = null)
     {
         long titleId = HexTitleIdToDecimal(hexTitleId);
+        if (PreviewChanges(databasePath, hexTitleId, titleName, description, publisher, developer, releaseDate,
+            metadataLiveRating, metadataLiveRaters).Count == 0)
+            return 0;
+
+        BackupDatabase(databasePath);
         int totalUpdated = 0;
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
@@ -280,6 +285,11 @@ public static class ContentDbUpdater
     /// transaction. Returns the total number of rows updated.</summary>
     public static int ApplyBatch(string databasePath, IEnumerable<ContentDbBatchItem> items)
     {
+        var batchItems = items.ToList();
+        if (batchItems.Count == 0 || PreviewBatch(databasePath, batchItems).Count == 0)
+            return 0;
+
+        BackupDatabase(databasePath);
         int totalUpdated = 0;
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
