@@ -5,6 +5,7 @@ use image::{DynamicImage, ImageReader};
 use crate::{AssetError, Result};
 
 pub const MAX_ARTWORK_IMAGE_DIMENSION: u32 = 8192;
+pub const MAX_ARTWORK_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
 
 /// Reads image dimensions from the file header before decoding pixel data.
 pub fn decode_image_path(path: &Path) -> Result<DynamicImage> {
@@ -41,6 +42,14 @@ fn validate_dimensions(width: u32, height: u32) -> Result<()> {
             width,
             height,
             max: MAX_ARTWORK_IMAGE_DIMENSION,
+        });
+    }
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > MAX_ARTWORK_IMAGE_PIXELS {
+        return Err(AssetError::ImagePixelCountTooLarge {
+            width,
+            height,
+            max_pixels: MAX_ARTWORK_IMAGE_PIXELS,
         });
     }
     Ok(())
@@ -96,6 +105,18 @@ mod tests {
             result,
             Err(AssetError::ImageDimensionsTooLarge { width: 1, height, max: MAX_ARTWORK_IMAGE_DIMENSION })
                 if height == MAX_ARTWORK_IMAGE_DIMENSION + 1
+        ));
+    }
+
+    #[test]
+    fn rejects_images_with_excessive_pixel_counts_before_decode() {
+        assert!(matches!(
+            validate_dimensions(8192, 4097),
+            Err(AssetError::ImagePixelCountTooLarge {
+                width: 8192,
+                height: 4097,
+                max_pixels: MAX_ARTWORK_IMAGE_PIXELS,
+            })
         ));
     }
 
