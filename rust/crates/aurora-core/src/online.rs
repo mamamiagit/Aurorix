@@ -62,8 +62,9 @@ fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
             .host_str()
             .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"))
     {
-        url.set_scheme("https")
-            .map_err(|_| AssetError::Online("could not upgrade Xbox artwork URL to HTTPS".into()))?;
+        url.set_scheme("https").map_err(|_| {
+            AssetError::Online("could not upgrade Xbox artwork URL to HTTPS".into())
+        })?;
     }
     if url.scheme() != "https"
         || !url
