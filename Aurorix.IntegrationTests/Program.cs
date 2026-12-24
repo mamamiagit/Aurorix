@@ -13,15 +13,17 @@ using (var client = new OriginalXboxMetadataClient())
 {
     OriginalXboxGameInfo game = await client.GetGameInfoAsync("4D530004")
         ?? throw new InvalidOperationException("MobCat database did not resolve Title ID 4D530004.");
-    Require(!string.IsNullOrWhiteSpace(game.TitleName), "Resolved game title is empty.");
-    Require(game.TitleName.Contains("Halo", StringComparison.OrdinalIgnoreCase), "The wrong game was selected for Title ID 4D530004.");
+    string titleName = game.TitleName
+        ?? throw new InvalidOperationException("Resolved game title is empty.");
+    Require(!string.IsNullOrWhiteSpace(titleName), "Resolved game title is empty.");
+    Require(titleName.Contains("Halo", StringComparison.OrdinalIgnoreCase), "The wrong game was selected for Title ID 4D530004.");
     Require(!string.IsNullOrWhiteSpace(game.Description), "The synopsis workbook did not provide a description.");
     Require(!string.IsNullOrWhiteSpace(game.Publisher), "No publisher was resolved.");
     Require(!string.IsNullOrWhiteSpace(game.Developer), "The synopsis workbook did not provide a developer.");
     Require(!string.IsNullOrWhiteSpace(game.ReleaseDate), "The synopsis workbook did not provide a release date.");
     Require(!string.IsNullOrWhiteSpace(game.Genre), "The synopsis workbook did not provide a genre.");
 
-    Console.WriteLine($"Title: {game.TitleName}");
+    Console.WriteLine($"Title: {titleName}");
     Console.WriteLine($"Description: {(string.IsNullOrWhiteSpace(game.Description) ? "not matched" : "matched")}");
     Console.WriteLine($"Publisher: {game.Publisher ?? "(not supplied)"}");
     Console.WriteLine($"Developer: {game.Developer ?? "(not supplied)"}");
