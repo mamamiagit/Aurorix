@@ -41,20 +41,15 @@ public sealed class AppSettingsTests
     public void Load_ImmediatelyMigratesLegacyPlaintextSecret()
     {
         string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
-        string directory = Path.Combine(root, "AuroraAssetTool");
-        string path = Path.Combine(directory, "settings.json");
-        string? previousDirectory = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY");
-        bool previousMode = AppSettings.IsUiTestMode;
+        string path = Path.Combine(root, "settings.json");
         const string secret = "legacy-secret-that-must-not-remain-plaintext";
         try
         {
-            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(root);
             File.WriteAllText(path,
                 """{"IgdbClientId":"client-id","IgdbClientSecret":"legacy-secret-that-must-not-remain-plaintext","DarkMode":true}""");
-            Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY", root);
-            AppSettings.IsUiTestMode = true;
 
-            AppSettings settings = AppSettings.Load();
+            AppSettings settings = AppSettings.LoadFromFile(path);
             string savedJson = File.ReadAllText(path);
 
             Assert.Equal(secret, settings.IgdbClientSecret);
@@ -65,8 +60,6 @@ public sealed class AppSettingsTests
         }
         finally
         {
-            AppSettings.IsUiTestMode = previousMode;
-            Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY", previousDirectory);
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
         }
