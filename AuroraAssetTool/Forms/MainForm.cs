@@ -1839,7 +1839,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to save cover: {ex.Message}";
+            _onlineStatusLabel.Text = FileOperationError.Format(ex, "save the selected cover");
         }
         finally
         {
@@ -1942,7 +1942,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _igdbStatusLabel.Text = $"Failed to fetch screenshots from IGDB: {ex.Message}";
+            _igdbStatusLabel.Text = FileOperationError.Format(ex, "fetch and save screenshots");
         }
     }
 
@@ -2988,7 +2988,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to save changes: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, FileOperationError.Format(ex, "save database changes"), "Database save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
