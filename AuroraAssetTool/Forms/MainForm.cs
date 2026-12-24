@@ -1771,6 +1771,7 @@ public sealed partial class MainForm : Form
     private async Task ShowSlide(int index)
     {
         if (index < 0 || index >= _searchResults.Count) return;
+        int searchGeneration = _coverSearchGeneration;
         _currentCoverIndex = index;
 
         // Highlight the matching sidebar thumbnail and make sure it's scrolled into view -
@@ -1796,7 +1797,7 @@ public sealed partial class MainForm : Form
             using var ms = new MemoryStream(bytes);
             using var source = Image.FromStream(ms);
             var image = new Bitmap(source); // detach from the stream before it is disposed
-            if (_currentCoverIndex != index || IsDisposed)
+            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
                 return;
@@ -1806,7 +1807,8 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
+            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed)
+                _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
         }
     }
 
