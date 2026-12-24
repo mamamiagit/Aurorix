@@ -925,20 +925,40 @@ public sealed class MainForm : Form
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (IsHandleCreated)
-                    BeginInvoke((MethodInvoker)(() => _gameScanStatusLabel.Text = $"Looking up names... {done}/{titleIds.Count}"));
+                if (!IsDisposed && !Disposing && IsHandleCreated)
+                {
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)(() =>
+                            _gameScanStatusLabel.Text = $"Looking up names... {done}/{titleIds.Count}"));
+                    }
+                    catch (InvalidOperationException) { /* the window closed during the scan */ }
+                }
             }
         });
 
-        await Task.WhenAll(lookups);
+        try
+        {
+            await Task.WhenAll(lookups);
+            if (IsDisposed) return;
 
-        var sorted = entries.OrderBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
-        _gameSelector.Items.Clear();
-        foreach (var entry in sorted)
-            _gameSelector.Items.Add(entry);
+            var sorted = entries.OrderBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+            _gameSelector.Items.Clear();
+            foreach (var entry in sorted)
+                _gameSelector.Items.Add(entry);
 
-        _gameScanStatusLabel.Text = $"{sorted.Count} game(s) loaded - pick one to set the Title ID above.";
-        _scanGamesButton.Enabled = true;
+            _gameScanStatusLabel.Text = $"{sorted.Count} game(s) loaded - pick one to set the Title ID above.";
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                _gameScanStatusLabel.Text = $"Game lookup failed: {ex.Message}";
+        }
+        finally
+        {
+            if (!IsDisposed)
+                _scanGamesButton.Enabled = true;
+        }
     }
 
     private static bool IsHex8(string s) => s.Length == 8 && s.All(Uri.IsHexDigit);
@@ -1916,6 +1936,7 @@ public sealed class MainForm : Form
         string titleId = _titleIdBox.Text.Trim();
         _igdbStatusLabel.Text = "Resolving game name...";
         string? gameName = await ResolveGameNameAsync(titleId);
+        if (IsDisposed) return;
         if (!IsCurrentTitleId(titleId))
         {
             _igdbStatusLabel.Text = "The Title ID changed while resolving the game name. Nothing was saved.";
@@ -1932,6 +1953,7 @@ public sealed class MainForm : Form
         try
         {
             var screenshots = await igdb.SearchScreenshotsAsync(gameName);
+            if (IsDisposed) return;
             if (!IsCurrentTitleId(titleId))
             {
                 _igdbStatusLabel.Text = "The Title ID changed during the screenshot search. Nothing was saved.";
@@ -1951,6 +1973,7 @@ public sealed class MainForm : Form
             for (int i = 0; i < screenshots.Count && i < 20; i++)
             {
                 byte[] bytes = await igdb.DownloadImageAsync(screenshots[i].ImageId);
+                if (IsDisposed) return;
                 if (!IsCurrentTitleId(titleId))
                 {
                     _igdbStatusLabel.Text = "The Title ID changed during the screenshot download. Nothing was saved.";
@@ -1968,7 +1991,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _igdbStatusLabel.Text = $"Failed to fetch screenshots from IGDB: {ex.Message}";
+            if (!IsDisposed)
+                _igdbStatusLabel.Text = $"Failed to fetch screenshots from IGDB: {ex.Message}";
         }
     }
 
@@ -1982,6 +2006,7 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadIconAsync(titleId);
+            if (IsDisposed) return;
             if (!IsCurrentTitleId(titleId))
             {
                 _onlineStatusLabel.Text = "The Title ID changed during the icon download. Nothing was saved.";
@@ -2002,7 +2027,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to fetch/save icon: {ex.Message}";
+            if (!IsDisposed)
+                _onlineStatusLabel.Text = $"Failed to fetch/save icon: {ex.Message}";
         }
     }
 
@@ -2018,6 +2044,7 @@ public sealed class MainForm : Form
         try
         {
             byte[]? bytes = await _x360Db.DownloadArtworkAsync(titleId, x360DbType);
+            if (IsDisposed) return;
             if (!IsCurrentTitleId(titleId))
             {
                 _x360DbStatusLabel.Text = "The Title ID changed during the artwork download. Nothing was saved.";
@@ -2054,7 +2081,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch {x360DbType} from x360db: {ex.Message}";
+            if (!IsDisposed)
+                _x360DbStatusLabel.Text = $"Failed to fetch {x360DbType} from x360db: {ex.Message}";
         }
     }
 
@@ -2074,6 +2102,12 @@ public sealed class MainForm : Form
         try
         {
             var info = await _x360Db.GetGameInfoAsync(titleId);
+            if (IsDisposed) return;
+            if (!IsCurrentTitleId(titleId))
+            {
+                _x360DbStatusLabel.Text = "The Title ID changed during metadata lookup. The old result was discarded.";
+                return;
+            }
             if (info is null)
             {
                 _x360DbStatusLabel.Text = $"Title ID {titleId} isn't in x360db's database.";
@@ -2105,7 +2139,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
+            if (!IsDisposed)
+                _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
         }
     }
 
@@ -2134,10 +2169,17 @@ public sealed class MainForm : Form
         try
         {
             info = await _x360Db.GetGameInfoAsync(titleId);
+            if (IsDisposed) return;
+            if (!IsCurrentTitleId(titleId))
+            {
+                _x360DbStatusLabel.Text = "The Title ID changed during metadata lookup. Nothing was applied.";
+                return;
+            }
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
+            if (!IsDisposed)
+                _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
             return;
         }
 
