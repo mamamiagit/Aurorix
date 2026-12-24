@@ -1146,6 +1146,10 @@ public sealed partial class MainForm : Form
         return page;
     }    private void LoadCoverAsset()
     {
+        _loadedCoverFile = null;
+        _loadedCoverPath = null;
+        SetPreviewImage(_coverPreview, null);
+        _coverStatusLabel.Text = "Not loaded.";
         string? folder = FindGameFolder(out string error);
         if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
@@ -1250,6 +1254,10 @@ public sealed partial class MainForm : Form
 
     private void LoadBackgroundAsset()
     {
+        _loadedBackgroundFile = null;
+        _loadedBackgroundPath = null;
+        SetPreviewImage(_backgroundPreview, null);
+        _backgroundStatusLabel.Text = "Not loaded.";
         string? folder = FindGameFolder(out string error);
         if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
@@ -1365,6 +1373,11 @@ public sealed partial class MainForm : Form
 
     private void LoadIconBannerAsset()
     {
+        _loadedIconBannerFile = null;
+        _loadedIconBannerPath = null;
+        SetPreviewImage(_iconPreview, null);
+        SetPreviewImage(_bannerPreview, null);
+        _iconBannerStatusLabel.Text = "Not loaded.";
         string? folder = FindGameFolder(out string error);
         if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
@@ -1474,6 +1487,10 @@ public sealed partial class MainForm : Form
 
     private void LoadScreenshotsAsset()
     {
+        _loadedScreenshotsFile = null;
+        _loadedScreenshotsPath = null;
+        SetPreviewImage(_screenshotPreview, null);
+        _screenshotStatusLabel.Text = "Not loaded.";
         string? folder = FindGameFolder(out string error);
         if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
