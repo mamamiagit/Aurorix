@@ -727,7 +727,7 @@ public sealed class MainForm : Form
                 .ToList(), cancellationToken);
             if (IsDisposed || Disposing) return;
         }
-        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return;
         }
