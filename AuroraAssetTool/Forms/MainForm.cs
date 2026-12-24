@@ -942,11 +942,20 @@ public sealed class MainForm : Form
     /// to be loaded from. Returns how many folders were actually written to, so callers can
     /// reflect that in their status label.
     /// </summary>
-    private int SaveToAllGameFolders(AssetFile assetFile, string fileName)
+    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes)
     {
+        if (changedTypes.Length == 0)
+            throw new ArgumentException("At least one changed asset slot must be specified.", nameof(changedTypes));
+
         var folders = FindAllGameFolders(out _);
         foreach (var folder in folders)
-            assetFile.Save(Path.Combine(folder, fileName));
+        {
+            string path = Path.Combine(folder, fileName);
+            var target = AssetFile.LoadOrCreate(path);
+            foreach (AssetType type in changedTypes)
+                target.CopyImageFrom(assetFile, type);
+            target.Save(path);
+        }
         return folders.Count;
     }
 
@@ -1057,7 +1066,7 @@ public sealed class MainForm : Form
             }
             _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
             _coverStatusLabel.Text = savedCount > 1
                 ? $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}) to {savedCount} matching folders."
@@ -1148,7 +1157,7 @@ public sealed class MainForm : Form
             _loadedBackgroundFile.ReplaceImage(AssetType.Background, newImage, _useCompression);
             _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
             _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1267,7 +1276,7 @@ public sealed class MainForm : Form
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
             preview.Image = _loadedIconBannerFile.GetImage(type);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
             _iconBannerStatusLabel.Text = savedCount > 1 ? $"{slotName} saved to {savedCount} matching folders." : $"{slotName} saved.";
         }
@@ -1385,7 +1394,7 @@ public sealed class MainForm : Form
             _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
             _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
             _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1834,7 +1843,7 @@ public sealed class MainForm : Form
                 saved++;
             }
 
-            int savedFolders = SaveToAllGameFolders(assetFile, fileName);
+            int savedFolders = SaveToAllGameFolders(assetFile, fileName, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
             _igdbStatusLabel.Text = savedFolders > 1
                 ? $"Saved {saved} screenshot(s) to {savedFolders} matching folders (Title ID {titleId})."
                 : $"Saved {saved} screenshot(s) to {assetPath}";
