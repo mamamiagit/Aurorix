@@ -17,11 +17,12 @@ public sealed class XboxUnityClient : IDisposable
     private readonly string _baseUrl;
     private readonly HttpClient _http;
 
-    public XboxUnityClient(Uri? baseUri = null)
+    public XboxUnityClient(Uri? baseUri = null, HttpMessageHandler? handler = null)
     {
         _baseUrl = (baseUri?.ToString() ?? ProductionBaseUrl).TrimEnd('/');
-        _http = new HttpClient(
-            baseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        _http = new HttpClient(handler ?? (baseUri?.IsLoopback == true
+            ? new HttpClientHandler { UseProxy = false }
+            : new HttpClientHandler()))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
