@@ -82,10 +82,9 @@ impl AssetFile {
         }
 
         // Read only the declared image-data section, not any trailing bytes.
+        // Do not reserve the declared size up front. Even a capped but truncated header
+        // could otherwise force a large allocation before the reader discovers EOF.
         let mut image_data = Vec::new();
-        image_data
-            .try_reserve_exact(image_len)
-            .map_err(|_| AssetError::DataTooLarge)?;
         reader.take(image_len as u64).read_to_end(&mut image_data)?;
         if image_data.len() < image_len {
             return Err(AssetError::TruncatedImageData);
@@ -540,6 +539,19 @@ mod tests {
 
         assert_eq!(file.image_data(), &[0x11, 0x22, 0x33]);
         assert_eq!(cursor.position(), (ASSET_HEADER_SIZE + 3) as u64);
+    }
+
+    #[test]
+    fn truncated_large_declared_image_data_does_not_require_preallocation() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&(MAX_IMAGE_DATA_LEN as u32).to_be_bytes());
+
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::TruncatedImageData)
+        ));
     }
 
     #[test]
