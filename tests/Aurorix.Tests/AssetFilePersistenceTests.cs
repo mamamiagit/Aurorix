@@ -96,6 +96,28 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void LoadOrCreatePreservingExisting_RejectsDamagedFileWithoutChangingIt()
+    {
+        byte[] original = new byte[2048];
+        File.WriteAllBytes(_assetPath, original);
+
+        var exception = Assert.Throws<InvalidDataException>(() =>
+            AssetFile.LoadOrCreatePreservingExisting(_assetPath));
+
+        Assert.Contains("unrelated artwork could be lost", exception.Message);
+        Assert.Equal(original, File.ReadAllBytes(_assetPath));
+    }
+
+    [Fact]
+    public void LoadOrCreatePreservingExisting_CreatesMissingFileInMemory()
+    {
+        var asset = AssetFile.LoadOrCreatePreservingExisting(_assetPath);
+
+        Assert.False(File.Exists(_assetPath));
+        Assert.False(asset.HasImage(AssetType.Icon));
+    }
+
+    [Fact]
     public void AssetSlots_RejectCombinedFlags()
     {
         var asset = AssetFile.CreateNew();
