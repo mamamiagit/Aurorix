@@ -131,14 +131,20 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                             continue;
                         }
 
-                        File.Move(temp, path, true);
                         if (validateWorkbook)
                         {
+                            // Keep replacement and index invalidation atomic with respect to
+                            // lookups that may be parsing the current workbook.
                             lock (_synopsisIndexLock)
                             {
+                                File.Move(temp, path, true);
                                 _synopsisIndex = null;
                                 _synopsisIndexLength = -1;
                             }
+                        }
+                        else
+                        {
+                            File.Move(temp, path, true);
                         }
                         return path;
                     }
@@ -399,9 +405,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     private SynopsisFields FindSynopsisCached(string workbookPath, string gameName)
     {
-        var file = new FileInfo(workbookPath);
         lock (_synopsisIndexLock)
         {
+            var file = new FileInfo(workbookPath);
             if (_synopsisIndex is null ||
                 _synopsisIndexLength != file.Length ||
                 _synopsisIndexLastWriteUtc != file.LastWriteTimeUtc)
