@@ -638,8 +638,6 @@ public sealed class MainForm : Form
     private static void CheckSlot(string folderPath, string fileName, AssetType type, string label, List<string> missing)
     {
         string path = Path.Combine(folderPath, fileName);
-        if (!File.Exists(path)) { missing.Add(label); return; }
-
         try
         {
             _ = File.GetAttributes(path);
