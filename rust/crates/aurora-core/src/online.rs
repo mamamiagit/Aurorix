@@ -57,27 +57,44 @@ impl ArtworkKind {
 
 fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
     let mut url = reqwest::Url::parse(value).map_err(|e| AssetError::Online(e.to_string()))?;
-    if url.scheme() == "http"
-        && url
-            .host_str()
-            .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"))
-    {
-        url.set_scheme("https").map_err(|_| {
-            AssetError::Online("could not upgrade Xbox artwork URL to HTTPS".into())
-        })?;
-        url.set_port(None).map_err(|_| {
-            AssetError::Online("could not remove the HTTP port from Xbox artwork URL".into())
-        })?;
-    }
-    if url.scheme() != "https"
-        || !url
-            .host_str()
-            .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"))
-    {
+    let is_xbox_cdn = url
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"));
+    if !is_xbox_cdn || !url.username().is_empty() || url.password().is_some() {
         return Err(AssetError::Online(
-            "artwork URLs must use HTTPS and the Xbox CDN host".into(),
+            "artwork URLs must use the Xbox CDN host without user-info".into(),
         ));
     }
+
+    match url.scheme() {
+        "http" => {
+            // Only the provider's documented plaintext default port is eligible for upgrade.
+            if url.port().is_some_and(|port| port != 80) {
+                return Err(AssetError::Online(
+                    "legacy Xbox artwork URLs must not specify a custom port".into(),
+                ));
+            }
+            url.set_scheme("https").map_err(|_| {
+                AssetError::Online("could not upgrade Xbox artwork URL to HTTPS".into())
+            })?;
+            url.set_port(None).map_err(|_| {
+                AssetError::Online("could not remove the HTTP port from Xbox artwork URL".into())
+            })?;
+        }
+        "https" => {
+            if url.port().is_some_and(|port| port != 443) {
+                return Err(AssetError::Online(
+                    "Xbox artwork URLs must use the default HTTPS port".into(),
+                ));
+            }
+        }
+        _ => {
+            return Err(AssetError::Online(
+                "artwork URLs must use HTTPS and the Xbox CDN host".into(),
+            ));
+        }
+    }
+
     Ok(url)
 }
 
