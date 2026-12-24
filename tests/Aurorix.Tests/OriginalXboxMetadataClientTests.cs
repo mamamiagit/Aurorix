@@ -123,7 +123,7 @@ public sealed class OriginalXboxMetadataClientTests
         return (Task<string>)method!.Invoke(client, new object[] { fileName, url, CancellationToken.None })!;
     }
 
-    private static void CreateValidWorkbook(string path)
+    private static void CreateValidWorkbook(string path, string worksheetTarget = "worksheets/sheet1.xml")
     {
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
         AddTextEntry(archive, "[Content_Types].xml",
@@ -131,7 +131,7 @@ public sealed class OriginalXboxMetadataClientTests
         AddTextEntry(archive, "xl/workbook.xml",
             "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
         AddTextEntry(archive, "xl/_rels/workbook.xml.rels",
-            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+            $"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"{worksheetTarget}\"/></Relationships>");
         AddWorksheet(archive, "xl/worksheets/sheet1.xml", new[]
         {
             new[] { "Game Name", "Synopsis" },
@@ -229,6 +229,21 @@ public sealed class OriginalXboxMetadataClientTests
             }
 
             Assert.True(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SynopsisCacheValidation_RejectsMissingWorksheetRelationshipTarget()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-missing-sheet-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            CreateValidWorkbook(path, "worksheets/missing-sheet.xml");
+            Assert.False(ValidateSynopsisWorkbook(path));
         }
         finally
         {
