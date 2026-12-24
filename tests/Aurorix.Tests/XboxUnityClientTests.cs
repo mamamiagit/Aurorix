@@ -89,7 +89,7 @@ public sealed class XboxUnityClientTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = request.RequestUri!.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.Ordinal)
-                    ? new StringContent("{\\"Covers\\":[]}")
+                    ? new StringContent("""{"Covers":[]}""")
                     : new ByteArrayContent(new byte[] { 1, 2, 3 })
             });
         }
