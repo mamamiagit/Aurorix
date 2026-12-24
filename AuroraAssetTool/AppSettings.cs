@@ -42,7 +42,16 @@ public sealed class AppSettings
     {
         try
         {
-            return Deserialize(File.ReadAllText(FilePath));
+            string json = File.ReadAllText(FilePath);
+            AppSettings settings = Deserialize(json);
+
+            // Immediately rewrite legacy plaintext secrets as DPAPI-protected values so they
+            // are not left in the settings file until the user next changes a preference.
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.TryGetProperty(nameof(IgdbClientSecret), out _))
+                settings.Save();
+
+            return settings;
         }
         catch
         {
