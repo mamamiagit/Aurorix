@@ -580,8 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_zero_length_image_ranges()
-    {
+    fn rejects_zero_length_image_ranges() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
