@@ -52,10 +52,14 @@ public sealed class IgdbClient : IDisposable
             new KeyValuePair<string, string>("client_secret", _clientSecret),
             new KeyValuePair<string, string>("grant_type", "client_credentials"),
         });
-        using var response = await _http.PostAsync(TwitchTokenUrl, tokenContent);
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var request = new HttpRequestMessage(HttpMethod.Post, TwitchTokenUrl) { Content = tokenContent };
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        byte[] tokenJson = await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxTokenResponseBytes, timeout.Token);
+        using var doc = JsonDocument.Parse(tokenJson);
         _accessToken = doc.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("Twitch token response had no access_token.");
         int expiresInSeconds = doc.RootElement.GetProperty("expires_in").GetInt32();
@@ -75,9 +79,12 @@ public sealed class IgdbClient : IDisposable
         request.Headers.Add("Client-ID", _clientId);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        using var response = await _http.SendAsync(request);
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
-        return JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        byte[] json = await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        return JsonDocument.Parse(json);
     }
 
     /// <summary>
@@ -134,7 +141,11 @@ public sealed class IgdbClient : IDisposable
             throw new ArgumentException("The IGDB image size contains invalid characters.", nameof(size));
 
         string url = $"https://images.igdb.com/igdb/image/upload/t_{Uri.EscapeDataString(size)}/{Uri.EscapeDataString(imageId)}.jpg";
-        return await _http.GetByteArrayAsync(url);
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        return await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
     }
 
     public void Dispose() => _http.Dispose();
