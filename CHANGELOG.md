@@ -1,7 +1,20 @@
 # Changelog
 
-Aurorix is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
-release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
+Aurorix is in **beta**. Releases stay within the 0.9.x version series until the first
+stable release, 1.0.0. Y = features and bug fixes, Z = tiny tweaks.
+
+## 0.9.1
+- Improve Original Xbox metadata matching by normalizing leading articles, merging non-empty
+  provider values, and using x360db when important fields are missing.
+- Report batch metadata provider failures separately from confirmed games that were not found.
+- Validate Original Xbox SQLite and synopsis workbook downloads before caching them. Preserve a
+  previously validated cache when refresh fails, and reuse the parsed synopsis index across
+  lookups.
+- Fix BC3 alpha decoding in six-alpha mode and improve color endpoint selection using RGB
+  covariance. Add regression tests for codec sizing, color precision, alpha gradients, row stride,
+  and principal-axis edge cases.
+- Move the content.db editor implementation into a separate MainForm partial class without
+  changing its behavior.
 
 ## 0.9.0
 - Harden artwork and database writes. Preserve unchanged artwork slots, validate texture headers,

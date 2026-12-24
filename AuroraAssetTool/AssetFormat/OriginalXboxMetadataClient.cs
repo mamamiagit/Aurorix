@@ -31,6 +31,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private Dictionary<string, SynopsisFields>? _synopsisIndex;
     private DateTime _synopsisIndexLastWriteUtc;
     private long _synopsisIndexLength = -1;
+    private string? _validatedSynopsisWorkbookPath;
+    private DateTime _validatedSynopsisWorkbookLastWriteUtc;
+    private long _validatedSynopsisWorkbookLength = -1;
+    private bool _validatedSynopsisWorkbookIsValid;
 
     public OriginalXboxMetadataClient()
         : this(null, null)
@@ -86,7 +90,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 if (validateSqlite)
                     isValidCache = await IsValidSqliteDatabaseAsync(path, cancellationToken);
                 else if (validateWorkbook)
-                    isValidCache = IsValidSynopsisWorkbook(path);
+                    isValidCache = IsValidSynopsisWorkbookCached(path);
 
                 if (isValidCache)
                 {
@@ -140,6 +144,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                                 File.Move(temp, path, true);
                                 _synopsisIndex = null;
                                 _synopsisIndexLength = -1;
+                                _validatedSynopsisWorkbookPath = null;
+                                _validatedSynopsisWorkbookLength = -1;
                             }
                         }
                         else
@@ -157,7 +163,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                 throw new InvalidDataException($"Unable to download a valid metadata file: {fileName}.");
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
@@ -212,6 +218,36 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         catch (UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    private bool IsValidSynopsisWorkbookCached(string path)
+    {
+        lock (_synopsisIndexLock)
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists)
+                return false;
+
+            if (string.Equals(_validatedSynopsisWorkbookPath, path, StringComparison.OrdinalIgnoreCase) &&
+                _validatedSynopsisWorkbookLength == file.Length &&
+                _validatedSynopsisWorkbookLastWriteUtc == file.LastWriteTimeUtc)
+                return _validatedSynopsisWorkbookIsValid;
+
+            bool isValid = IsValidSynopsisWorkbook(path);
+            var validatedFile = new FileInfo(path);
+            if (!validatedFile.Exists)
+            {
+                _validatedSynopsisWorkbookPath = null;
+                _validatedSynopsisWorkbookLength = -1;
+                return false;
+            }
+
+            _validatedSynopsisWorkbookPath = path;
+            _validatedSynopsisWorkbookLength = validatedFile.Length;
+            _validatedSynopsisWorkbookLastWriteUtc = validatedFile.LastWriteTimeUtc;
+            _validatedSynopsisWorkbookIsValid = isValid;
+            return isValid;
         }
     }
 

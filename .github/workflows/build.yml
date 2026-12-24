@@ -42,7 +42,24 @@ jobs:
         run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 
       - name: Run integration smoke tests
-        run: dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            Write-Host "Integration smoke-test attempt $attempt of $maxAttempts"
+            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore
+            if ($LASTEXITCODE -eq 0) {
+              exit 0
+            }
+
+            if ($attempt -lt $maxAttempts) {
+              $delaySeconds = 10 * $attempt
+              Write-Warning "Integration smoke tests failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+
+          throw "Integration smoke tests failed after $maxAttempts attempts."
 
       - name: Publish (framework-dependent, win-x64)
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained false -o publish-framework

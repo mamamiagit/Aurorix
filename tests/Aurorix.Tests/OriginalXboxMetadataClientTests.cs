@@ -95,6 +95,90 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task ExpiredSqliteCache_IsUsedWhenProviderTimesOut()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-timeout-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = cachePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT);";
+                await command.ExecuteNonQueryAsync();
+            }
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromException<HttpResponseMessage>(new TaskCanceledException("Simulated HTTP timeout.")));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db");
+
+            Assert.Equal(cachePath, result);
+            Assert.True(await ValidateSqliteCacheAsync(result));
+            Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredSqliteCache_DoesNotSwallowCallerCancellation()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cancel-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = cachePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT);";
+                await command.ExecuteNonQueryAsync();
+            }
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var cancellation = new CancellationTokenSource();
+            using var handler = new StubHttpMessageHandler((_, _) =>
+            {
+                cancellation.Cancel();
+                return Task.FromException<HttpResponseMessage>(
+                    new OperationCanceledException(cancellation.Token));
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db",
+                    "https://metadata.invalid/titleids.db", cancellation.Token));
+            Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredWorkbookCache_IsUsedWhenProviderReturnsServerError()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
@@ -155,12 +239,14 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
-    private static Task<string> GetCachedFileAsync(OriginalXboxMetadataClient client, string fileName, string url)
+    private static Task<string> GetCachedFileAsync(OriginalXboxMetadataClient client, string fileName, string url,
+        CancellationToken? cancellationToken = null)
     {
         var method = typeof(OriginalXboxMetadataClient).GetMethod(
             "GetCachedFileAsync", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(method);
-        return (Task<string>)method!.Invoke(client, new object[] { fileName, url, CancellationToken.None })!;
+        return (Task<string>)method!.Invoke(client,
+            new object[] { fileName, url, cancellationToken ?? CancellationToken.None })!;
     }
 
     private static void CreateValidWorkbook(string path, string worksheetTarget = "worksheets/sheet1.xml")
@@ -277,6 +363,34 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public void SynopsisCacheValidation_ReusesValidationUntilWorkbookChanges()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-validation-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "synopsis.xlsx");
+        try
+        {
+            CreateValidWorkbook(path);
+            using var client = new OriginalXboxMetadataClient(new HttpClient(), directory);
+
+            Assert.True(ValidateCachedSynopsisWorkbook(client, path));
+
+            // An exclusive file lock proves the second call uses the cached validation result
+            // instead of reopening and parsing the workbook package.
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert.True(ValidateCachedSynopsisWorkbook(client, path));
+
+            File.WriteAllText(path, "not a workbook");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
+            Assert.False(ValidateCachedSynopsisWorkbook(client, path));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void SynopsisCacheValidation_RejectsMissingWorksheetRelationshipTarget()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-missing-sheet-{Guid.NewGuid():N}.xlsx");
@@ -342,6 +456,14 @@ public sealed class OriginalXboxMetadataClientTests
             "IsValidSynopsisWorkbook", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(method);
         return (bool)method!.Invoke(null, new object[] { path })!;
+    }
+
+    private static bool ValidateCachedSynopsisWorkbook(OriginalXboxMetadataClient client, string path)
+    {
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "IsValidSynopsisWorkbookCached", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(method);
+        return (bool)method!.Invoke(client, new object[] { path })!;
     }
 
     private static void AddTextEntry(ZipArchive archive, string path, string content)
