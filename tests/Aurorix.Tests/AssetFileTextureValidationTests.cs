@@ -8,15 +8,17 @@ namespace Aurorix.Tests;
 
 public sealed class AssetFileTextureValidationTests
 {
-    [Fact]
-    public void Load_DropsTruncatedTextureSlotAndPreservesOtherSlots()
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    public void Load_DropsTruncatedTextureSlotAndPreservesOtherSlots(uint declaredLength)
     {
         string path = CreateAssetWithIconAndBanner();
         try
         {
             byte[] bytes = File.ReadAllBytes(path);
             const int iconEntryOffset = 0x14;
-            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(iconEntryOffset + 4, 4), 1);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(iconEntryOffset + 4, 4), declaredLength);
             File.WriteAllBytes(path, bytes);
 
             var loaded = AssetFile.Load(path);
