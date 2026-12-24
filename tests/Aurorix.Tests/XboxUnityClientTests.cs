@@ -34,26 +34,61 @@ public sealed class XboxUnityClientTests
         await Assert.ThrowsAsync<ArgumentException>(() => client.LookupTitleNameAsync(titleId));
     }
 
-    [Fact]
-    public async Task InvalidCoverSizesAreRejectedBeforeNetworkRequests()
+    [Theory]
+    [InlineData("small")]
+    [InlineData("medium")]
+    [InlineData("large")]
+    public async Task DownloadCoverAsync_UsesOnlySupportedSizes(string size)
     {
-        using var client = new XboxUnityClient(handler: new RecordingHandler());
+        var handler = new RecordingHandler();
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), handler);
 
-        await Assert.ThrowsAsync<ArgumentException>(() => client.DownloadCoverAsync("cover-id", "large&tid=123"));
+        Assert.Equal(new byte[] { 1, 2, 3 }, await client.DownloadCoverAsync("cover-id", size));
+        Assert.NotNull(handler.RequestUri);
+        Assert.Contains("cid=cover-id", handler.RequestUri!.Query);
+        Assert.Contains($"size={size}", handler.RequestUri.Query);
+    }
+
+    [Theory]
+    [InlineData("../info.json")]
+    [InlineData("large&size=small")]
+    [InlineData("medium?redirect=https://example.com")]
+    [InlineData("")]
+    public async Task InvalidCoverSizesAreRejectedBeforeNetworkRequests(string size)
+    {
+        var handler = new RecordingHandler();
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), handler);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.DownloadCoverAsync("cover-id", size));
+        Assert.Equal(0, handler.RequestCount);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task EmptyCoverIdsAreRejectedBeforeNetworkRequests(string coverId)
+    {
+        var handler = new RecordingHandler();
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), handler);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.DownloadCoverAsync(coverId, "large"));
+        Assert.Equal(0, handler.RequestCount);
     }
 
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public Uri? RequestUri { get; private set; }
+        public int RequestCount { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
             RequestUri = request.RequestUri;
+            RequestCount++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"Covers\":[]}")
+                Content = new ByteArrayContent(new byte[] { 1, 2, 3 })
             });
         }
     }
