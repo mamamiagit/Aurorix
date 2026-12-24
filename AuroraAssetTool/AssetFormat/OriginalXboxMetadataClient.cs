@@ -154,6 +154,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         }
                         return path;
                     }
+                    catch (Exception ex) when (IsTransientDownloadFailure(ex, cancellationToken) && attempt < 2)
+                    {
+                        if (File.Exists(temp)) File.Delete(temp);
+                        // Retry only transport failures, timeouts, rate limits, and server errors.
+                        // Caller cancellation and permanent client/data errors are never retried.
+                        await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
+                    }
                     catch
                     {
                         if (File.Exists(temp)) File.Delete(temp);
@@ -174,11 +181,47 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 if (File.Exists(temp)) File.Delete(temp);
                 return path;
             }
+            catch (HttpRequestException ex)
+            {
+                throw new HttpRequestException(
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}': {ex.Message}",
+                    ex, ex.StatusCode);
+            }
+            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"Timed out downloading '{fileName}' from Original Xbox metadata provider '{new Uri(url).Host}'.", ex);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' returned invalid '{fileName}': {ex.Message}", ex);
+            }
         }
         finally
         {
             _cacheGate.Release();
         }
+    }
+
+    private static bool IsTransientDownloadFailure(Exception exception, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return false;
+
+        if (exception is TaskCanceledException)
+            return true;
+
+        if (exception is HttpRequestException requestException)
+        {
+            if (requestException.StatusCode is null)
+                return true;
+
+            int statusCode = (int)requestException.StatusCode.Value;
+            return statusCode is 408 or 425 or 429 || statusCode >= 500;
+        }
+
+        return false;
     }
 
     private static async Task<bool> IsValidSqliteDatabaseAsync(string path, CancellationToken cancellationToken)
