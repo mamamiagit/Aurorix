@@ -733,6 +733,8 @@ public sealed class MainForm : Form
 
         _batchDownloadButton.Enabled = false;
         int succeeded = 0, failed = 0, completed = 0;
+        bool autoResize = _autoResizeCoverArt;
+        bool useCompression = _useCompression;
         using var throttle = new SemaphoreSlim(3);
 
         var tasks = titleIds.Select(async titleId =>
@@ -740,7 +742,7 @@ public sealed class MainForm : Form
             await throttle.WaitAsync();
             try
             {
-                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId);
+                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId, autoResize, useCompression);
                 if (ok) Interlocked.Increment(ref succeeded); else Interlocked.Increment(ref failed);
             }
             finally
@@ -780,9 +782,19 @@ public sealed class MainForm : Form
     /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
     /// every GameData folder matching that Title ID (a Title ID can appear more than once).
     /// Returns true if at least the cover succeeded.</summary>
-    private async Task<bool> DownloadArtworkForTitleAsync(string gameData, string titleId)
+    private async Task<bool> DownloadArtworkForTitleAsync(
+        string gameData, string titleId, bool autoResize, bool useCompression)
     {
-        var folders = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
+        List<string> folders;
+        try
+        {
+            folders = await Task.Run(() => Directory.GetDirectories(gameData, $"{titleId}_*").ToList())
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            return false;
+        }
         if (folders.Count == 0) return false;
         string primaryFolder = folders[0];
 
@@ -790,11 +802,14 @@ public sealed class MainForm : Form
         // loading could otherwise treat a damaged GL file as empty and erase its banner.
         try
         {
-            foreach (string folder in folders)
+            await Task.Run(() =>
             {
-                _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GC{titleId}.asset"));
-                _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GL{titleId}.asset"));
-            }
+                foreach (string folder in folders)
+                {
+                    _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GC{titleId}.asset"));
+                    _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GL{titleId}.asset"));
+                }
+            }).ConfigureAwait(false);
         }
         catch
         {
@@ -805,17 +820,17 @@ public sealed class MainForm : Form
         bool coverOk = false;
         try
         {
-            var covers = await _xboxUnity.GetCoversAsync(titleId);
+            var covers = await _xboxUnity.GetCoversAsync(titleId).ConfigureAwait(false);
             if (covers.Count > 0)
             {
                 var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
-                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large");
+                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large").ConfigureAwait(false);
                 using var bitmap = ImageIO.LoadBitmap(coverBytes);
-                Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
+                Bitmap final = autoResize ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
                 {
                     var gcFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
-                    gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
+                    gcFile.ReplaceImage(AssetType.Boxart, final, useCompression);
 
                     // Stage every destination before the first write. A late read or copy failure
                     // must not leave only some duplicate game folders updated.
@@ -841,10 +856,10 @@ public sealed class MainForm : Form
 
         try
         {
-            byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId);
+            byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId).ConfigureAwait(false);
             using var bitmap = ImageIO.LoadBitmap(iconBytes);
             var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
-            glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
+            glFile.ReplaceImage(AssetType.Icon, bitmap, useCompression);
 
             var pendingTargets = new List<(string Path, AssetFile Asset)>();
             foreach (var folder in folders)
