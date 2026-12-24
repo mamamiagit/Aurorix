@@ -170,6 +170,10 @@ impl AuroraApp {
     }
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
+        if self.asset.is_none() {
+            self.online_status = "Open an asset file before downloading artwork.".into();
+            return;
+        }
         let id = self.title_id.clone();
         let destination_slot = kind.asset_slot();
         let asset_generation = self.asset_generation;
@@ -204,6 +208,10 @@ impl AuroraApp {
     }
 
     fn start_igdb_download(&mut self) {
+        if self.asset.is_none() {
+            self.online_status = "Open an asset file before downloading a screenshot.".into();
+            return;
+        }
         let Some(image_id) = self.igdb_screenshots.get(self.igdb_selected).cloned() else { return };
         let Some(game_name) = self.igdb_result_game_name.clone() else { return };
         let Some(title_id) = self.igdb_result_title_id.clone() else { return };
@@ -228,6 +236,10 @@ impl AuroraApp {
     }
 
     fn start_xboxunity_icon_download(&mut self) {
+        if self.asset.is_none() {
+            self.online_status = "Open an asset file before downloading artwork.".into();
+            return;
+        }
         let id = self.title_id.clone();
         let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
