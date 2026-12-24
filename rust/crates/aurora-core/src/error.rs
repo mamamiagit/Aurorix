@@ -6,10 +6,6 @@ pub enum AssetError {
     Online(String),
     #[error("Texture error: {0}")]
     Texture(String),
-    #[error("image dimensions {width}x{height} exceed the supported {max}x{max} limit")]
-    ImageDimensionsTooLarge { width: u32, height: u32, max: u32 },
-    #[error("image decode failed: {0}")]
-    ImageDecode(String),
     #[error("SQLite error: {0}")]
     Database(String),
     #[error("I/O error: {0}")]
