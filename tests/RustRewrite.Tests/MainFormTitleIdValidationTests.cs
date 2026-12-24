@@ -17,7 +17,9 @@ public sealed class MainFormTitleIdValidationTests
             try
             {
                 var gameData = Directory.CreateTempSubdirectory();
-                using var form = new MainForm();
+                try
+                {
+                    using var form = new MainForm(new AuroraAssetTool.AppSettings());
 
                 var gameDataBox = (TextBox)typeof(MainForm)
                     .GetField("_gameDataPathBox", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -37,8 +39,12 @@ public sealed class MainFormTitleIdValidationTests
                 var folders = Assert.IsType<List<string>>(method!.Invoke(form, arguments));
 
                 Assert.Empty(folders);
-                Assert.Contains("hex", Assert.IsType<string>(arguments[0]).ToLowerInvariant());
-                gameData.Delete(recursive: true);
+                    Assert.Contains("hex", Assert.IsType<string>(arguments[0]).ToLowerInvariant());
+                }
+                finally
+                {
+                    gameData.Delete(recursive: true);
+                }
             }
             catch (Exception ex)
             {
