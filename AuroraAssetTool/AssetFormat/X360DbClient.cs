@@ -96,6 +96,36 @@ public sealed class X360DbClient : IDisposable
         return titleId.ToUpperInvariant();
     }
 
+    private static bool TryGetSafeMarketplaceUri(string value, out Uri? safeUri)
+    {
+        safeUri = null;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? parsed))
+            return false;
+
+        if (!string.Equals(parsed.Host, "download.xbox.com", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            var builder = new UriBuilder(parsed)
+            {
+                Scheme = Uri.UriSchemeHttps,
+                Port = -1,
+                UserName = "",
+                Password = "",
+            };
+            parsed = builder.Uri;
+        }
+
+        if (!parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !parsed.IsDefaultPort ||
+            !string.IsNullOrEmpty(parsed.UserInfo))
+            return false;
+
+        safeUri = parsed;
+        return true;
+    }
+
     private static string? GetString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 
@@ -129,28 +159,11 @@ public sealed class X360DbClient : IDisposable
         };
         if (string.IsNullOrEmpty(marketplaceUrl)) return null;
 
+        if (!TryGetSafeMarketplaceUri(marketplaceUrl, out Uri? artworkUri))
+            return null;
+
         try
         {
-            if (!Uri.TryCreate(marketplaceUrl, UriKind.Absolute, out var artworkUri))
-                return null;
-
-            // x360db's legacy Marketplace URLs are published as HTTP, but the same
-            // download.xbox.com resources are available over HTTPS. Upgrade this known
-            // host rather than sending artwork requests over plaintext HTTP.
-            if (artworkUri.Scheme == Uri.UriSchemeHttp &&
-                artworkUri.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase))
-            {
-                artworkUri = new UriBuilder(artworkUri)
-                {
-                    Scheme = Uri.UriSchemeHttps,
-                    Port = -1,
-                }.Uri;
-            }
-
-            if (artworkUri.Scheme != Uri.UriSchemeHttps ||
-                !artworkUri.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase))
-                return null;
-
             return await _http.GetByteArrayAsync(artworkUri);
         }
         catch
