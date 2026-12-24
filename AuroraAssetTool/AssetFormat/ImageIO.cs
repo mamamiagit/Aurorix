@@ -33,6 +33,17 @@ public static class ImageIO
     }
 
     /// <summary>Loads any supported image format (including WebP) into a System.Drawing.Bitmap.</summary>
+    /// <summary>
+    /// Decodes image bytes into a bitmap that no longer depends on the source stream's lifetime.
+    /// </summary>
+    public static Bitmap LoadBitmap(byte[] imageBytes)
+    {
+        ArgumentNullException.ThrowIfNull(imageBytes);
+        using var stream = new MemoryStream(imageBytes, writable: false);
+        using var source = Image.FromStream(stream);
+        return new Bitmap(source);
+    }
+
     public static Bitmap LoadBitmap(string path)
     {
         using var skBitmap = SKBitmap.Decode(path)
