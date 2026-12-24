@@ -179,6 +179,68 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task WorkbookDownload_RetriesTransientServerFailure()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-retry-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string sourcePath = Path.Combine(directory, "source.xlsx");
+        string cacheDirectory = Path.Combine(directory, "cache");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            CreateValidWorkbook(sourcePath);
+            byte[] workbook = await File.ReadAllBytesAsync(sourcePath);
+            int attempts = 0;
+            using var handler = new StubHttpMessageHandler((_, _) =>
+            {
+                attempts++;
+                if (attempts == 1)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(workbook)
+                });
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx",
+                "https://metadata.invalid/workbook.xlsx");
+
+            Assert.True(ValidateSynopsisWorkbook(result));
+            Assert.Equal(2, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task WorkbookDownload_DoesNotRetryPermanentClientError()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-no-retry-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx",
+                    "https://metadata.invalid/missing.xlsx"));
+
+            Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredWorkbookCache_IsUsedWhenProviderReturnsServerError()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
