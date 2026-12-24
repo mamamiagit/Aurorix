@@ -1244,7 +1244,7 @@ mod artwork_result_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_temp_asset_file, replace_file};
+    use crate::{create_temp_asset_file, replace_file};
     use std::{
         fs,
         io::Write,
