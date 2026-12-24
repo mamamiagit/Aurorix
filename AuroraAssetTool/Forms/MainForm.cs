@@ -2859,6 +2859,7 @@ public sealed class MainForm : Form
         {
             _xboxUnity.Dispose();
             _x360Db.Dispose();
+            _originalXbox.Dispose();
             _tooltips.Dispose();
             _igdb?.Dispose();
             _dbEditor?.Dispose();
