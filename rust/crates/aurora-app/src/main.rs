@@ -1179,7 +1179,8 @@ mod metadata_preview_tests {
 
 #[cfg(test)]
 mod file_replace_tests {
-    use super::replace_file;
+    use super::{create_temp_asset_file, replace_file};
+    use std::io::Write;
 
     #[test]
     fn replaces_an_existing_destination() {
@@ -1294,7 +1295,10 @@ mod tests {
         let directory = std::env::temp_dir().join(format!(
             "aurorix-temp-asset-{}-{}",
             std::process::id(),
-            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&directory).unwrap();
         let destination = directory.join("game.asset");
