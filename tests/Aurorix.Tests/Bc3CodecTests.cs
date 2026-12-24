@@ -86,37 +86,83 @@ public sealed class Bc3CodecTests
     }
 
     [Fact]
-    public void Encode_RejectsRgbaBuffersWithIncorrectLength()
+    public void Encode_RejectsNullRgbaBuffer()
     {
-        Assert.Throws<ArgumentException>(() =>
-            Bc3Codec.Encode(new byte[15], 2, 2, out _, out _));
+        Assert.Throws<ArgumentNullException>(() =>
+            Bc3Codec.Encode(null!, 4, 4, out _, out _));
     }
 
     [Fact]
-    public void Decode_RejectsTruncatedBlockData()
+    public void Decode_RejectsNullBc3Buffer()
+    {
+        Assert.Throws<ArgumentNullException>(() => Bc3Codec.Decode(null!, 4, 4));
+    }
+
+    [Fact]
+    public void Encode_RejectsNonPositiveDimensions()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(Array.Empty<byte>(), 0, 4, out _, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(Array.Empty<byte>(), 4, -1, out _, out _));
+    }
+
+    [Fact]
+    public void Decode_RejectsNonPositiveDimensions()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Bc3Codec.Decode(Array.Empty<byte>(), 4, 0));
+    }
+
+    [Fact]
+    public void Encode_RejectsIncorrectRgbaBufferLength()
     {
         Assert.Throws<ArgumentException>(() =>
-            Bc3Codec.Decode(new byte[15], 4, 4));
+            Bc3Codec.Encode(new byte[63], 4, 4, out _, out _));
     }
 
-    [Theory]
-    [InlineData(0, 4)]
-    [InlineData(4, 0)]
-    [InlineData(-1, 4)]
-    public void Encode_RejectsNonPositiveDimensions(int width, int height)
+    [Fact]
+    public void Decode_RejectsTruncatedBc3Block()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            Bc3Codec.Encode(Array.Empty<byte>(), width, height, out _, out _));
+        Assert.Throws<ArgumentException>(() => Bc3Codec.Decode(new byte[15], 4, 4));
     }
 
-    [Theory]
-    [InlineData(5, 4)]
-    [InlineData(5, 6)]
-    public void Encode_RejectsInvalidStride(int width, int stride)
+    [Fact]
+    public void EncodeAndDecode_RejectInvalidStride()
     {
-        byte[] rgba = CreateSolidImage(width, 4, 1, 2, 3, 255);
+        byte[] rgba = new byte[4 * 4 * 4];
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            Bc3Codec.Encode(rgba, width, 4, out _, out _, stride));
+            Bc3Codec.Encode(rgba, 4, 4, out _, out _, strideTexels: 3));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Decode(new byte[16], 4, 4, strideTexels: 3));
+    }
+
+    [Fact]
+    public void EncodeAndDecode_RejectNonBlockAlignedStride()
+    {
+        byte[] rgba = new byte[4 * 4 * 4];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(rgba, 4, 4, out _, out _, strideTexels: 6));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Decode(new byte[32], 4, 4, strideTexels: 6));
+    }
+
+    [Fact]
+    public void EncodeAndDecode_RejectDimensionsBeyondAssetFormatLimit()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(Array.Empty<byte>(), 8193, 1, out _, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Decode(Array.Empty<byte>(), 1, 8193));
+    }
+
+    [Fact]
+    public void EncodeAndDecode_RejectPaddedStrideBeyondAssetFormatLimit()
+    {
+        byte[] rgba = new byte[4 * 4 * 4];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(rgba, 4, 4, out _, out _, strideTexels: 8196));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Decode(new byte[8196 / 4 * 4 / 4 * 16], 4, 4, strideTexels: 8196));
     }
 
     private static byte[] CreateSolidImage(int width, int height, byte red, byte green, byte blue, byte alpha)
