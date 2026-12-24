@@ -1131,7 +1131,9 @@ mod image_input_tests {
             *pixel = Rgba([40, 120, 200, 255]);
         }
         let mut bytes = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(source).write_to(&mut bytes, ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
 
         let decoded = decode_image_bytes(bytes.get_ref()).unwrap();
 
