@@ -5,6 +5,7 @@ use aurora_core::{
 };
 use eframe::egui;
 use std::{
+    io::Cursor,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -15,6 +16,51 @@ use std::{
 };
 
 static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+const MAX_IMAGE_DIMENSION: u32 = 8192;
+const MAX_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
+
+fn validate_image_dimensions(width: u32, height: u32) -> Result<(), String> {
+    if width == 0
+        || height == 0
+        || width > MAX_IMAGE_DIMENSION
+        || height > MAX_IMAGE_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS
+    {
+        return Err(format!(
+            "image dimensions {width}x{height} exceed the supported limit"
+        ));
+    }
+    Ok(())
+}
+
+fn load_image_file(path: &Path) -> Result<image::RgbaImage, String> {
+    let reader = image::ImageReader::open(path)
+        .map_err(|error| error.to_string())?
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    validate_image_dimensions(width, height)?;
+    image::open(path)
+        .map(|image| image.to_rgba8())
+        .map_err(|error| error.to_string())
+}
+
+fn decode_image_bytes(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    validate_image_dimensions(width, height)?;
+    image::load_from_memory(bytes)
+        .map(|image| image.to_rgba8())
+        .map_err(|error| error.to_string())
+}
+
 
 /// Creates a new backup filename for each database write instead of overwriting one
 /// fixed .bak file and silently discarding the previous recovery point.
