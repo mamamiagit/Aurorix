@@ -1,0 +1,58 @@
+using System.IO;
+
+namespace AuroraAssetTool.AssetFormat;
+
+/// <summary>
+/// Reads HTTP content with an explicit byte limit. This prevents a remote endpoint from
+/// exhausting memory or disk by returning an unexpectedly large body.
+/// </summary>
+public static class HttpContentReader
+{
+    public const int MaxJsonResponseBytes = 4 * 1024 * 1024;
+    public const int MaxArtworkResponseBytes = 32 * 1024 * 1024;
+    public const int MaxOriginalXboxMetadataBytes = 128 * 1024 * 1024;
+    public const int MaxTokenResponseBytes = 64 * 1024;
+
+    public static async Task<byte[]> ReadLimitedAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken cancellationToken = default)
+    {
+        using var output = new MemoryStream();
+        await CopyLimitedAsync(content, output, maxBytes, cancellationToken);
+        return output.ToArray();
+    }
+
+    public static async Task<long> CopyLimitedAsync(
+        HttpContent content,
+        Stream destination,
+        int maxBytes,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+
+        if (content.Headers.ContentLength is long contentLength && contentLength > maxBytes)
+            throw new InvalidDataException($"HTTP response exceeded the {maxBytes}-byte size limit.");
+
+        await using var source = await content.ReadAsStreamAsync(cancellationToken);
+        byte[] buffer = new byte[81920];
+        long total = 0;
+
+        while (true)
+        {
+            int read = await source.ReadAsync(buffer.AsMemory(), cancellationToken);
+            if (read == 0)
+                break;
+
+            if (total + read > maxBytes)
+                throw new InvalidDataException($"HTTP response exceeded the {maxBytes}-byte size limit.");
+
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            total += read;
+        }
+
+        return total;
+    }
+}
