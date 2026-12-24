@@ -384,9 +384,18 @@ fn build_twitch_token_request(
 fn normalize_igdb_search_name(game_name: &str) -> String {
     let without_controls = game_name
         .chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .collect::<String>();
-    without_controls.split_whitespace().collect::<Vec<_>>().join(" ")
+    without_controls
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn build_igdb_search_query(game_name: &str, max_results: usize) -> Result<String> {
