@@ -70,10 +70,10 @@ impl AssetFile {
 
         // Read only the image-data section declared by the asset header. Reading to EOF
         // first would also allocate any trailing bytes in a malformed or concatenated file.
-        let mut image_data = Vec::with_capacity(image_len);
-        reader
-            .take(image_len as u64)
-            .read_to_end(&mut image_data)?;
+        // Do not reserve the untrusted header length up front. A corrupt file can declare
+        // nearly 4 GiB while containing no image data at all.
+        let mut image_data = Vec::new();
+        reader.take(image_len as u64).read_to_end(&mut image_data)?;
         if image_data.len() < image_len {
             return Err(AssetError::TruncatedImageData);
         }
@@ -435,6 +435,19 @@ mod tests {
 
         assert_eq!(file.image_data(), &[0x11, 0x22, 0x33]);
         assert_eq!(cursor.position(), (ASSET_HEADER_SIZE + 3) as u64);
+    }
+
+    #[test]
+    fn rejects_huge_declared_image_data_without_reserving_it() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::TruncatedImageData)
+        ));
     }
 
     #[test]
