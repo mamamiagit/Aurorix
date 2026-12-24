@@ -788,7 +788,12 @@ public sealed class MainForm : Form
                     var gcFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                     foreach (var folder in folders)
-                        gcFile.Save(Path.Combine(folder, $"GC{titleId}.asset"));
+                    {
+                        string path = Path.Combine(folder, $"GC{titleId}.asset");
+                        var target = AssetFile.LoadOrCreatePreservingExisting(path);
+                        target.CopyImageFrom(gcFile, AssetType.Boxart);
+                        target.Save(path);
+                    }
                     coverOk = true;
                 }
                 finally
@@ -806,7 +811,12 @@ public sealed class MainForm : Form
             var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
-                glFile.Save(Path.Combine(folder, $"GL{titleId}.asset"));
+            {
+                string path = Path.Combine(folder, $"GL{titleId}.asset");
+                var target = AssetFile.LoadOrCreatePreservingExisting(path);
+                target.CopyImageFrom(glFile, AssetType.Icon);
+                target.Save(path);
+            }
         }
         catch { /* icon is best-effort */ }
 
@@ -941,11 +951,20 @@ public sealed class MainForm : Form
     /// to be loaded from. Returns how many folders were actually written to, so callers can
     /// reflect that in their status label.
     /// </summary>
-    private int SaveToAllGameFolders(AssetFile assetFile, string fileName)
+    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes)
     {
         var folders = FindAllGameFolders(out _);
         foreach (var folder in folders)
-            assetFile.Save(Path.Combine(folder, fileName));
+            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, fileName));
+
+        foreach (var folder in folders)
+        {
+            string path = Path.Combine(folder, fileName);
+            var target = AssetFile.LoadOrCreatePreservingExisting(path);
+            foreach (AssetType type in changedTypes)
+                target.CopyImageFrom(assetFile, type);
+            target.Save(path);
+        }
         return folders.Count;
     }
 
@@ -1059,7 +1078,7 @@ public sealed class MainForm : Form
             }
             _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
             _coverStatusLabel.Text = savedCount > 1
                 ? $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}) to {savedCount} matching folders."
@@ -1150,7 +1169,7 @@ public sealed class MainForm : Form
             _loadedBackgroundFile.ReplaceImage(AssetType.Background, newImage, _useCompression);
             _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
             _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1269,7 +1288,7 @@ public sealed class MainForm : Form
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
             preview.Image = _loadedIconBannerFile.GetImage(type);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
             _iconBannerStatusLabel.Text = savedCount > 1 ? $"{slotName} saved to {savedCount} matching folders." : $"{slotName} saved.";
         }
@@ -1387,7 +1406,7 @@ public sealed class MainForm : Form
             _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
             _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
             _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1770,7 +1789,7 @@ public sealed class MainForm : Form
             {
                 if (!ReferenceEquals(final, bitmap)) final.Dispose();
             }
-            int savedCount = SaveToAllGameFolders(assetFile, $"GC{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(assetFile, $"GC{titleId}.asset", AssetType.Boxart);
 
             // keep the Boxart/Cover tab in sync if it has this same file loaded
             if (_loadedCoverPath == primaryAssetPath)
@@ -1884,7 +1903,7 @@ public sealed class MainForm : Form
                 saved++;
             }
 
-            int savedFolders = SaveToAllGameFolders(assetFile, fileName);
+            int savedFolders = SaveToAllGameFolders(assetFile, fileName, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
             _igdbStatusLabel.Text = savedFolders > 1
                 ? $"Saved {saved} screenshot(s) to {savedFolders} matching folders (Title ID {titleId})."
                 : $"Saved {saved} screenshot(s) to {assetPath}";
@@ -1959,7 +1978,7 @@ public sealed class MainForm : Form
             {
                 if (!ReferenceEquals(final, bitmap)) final.Dispose();
             }
-            int savedCount = SaveToAllGameFolders(assetFile, fileName);
+            int savedCount = SaveToAllGameFolders(assetFile, fileName, assetType);
 
             _x360DbStatusLabel.Text = savedCount > 1
                 ? $"{x360DbType} saved to {savedCount} matching folders (Title ID {titleId})."
