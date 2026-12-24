@@ -1,0 +1,51 @@
+using System.Net;
+using AuroraAssetTool.AssetFormat;
+using Xunit;
+
+namespace AuroraAssetTool.Tests;
+
+public sealed class X360DbClientTests
+{
+    [Fact]
+    public async Task MarketplaceArtworkHttpUrlIsUpgradedToHttps()
+    {
+        Uri? marketplaceRequest = null;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                var uri = request.RequestUri!;
+                if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/artwork/boxart.jpg", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                if (uri.Host == "fixture-fallback.test")
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"artwork\":{\"boxart\":\"http://download.xbox.com/content/images/test/boxartlg.jpg\"}}")
+                    };
+                if (uri.Host == "download.xbox.com")
+                {
+                    marketplaceRequest = uri;
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 1, 2, 3 }) };
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+
+        var bytes = await client.DownloadArtworkAsync("4D5307E6", "boxart");
+
+        Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
+        Assert.NotNull(marketplaceRequest);
+        Assert.Equal(Uri.UriSchemeHttps, marketplaceRequest!.Scheme);
+        Assert.Equal("download.xbox.com", marketplaceRequest.Host);
+    }
+
+    private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+}
