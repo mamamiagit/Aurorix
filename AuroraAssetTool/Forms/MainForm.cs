@@ -2865,6 +2865,20 @@ public sealed class MainForm : Form
             {
                 // The database is not in Aurora's usual location. Offer the file picker below.
             }
+            catch (DirectoryNotFoundException)
+            {
+                // The Databases folder may not exist. Confirm GameData is still reachable before prompting.
+                try
+                {
+                    _ = File.GetAttributes(gameData);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, FileOperationError.Format(ex, "access the GameData folder", gameData),
+                        "Can't locate database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return null;
+                }
+            }
             catch (Exception ex)
             {
                 MessageBox.Show(this, FileOperationError.Format(ex, "access content.db", dbPath),
