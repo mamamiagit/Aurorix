@@ -107,7 +107,9 @@ impl AuroraApp {
         if self.asset_dirty {
             let choice = rfd::MessageDialog::new()
                 .set_title("Unsaved asset changes")
-                .set_description("The current asset has unsaved changes. Discard them and open another asset?")
+                .set_description(
+                    "The current asset has unsaved changes. Discard them and open another asset?",
+                )
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .show();
             if choice != rfd::MessageDialogResult::Yes {
@@ -152,7 +154,7 @@ impl AuroraApp {
                 Ok(()) => {
                     self.asset_dirty = false;
                     self.status = format!("Saved {}", path.display());
-                },
+                }
                 Err(error) => {
                     let _ = std::fs::remove_file(&temp);
                     self.status = format!("Save failed: {error}");
