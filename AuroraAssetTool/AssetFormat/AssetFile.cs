@@ -128,7 +128,8 @@ public sealed class AssetFile
             var e = file._entries[i];
             if (e is not { HasImage: true }) continue;
 
-            bool rangeIsInvalid = (long)e.ImageDataIndex + e.ImageDataLength > file._imageData.Length;
+            bool rangeIsInvalid = e.ImageDataLength == 0 ||
+                (long)e.ImageDataIndex + e.ImageDataLength > file._imageData.Length;
             bool supportedTextureIsTruncated = IsSupportedTextureFormat(e.Format) &&
                 e.Width > 0 && e.Height > 0 && !HasEnoughImageData(e);
             if (rangeIsInvalid || supportedTextureIsTruncated)
