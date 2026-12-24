@@ -86,17 +86,19 @@ public sealed class DatabaseWorkflowTests
             var grid = WaitForElement(window, cf => cf.ByAutomationId("DatabaseGrid"), TimeSpan.FromSeconds(15));
             Assert.NotNull(grid);
 
-            var oldTitleCell = WaitForElement(grid!, cf => cf.ByName("Old fixture title"), TimeSpan.FromSeconds(15));
-            if (oldTitleCell is null)
+            // WinForms DataGridView exposes cell accessibility names by column and row,
+            // not by the cell's current value. Target the TitleName cell in the first data row.
+            var titleCell = WaitForElement(grid!, cf => cf.ByName("TitleName Row 0, Not sorted."), TimeSpan.FromSeconds(15));
+            if (titleCell is null)
             {
                 string visibleTree = string.Join(" | ", grid!.FindAllDescendants()
                     .Select(e => SafeName(e))
                     .Where(name => !string.IsNullOrWhiteSpace(name))
                     .Take(100));
-                throw new InvalidOperationException("Could not locate the fixture title cell in the database grid. Accessible names: " + visibleTree);
+                throw new InvalidOperationException("Could not locate the first-row TitleName cell in the database grid. Accessible names: " + visibleTree);
             }
 
-            oldTitleCell.Click();
+            titleCell.Click();
             Keyboard.Type("Edited fixture title");
             Keyboard.Press(VirtualKeyShort.ENTER);
 
