@@ -1173,8 +1173,7 @@ mod metadata_preview_tests {
 
 #[cfg(test)]
 mod file_replace_tests {
-    use super::{create_temp_asset_file, replace_file};
-    use std::io::Write;
+    use super::replace_file;
 
     #[test]
     fn replaces_an_existing_destination() {
@@ -1245,9 +1244,10 @@ mod artwork_result_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::replace_file;
+    use super::{create_temp_asset_file, replace_file};
     use std::{
         fs,
+        io::Write,
         time::{SystemTime, UNIX_EPOCH},
     };
 
