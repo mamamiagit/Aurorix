@@ -60,15 +60,16 @@ dotnet build -c Release
 ```
 
 BC3 (DXT5) compression is hand-implemented in `AssetFormat/Bc3Codec.cs`, so there's no external
-dependency for that. The one real NuGet dependency is **SkiaSharp**, used only for decoding
-WebP/GIF (formats Windows' built-in image support can't read) - it's a long-established,
-widely-used library, picked specifically to avoid a repeat of the earlier API-drift issue.
-`dotnet restore` needs network access to pull it down the first time.
+dependency for that. The main NuGet dependencies are **Microsoft.Data.Sqlite** for SQLite access and **SkiaSharp**
+for image decoding, including WebP and GIF. The Windows native SkiaSharp assets are included
+through the matching package. BC3 compression and Xbox 360 asset serialization are implemented
+inside Aurorix. `dotnet restore` needs network access to pull the packages down the first time.
 
-Note: the hand-rolled BC3 encoder uses a simple min/max-luminance endpoint selection rather than
-an exhaustive best-fit search, so compressed cover art will look correct but not quite as sharp
-as what a production-grade encoder (like the one in Aurora Asset Editor itself) would produce.
-A higher-quality endpoint search is a possible future improvement.
+The hand-rolled BC3 encoder uses RGB covariance to select a principal color axis, then assigns
+each texel to its nearest palette entry. It does not perform an exhaustive best-fit search.
+The encoder is spec-compliant and covered by color-quality and round-trip tests, but desktop
+decoding cannot prove that Aurora's Xbox 360 GPU interprets the texture descriptor and row pitch
+as intended. See [the hardware validation checklist](HARDWARE_VALIDATION_BC3.md).
 
 ## Texture descriptor: corrupted cover art, and the pitch field
 
@@ -135,7 +136,8 @@ games still need attention before a batch download.
 **"Batch Download All Artwork"** loops through every detected game folder and fetches the best
 available cover (official first, then highest-rated) plus the icon from XboxUnity, saving both
 automatically. Runs with limited concurrency (3 at a time) to avoid hammering XboxUnity, and
-reports how many succeeded/failed at the end. Confirms before starting since it overwrites
+reports complete, partial, and failed downloads separately, including representative failure
+messages. Confirms before starting since it overwrites
 existing covers/icons.
 
 ## Database tab (content.db editor)
