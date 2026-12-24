@@ -77,6 +77,7 @@ public sealed partial class MainForm : Form
     private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
+    private readonly SemaphoreSlim _sidebarThumbnailThrottle = new(4, 4);
     private string? _searchTitleId;
     private int _coverSearchGeneration;
     private int _currentCoverIndex = -1;
@@ -1807,13 +1808,23 @@ public sealed partial class MainForm : Form
 
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
     {
+        if (IsDisposed || box.IsDisposed) return;
+
+        bool entered = false;
         try
         {
+            await _sidebarThumbnailThrottle.WaitAsync();
+            entered = true;
+            if (IsDisposed || box.IsDisposed) return;
+
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
-            using var ms = new MemoryStream(bytes);
-            using var source = Image.FromStream(ms);
-            var image = new Bitmap(source); // detach from the stream before it is disposed
-            if (box.IsDisposed)
+            var image = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream(bytes);
+                using var source = Image.FromStream(ms);
+                return new Bitmap(source);
+            });
+            if (box.IsDisposed || IsDisposed)
             {
                 image.Dispose();
                 return;
@@ -1825,6 +1836,11 @@ public sealed partial class MainForm : Form
         catch
         {
             // leave the thumbnail blank on failure; it's still clickable
+        }
+        finally
+        {
+            if (entered)
+                _sidebarThumbnailThrottle.Release();
         }
     }
 
