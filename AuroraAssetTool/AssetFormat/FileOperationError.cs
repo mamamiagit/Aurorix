@@ -21,8 +21,8 @@ public static class FileOperationError
                 "The file no longer exists at that location. Rescan the game folder and try again.",
             UnauthorizedAccessException =>
                 "Windows denied access. Check the folder permissions and make sure the drive is not write-protected.",
-            InvalidDataException =>
-                "The file contents are invalid or damaged. Keep a copy of the original before replacing it, if you may need to recover its data.",
+            InvalidDataException or EndOfStreamException =>
+                "The file contents are invalid, incomplete, or damaged. Keep a copy of the original before replacing it, if you may need to recover its data.",
             NotSupportedException =>
                 "The file format or operation is not supported. Check that this is a valid Aurora asset or database file.",
             IOException =>
