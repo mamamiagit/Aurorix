@@ -20,6 +20,28 @@ public sealed class XboxUnityClientTests
         Assert.Equal("xboxunity.net", handler.RequestUri.Host);
     }
 
+    [Theory]
+    [InlineData("../")]
+    [InlineData("1234")]
+    [InlineData("123456789")]
+    [InlineData("GGGGGGGG")]
+    public async Task InvalidTitleIdsAreRejectedBeforeNetworkRequests(string titleId)
+    {
+        using var client = new XboxUnityClient(handler: new RecordingHandler());
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetCoversAsync(titleId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.DownloadIconAsync(titleId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.LookupTitleNameAsync(titleId));
+    }
+
+    [Fact]
+    public async Task InvalidCoverSizesAreRejectedBeforeNetworkRequests()
+    {
+        using var client = new XboxUnityClient(handler: new RecordingHandler());
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.DownloadCoverAsync("cover-id", "large&tid=123"));
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public Uri? RequestUri { get; private set; }
