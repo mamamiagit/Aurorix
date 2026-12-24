@@ -82,8 +82,15 @@ public sealed class DatabaseWorkflowTests
             var loadButton = WaitForElement(window,
                 cf => cf.ByAutomationId("LoadContentDatabase"),
                 TimeSpan.FromSeconds(10));
-            Assert.NotNull(loadButton);
-            loadButton!.Patterns.Invoke.Pattern.Invoke();
+            if (loadButton is null)
+            {
+                string visibleControls = string.Join(" | ", window.FindAllDescendants()
+                    .Take(180)
+                    .Select(element => $"{SafeControlType(element)} id='{SafeAutomationId(element)}' name='{SafeName(element)}'"));
+                throw new InvalidOperationException(
+                    $"LoadContentDatabase was not available after selecting the Database tab. Visible controls: {visibleControls}");
+            }
+            loadButton.Patterns.Invoke.Pattern.Invoke();
 
             var grid = WaitForElement(window, cf => cf.ByAutomationId("DatabaseGrid"), TimeSpan.FromSeconds(15));
             Assert.NotNull(grid);
@@ -135,6 +142,18 @@ public sealed class DatabaseWorkflowTests
     {
         try { return element.Name; }
         catch (Exception ex) { return $"<name unavailable: {ex.GetType().Name}>"; }
+    }
+
+    private static string SafeAutomationId(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.AutomationId; }
+        catch { return "<unavailable>"; }
+    }
+
+    private static string SafeControlType(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.ControlType.ToString(); }
+        catch { return "<unavailable>"; }
     }
 
     private static void CreateFixtureDatabase(string path)
