@@ -29,17 +29,21 @@ public static class HttpContentReader
         HttpContent content,
         Stream destination,
         int maxBytes,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeSpan? timeout = null)
     {
         ArgumentNullException.ThrowIfNull(content);
-        if (maxBytes <= 0)
-            throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
 
         if (content.Headers.ContentLength is long contentLength && contentLength > maxBytes)
             throw new InvalidDataException($"HTTP response exceeded the {maxBytes}-byte size limit.");
 
-        await using var source = await content.ReadAsStreamAsync(cancellationToken);
-        return await CopyStreamLimitedAsync(source, destination, maxBytes, cancellationToken);
+        using var timeoutSource = new CancellationTokenSource(timeout ?? DefaultReadTimeout);
+        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, timeoutSource.Token);
+        await using var source = await content.ReadAsStreamAsync(linkedSource.Token);
+        return await CopyStreamLimitedAsync(source, destination, maxBytes, linkedSource.Token);
     }
 
     public static async Task<long> CopyStreamLimitedAsync(
@@ -69,4 +73,5 @@ public static class HttpContentReader
         }
 
         return total;
-    }}
+    }
+}
