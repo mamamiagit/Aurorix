@@ -41,6 +41,31 @@ public sealed class X360DbClientTests
         Assert.Equal("download.xbox.com", marketplaceRequest.Host);
     }
 
+    [Fact]
+    public async Task MarketplaceArtworkFallbackRejectsUntrustedHosts()
+    {
+        bool externalRequestMade = false;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                var uri = request.RequestUri!;
+                if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"artwork\":{\"boxart\":\"https://example.com/art.jpg\"}}")
+                    };
+                if (uri.Host == "example.com") externalRequestMade = true;
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+
+        var bytes = await client.DownloadArtworkAsync("4D5307E6", "boxart");
+
+        Assert.Null(bytes);
+        Assert.False(externalRequestMade);
+    }
+
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
