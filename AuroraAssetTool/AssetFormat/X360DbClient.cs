@@ -33,12 +33,16 @@ public sealed class X360DbClient : IDisposable
     private readonly string _fallbackBase;
     private readonly HttpClient _http;
 
-    public X360DbClient(Uri? primaryBaseUri = null, Uri? fallbackBaseUri = null)
+    public X360DbClient(
+        Uri? primaryBaseUri = null,
+        Uri? fallbackBaseUri = null,
+        HttpMessageHandler? handler = null)
     {
         _primaryBase = (primaryBaseUri?.ToString() ?? ProductionPrimaryBase).TrimEnd('/');
         _fallbackBase = (fallbackBaseUri?.ToString() ?? ProductionFallbackBase).TrimEnd('/');
-        _http = new HttpClient(
-            primaryBaseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        _http = new HttpClient(handler ?? (primaryBaseUri?.IsLoopback == true
+            ? new HttpClientHandler { UseProxy = false }
+            : new HttpClientHandler()))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
@@ -115,7 +119,26 @@ public sealed class X360DbClient : IDisposable
 
         try
         {
-            return await _http.GetByteArrayAsync(marketplaceUrl);
+            if (!Uri.TryCreate(marketplaceUrl, UriKind.Absolute, out var artworkUri))
+                return null;
+
+            // x360db's legacy Marketplace URLs are published as HTTP, but the same
+            // download.xbox.com resources are available over HTTPS. Upgrade this known
+            // host rather than sending artwork requests over plaintext HTTP.
+            if (artworkUri.Scheme == Uri.UriSchemeHttp &&
+                artworkUri.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase))
+            {
+                artworkUri = new UriBuilder(artworkUri)
+                {
+                    Scheme = Uri.UriSchemeHttps,
+                    Port = -1,
+                }.Uri;
+            }
+
+            if (artworkUri.Scheme != Uri.UriSchemeHttps)
+                return null;
+
+            return await _http.GetByteArrayAsync(artworkUri);
         }
         catch
         {
