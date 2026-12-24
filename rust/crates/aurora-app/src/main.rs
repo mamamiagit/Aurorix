@@ -174,7 +174,7 @@ impl AuroraApp {
             self.online_status = "Open an asset file before downloading artwork.".into();
             return;
         }
-        let id = self.title_id.clone();
+        let id = self.title_id.trim().to_owned();
         let destination_slot = kind.asset_slot();
         let asset_generation = self.asset_generation;
         let (tx, rx) = mpsc::channel();
@@ -589,7 +589,7 @@ fn artwork_result_is_current(
     current_title_id: &str,
 ) -> bool {
     request_generation == current_generation &&
-        request_title_id.eq_ignore_ascii_case(current_title_id.trim())
+        request_title_id.trim().eq_ignore_ascii_case(current_title_id.trim())
 }
 
 fn slot_name(index: usize) -> &'static str {
@@ -610,7 +610,7 @@ mod artwork_result_tests {
 
     #[test]
     fn accepts_result_for_same_asset_and_title_id() {
-        assert!(artwork_result_is_current(4, 4, "4D5307E6", " 4d5307e6 "));
+        assert!(artwork_result_is_current(4, 4, " 4D5307E6 ", " 4d5307e6 "));
     }
 
     #[test]
