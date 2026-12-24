@@ -6,9 +6,30 @@ use aurora_core::{
 use eframe::egui;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver},
+    },
     thread,
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Creates a new backup filename for each database write instead of overwriting one
+/// fixed .bak file and silently discarding the previous recovery point.
+fn unique_database_backup_path(path: &Path) -> PathBuf {
+    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = BACKUP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(
+        "{file_name}.backup-{}-{timestamp}-{sequence}.bak",
+        std::process::id()
+    ))
+}
 
 enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
@@ -812,7 +833,7 @@ impl AuroraApp {
                 if let (Some(original), Some(current), Some(path)) = (
                     self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
                 ) {
-                    let backup_path = path.with_extension("db.bak");
+                    let backup_path = unique_database_backup_path(&path);
                     let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
                     match backup_result {
                         Ok(()) => {
@@ -871,7 +892,7 @@ impl AuroraApp {
             }
             if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
                 if let Some(path) = self.database_path.clone() {
-                    let backup_path = path.with_extension("db.bak");
+                    let backup_path = unique_database_backup_path(&path);
                     let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
                     match backup_result {
                         Ok(()) => {
@@ -988,6 +1009,35 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
     )
+}
+
+#[cfg(test)]
+mod database_backup_path_tests {
+    use super::unique_database_backup_path;
+
+    #[test]
+    fn each_database_write_gets_a_new_backup_path() {
+        let root = std::env::temp_dir().join(format!(
+            "aurorix-database-backup-path-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let database = root.join("content.db");
+
+        let first = unique_database_backup_path(&database);
+        std::fs::write(&first, b"previous recovery point").unwrap();
+        let second = unique_database_backup_path(&database);
+
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"previous recovery point");
+        assert!(!second.exists());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]
