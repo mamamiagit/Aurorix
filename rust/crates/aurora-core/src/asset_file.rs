@@ -286,6 +286,7 @@ mod tests {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
         bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
         bytes[32..36].fill(0xA5);
         bytes[40..84].fill(0xA5);
         let file = AssetFile::read(&bytes[..]).expect("valid empty asset");
@@ -298,6 +299,7 @@ mod tests {
     fn replacing_earlier_slot_shifts_later_slot_offsets() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE + 6];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
         bytes[8..12].copy_from_slice(&6u32.to_be_bytes());
         // Two valid image entries, each with a one-byte texture payload.
         for (index, offset, value) in [(0usize, 0u32, 0x11u8), (1usize, 3u32, 0x22u8)] {
@@ -331,6 +333,7 @@ mod tests {
     fn rejects_out_of_bounds_image_ranges() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
         let start = PACK_ARRAY_OFFSET + 4 * ENTRY_SIZE;
         bytes[start..start + 4].copy_from_slice(&0u32.to_be_bytes());
         bytes[start + 4..start + 8].copy_from_slice(&1u32.to_be_bytes());
@@ -346,6 +349,7 @@ mod tests {
     fn encoded_image_round_trips_through_texture_preview() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
         let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
         let source = RgbaImage::from_fn(64, 64, |x, y| image::Rgba([
             (x * 3) as u8, (y * 3) as u8, ((x + y) * 2) as u8, 255
@@ -365,6 +369,7 @@ mod tests {
     fn uncompressed_image_round_trips_through_preview() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
         let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
         let source = RgbaImage::from_pixel(32, 32, image::Rgba([20, 80, 160, 255]));
         file.replace_image(0, &source, Compression::None).expect("encode image");
@@ -376,6 +381,7 @@ mod tests {
     fn replacement_updates_slot_and_round_trips() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
         let mut file = AssetFile::read(&bytes[..]).expect("valid asset");
         file.replace_encoded(2, &[1, 2, 3, 4], TextureDescriptor {
             endian: 1, format: 0x52, width: 64, height: 32, pitch: 2,
