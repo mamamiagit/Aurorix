@@ -61,8 +61,6 @@ public sealed class SqliteTableEditor : IDisposable
         for (int i = 0; i < reader.FieldCount; i++)
         {
             Type fieldType = reader.GetFieldType(i);
-            if (fieldType == typeof(object))
-                fieldType = typeof(string);
             table.Columns.Add(reader.GetName(i), fieldType);
         }
 
@@ -74,13 +72,12 @@ public sealed class SqliteTableEditor : IDisposable
             table.Rows.Add(row);
         }
 
-        // Keep the internal row key and binary values visible but non-editable. Stringifying
-        // every SQLite value silently changed integer/real values to TEXT and made BLOB editing
-        // write the literal "System.Byte[]" back to the database.
+        // Keep the internal row key and binary/unknown values visible but non-editable.
+        // Stringifying every SQLite value silently changed numeric storage classes to TEXT.
         table.Columns["rowid"]!.ReadOnly = true;
         foreach (DataColumn column in table.Columns)
         {
-            if (column.DataType == typeof(byte[]))
+            if (column.DataType == typeof(byte[]) || column.DataType == typeof(object))
                 column.ReadOnly = true;
         }
 
