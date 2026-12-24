@@ -91,9 +91,15 @@ public sealed class X360DbClient : IDisposable
 
     private static string NormalizeTitleId(string titleId)
     {
-        if (titleId is null || titleId.Length != 8 || !titleId.All(Uri.IsHexDigit))
+        ArgumentNullException.ThrowIfNull(titleId);
+        string normalized = titleId.Trim();
+        if (normalized.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            normalized = normalized[2..];
+
+        if (normalized.Length != 8 || !normalized.All(Uri.IsHexDigit))
             throw new ArgumentException("Title ID must contain exactly eight hexadecimal characters.", nameof(titleId));
-        return titleId.ToUpperInvariant();
+
+        return normalized.ToUpperInvariant();
     }
 
     private static bool TryGetSafeMarketplaceUri(string value, out Uri? safeUri)
