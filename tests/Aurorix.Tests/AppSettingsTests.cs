@@ -39,6 +39,7 @@ public sealed class AppSettingsTests
 
     [Theory]
     [InlineData("""{"ProtectedIgdbClientSecret":"not-base64"}""")]
+    [InlineData("""{"ProtectedIgdbClientSecret":"AQIDBA=="}""")]
     [InlineData("""{"ProtectedIgdbClientSecret":null}""")]
     [InlineData("""{}""")]
     public void Deserialize_MissingOrCorruptProtectedSecretDoesNotThrow(string json)
