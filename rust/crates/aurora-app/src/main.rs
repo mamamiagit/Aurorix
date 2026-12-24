@@ -66,7 +66,8 @@ impl AuroraApp {
             (Some(original), Some(current)) => {
                 original.columns != current.columns ||
                 original.row_ids != current.row_ids ||
-                original.rows != current.rows
+                original.rows != current.rows ||
+                original.blob_cells != current.blob_cells
             }
             _ => false,
         }
@@ -489,8 +490,12 @@ impl AuroraApp {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
                         for column in &page.columns { ui.strong(column); }
                         ui.end_row();
-                        for row in &mut page.rows {
-                            for value in row {
+                        for (row, blob_row) in page.rows.iter_mut().zip(&page.blob_cells) {
+                            for (value, is_blob) in row.iter_mut().zip(blob_row) {
+                                if *is_blob {
+                                    ui.label(value.as_deref().unwrap_or("BLOB"));
+                                    continue;
+                                }
                                 ui.horizontal(|ui| {
                                     let mut is_null = value.is_none();
                                     if ui.checkbox(&mut is_null, "NULL").changed() {
