@@ -184,6 +184,10 @@ impl AuroraApp {
     }
 
     fn start_igdb_search(&mut self) {
+        self.igdb_screenshots.clear();
+        self.igdb_result_game_name = None;
+        self.igdb_result_title_id = None;
+        self.igdb_selected = 0;
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
         let game_name = self.igdb_game_name.trim().to_owned();
@@ -281,8 +285,9 @@ impl AuroraApp {
             }
             Ok(Ok(OnlineResult::Artwork(bytes, destination_slot, asset_generation, request_title_id))) => {
                 self.online_rx = None;
-                if asset_generation != self.asset_generation ||
-                    !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
+                if !artwork_result_is_current(
+                    asset_generation, self.asset_generation, &request_title_id, &self.title_id
+                ) {
                     self.online_status = "The open asset or Title ID changed while the download was running. The result was discarded.".into();
                     return;
                 }
@@ -368,8 +373,9 @@ impl AuroraApp {
                 ui.text_edit_singleline(&mut self.title_id);
                 if ui.button("Look up x360db").clicked() { self.start_online_lookup(); }
             });
-            if let Some(info) = &self.game_info {
-                ui.label(format!("{} · {}", info.title.as_deref().unwrap_or("Unknown title"), info.title_id));
+            if let Some(info) = self.game_info.as_ref()
+                .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim())) {
+                ui.label(format("{} · {}", info.title.as_deref().unwrap_or("Unknown title"), info.title_id));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Download boxart").clicked() { self.start_artwork_download(ArtworkKind::Boxart); }
                     if ui.button("Download background").clicked() { self.start_artwork_download(ArtworkKind::Background); }
@@ -564,6 +570,16 @@ impl AuroraApp {
     }
 }
 
+fn artwork_result_is_current(
+    request_generation: u64,
+    current_generation: u64,
+    request_title_id: &str,
+    current_title_id: &str,
+) -> bool {
+    request_generation == current_generation &&
+        request_title_id.eq_ignore_ascii_case(current_title_id.trim())
+}
+
 fn slot_name(index: usize) -> &'static str {
     match index {
         0 => "Icon", 1 => "Banner", 2 => "Boxart", 3 => "Slot", 4 => "Background",
@@ -572,6 +588,27 @@ fn slot_name(index: usize) -> &'static str {
         13 => "Screenshot 9", 14 => "Screenshot 10", 15 => "Screenshot 11", 16 => "Screenshot 12",
         17 => "Screenshot 13", 18 => "Screenshot 14", 19 => "Screenshot 15", 20 => "Screenshot 16",
         21 => "Screenshot 17", 22 => "Screenshot 18", 23 => "Screenshot 19", _ => "Screenshot 20",
+    }
+}
+
+
+#[cfg(test)]
+mod artwork_result_tests {
+    use super::artwork_result_is_current;
+
+    #[test]
+    fn accepts_result_for_same_asset_and_title_id() {
+        assert!(artwork_result_is_current(4, 4, "4D5307E6", " 4d5307e6 "));
+    }
+
+    #[test]
+    fn rejects_result_for_replaced_asset() {
+        assert!(!artwork_result_is_current(4, 5, "4D5307E6", "4D5307E6"));
+    }
+
+    #[test]
+    fn rejects_result_for_changed_title_id() {
+        assert!(!artwork_result_is_current(4, 4, "4D5307E6", "4D5307E7"));
     }
 }
 
