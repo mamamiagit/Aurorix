@@ -44,7 +44,7 @@ public sealed class ContentDbUpdaterTests
         }
         finally
         {
-            if (File.Exists(path)) File.Delete(path);
+            CleanupDatabaseFiles(path);
         }
     }
 
@@ -65,7 +65,19 @@ public sealed class ContentDbUpdaterTests
         }
         finally
         {
-            if (File.Exists(path)) File.Delete(path);
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    private static void CleanupDatabaseFiles(string path)
+    {
+        string directory = Path.GetDirectoryName(path)!;
+        string baseName = Path.GetFileNameWithoutExtension(path);
+        foreach (string file in Directory.GetFiles(directory, $"{baseName}.backup-*.db").Append(path))
+        {
+            try { if (File.Exists(file)) File.Delete(file); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
