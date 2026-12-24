@@ -33,6 +33,7 @@
     <Compile Include="..\Aurorix.Tests\X360DbClientTests.cs" Link="X360DbClientTests.cs" />
     <Compile Include="..\Aurorix.Tests\XboxUnityClientTests.cs" Link="XboxUnityClientTests.cs" />
     <Compile Include="..\Aurorix.Tests\IgdbClientTests.cs" Link="IgdbClientTests.cs" />
+    <Compile Include="..\Aurorix.Tests\HttpContentReaderTests.cs" Link="HttpContentReaderTests.cs" />
   </ItemGroup>
 
 </Project>
