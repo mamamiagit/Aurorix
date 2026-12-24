@@ -100,6 +100,26 @@ public sealed class ContentDbBatchTests : IDisposable
     }
 
     [Fact]
+    public void PreviewBatch_ReportsEveryDuplicateRowThatApplyBatchWillUpdate()
+    {
+        using (var connection = Open(_dbPath))
+        {
+            Exec(connection, $@"INSERT INTO ContentItems (TitleId, TitleName)
+                VALUES ({HaloDecimal}, 'Halo 3 duplicate row')");
+        }
+
+        var changes = ContentDbUpdater.PreviewBatch(_dbPath, new[]
+        {
+            new ContentDbBatchItem("4D5307E6", HaloMeta()),
+        });
+
+        var halo = Assert.Single(changes);
+        Assert.Equal(15, halo.Changes.Count);
+        Assert.Equal(10, halo.Changes.Count(c => c.Table == "ContentItems"));
+        Assert.Equal(5, halo.Changes.Count(c => c.Table == "DvdCache"));
+    }
+
+    [Fact]
     public void PreviewBatch_ReportsDvdCacheChangesEvenWhenContentItemsAlreadyMatches()
     {
         using (var connection = Open(_dbPath))
