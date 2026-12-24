@@ -12,6 +12,11 @@ on:
         required: false
         type: string
 
+# Keep only the latest build for a given branch or pull request.
+concurrency:
+  group: aurorix-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # Build and pull-request jobs must never receive repository write access.
 permissions:
   contents: read
