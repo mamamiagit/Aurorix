@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace AuroraAssetTool.AssetFormat;
 
-public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue, string? Table = null);
+public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue, string? Table = null, int? RowIndex = null);
 
 /// <summary>Metadata fields this tool can write. Null/empty values mean "no value to offer". LiveRating is a 0-5 average; LiveRaters is a count when a provider supplies one.</summary>
 public sealed record ContentDbMetadata(
@@ -58,27 +58,29 @@ public static class ContentDbUpdater
             cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId";
             cmd.Parameters.AddWithValue("@titleId", titleId);
             using var reader = cmd.ExecuteReader();
+            int rowIndex = 0;
             while (reader.Read())
             {
-                AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), titleName, table);
-                AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), description, table);
-                AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), publisher, table);
-                AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer, table);
-                AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate, table);
+                rowIndex++;
+                AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), titleName, table, rowIndex);
+                AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), description, table, rowIndex);
+                AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), publisher, table, rowIndex);
+                AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer, table, rowIndex);
+                AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate, table, rowIndex);
                 if (hasLiveRating || hasLiveRaters)
                     AddRatingChanges(changes, reader, columns, 5,
-                        new ContentDbMetadata(null, null, null, null, null, liveRating, liveRaters), table);
+                        new ContentDbMetadata(null, null, null, null, null, liveRating, liveRaters), table, rowIndex);
             }
         }
 
         return changes;
     }
 
-    private static void AddIfChanged(List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue, string table)
+    private static void AddIfChanged(List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue, string table, int rowIndex)
     {
         if (string.IsNullOrWhiteSpace(newValue)) return; // never propose blanking a field
         if (string.Equals(oldValue?.Trim(), newValue.Trim(), StringComparison.Ordinal)) return;
-        changes.Add(new ContentDbFieldChange(field, oldValue, newValue, table));
+        changes.Add(new ContentDbFieldChange(field, oldValue, newValue, table, rowIndex));
     }
 
     /// <summary>
@@ -165,7 +167,7 @@ public static class ContentDbUpdater
         value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static void AddRatingChanges(List<ContentDbFieldChange> changes, SqliteDataReader reader,
-        HashSet<string> columns, int firstOptionalIndex, ContentDbMetadata metadata, string table)
+        HashSet<string> columns, int firstOptionalIndex, ContentDbMetadata metadata, string table, int rowIndex)
     {
         int index = firstOptionalIndex;
         if (columns.Contains("LiveRating"))
@@ -176,7 +178,7 @@ public static class ContentDbUpdater
                 (!double.TryParse(oldValue, System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double oldRating) ||
                  Math.Abs(oldRating - rating) > 0.0000001))
-                changes.Add(new ContentDbFieldChange("LiveRating", oldValue, FormatNumber(rating), table));
+                changes.Add(new ContentDbFieldChange("LiveRating", oldValue, FormatNumber(rating), table, rowIndex));
             index++;
         }
         if (columns.Contains("LiveRaters"))
@@ -187,7 +189,7 @@ public static class ContentDbUpdater
                 (!int.TryParse(oldValue, System.Globalization.NumberStyles.Integer,
                     System.Globalization.CultureInfo.InvariantCulture, out int oldRaters) ||
                  oldRaters != raters))
-                changes.Add(new ContentDbFieldChange("LiveRaters", oldValue, FormatNumber(raters), table));
+                changes.Add(new ContentDbFieldChange("LiveRaters", oldValue, FormatNumber(raters), table, rowIndex));
         }
     }
 
@@ -244,16 +246,18 @@ public static class ContentDbUpdater
                 cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate{optional} FROM \"{table}\" WHERE TitleId = @titleId";
                 cmd.Parameters.AddWithValue("@titleId", titleId);
                 using var reader = cmd.ExecuteReader();
+                int rowIndex = 0;
                 while (reader.Read())
                 {
+                    rowIndex++;
                     currentName ??= reader.IsDBNull(0) ? null : reader.GetString(0);
-                    AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), item.Metadata.TitleName, table);
-                    AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), item.Metadata.Description, table);
-                    AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), item.Metadata.Publisher, table);
-                    AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), item.Metadata.Developer, table);
-                    AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), item.Metadata.ReleaseDate, table);
+                    AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), item.Metadata.TitleName, table, rowIndex);
+                    AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), item.Metadata.Description, table, rowIndex);
+                    AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), item.Metadata.Publisher, table, rowIndex);
+                    AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), item.Metadata.Developer, table, rowIndex);
+                    AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), item.Metadata.ReleaseDate, table, rowIndex);
                     if (hasLiveRating || hasLiveRaters)
-                        AddRatingChanges(changes, reader, columns, 5, item.Metadata, table);
+                        AddRatingChanges(changes, reader, columns, 5, item.Metadata, table, rowIndex);
                 }
             }
 
