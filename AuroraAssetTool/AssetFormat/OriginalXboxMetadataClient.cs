@@ -239,7 +239,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             if (sheets.Count == 0)
                 return false;
 
-            var worksheetEntries = new List<ZipArchiveEntry>();
+            var worksheetEntries = archive.Entries
+                .Where(entry => entry.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
+                    && entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (worksheetEntries.Count == 0)
+                return false;
+
             foreach (var sheet in sheets)
             {
                 string? relationshipId = (string?)sheet.Attribute(officeRelationships + "id");
@@ -274,21 +280,21 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     !worksheetPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
                     return false;
 
-                var worksheetEntry = archive.GetEntry(worksheetPath);
-                if (worksheetEntry is null)
+                if (!worksheetEntries.Any(entry =>
+                    string.Equals(entry.FullName, worksheetPath, StringComparison.OrdinalIgnoreCase)))
                     return false;
+            }
 
+            // The lookup parser scans every worksheet part in this workbook package, including
+            // orphaned parts. Validate all of them so a malformed extra part cannot break lookup.
+            foreach (var worksheetEntry in worksheetEntries)
+            {
                 using var stream = worksheetEntry.Open();
                 var worksheet = XDocument.Load(stream);
                 if (worksheet.Root?.Name != spreadsheet + "worksheet" ||
                     worksheet.Root.Element(spreadsheet + "sheetData") is null)
                     return false;
-
-                worksheetEntries.Add(worksheetEntry);
             }
-
-            if (worksheetEntries.Count == 0)
-                return false;
 
             var sharedStringsEntry = archive.GetEntry("xl/sharedStrings.xml");
             if (sharedStringsEntry is not null)
