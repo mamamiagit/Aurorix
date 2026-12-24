@@ -3,6 +3,22 @@
 Aurorix is in **beta**. Versions read X.Y.Z: X stays at 0 until the first stable
 release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
 
+## 0.9.0
+- Harden artwork and database writes. Preserve unchanged artwork slots, validate texture headers,
+  use unique temporary files, and flush completed asset saves to disk.
+- Protect SQLite edits with quoted identifiers, stale-row checks, and automatic backups created
+  through SQLite's backup API.
+- Make settings writes atomic and improve splash-screen shutdown handling.
+- Add more precise Title ID and IGDB input validation, and avoid assigning approximate XboxUnity
+  search results to the wrong game.
+- Improve storage error messages with recovery guidance for disconnected drives, missing paths,
+  access failures, locked files, and damaged or unsupported data.
+- Improve metadata previews by identifying the actual SQLite row IDs affected, including duplicate
+  Title IDs across the relevant tables.
+- Build and execute the Original Xbox metadata integration smoke tests in CI. Keep default
+  workflow token permissions read-only and isolate release publishing in a write-enabled job.
+- Rename the automated test projects and folders to Aurorix and refresh the project documentation.
+
 ## 0.8.1
 - Fix Original Xbox synopsis matching for regional title suffixes and alternate title/name headers.
   Matching entries across workbook worksheets are merged so a sparse regional row cannot hide
@@ -43,8 +59,8 @@ release (1.0.0), Y = features and bug fixes, Z = tiny tweaks.
   longer blocks you. It opens as empty, the app says so, and replacing an image repairs it.
   Screenshots that were already saved completely are kept.
 - Saving now writes to a temporary file first and swaps it in, so an interrupted save can no
-  longer leave a broken `.asset` behind. A leftover `.tmp` file is harmless and is cleaned up on
-  the next save.
+  longer leave a broken `.asset` behind. A leftover `.tmp` file is harmless and is cleaned up
+  on the next save.
 - Images wider or taller than 8,192 pixels are refused with a clear message instead of being
   saved at the wrong size.
 
