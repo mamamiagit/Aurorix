@@ -7,7 +7,7 @@ pub struct DatabaseColumn { pub name: String, pub data_type: String, pub not_nul
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabasePage { pub columns: Vec<String>, pub row_ids: Vec<i64>, pub rows: Vec<Vec<Option<String>>>, pub total_rows: u64 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MetadataChange { pub table: String, pub field: String, pub old_value: Option<String>, pub new_value: String }
+pub struct MetadataChange { pub table: String, pub row_id: i64, pub field: String, pub old_value: Option<String>, pub new_value: String }
 #[derive(Clone, Debug, Default)]
 pub struct GameMetadata {
     pub title_name: Option<String>, pub description: Option<String>, pub publisher: Option<String>,
@@ -85,18 +85,32 @@ impl ContentDatabase {
         let mut updated = 0usize;
         for (row_index, row_id) in current.row_ids.iter().enumerate() {
             let mut sets = Vec::new();
+            let mut concurrency = Vec::new();
             let mut values = Vec::<Option<String>>::new();
+            let mut original_values = Vec::<Option<String>>::new();
             for (column_index, column) in current.columns.iter().enumerate() {
                 if original.rows[row_index][column_index] != current.rows[row_index][column_index] {
                     sets.push(format!("{} = ?", quote_identifier(column)));
+                    concurrency.push(format!("{} IS ?", quote_identifier(column)));
                     values.push(current.rows[row_index][column_index].clone());
+                    original_values.push(original.rows[row_index][column_index].clone());
                 }
             }
             if sets.is_empty() { continue; }
-            let sql = format!("UPDATE {} SET {} WHERE rowid = ?", quote_identifier(table), sets.join(", "));
+            let sql = format!(
+                "UPDATE {} SET {} WHERE rowid = ? AND {}",
+                quote_identifier(table), sets.join(", "), concurrency.join(" AND ")
+            );
             let mut refs = values.iter().map(|value| value as &dyn rusqlite::ToSql).collect::<Vec<_>>();
             refs.push(row_id as &dyn rusqlite::ToSql);
-            updated += tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+            refs.extend(original_values.iter().map(|value| value as &dyn rusqlite::ToSql));
+            let affected = tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+            if affected != 1 {
+                return Err(AssetError::Database(format!(
+                    "row {row_id} in table '{table}' changed after it was loaded; reload before saving"
+                )));
+            }
+            updated += affected;
         }
         tx.commit().map_err(db_error)?;
         Ok(updated)
@@ -118,13 +132,21 @@ impl ContentDatabase {
             for field in ["TitleName", "Description", "Publisher", "Developer", "ReleaseDate"] {
                 if !available.contains(field) { continue; }
                 let Some(new_value) = metadata_value(metadata, field).filter(|v| !v.trim().is_empty()) else { continue };
-                let sql = format!("SELECT {} FROM {} WHERE \"TitleId\"=?1 LIMIT 1", quote_identifier(field), quote_identifier(table));
-                let old: Option<String> = self.connection.query_row(&sql, [title_id], |row| row.get(0)).optional().map_err(db_error)?.flatten();
-                if old.as_deref().map(str::trim) != Some(new_value.trim()) {
-                    changes.push(MetadataChange { table: table.to_owned(), field: field.to_owned(), old_value: old, new_value: new_value.to_owned() });
+                let sql = format!("SELECT rowid, {} FROM {} WHERE \"TitleId\"=?1", quote_identifier(field), quote_identifier(table));
+                let mut statement = self.connection.prepare(&sql).map_err(db_error)?;
+                let rows = statement.query_map([title_id], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+                }).map_err(db_error)?;
+                for row in rows {
+                    let (row_id, old) = row.map_err(db_error)?;
+                    if old.as_deref().map(str::trim) != Some(new_value.trim()) {
+                        changes.push(MetadataChange {
+                            table: table.to_owned(), row_id, field: field.to_owned(),
+                            old_value: old, new_value: new_value.to_owned()
+                        });
+                    }
                 }
             }
-            break;
         }
         Ok(changes)
     }
@@ -158,9 +180,8 @@ impl ContentDatabase {
                 values.push(title_id.to_string());
                 let sql = format!("UPDATE {} SET {} WHERE \"TitleId\" = ?", quote_identifier(table), sets.join(", "));
                 let refs = values.iter().map(|v| v as &dyn rusqlite::ToSql).collect::<Vec<_>>();
-                updated = tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
+                updated += tx.execute(&sql, rusqlite::params_from_iter(refs)).map_err(db_error)?;
             }
-            break;
         }
         tx.commit().map_err(db_error)?;
         Ok(updated)
