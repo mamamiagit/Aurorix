@@ -20,6 +20,7 @@ enum OnlineResult {
 struct AuroraApp {
     active_tab: AppTab,
     asset: Option<AssetFile>,
+    asset_dirty: bool,
     asset_generation: u64,
     selected_slot: usize,
     preview: Option<egui::TextureHandle>,
@@ -103,12 +104,25 @@ impl AuroraApp {
     }
 
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if self.asset_dirty {
+            let choice = rfd::MessageDialog::new()
+                .set_title("Unsaved asset changes")
+                .set_description("The current asset has unsaved changes. Discard them and open another asset?")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show();
+            if choice != rfd::MessageDialogResult::Yes {
+                self.status = "Opening another asset was cancelled. Your changes were kept.".into();
+                return;
+            }
+        }
+
         match std::fs::File::open(&path)
             .map_err(aurora_core::AssetError::from)
             .and_then(AssetFile::read)
         {
             Ok(asset) => {
                 self.asset = Some(asset);
+                self.asset_dirty = false;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = format!("Loaded {}", path.display());
                 self.refresh_preview(ctx);
@@ -135,7 +149,10 @@ impl AuroraApp {
             });
         match result {
             Ok(()) => match replace_file(&temp, &path) {
-                Ok(()) => self.status = format!("Saved {}", path.display()),
+                Ok(()) => {
+                    self.asset_dirty = false;
+                    self.status = format!("Saved {}", path.display());
+                },
                 Err(error) => {
                     let _ = std::fs::remove_file(&temp);
                     self.status = format!("Save failed: {error}");
@@ -165,6 +182,7 @@ impl AuroraApp {
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
+                self.asset_dirty = true;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = format!(
                     "Encoded {}x{} image into slot {}",
@@ -424,6 +442,7 @@ impl AuroraApp {
                                     self.compression.texture_mode(),
                                 ) {
                                     Ok(()) => {
+                                        self.asset_dirty = true;
                                         self.online_status =
                                             "Artwork encoded into the requested asset slot.".into();
                                         self.refresh_preview(ctx);
