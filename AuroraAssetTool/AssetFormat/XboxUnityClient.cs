@@ -32,7 +32,9 @@ public sealed class XboxUnityClient : IDisposable
     public async Task<List<CoverInfo>> GetCoversAsync(string titleId)
     {
         string url = $"{_baseUrl}/CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}";
+        WriteUiTestDiagnostic($"XboxUnity request: {url}");
         using var response = await _http.GetAsync(url);
+        WriteUiTestDiagnostic($"XboxUnity response: {(int)response.StatusCode} {response.StatusCode}");
         response.EnsureSuccessStatusCode();
 
         await using var stream = await response.Content.ReadAsStreamAsync();
