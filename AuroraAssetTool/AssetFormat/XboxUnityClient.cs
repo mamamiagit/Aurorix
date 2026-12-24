@@ -32,9 +32,7 @@ public sealed class XboxUnityClient : IDisposable
     public async Task<List<CoverInfo>> GetCoversAsync(string titleId)
     {
         string url = $"{_baseUrl}/CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}";
-        WriteUiTestDiagnostic($"XboxUnity request: {url}");
         using var response = await _http.GetAsync(url);
-        WriteUiTestDiagnostic($"XboxUnity response: {(int)response.StatusCode} {response.StatusCode}");
         response.EnsureSuccessStatusCode();
 
         await using var stream = await response.Content.ReadAsStreamAsync();
@@ -55,17 +53,7 @@ public sealed class XboxUnityClient : IDisposable
 
             results.Add(new CoverInfo(coverId, rating, official, username, fileSizeKb, uploaded));
         }
-
-        WriteUiTestDiagnostic($"XboxUnity cover count: {results.Count}");
         return results;
-    }
-
-    private static void WriteUiTestDiagnostic(string message)
-    {
-        string? path = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_DIAGNOSTIC_PATH");
-        if (string.IsNullOrWhiteSpace(path)) return;
-        try { File.AppendAllText(path, message + Environment.NewLine); }
-        catch { }
     }
 
     private static int TryGetInt(JsonElement item, string field)
