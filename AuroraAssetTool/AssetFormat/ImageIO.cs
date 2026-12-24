@@ -18,6 +18,7 @@ public static class ImageIO
     public const int AuroraCoverHeight = 600;
 
     private const int MaxAssetImageDimension = 8192;
+    private const long MaxAssetImagePixels = 32L * 1024 * 1024;
     private static readonly string[] SupportedExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif" };
 
     private static void ValidateDimensions(int width, int height, string source)
@@ -27,6 +28,13 @@ public static class ImageIO
             throw new InvalidDataException(
                 $"Image '{source}' has unsupported dimensions {width}x{height}. " +
                 $"Asset images must be between 1 and {MaxAssetImageDimension} pixels on each side.");
+        }
+
+        long pixelCount = (long)width * height;
+        if (pixelCount > MaxAssetImagePixels)
+        {
+            throw new InvalidDataException(
+                $"Image '{source}' contains {pixelCount:N0} pixels, exceeding the {MaxAssetImagePixels:N0}-pixel safety limit.");
         }
     }
 
