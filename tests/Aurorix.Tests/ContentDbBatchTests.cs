@@ -100,6 +100,22 @@ public sealed class ContentDbBatchTests : IDisposable
     }
 
     [Fact]
+    public void PreviewChanges_ReportsEveryDuplicateRowThatApplyChangesWillUpdate()
+    {
+        using (var connection = Open(_dbPath))
+        {
+            Exec(connection, $@"INSERT INTO ContentItems (TitleId, TitleName)
+                VALUES ({HaloDecimal}, 'Halo 3 duplicate row')");
+        }
+
+        var changes = ContentDbUpdater.PreviewChanges(_dbPath, "4D5307E6",
+            "Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
+
+        Assert.Equal(15, changes.Count);
+        Assert.Contains(changes, change => change.Table == "ContentItems" && change.RowIndex == 2);
+    }
+
+    [Fact]
     public void PreviewBatch_ReportsEveryDuplicateRowThatApplyBatchWillUpdate()
     {
         using (var connection = Open(_dbPath))
