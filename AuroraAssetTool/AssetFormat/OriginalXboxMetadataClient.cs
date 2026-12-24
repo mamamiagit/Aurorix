@@ -310,3 +310,29 @@ public static class MetadataFallbackPolicy
     public static string? FirstAvailable(string? preferred, string? fallback) =>
         !string.IsNullOrWhiteSpace(preferred) ? preferred : fallback;
 }
+
+
+/// <summary>Calculates batch lookup diagnostics without counting one game twice when both
+/// metadata providers fail for the same Title ID.</summary>
+public static class MetadataLookupDiagnostics
+{
+    public static int CountGamesWithErrors(IReadOnlyList<bool> originalXboxFailures, IReadOnlyList<bool> x360DbFailures)
+    {
+        ArgumentNullException.ThrowIfNull(originalXboxFailures);
+        ArgumentNullException.ThrowIfNull(x360DbFailures);
+        if (originalXboxFailures.Count != x360DbFailures.Count)
+            throw new ArgumentException("Provider failure lists must have the same number of entries.");
+
+        int count = 0;
+        for (int i = 0; i < originalXboxFailures.Count; i++)
+            if (originalXboxFailures[i] || x360DbFailures[i]) count++;
+        return count;
+    }
+
+    public static int CountNotFoundGames(int totalGames, int matchedGames, int gamesWithErrors)
+    {
+        if (totalGames < 0 || matchedGames < 0 || gamesWithErrors < 0 || matchedGames + gamesWithErrors > totalGames)
+            throw new ArgumentOutOfRangeException(nameof(totalGames), "Lookup counts must be non-negative and cannot exceed the total game count.");
+        return totalGames - matchedGames - gamesWithErrors;
+    }
+}
