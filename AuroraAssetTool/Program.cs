@@ -35,7 +35,9 @@ internal static class Program
                     $"Args: {string.Join(" | ", args)}{Environment.NewLine}" +
                     $"APPDATA: {Environment.GetEnvironmentVariable("APPDATA")}{Environment.NewLine}" +
                     $"XboxUnity: {xboxUnityBaseUrl ?? "<null>"}{Environment.NewLine}" +
+                    $"XboxUnity client created: {xboxUnity is not null}{Environment.NewLine}" +
                     $"X360Db: {x360DbBaseUrl ?? "<null>"}{Environment.NewLine}" +
+                    $"X360Db client created: {x360Db is not null}{Environment.NewLine}" +
                     $"Settings directory: {Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY") ?? "<null>"}{Environment.NewLine}");
             }
 
