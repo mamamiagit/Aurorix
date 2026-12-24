@@ -1,5 +1,5 @@
 use crate::{AssetError, Result};
-use rusqlite::{params, types::ValueRef, Connection};
+use rusqlite::{params, types::{Value, ValueRef}, Connection};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -9,12 +9,23 @@ pub struct DatabaseColumn {
     pub not_null: bool,
     pub primary_key: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DatabaseValueType {
+    Null,
+    Integer,
+    Real,
+    Text,
+    Blob,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabasePage {
     pub columns: Vec<String>,
+    pub column_types: Vec<String>,
     pub row_ids: Vec<i64>,
     pub rows: Vec<Vec<Option<String>>>,
     pub blob_cells: Vec<Vec<bool>>,
+    pub value_types: Vec<Vec<DatabaseValueType>>,
     pub total_rows: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +117,10 @@ impl ContentDatabase {
             .iter()
             .map(|column| column.name.clone())
             .collect::<Vec<_>>();
+        let column_types = columns
+            .iter()
+            .map(|column| column.data_type.clone())
+            .collect::<Vec<_>>();
         let mut statement = self
             .connection
             .prepare(&format!("SELECT rowid, * FROM {quoted} LIMIT ?1 OFFSET ?2"))
@@ -116,20 +131,24 @@ impl ContentDatabase {
                 let row_id = row.get::<_, i64>(0)?;
                 let mut values = Vec::with_capacity(width);
                 let mut blob_cells = Vec::with_capacity(width);
+                let mut value_types = Vec::with_capacity(width);
                 for index in 0..width {
-                    let (value, is_blob) = match row.get_ref(index + 1)? {
-                        ValueRef::Null => (None, false),
-                        ValueRef::Integer(v) => (Some(v.to_string()), false),
-                        ValueRef::Real(v) => (Some(v.to_string()), false),
-                        ValueRef::Text(v) => (Some(String::from_utf8_lossy(v).into_owned()), false),
-                        ValueRef::Blob(v) => {
-                            (Some(format!("<{} bytes of binary data>", v.len())), true)
-                        }
+                    let (value, is_blob, value_type) = match row.get_ref(index + 1)? {
+                        ValueRef::Null => (None, false, DatabaseValueType::Null),
+                        ValueRef::Integer(v) => (Some(v.to_string()), false, DatabaseValueType::Integer),
+                        ValueRef::Real(v) => (Some(v.to_string()), false, DatabaseValueType::Real),
+                        ValueRef::Text(v) => (Some(String::from_utf8_lossy(v).into_owned()), false, DatabaseValueType::Text),
+                        ValueRef::Blob(v) => (
+                            Some(format!("<{} bytes of binary data>", v.len())),
+                            true,
+                            DatabaseValueType::Blob,
+                        ),
                     };
                     values.push(value);
                     blob_cells.push(is_blob);
+                    value_types.push(value_type);
                 }
-                Ok((row_id, values, blob_cells))
+                Ok((row_id, values, blob_cells, value_types))
             })
             .map_err(db_error)?;
         let records = records
@@ -138,16 +157,20 @@ impl ContentDatabase {
         let mut row_ids = Vec::with_capacity(records.len());
         let mut rows = Vec::with_capacity(records.len());
         let mut blob_cells = Vec::with_capacity(records.len());
-        for (row_id, values, blobs) in records {
+        let mut value_types = Vec::with_capacity(records.len());
+        for (row_id, values, blobs, types) in records {
             row_ids.push(row_id);
             rows.push(values);
             blob_cells.push(blobs);
+            value_types.push(types);
         }
         Ok(DatabasePage {
             columns: names,
+            column_types,
             row_ids,
             rows,
             blob_cells,
+            value_types,
             total_rows,
         })
     }
@@ -164,8 +187,12 @@ impl ContentDatabase {
             || original.row_ids != current.row_ids
             || original.rows.len() != current.rows.len()
             || original.blob_cells != current.blob_cells
+            || original.column_types != current.column_types
+            || original.value_types != current.value_types
             || original.blob_cells.len() != original.rows.len()
             || current.blob_cells.len() != current.rows.len()
+            || original.value_types.len() != original.rows.len()
+            || current.value_types.len() != current.rows.len()
             || original
                 .rows
                 .iter()
@@ -180,6 +207,14 @@ impl ContentDatabase {
                 .any(|row| row.len() != original.columns.len())
             || current
                 .blob_cells
+                .iter()
+                .any(|row| row.len() != current.columns.len())
+            || original
+                .value_types
+                .iter()
+                .any(|row| row.len() != original.columns.len())
+            || current
+                .value_types
                 .iter()
                 .any(|row| row.len() != current.columns.len())
         {
@@ -192,8 +227,8 @@ impl ContentDatabase {
         for (row_index, row_id) in current.row_ids.iter().enumerate() {
             let mut sets = Vec::new();
             let mut concurrency = Vec::new();
-            let mut values = Vec::<Option<String>>::new();
-            let mut original_values = Vec::<Option<String>>::new();
+            let mut values = Vec::<Value>::new();
+            let mut original_values = Vec::<Value>::new();
             for (column_index, column) in current.columns.iter().enumerate() {
                 let original_value = original.rows[row_index][column_index].clone();
                 let current_value = current.rows[row_index][column_index].clone();
@@ -205,13 +240,23 @@ impl ContentDatabase {
                         )));
                     }
                     sets.push(format!("{} = ?", quote_identifier(column)));
-                    values.push(current_value);
+                    values.push(cell_to_sql_value(
+                        current_value.as_deref(),
+                        original.value_types[row_index][column_index],
+                        &original.column_types[column_index],
+                        column,
+                    )?);
                 }
-                // Compare every non-binary column, not just edited cells, so an external
-                // change elsewhere in the row cannot be silently overwritten.
+                // Compare every non-binary column using its original SQLite storage class, not
+                // a textified value, so numeric values and concurrent edits remain intact.
                 if !is_blob {
                     concurrency.push(format!("{} IS ?", quote_identifier(column)));
-                    original_values.push(original_value);
+                    original_values.push(cell_to_sql_value(
+                        original_value.as_deref(),
+                        original.value_types[row_index][column_index],
+                        &original.column_types[column_index],
+                        column,
+                    )?);
                 }
             }
             if sets.is_empty() {
@@ -392,6 +437,57 @@ impl ContentDatabase {
         }
         tx.commit().map_err(db_error)?;
         Ok(updated)
+    }
+}
+
+fn cell_to_sql_value(
+    value: Option<&str>,
+    original_type: DatabaseValueType,
+    declared_type: &str,
+    column: &str,
+) -> Result<Value> {
+    let Some(value) = value else {
+        return Ok(Value::Null);
+    };
+
+    let declared = declared_type.to_ascii_uppercase();
+    let parse_integer = || {
+        value.parse::<i64>().map(Value::Integer).map_err(|_| {
+            AssetError::Database(format!("column '{column}' requires a valid integer"))
+        })
+    };
+    let parse_real = || {
+        value.parse::<f64>().map(Value::Real).map_err(|_| {
+            AssetError::Database(format!("column '{column}' requires a valid number"))
+        })
+    };
+
+    match original_type {
+        DatabaseValueType::Null => {
+            if declared.contains("INT") {
+                parse_integer()
+            } else if declared.contains("REAL")
+                || declared.contains("FLOA")
+                || declared.contains("DOUB")
+            {
+                parse_real()
+            } else if declared.contains("NUM") {
+                value
+                    .parse::<i64>()
+                    .map(Value::Integer)
+                    .or_else(|_| value.parse::<f64>().map(Value::Real))
+                    .or_else(|_| Ok(Value::Text(value.to_owned())))
+                    .map_err(|_| AssetError::Database(format!("invalid value for column '{column}'")))
+            } else {
+                Ok(Value::Text(value.to_owned()))
+            }
+        }
+        DatabaseValueType::Integer => parse_integer(),
+        DatabaseValueType::Real => parse_real(),
+        DatabaseValueType::Text => Ok(Value::Text(value.to_owned())),
+        DatabaseValueType::Blob => Err(AssetError::Database(format!(
+            "binary column '{column}' cannot be edited in the table grid"
+        ))),
     }
 }
 
