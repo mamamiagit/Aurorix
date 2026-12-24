@@ -135,7 +135,8 @@ public sealed class X360DbClient : IDisposable
                 }.Uri;
             }
 
-            if (artworkUri.Scheme != Uri.UriSchemeHttps)
+            if (artworkUri.Scheme != Uri.UriSchemeHttps ||
+                !artworkUri.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase))
                 return null;
 
             return await _http.GetByteArrayAsync(artworkUri);
