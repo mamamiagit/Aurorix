@@ -1046,7 +1046,7 @@ public sealed class MainForm : Form
         {
             _loadedCoverFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedCoverPath = assetPath;
-            _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
+            SetPreviewImage(_coverPreview, _loadedCoverFile.GetImage(AssetType.Boxart));
             _coverStatusLabel.Text = damaged ? DamagedFileNote : _coverPreview.Image is null ? "No boxart set yet." : "Loaded.";
         }
         catch (Exception ex)
@@ -1084,7 +1084,7 @@ public sealed class MainForm : Form
             {
                 if (!ReferenceEquals(final, loaded)) final.Dispose();
             }
-            _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
+            SetPreviewImage(_coverPreview, _loadedCoverFile.GetImage(AssetType.Boxart));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
@@ -1147,7 +1147,7 @@ public sealed class MainForm : Form
         {
             _loadedBackgroundFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedBackgroundPath = assetPath;
-            _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
+            SetPreviewImage(_backgroundPreview, _loadedBackgroundFile.GetImage(AssetType.Background));
             _backgroundStatusLabel.Text = damaged ? DamagedFileNote : _backgroundPreview.Image is null ? "No background set yet." : "Loaded.";
         }
         catch (Exception ex)
@@ -1175,7 +1175,7 @@ public sealed class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedBackgroundFile.ReplaceImage(AssetType.Background, newImage, _useCompression);
-            _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
+            SetPreviewImage(_backgroundPreview, _loadedBackgroundFile.GetImage(AssetType.Background));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
             _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
@@ -1260,8 +1260,8 @@ public sealed class MainForm : Form
         {
             _loadedIconBannerFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedIconBannerPath = assetPath;
-            _iconPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Icon);
-            _bannerPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Banner);
+            SetPreviewImage(_iconPreview, _loadedIconBannerFile.GetImage(AssetType.Icon));
+            SetPreviewImage(_bannerPreview, _loadedIconBannerFile.GetImage(AssetType.Banner));
             SelectIconOrBanner(AssetType.Icon);
             _iconBannerStatusLabel.Text = damaged ? DamagedFileNote : "Loaded.";
         }
@@ -1294,7 +1294,7 @@ public sealed class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
-            preview.Image = _loadedIconBannerFile.GetImage(type);
+            SetPreviewImage(preview, _loadedIconBannerFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
@@ -1386,7 +1386,7 @@ public sealed class MainForm : Form
     {
         if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0) return;
         var type = ScreenshotTypeForIndex(_screenshotSelector.SelectedIndex);
-        _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
+        SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
         _screenshotStatusLabel.Text = _screenshotPreview.Image is null ? "Empty slot." : "Loaded.";
     }
 
@@ -1412,7 +1412,7 @@ public sealed class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
-            _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
+            SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
             _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
@@ -1803,9 +1803,7 @@ public sealed class MainForm : Form
             if (_loadedCoverPath == primaryAssetPath)
             {
                 _loadedCoverFile = assetFile;
-                var previousCoverPreview = _coverPreview.Image;
-                _coverPreview.Image = assetFile.GetImage(AssetType.Boxart);
-                previousCoverPreview?.Dispose();
+                SetPreviewImage(_coverPreview, assetFile.GetImage(AssetType.Boxart));
                 _coverStatusLabel.Text = "Updated from Online Assets.";
             }
 
@@ -2434,6 +2432,30 @@ public sealed class MainForm : Form
     /// specific control without affecting anything else - used on the TabControl so its
     /// BackColor actually governs the header strip instead of being silently overridden by the
     /// current OS theme.</summary>
+    /// <summary>Replaces a preview image and releases the previous decoded bitmap.</summary>
+    private static void SetPreviewImage(PictureBox preview, Image? image)
+    {
+        Image? previous = preview.Image;
+        preview.Image = image;
+        if (!ReferenceEquals(previous, image))
+            previous?.Dispose();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            SetPreviewImage(_coverPreview, null);
+            SetPreviewImage(_backgroundPreview, null);
+            SetPreviewImage(_iconPreview, null);
+            SetPreviewImage(_bannerPreview, null);
+            SetPreviewImage(_screenshotPreview, null);
+            SetPreviewImage(_slidePreview, null);
+            ClearSidebarThumbnails();
+        }
+        base.Dispose(disposing);
+    }
+
     private static class NativeMethods
     {
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
