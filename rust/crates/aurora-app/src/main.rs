@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
 
 enum OnlineResult {
     Info(Option<GameInfo>),
-    Artwork(Option<Vec<u8>>),
+    Artwork(Option<Vec<u8>>, usize),
     IgdbScreenshots(Vec<String>),
 }
 
@@ -147,10 +147,16 @@ impl AuroraApp {
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
         let id = self.title_id.clone();
+        let destination_slot = match kind {
+            ArtworkKind::Icon => 0,
+            ArtworkKind::Banner => 1,
+            ArtworkKind::Boxart => 2,
+            ArtworkKind::Background => 4,
+        };
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.download_artwork(&id, kind))
-                .map(OnlineResult::Artwork).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, destination_slot)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -176,11 +182,12 @@ impl AuroraApp {
         let Some(image_id) = self.igdb_screenshots.get(self.igdb_selected).cloned() else { return };
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
+        let destination_slot = self.selected_slot;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
-                .map(|bytes| OnlineResult::Artwork(Some(bytes))).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(Some(bytes), destination_slot)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -192,7 +199,7 @@ impl AuroraApp {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = XboxUnityClient::new().and_then(|client| client.download_icon(&id))
-                .map(OnlineResult::Artwork).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, 0)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -229,14 +236,14 @@ impl AuroraApp {
                 };
                 self.online_rx = None;
             }
-            Ok(Ok(OnlineResult::Artwork(bytes))) => {
+            Ok(Ok(OnlineResult::Artwork(bytes, destination_slot))) => {
                 self.online_rx = None;
                 match bytes {
                     Some(bytes) => match image::load_from_memory(&bytes) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
-                                match asset.replace_image(self.selected_slot, &image.to_rgba8(), self.compression.texture_mode()) {
-                                    Ok(()) => { self.online_status = "Artwork encoded into the selected asset slot.".into(); self.refresh_preview(ctx); }
+                                match asset.replace_image(destination_slot, &image.to_rgba8(), self.compression.texture_mode()) {
+                                    Ok(()) => { self.online_status = "Artwork encoded into the requested asset slot.".into(); self.refresh_preview(ctx); }
                                     Err(error) => self.online_status = format!("Could not encode artwork: {error}"),
                                 }
                             } else { self.online_status = "Open an asset file before importing artwork.".into(); }
@@ -454,7 +461,7 @@ impl AuroraApp {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
                         Ok(changes) => {
-                            self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{}: {:?} → {}", c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) };
+                            self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{} row {}: {} {:?} → {}", c.table, c.row_id, c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) };
                             self.metadata_preview = changes;
                         }
                         Err(error) => { self.metadata_preview.clear(); self.db_status = error.to_string(); }
