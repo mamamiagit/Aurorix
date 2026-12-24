@@ -42,8 +42,12 @@ public sealed class X360DbClientTests
         Assert.True(marketplaceRequest.IsDefaultPort);
     }
 
-    [Fact]
-    public async Task MarketplaceArtworkFallbackRejectsUntrustedHosts()
+    [Theory]
+    [InlineData("https://example.com/art.jpg")]
+    [InlineData("https://download.xbox.com:8443/art.jpg")]
+    [InlineData("https://user@download.xbox.com/art.jpg")]
+    [InlineData("http://download.xbox.com:8080/art.jpg")]
+    public async Task MarketplaceArtworkFallbackRejectsUntrustedHostsAndPorts(string artworkUrl)
     {
         bool externalRequestMade = false;
         using var client = new X360DbClient(
@@ -55,9 +59,10 @@ public sealed class X360DbClientTests
                 if (uri.Host == "fixture-primary.test" && uri.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
-                        Content = new StringContent("{\"artwork\":{\"boxart\":\"https://example.com/art.jpg\"}}")
+                        Content = new StringContent($"{{\"artwork\":{{\"boxart\":\"{artworkUrl}\"}}}}")
                     };
-                if (uri.Host == "example.com") externalRequestMade = true;
+                if (uri.Host == "example.com" || uri.Host == "download.xbox.com")
+                    externalRequestMade = true;
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             }));
 
