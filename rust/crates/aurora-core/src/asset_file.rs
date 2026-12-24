@@ -226,6 +226,10 @@ impl AssetFile {
             next.extend_from_slice(bytes);
         }
         self.image_data = next;
+        // Read descriptor fields before moving the descriptor into the slot.
+        let c0 = (u32::from(texture.pitch) << 22) | 2;
+        let c1 = (u32::from(texture.endian) << 6) | u32::from(texture.format);
+        let c2 = (u32::from(texture.height.saturating_sub(1)) << 13) | u32::from(texture.width.saturating_sub(1));
         let slot = &mut self.slots[index];
         slot.has_image = true;
         slot.image_data_index = new_offset;
@@ -235,9 +239,6 @@ impl AssetFile {
         slot.raw[0..4].copy_from_slice(&new_offset.to_be_bytes());
         slot.raw[4..8].copy_from_slice(&slot.image_data_length.to_be_bytes());
         slot.raw[16..20].copy_from_slice(&1u32.to_be_bytes());
-        let c0 = (u32::from(texture.pitch) << 22) | 2;
-        let c1 = (u32::from(texture.endian) << 6) | u32::from(texture.format);
-        let c2 = (u32::from(texture.height.saturating_sub(1)) << 13) | u32::from(texture.width.saturating_sub(1));
         slot.raw[40..44].copy_from_slice(&c0.to_be_bytes());
         slot.raw[44..48].copy_from_slice(&c1.to_be_bytes());
         slot.raw[48..52].copy_from_slice(&c2.to_be_bytes());
