@@ -1781,7 +1781,7 @@ public sealed class MainForm : Form
         try
         {
             var covers = await _xboxUnity.GetCoversAsync(titleId);
-            if (IsDisposed || searchGeneration != _coverSearchGeneration) return;
+            if (IsDisposed || Disposing || searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
@@ -1802,7 +1802,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (IsDisposed || searchGeneration != _coverSearchGeneration) return;
+            if (IsDisposed || Disposing || searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
@@ -1865,18 +1865,18 @@ public sealed class MainForm : Form
 
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
     {
-        if (IsDisposed || box.IsDisposed) return;
+        if (IsDisposed || Disposing || box.IsDisposed) return;
 
         bool entered = false;
         try
         {
             await _sidebarThumbnailThrottle.WaitAsync();
             entered = true;
-            if (IsDisposed || box.IsDisposed) return;
+            if (IsDisposed || Disposing || box.IsDisposed) return;
 
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
             var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
-            if (box.IsDisposed || IsDisposed)
+            if (box.IsDisposed || IsDisposed || Disposing)
             {
                 image.Dispose();
                 return;
@@ -1923,7 +1923,7 @@ public sealed class MainForm : Form
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
             var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
-            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
+            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed || Disposing)
             {
                 image.Dispose();
                 return;
@@ -1933,7 +1933,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed)
+            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed && !Disposing)
                 _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
         }
     }
