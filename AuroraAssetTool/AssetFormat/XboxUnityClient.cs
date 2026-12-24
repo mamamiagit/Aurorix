@@ -15,11 +15,16 @@ public sealed class XboxUnityClient : IDisposable
 {
     private const string ProductionBaseUrl = "http://xboxunity.net/Resources/Lib";
     private readonly string _baseUrl;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _http;
 
     public XboxUnityClient(Uri? baseUri = null)
     {
         _baseUrl = (baseUri?.ToString() ?? ProductionBaseUrl).TrimEnd('/');
+        _http = new HttpClient(
+            baseUri?.IsLoopback == true ? new HttpClientHandler { UseProxy = false } : new HttpClientHandler())
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
 
