@@ -71,7 +71,7 @@ public sealed partial class MainForm : Form
     private readonly ToolTip _tooltips = new();
     // The Online Assets tab has ONE status line; these two names just point at it.
     private Label _x360DbStatusLabel => _onlineStatusLabel;
-    private readonly XboxUnityClient _xboxUnity = new();
+    private readonly XboxUnityClient _xboxUnity;
     private readonly X360DbClient _x360Db = new();
     private readonly OriginalXboxMetadataClient _originalXbox = new();
     private Label _igdbStatusLabel => _onlineStatusLabel;
@@ -91,9 +91,10 @@ public sealed partial class MainForm : Form
     private SqliteTableEditor? _dbEditor;
     private DataTable? _dbCurrentTable;
 
-    public MainForm(AppSettings settings)
+    public MainForm(AppSettings settings, XboxUnityClient? xboxUnityClient = null)
     {
         _settings = settings;
+        _xboxUnity = xboxUnityClient ?? new XboxUnityClient();
         _darkMode = settings.DarkMode;
         _autoResizeCoverArt = settings.AutoResizeCoverArt;
         _useCompression = settings.UseCompression;
@@ -1582,7 +1583,7 @@ public sealed partial class MainForm : Form
         // --- Covers (XboxUnity) ---
         var searchRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         searchRow.Controls.Add(Heading("Covers (XboxUnity)"));
-        var searchButton = new Button { Text = "Search Covers", AutoSize = true };
+        var searchButton = new Button { Name = "SearchCovers", Text = "Search Covers", AutoSize = true };
         searchButton.Click += async (_, _) => await SearchCoversAsync();
         tips.SetToolTip(searchButton, "Finds covers for the Title ID above. Browse them below, then click \"Use this cover\".");
         searchRow.Controls.Add(searchButton);
@@ -1591,6 +1592,7 @@ public sealed partial class MainForm : Form
         // --- slideshow ---
         var slideArea = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
 
+        _slidePreview.Name = "CoverPreview";
         _slidePreview.SizeMode = PictureBoxSizeMode.Zoom;
         _slidePreview.BackColor = Color.WhiteSmoke;
         _slidePreview.Dock = DockStyle.Fill;
@@ -1599,6 +1601,7 @@ public sealed partial class MainForm : Form
         // Sidebar of every cover found, so you can jump straight to one instead of stepping
         // through with Prev/Next. AutoScroll gives a vertical scrollbar automatically once the
         // thumbnails overflow the panel's height.
+        _coverSidebar.Name = "CoverSidebar";
         _coverSidebar.Dock = DockStyle.Right;
         _coverSidebar.Width = 130;
         _coverSidebar.AutoScroll = true;
@@ -1612,27 +1615,32 @@ public sealed partial class MainForm : Form
 
         var navRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
 
+        _slidePrevButton.Name = "PreviousCover";
         _slidePrevButton.Text = "< Prev";
         _slidePrevButton.AutoSize = true;
         _slidePrevButton.Enabled = false;
         _slidePrevButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex - 1);
         navRow.Controls.Add(_slidePrevButton);
 
+        _slideCounterLabel.Name = "CoverCounter";
         _slideCounterLabel.AutoSize = true;
         _slideCounterLabel.Margin = new Padding(8, 8, 8, 0);
         _slideCounterLabel.Text = "No covers loaded";
         navRow.Controls.Add(_slideCounterLabel);
 
+        _slideNextButton.Name = "NextCover";
         _slideNextButton.Text = "Next >";
         _slideNextButton.AutoSize = true;
         _slideNextButton.Enabled = false;
         _slideNextButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex + 1);
         navRow.Controls.Add(_slideNextButton);
 
+        _slideCaptionLabel.Name = "CoverCaption";
         _slideCaptionLabel.AutoSize = true;
         _slideCaptionLabel.Margin = new Padding(20, 8, 8, 0);
         navRow.Controls.Add(_slideCaptionLabel);
 
+        _useThisCoverButton.Name = "UseThisCover";
         _useThisCoverButton.Text = "Use this cover";
         _useThisCoverButton.AutoSize = true;
         _useThisCoverButton.Margin = new Padding(20, 3, 0, 0);
@@ -1671,6 +1679,7 @@ public sealed partial class MainForm : Form
         layout.Controls.Add(igdbRow, 0, 4);
 
         // --- The one status line for this whole tab: always says what just happened ---
+        _onlineStatusLabel.Name = "OnlineAssetsStatus";
         _onlineStatusLabel.AutoSize = false;
         _onlineStatusLabel.Dock = DockStyle.Fill;
         _onlineStatusLabel.Margin = new Padding(0, 8, 0, 0);
@@ -1753,6 +1762,8 @@ public sealed partial class MainForm : Form
 
             var thumb = new PictureBox
             {
+                Name = $"CoverThumbnail_{index + 1}",
+                AccessibleName = $"Cover thumbnail {index + 1}",
                 Width = 100,
                 Height = 130,
                 SizeMode = PictureBoxSizeMode.Zoom,
