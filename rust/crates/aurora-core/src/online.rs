@@ -293,13 +293,15 @@ fn normalize_title_id(value: &str) -> Result<String> {
 }
 
 fn exact_title_name(items: &[Value], title_id: &str) -> Option<String> {
-    items.iter().find(|item| {
-        item.get("TitleID")
-            .and_then(Value::as_str)
-            .is_some_and(|value| value.eq_ignore_ascii_case(title_id))
-    })
-    .and_then(|item| item.get("Name").and_then(Value::as_str))
-    .map(str::to_owned)
+    items
+        .iter()
+        .find(|item| {
+            item.get("TitleID")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.eq_ignore_ascii_case(title_id))
+        })
+        .and_then(|item| item.get("Name").and_then(Value::as_str))
+        .map(str::to_owned)
 }
 
 /// XboxUnity's public artwork endpoints. These endpoints are community-operated and may be unavailable.
@@ -625,7 +627,10 @@ mod tests {
             serde_json::json!({"TitleID":"53450812","Name":"SONIC UNLEASHED"}),
         ];
 
-        assert_eq!(exact_title_name(&items, "53450812"), Some("SONIC UNLEASHED".into()));
+        assert_eq!(
+            exact_title_name(&items, "53450812"),
+            Some("SONIC UNLEASHED".into())
+        );
         assert_eq!(exact_title_name(&items[..1], "53450812"), None);
     }
 
