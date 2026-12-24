@@ -166,6 +166,16 @@ impl ContentDatabase {
             || original.blob_cells != current.blob_cells
             || original.blob_cells.len() != original.rows.len()
             || current.blob_cells.len() != current.rows.len()
+            || original.rows.iter().any(|row| row.len() != original.columns.len())
+            || current.rows.iter().any(|row| row.len() != current.columns.len())
+            || original
+                .blob_cells
+                .iter()
+                .any(|row| row.len() != original.columns.len())
+            || current
+                .blob_cells
+                .iter()
+                .any(|row| row.len() != current.columns.len())
         {
             return Err(AssetError::Database(
                 "table snapshot does not match the loaded table".into(),
@@ -595,6 +605,47 @@ mod tests {
             let actual = database.page("ContentItems", 10, 0).unwrap();
             assert_eq!(actual.rows[0][1].as_deref(), Some("External edit"));
             assert_eq!(actual.rows[0][2].as_deref(), Some("Original publisher"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn table_save_rejects_malformed_page_row_shapes_without_panicking() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleName TEXT, Publisher TEXT);
+                     INSERT INTO ContentItems VALUES ('Original', 'Original publisher');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("ContentItems", 10, 0).unwrap();
+
+            let mut short_current_row = original.clone();
+            short_current_row.rows[0].pop();
+            assert!(database
+                .save_changes("ContentItems", &original, &short_current_row)
+                .is_err());
+
+            let mut short_original_row = original.clone();
+            short_original_row.rows[0].pop();
+            assert!(database
+                .save_changes("ContentItems", &short_original_row, &original)
+                .is_err());
+
+            let mut short_blob_flags = original.clone();
+            short_blob_flags.blob_cells[0].pop();
+            assert!(database
+                .save_changes("ContentItems", &original, &short_blob_flags)
+                .is_err());
+
+            let unchanged = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(unchanged.rows[0][0].as_deref(), Some("Original"));
+            assert_eq!(unchanged.rows[0][1].as_deref(), Some("Original publisher"));
         }
         let _ = std::fs::remove_file(path);
     }
