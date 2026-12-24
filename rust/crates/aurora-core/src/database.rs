@@ -89,11 +89,24 @@ impl ContentDatabase {
             let mut values = Vec::<Option<String>>::new();
             let mut original_values = Vec::<Option<String>>::new();
             for (column_index, column) in current.columns.iter().enumerate() {
-                if original.rows[row_index][column_index] != current.rows[row_index][column_index] {
+                let original_value = original.rows[row_index][column_index].clone();
+                let current_value = current.rows[row_index][column_index].clone();
+                let is_blob_placeholder = original_value.as_deref()
+                    .is_some_and(|value| value.starts_with('<') && value.ends_with(" bytes of binary data>"));
+                if original_value != current_value {
+                    if is_blob_placeholder {
+                        return Err(AssetError::Database(format!(
+                            "binary column '{column}' cannot be edited in the table grid"
+                        )));
+                    }
                     sets.push(format!("{} = ?", quote_identifier(column)));
+                    values.push(current_value);
+                }
+                // Compare every non-binary column, not just edited cells, so an external
+                // change elsewhere in the row cannot be silently overwritten.
+                if !is_blob_placeholder {
                     concurrency.push(format!("{} IS ?", quote_identifier(column)));
-                    values.push(current.rows[row_index][column_index].clone());
-                    original_values.push(original.rows[row_index][column_index].clone());
+                    original_values.push(original_value);
                 }
             }
             if sets.is_empty() { continue; }
@@ -275,6 +288,59 @@ mod tests {
             assert_eq!(database.save_changes("ContentItems", &page, &edited).unwrap(), 1);
             assert_eq!(database.page("ContentItems", 10, 0).unwrap().rows[0][2].as_deref(), Some("Edited description"));
             assert!(database.preview_metadata("00000001", &metadata).unwrap().is_empty());
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn metadata_preview_and_apply_cover_every_matching_table_and_row() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(
+                "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                 CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT);
+                 INSERT INTO ContentItems VALUES (1297287142, 'Old A'), (1297287142, 'Old B');
+                 INSERT INTO DvdCache VALUES (1297287142, 'Old C');"
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let metadata = GameMetadata { title_name: Some("New title".into()), ..GameMetadata::default() };
+            let preview = database.preview_metadata("4D5307E6", &metadata).unwrap();
+            assert_eq!(preview.len(), 3);
+            assert_eq!(preview.iter().filter(|change| change.table == "ContentItems").count(), 2);
+            assert_eq!(preview.iter().filter(|change| change.table == "DvdCache").count(), 1);
+            assert!(preview.iter().all(|change| change.row_id > 0));
+            assert_eq!(database.apply_metadata("4D5307E6", &metadata).unwrap(), 3);
+            assert!(database.page("ContentItems", 10, 0).unwrap().rows.iter().all(|row| row[1].as_deref() == Some("New title")));
+            assert!(database.page("DvdCache", 10, 0).unwrap().rows.iter().all(|row| row[1].as_deref() == Some("New title")));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn table_save_rejects_external_changes_to_other_columns_in_the_row() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(
+                "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Publisher TEXT);
+                 INSERT INTO ContentItems VALUES (1, 'Original', 'Original publisher');"
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("ContentItems", 10, 0).unwrap();
+            let mut edited = original.clone();
+            edited.rows[0][2] = Some("New publisher".into());
+            let external = Connection::open(&path).unwrap();
+            external.execute("UPDATE ContentItems SET TitleName='External edit' WHERE rowid=1", []).unwrap();
+            drop(external);
+            assert!(database.save_changes("ContentItems", &original, &edited).is_err());
+            let actual = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(actual.rows[0][1].as_deref(), Some("External edit"));
+            assert_eq!(actual.rows[0][2].as_deref(), Some("Original publisher"));
         }
         let _ = std::fs::remove_file(path);
     }
