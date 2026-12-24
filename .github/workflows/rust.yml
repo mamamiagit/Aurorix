@@ -36,6 +36,15 @@ jobs:
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           workspaces: rust
+      - name: Generate Cargo lockfile for review
+        working-directory: rust
+        run: cargo generate-lockfile
+      - name: Upload generated Cargo lockfile
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: aurorix-generated-cargo-lockfile
+          path: rust/Cargo.lock
+          if-no-files-found: error
       - name: Format Rust sources
         working-directory: rust
         run: cargo fmt --all -- --check
