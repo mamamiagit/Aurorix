@@ -37,6 +37,34 @@ public sealed class AppSettingsTests
         Assert.True(root.GetProperty(nameof(AppSettings.DarkMode)).GetBoolean());
     }
 
+    [Fact]
+    public void Load_ImmediatelyMigratesLegacyPlaintextSecret()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string path = Path.Combine(root, "settings.json");
+        const string secret = "legacy-secret-that-must-not-remain-plaintext";
+        try
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(path,
+                """{"IgdbClientId":"client-id","IgdbClientSecret":"legacy-secret-that-must-not-remain-plaintext","DarkMode":true}""");
+
+            AppSettings settings = AppSettings.LoadFromFile(path);
+            string savedJson = File.ReadAllText(path);
+
+            Assert.Equal(secret, settings.IgdbClientSecret);
+            Assert.DoesNotContain(secret, savedJson);
+            using var document = JsonDocument.Parse(savedJson);
+            Assert.Equal(secret, AppSettings.UnprotectSecret(
+                document.RootElement.GetProperty(nameof(AppSettings.ProtectedIgdbClientSecret)).GetString()!));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("""{"ProtectedIgdbClientSecret":"not-base64"}""")]
     [InlineData("""{"ProtectedIgdbClientSecret":"AQIDBA=="}""")]

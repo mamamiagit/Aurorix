@@ -164,6 +164,9 @@ public sealed class ContentDbBatchTests : IDisposable
     [Fact]
     public void ApplyBatch_UpdatesBothTables_AndNeverTouchesOtherColumnsOrGames()
     {
+        string backupPattern = $"{Path.GetFileNameWithoutExtension(_dbPath)}.backup-*.db";
+        var backupsBefore = Directory.GetFiles(Path.GetDirectoryName(_dbPath)!, backupPattern).ToHashSet();
+
         int rows = ContentDbUpdater.ApplyBatch(_dbPath, new[]
         {
             new ContentDbBatchItem("4D5307E6", HaloMeta()),
@@ -172,6 +175,12 @@ public sealed class ContentDbBatchTests : IDisposable
 
         // Halo: 1 row in ContentItems + 1 in DvdCache; Forza: 1 row (Publisher only matches anyway).
         Assert.Equal(3, rows);
+        var createdBackups = Directory.GetFiles(Path.GetDirectoryName(_dbPath)!, backupPattern)
+            .Where(path => !backupsBefore.Contains(path))
+            .ToArray();
+        Assert.Single(createdBackups);
+        _extraFiles.AddRange(createdBackups);
+        Assert.Equal("halo 3 (my name)", Scalar<string>(createdBackups[0], $"SELECT TitleName FROM ContentItems WHERE TitleId = {HaloDecimal}"));
         Assert.Equal("Halo 3", Scalar<string>(_dbPath, $"SELECT TitleName FROM ContentItems WHERE TitleId = {HaloDecimal}"));
         Assert.Equal("Halo 3", Scalar<string>(_dbPath, $"SELECT TitleName FROM DvdCache WHERE TitleId = {HaloDecimal}"));
         Assert.Equal("Bungie", Scalar<string>(_dbPath, $"SELECT Developer FROM ContentItems WHERE TitleId = {HaloDecimal}"));
