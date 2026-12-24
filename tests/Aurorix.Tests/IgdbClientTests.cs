@@ -2,7 +2,9 @@ using System.Net;
 using System.Text;
 using AuroraAssetTool.AssetFormat;
 
-namespace Aurorix.Tests;
+using Xunit;
+
+namespace AuroraAssetTool.Tests;
 
 public sealed class IgdbClientTests
 {
