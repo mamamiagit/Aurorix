@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
 
 enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
-    Artwork(Option<Vec<u8>>, usize, u64, String),
+    Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
 }
 
@@ -180,7 +180,7 @@ impl AuroraApp {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.download_artwork(&id, kind))
-                .map(|bytes| OnlineResult::Artwork(bytes, destination_slot, asset_generation, id.clone())).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, destination_slot, asset_generation, id.clone(), None)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -228,7 +228,7 @@ impl AuroraApp {
         thread::spawn(move || {
             let result = IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
-                .map(|bytes| OnlineResult::Artwork(Some(bytes), destination_slot, asset_generation, title_id)).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(Some(bytes), destination_slot, asset_generation, title_id, Some(game_name))).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -245,7 +245,7 @@ impl AuroraApp {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = XboxUnityClient::new().and_then(|client| client.download_icon(&id))
-                .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone())).map_err(|error| error.to_string());
+                .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None)).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -295,10 +295,11 @@ impl AuroraApp {
                 };
                 self.online_rx = None;
             }
-            Ok(Ok(OnlineResult::Artwork(bytes, destination_slot, asset_generation, request_title_id))) => {
+            Ok(Ok(OnlineResult::Artwork(bytes, destination_slot, asset_generation, request_title_id, request_game_name))) => {
                 self.online_rx = None;
                 if !artwork_result_is_current(
-                    asset_generation, self.asset_generation, &request_title_id, &self.title_id
+                    asset_generation, self.asset_generation, &request_title_id, &self.title_id,
+                    request_game_name.as_deref(), &self.igdb_game_name
                 ) {
                     self.online_status = "The open asset or Title ID changed while the download was running. The result was discarded.".into();
                     return;
@@ -587,9 +588,12 @@ fn artwork_result_is_current(
     current_generation: u64,
     request_title_id: &str,
     current_title_id: &str,
+    request_game_name: Option<&str>,
+    current_game_name: &str,
 ) -> bool {
     request_generation == current_generation &&
-        request_title_id.trim().eq_ignore_ascii_case(current_title_id.trim())
+        request_title_id.trim().eq_ignore_ascii_case(current_title_id.trim()) &&
+        request_game_name.is_none_or(|name| name.trim().eq_ignore_ascii_case(current_game_name.trim()))
 }
 
 fn slot_name(index: usize) -> &'static str {
@@ -615,12 +619,19 @@ mod artwork_result_tests {
 
     #[test]
     fn rejects_result_for_replaced_asset() {
-        assert!(!artwork_result_is_current(4, 5, "4D5307E6", "4D5307E6"));
+        assert!(!artwork_result_is_current(4, 5, "4D5307E6", "4D5307E6", None, ""));
     }
 
     #[test]
     fn rejects_result_for_changed_title_id() {
-        assert!(!artwork_result_is_current(4, 4, "4D5307E6", "4D5307E7"));
+        assert!(!artwork_result_is_current(4, 4, "4D5307E6", "4D5307E7", None, ""));
+    }
+
+    #[test]
+    fn rejects_igdb_result_for_changed_game_name() {
+        assert!(!artwork_result_is_current(
+            4, 4, "4D5307E6", "4D5307E6", Some("Halo 2"), "Halo 3"
+        ));
     }
 }
 
