@@ -212,8 +212,8 @@ impl AuroraApp {
         else {
             return;
         };
-        let image = match image::open(&path) {
-            Ok(image) => image.to_rgba8(),
+        let image = match load_image_file(&path) {
+            Ok(image) => image,
             Err(error) => {
                 self.status = format!("Image import failed: {error}");
                 return;
@@ -498,12 +498,12 @@ impl AuroraApp {
                     return;
                 }
                 match bytes {
-                    Some(bytes) => match image::load_from_memory(&bytes) {
+                    Some(bytes) => match decode_image_bytes(&bytes) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
                                 match asset.replace_image(
                                     destination_slot,
-                                    &image.to_rgba8(),
+                                    &image,
                                     self.compression.texture_mode(),
                                 ) {
                                     Ok(()) => {
@@ -1062,6 +1062,66 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::rename(source, destination)
+}
+
+#[cfg(test)]
+mod image_input_tests {
+    use super::{decode_image_bytes, load_image_file, validate_image_dimensions};
+    use image::{ImageFormat, Rgba, RgbaImage};
+    use std::io::Cursor;
+
+    #[test]
+    fn rejects_zero_and_oversized_dimensions() {
+        assert!(validate_image_dimensions(0, 1).is_err());
+        assert!(validate_image_dimensions(8193, 1).is_err());
+        assert!(validate_image_dimensions(8192, 8192).is_err());
+        assert!(validate_image_dimensions(8192, 4096).is_ok());
+    }
+
+    #[test]
+    fn decodes_valid_image_bytes() {
+        let mut source = RgbaImage::new(8, 6);
+        for pixel in source.pixels_mut() {
+            *pixel = Rgba([40, 120, 200, 255]);
+        }
+        let mut bytes = Cursor::new(Vec::new());
+        source.write_to(&mut bytes, ImageFormat::Png).unwrap();
+
+        let decoded = decode_image_bytes(bytes.get_ref()).unwrap();
+
+        assert_eq!(decoded.dimensions(), (8, 6));
+        assert_eq!(decoded.get_pixel(4, 3), &Rgba([40, 120, 200, 255]));
+    }
+
+    #[test]
+    fn rejects_oversized_image_bytes_before_full_decode() {
+        let source = RgbaImage::new(8193, 1);
+        let mut bytes = Cursor::new(Vec::new());
+        source.write_to(&mut bytes, ImageFormat::Png).unwrap();
+
+        assert!(decode_image_bytes(bytes.get_ref())
+            .unwrap_err()
+            .contains("dimensions"));
+    }
+
+    #[test]
+    fn rejects_oversized_image_file_before_full_decode() {
+        let path = std::env::temp_dir().join(format!(
+            "aurorix-image-import-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = RgbaImage::new(8193, 1);
+        source.save(&path).unwrap();
+
+        let result = load_image_file(&path);
+        let _ = std::fs::remove_file(&path);
+
+        assert!(result.unwrap_err().contains("dimensions"));
+    }
 }
 
 fn main() -> eframe::Result<()> {
