@@ -766,7 +766,9 @@ public sealed class MainForm : Form
             await throttle.WaitAsync();
             try
             {
-                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId);
+                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId, ex =>
+                    Interlocked.CompareExchange(ref firstError,
+                        FileOperationError.Format(ex, $"download artwork for {titleId}", gameData), null));
                 if (ok) Interlocked.Increment(ref succeeded); else Interlocked.Increment(ref failed);
             }
             catch (Exception ex)
@@ -806,7 +808,7 @@ public sealed class MainForm : Form
     /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
     /// every GameData folder matching that Title ID (a Title ID can appear more than once).
     /// Returns true if at least the cover succeeded.</summary>
-    private async Task<bool> DownloadArtworkForTitleAsync(string gameData, string titleId)
+    private async Task<bool> DownloadArtworkForTitleAsync(string gameData, string titleId, Action<Exception>? onError = null)
     {
         var folders = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
         if (folders.Count == 0) return false;
@@ -842,7 +844,7 @@ public sealed class MainForm : Form
                 }
             }
         }
-        catch { /* leave coverOk = false */ }
+        catch (Exception ex) { onError?.Invoke(ex); /* leave coverOk = false */ }
 
         try
         {
@@ -859,7 +861,7 @@ public sealed class MainForm : Form
                 target.Save(path);
             }
         }
-        catch { /* icon is best-effort */ }
+        catch (Exception ex) { onError?.Invoke(ex); /* icon is best-effort */ }
 
         return coverOk;
     }
