@@ -233,24 +233,57 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 return false;
 
             XNamespace spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-            if (!workbook.Descendants(spreadsheet + "sheet").Any())
+            XNamespace packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+            XNamespace officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            var sheets = workbook.Descendants(spreadsheet + "sheet").ToList();
+            if (sheets.Count == 0)
                 return false;
 
-            var worksheets = archive.Entries
-                .Where(entry => entry.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase)
-                    && entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (worksheets.Count == 0)
-                return false;
-
-            foreach (var worksheetEntry in worksheets)
+            var worksheetEntries = new List<ZipArchiveEntry>();
+            foreach (var sheet in sheets)
             {
+                string? relationshipId = (string?)sheet.Attribute(officeRelationships + "id");
+                if (string.IsNullOrWhiteSpace(relationshipId))
+                    return false;
+
+                var relationship = relationships.Root.Elements(packageRelationships + "Relationship")
+                    .SingleOrDefault(entry => string.Equals(
+                        (string?)entry.Attribute("Id"), relationshipId, StringComparison.Ordinal));
+                if (relationship is null ||
+                    !string.Equals((string?)relationship.Attribute("Type"),
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+                        StringComparison.Ordinal) ||
+                    string.Equals((string?)relationship.Attribute("TargetMode"), "External",
+                        StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                string? target = (string?)relationship.Attribute("Target");
+                if (string.IsNullOrWhiteSpace(target) ||
+                    !Uri.TryCreate(new Uri("http://package/xl/workbook.xml"), target, out var targetUri) ||
+                    !string.Equals(targetUri.Host, "package", StringComparison.OrdinalIgnoreCase) ||
+                    targetUri.Query.Length > 0 || targetUri.Fragment.Length > 0)
+                    return false;
+
+                string worksheetPath = Uri.UnescapeDataString(targetUri.AbsolutePath.TrimStart('/'));
+                if (!worksheetPath.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase) ||
+                    !worksheetPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                var worksheetEntry = archive.GetEntry(worksheetPath);
+                if (worksheetEntry is null)
+                    return false;
+
                 using var stream = worksheetEntry.Open();
                 var worksheet = XDocument.Load(stream);
                 if (worksheet.Root?.Name != spreadsheet + "worksheet" ||
                     worksheet.Root.Element(spreadsheet + "sheetData") is null)
                     return false;
+
+                worksheetEntries.Add(worksheetEntry);
             }
+
+            if (worksheetEntries.Count == 0)
+                return false;
 
             var sharedStringsEntry = archive.GetEntry("xl/sharedStrings.xml");
             if (sharedStringsEntry is not null)
