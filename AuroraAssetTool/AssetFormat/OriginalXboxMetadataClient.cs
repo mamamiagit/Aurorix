@@ -509,9 +509,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         long expandedBytes = 0;
         foreach (ZipArchiveEntry entry in archive.Entries)
         {
-            expandedBytes = checked(expandedBytes + entry.Length);
-            if (expandedBytes > MaxWorkbookExpandedBytes)
+            if (entry.Length < 0 || entry.Length > MaxWorkbookExpandedBytes - expandedBytes)
                 throw new InvalidDataException("The synopsis workbook expands beyond the safety limit.");
+            expandedBytes += entry.Length;
 
             if (entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) &&
                 entry.Length > MaxWorkbookXmlEntryBytes)
