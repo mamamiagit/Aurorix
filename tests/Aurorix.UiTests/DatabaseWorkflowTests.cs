@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using FlaUI.Core;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -78,7 +79,7 @@ public sealed class DatabaseWorkflowTests
 
             var loadButton = window.FindFirstDescendant(cf => cf.ByAutomationId("LoadContentDatabase"));
             Assert.NotNull(loadButton);
-            loadButton!.AsButton().Invoke();
+            loadButton!.Patterns.Invoke.Pattern.Invoke();
 
             var grid = WaitForElement(window, cf => cf.ByAutomationId("DatabaseGrid"), TimeSpan.FromSeconds(15));
             Assert.NotNull(grid);
@@ -98,7 +99,7 @@ public sealed class DatabaseWorkflowTests
 
             var saveButton = window.FindFirstDescendant(cf => cf.ByAutomationId("SaveDatabaseChanges"));
             Assert.NotNull(saveButton);
-            saveButton!.AsButton().Invoke();
+            saveButton!.Patterns.Invoke.Pattern.Invoke();
 
             WaitUntil(() => ReadTitle(databasePath) == "Edited fixture title", TimeSpan.FromSeconds(15));
             Assert.Equal("Edited fixture title", ReadTitle(databasePath));
