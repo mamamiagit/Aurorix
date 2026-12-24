@@ -65,6 +65,9 @@ fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
         url.set_scheme("https").map_err(|_| {
             AssetError::Online("could not upgrade Xbox artwork URL to HTTPS".into())
         })?;
+        url.set_port(None).map_err(|_| {
+            AssetError::Online("could not remove the HTTP port from Xbox artwork URL".into())
+        })?;
     }
     if url.scheme() != "https"
         || !url
@@ -532,6 +535,14 @@ mod tests {
             .expect("known Xbox host should be upgraded");
         assert_eq!(url.scheme(), "https");
         assert_eq!(url.host_str(), Some("download.xbox.com"));
+    }
+
+    #[test]
+    fn legacy_xbox_marketplace_urls_drop_the_plaintext_port_when_upgraded() {
+        let url = secure_marketplace_url("http://download.xbox.com:80/content/boxart.jpg")
+            .expect("known Xbox host should be upgraded");
+        assert_eq!(url.scheme(), "https");
+        assert!(url.port().is_none());
     }
 
     #[test]
