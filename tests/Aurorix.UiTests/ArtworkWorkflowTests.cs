@@ -104,18 +104,40 @@ public sealed class ArtworkWorkflowTests
             // Avoid ValuePattern on the hosted Windows file dialog. Use mouse and keyboard input,
             // then click the dialog's Open button to close the modal picker deterministically.
             fileNameInput.Click();
+            Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
             Keyboard.Type(sourceImage);
+            string enteredPath = fileNameInput.Patterns.Value.Pattern.Value;
+            Assert.Equal(sourceImage, enteredPath);
+
             var openButton = WaitForElement(fileDialog,
                 cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Button)),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(openButton);
-            openButton!.Click();
+            openButton!.Patterns.Invoke.Pattern.Invoke();
+
+            bool dialogClosed = WaitUntil(() =>
+                desktop.FindFirstDescendant(cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Window))) is null,
+                TimeSpan.FromSeconds(10));
+            Assert.True(dialogClosed, "The Windows file picker remained open after selecting the fixture image.");
+
+            var status = WaitForElement(window, cf => cf.ByAutomationId("CoverStatus"), TimeSpan.FromSeconds(5));
+            Assert.NotNull(status);
+            bool saved = WaitUntil(() => status!.Name.StartsWith("Saved", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(20));
+            if (!saved)
+            {
+                var dialogs = desktop.FindAllDescendants(cf => cf.ByControlType(ControlType.Window))
+                    .Select(element => $"{SafeName(element)} [{SafeAutomationId(element)}]")
+                    .ToArray();
+                throw new InvalidOperationException(
+                    $"The cover import did not report a save. Current status: '{SafeName(status!)}'. Open windows: {string.Join(" | ", dialogs)}");
+            }
 
             string coverAssetName = "GC12345678.asset";
             string firstAssetPath = Path.Combine(firstGameFolder, coverAssetName);
             string secondAssetPath = Path.Combine(secondGameFolder, coverAssetName);
             WaitUntil(() => File.Exists(firstAssetPath) && File.Exists(secondAssetPath),
-                TimeSpan.FromSeconds(20), "The cover import did not create the asset in every matching GameData folder.");
+                TimeSpan.FromSeconds(20), "The cover import reported success but did not create the asset in every matching GameData folder.");
 
             Assert.True(File.Exists(firstAssetPath), "The first matching GameData folder did not receive the cover asset.");
             Assert.True(File.Exists(secondAssetPath), "The second matching GameData folder did not receive the cover asset.");
@@ -195,14 +217,19 @@ public sealed class ArtworkWorkflowTests
         return null;
     }
 
-    private static void WaitUntil(Func<bool> condition, TimeSpan timeout, string failureMessage)
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
     {
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < timeout)
         {
-            if (condition()) return;
+            if (condition()) return true;
             Thread.Sleep(200);
         }
-        Assert.True(condition(), failureMessage);
+        return condition();
+    }
+
+    private static void WaitUntil(Func<bool> condition, TimeSpan timeout, string failureMessage)
+    {
+        Assert.True(WaitUntil(condition, timeout), failureMessage);
     }
 }
