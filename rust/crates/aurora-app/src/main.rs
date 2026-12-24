@@ -7,7 +7,7 @@ use eframe::egui;
 use std::{path::PathBuf, sync::mpsc::{self, Receiver}, thread};
 
 enum OnlineResult {
-    Info(Option<GameInfo>),
+    Info(Box<Option<GameInfo>>),
     Artwork(Option<Vec<u8>>, usize),
     IgdbScreenshots(Vec<String>),
 }
@@ -76,7 +76,7 @@ impl AuroraApp {
     }
 
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
-        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(|file| AssetFile::read(file)) {
+        match std::fs::File::open(&path).map_err(aurora_core::AssetError::from).and_then(AssetFile::read) {
             Ok(asset) => {
                 self.asset = Some(asset);
                 self.status = format!("Loaded {}", path.display());
@@ -157,7 +157,7 @@ impl AuroraApp {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = X360DbClient::new().and_then(|client| client.get_game_info(&id))
-                .map(OnlineResult::Info).map_err(|error| error.to_string());
+                .map(|info| OnlineResult::Info(Box::new(info))).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
         self.online_rx = Some(rx);
@@ -227,7 +227,7 @@ impl AuroraApp {
         };
         match received {
             Ok(Ok(OnlineResult::Info(info))) => {
-                self.game_info = info;
+                self.game_info = *info;
                 if let Some(info) = &self.game_info {
                     self.metadata = GameMetadata {
                         title_name: info.title.clone(),
