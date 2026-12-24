@@ -1041,7 +1041,14 @@ public sealed partial class MainForm : Form
 
             try
             {
-                var asset = AssetFile.LoadOrCreate(path);
+                var asset = AssetFile.LoadOrCreate(path, out bool damaged);
+                if (damaged)
+                {
+                    MessageBox.Show(this,
+                        $"Aurorix found damage in the existing asset file '{path}'. It cannot safely verify which artwork would be overwritten. No files were changed.",
+                        "Cannot verify artwork", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
                 foreach (AssetType type in assetTypes)
                 {
                     using var image = asset.GetImage(type);
