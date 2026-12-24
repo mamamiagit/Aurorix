@@ -73,6 +73,8 @@ public sealed class MainForm : Form
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
     private int _currentCoverIndex = -1;
+    private int _coverSearchGeneration;
+    private string? _searchTitleId;
 
     // Top-level menu / tab tracking
     private readonly ThemedTabControl _tabs = new();
@@ -1541,11 +1543,14 @@ public sealed class MainForm : Form
             return;
         }
 
+        int searchGeneration = ++_coverSearchGeneration;
         _searchResults = new List<CoverInfo>();
+        _searchTitleId = titleId;
         _currentCoverIndex = -1;
+        var previousSlideImage = _slidePreview.Image;
         _slidePreview.Image = null;
-        _coverSidebar.Controls.Clear();
-        _sidebarThumbnails.Clear();
+        previousSlideImage?.Dispose();
+        ClearSidebarThumbnails();
         _slideCounterLabel.Text = "Searching...";
         _slideCaptionLabel.Text = "";
         _slidePrevButton.Enabled = false;
@@ -1556,6 +1561,13 @@ public sealed class MainForm : Form
         try
         {
             var covers = await _xboxUnity.GetCoversAsync(titleId);
+            if (searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             if (covers.Count == 0)
             {
                 _onlineStatusLabel.Text = "No covers found for this Title ID.";
@@ -1570,6 +1582,13 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            if (searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             _onlineStatusLabel.Text = $"Search failed: {ex.Message} (XboxUnity may be down right now - try again later)";
             _slideCounterLabel.Text = "Search failed";
         }
@@ -1587,6 +1606,8 @@ public sealed class MainForm : Form
 
             var thumb = new PictureBox
             {
+                Name = $"CoverThumbnail_{index + 1}",
+                AccessibleName = $"Cover thumbnail {index + 1}",
                 Width = 100,
                 Height = 130,
                 SizeMode = PictureBoxSizeMode.Zoom,
@@ -1596,6 +1617,7 @@ public sealed class MainForm : Form
                 BackColor = Color.WhiteSmoke,
             };
             var tip = new ToolTip();
+            thumb.Disposed += (_, _) => tip.Dispose();
             tip.SetToolTip(thumb, (cover.Official ? "Official" : $"by {cover.Username}") + $" - rating {cover.Rating}/5");
             thumb.Click += async (_, _) => await ShowSlide(index);
 
@@ -1606,15 +1628,37 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
+    private void ClearSidebarThumbnails()
+    {
+        foreach (PictureBox thumbnail in _sidebarThumbnails)
+        {
+            Image? image = thumbnail.Image;
+            thumbnail.Image = null;
+            image?.Dispose();
+            thumbnail.Dispose();
+        }
+
+        _sidebarThumbnails.Clear();
+        _coverSidebar.Controls.Clear();
+    }
+
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
     {
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
             using var ms = new MemoryStream(bytes);
-            var img = Image.FromStream(ms);
-            if (box.IsDisposed) return;
-            box.Image = img;
+            using var source = Image.FromStream(ms);
+            var image = new Bitmap(source); // detach from the stream before it is disposed
+            if (box.IsDisposed || IsDisposed)
+            {
+                image.Dispose();
+                return;
+            }
+            var previous = box.Image;
+            box.Image = image;
+            previous?.Dispose();
         }
         catch
         {
@@ -1625,6 +1669,7 @@ public sealed class MainForm : Form
     private async Task ShowSlide(int index)
     {
         if (index < 0 || index >= _searchResults.Count) return;
+        int searchGeneration = _coverSearchGeneration;
         _currentCoverIndex = index;
 
         // Highlight the matching sidebar thumbnail and make sure it's scrolled into view -
@@ -1640,45 +1685,80 @@ public sealed class MainForm : Form
         _slidePrevButton.Enabled = index > 0;
         _slideNextButton.Enabled = index < _searchResults.Count - 1;
         _useThisCoverButton.Enabled = false;
+        var previousSlideImage = _slidePreview.Image;
         _slidePreview.Image = null;
+        previousSlideImage?.Dispose();
 
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
             using var ms = new MemoryStream(bytes);
-            _slidePreview.Image = Image.FromStream(ms);
+            using var source = Image.FromStream(ms);
+            var image = new Bitmap(source); // detach from the stream before it is disposed
+            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
+            {
+                image.Dispose();
+                return;
+            }
+            _slidePreview.Image = image;
             _useThisCoverButton.Enabled = true;
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
+            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed)
+                _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
         }
     }
 
     private async Task UseCurrentSlideAsync()
     {
         if (_currentCoverIndex < 0 || _currentCoverIndex >= _searchResults.Count) return;
+        if (string.IsNullOrWhiteSpace(_searchTitleId) ||
+            !_titleIdBox.Text.Trim().Equals(_searchTitleId, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "The selected game changed after this cover search. Search covers again for the current Title ID before saving.",
+                "Title ID changed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
+        // Capture the search generation, Title ID, selected cover and destination before the
+        // network request. Never apply a result to a different game if the UI changes meanwhile.
+        int searchGeneration = _coverSearchGeneration;
+        int selectedIndex = _currentCoverIndex;
+        string titleId = _searchTitleId;
         string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (folder is null)
+        {
+            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         var confirm = MessageBox.Show(this,
             "Use this cover and overwrite the existing GC asset for this Title ID?",
             "Confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (confirm != DialogResult.Yes) return;
 
-        var cover = _searchResults[_currentCoverIndex];
+        var cover = _searchResults[selectedIndex];
         _onlineStatusLabel.Text = "Saving cover...";
+        _useThisCoverButton.Enabled = false;
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
+            if (searchGeneration != _coverSearchGeneration ||
+                selectedIndex != _currentCoverIndex ||
+                !titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                IsDisposed)
+            {
+                _onlineStatusLabel.Text = "The selected game or cover changed during the download. Nothing was saved.";
+                return;
+            }
+
             using var ms = new MemoryStream(bytes);
             using var bitmap = new Bitmap(ms);
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
 
-            string titleId = _titleIdBox.Text.Trim();
             string primaryAssetPath = Path.Combine(folder, $"GC{titleId}.asset");
             var assetFile = AssetFile.LoadOrCreate(primaryAssetPath);
             try
@@ -1705,7 +1785,13 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to save cover: {ex.Message}";
+            if (!IsDisposed)
+                _onlineStatusLabel.Text = $"Failed to save cover: {ex.Message}";
+        }
+        finally
+        {
+            if (!IsDisposed)
+                _useThisCoverButton.Enabled = _currentCoverIndex >= 0;
         }
     }
 
