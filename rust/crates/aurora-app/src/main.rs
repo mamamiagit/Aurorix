@@ -494,27 +494,57 @@ impl AuroraApp {
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|input| input.viewport().close_requested()) && self.asset_dirty {
+        if ctx.input(|input| input.viewport().close_requested())
+            && (self.asset_dirty || self.table_has_unsaved_edits())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            match rfd::MessageDialog::new()
-                .set_title("Unsaved asset changes")
-                .set_description("Save a copy before closing Aurorix?")
-                .set_buttons(rfd::MessageButtons::YesNoCancel)
-                .show()
-            {
-                rfd::MessageDialogResult::Yes => {
-                    self.save_asset_copy();
-                    if !self.asset_dirty {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+
+            if self.table_has_unsaved_edits() {
+                match rfd::MessageDialog::new()
+                    .set_title("Unsaved database changes")
+                    .set_description(
+                        "Save the database table edits before closing? Choose Yes to return and save them, No to discard them, or Cancel to keep Aurorix open.",
+                    )
+                    .set_buttons(rfd::MessageButtons::YesNoCancel)
+                    .show()
+                {
+                    rfd::MessageDialogResult::Yes => {
+                        self.db_status =
+                            "Save the database table edits before closing Aurorix.".into();
+                        return;
                     }
+                    rfd::MessageDialogResult::No => {
+                        self.table_page = self.original_table_page.clone();
+                        self.db_status =
+                            "Unsaved database table edits were discarded.".into();
+                    }
+                    rfd::MessageDialogResult::Cancel => return,
+                    _ => return,
                 }
-                rfd::MessageDialogResult::No => {
-                    self.asset_dirty = false;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                rfd::MessageDialogResult::Cancel => {}
-                _ => {}
             }
+
+            if self.asset_dirty {
+                match rfd::MessageDialog::new()
+                    .set_title("Unsaved asset changes")
+                    .set_description("Save a copy before closing Aurorix?")
+                    .set_buttons(rfd::MessageButtons::YesNoCancel)
+                    .show()
+                {
+                    rfd::MessageDialogResult::Yes => {
+                        self.save_asset_copy();
+                        if self.asset_dirty {
+                            return;
+                        }
+                    }
+                    rfd::MessageDialogResult::No => {
+                        self.asset_dirty = false;
+                    }
+                    rfd::MessageDialogResult::Cancel => return,
+                    _ => return,
+                }
+            }
+
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         self.poll_online(ctx);
