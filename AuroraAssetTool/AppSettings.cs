@@ -21,13 +21,16 @@ public sealed class AppSettings
 
     public string? ProtectedIgdbClientSecret { get; set; }
 
+    internal static bool IsUiTestMode { get; set; }
+
     private static string FilePath
     {
         get
         {
-            // Windows UI automation uses a private settings directory so credential tests never
-            // read or modify the runner's real per-user preferences.
-            string? testDirectory = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY");
+            // Only the explicit --ui-test startup mode may redirect settings to a fixture directory.
+            string? testDirectory = IsUiTestMode
+                ? Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY")
+                : null;
             string root = string.IsNullOrWhiteSpace(testDirectory)
                 ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
                 : testDirectory;
