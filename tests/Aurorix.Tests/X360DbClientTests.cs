@@ -66,6 +66,46 @@ public sealed class X360DbClientTests
         Assert.False(externalRequestMade);
     }
 
+    [Theory]
+    [InlineData("../")]
+    [InlineData("1234")]
+    [InlineData("123456789")]
+    [InlineData("GGGGGGGG")]
+    public async Task InvalidTitleIdsAreRejectedBeforeNetworkRequests(string titleId)
+    {
+        int requestCount = 0;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(_ =>
+            {
+                requestCount++;
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetGameInfoAsync(titleId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.DownloadArtworkAsync(titleId, "boxart"));
+        Assert.Equal(0, requestCount);
+    }
+
+    [Fact]
+    public async Task InvalidArtworkTypesAreRejectedBeforeNetworkRequests()
+    {
+        int requestCount = 0;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(_ =>
+            {
+                requestCount++;
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.DownloadArtworkAsync("4D5307E6", "../info.json"));
+        Assert.Equal(0, requestCount);
+    }
+
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
