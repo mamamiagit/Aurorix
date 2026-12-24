@@ -320,7 +320,7 @@ public static class ContentDbUpdater
     {
         string directory = Path.GetDirectoryName(databasePath) ?? ".";
         string baseName = Path.GetFileNameWithoutExtension(databasePath);
-        string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}.db");
+        string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
 
         using var source = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         using var destination = new SqliteConnection($"Data Source={backupPath};Pooling=False");
