@@ -135,6 +135,32 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task DownloadBody_IsBoundedByHttpClientTimeout()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-body-timeout-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new NeverCompletingHttpContent()
+                }));
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(100) };
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Equal(2, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredSqliteCache_DoesNotSwallowCallerCancellation()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cancel-cache-{Guid.NewGuid():N}");
@@ -345,6 +371,24 @@ public sealed class OriginalXboxMetadataClientTests
             new[] { "Game Name", "Synopsis" },
             new[] { "Example Game", "Example synopsis" }
         });
+    }
+
+    private sealed class NeverCompletingHttpContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            Task.Delay(Timeout.InfiniteTimeSpan);
+
+        protected override Task SerializeToStreamAsync(
+            Stream stream,
+            TransportContext? context,
+            CancellationToken cancellationToken) =>
+            Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     private sealed class StubHttpMessageHandler(
