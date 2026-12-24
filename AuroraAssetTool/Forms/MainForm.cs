@@ -1738,10 +1738,10 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
+            if (IsDisposed) return;
             if (searchGeneration != _coverSearchGeneration ||
                 selectedIndex != _currentCoverIndex ||
-                !titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                IsDisposed)
+                !titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 _onlineStatusLabel.Text = "The selected game or cover changed during the download. Nothing was saved.";
                 return;
