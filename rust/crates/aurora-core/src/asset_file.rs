@@ -9,6 +9,7 @@ pub const ASSET_SLOT_COUNT: usize = 25;
 const PACK_ARRAY_OFFSET: usize = 0x14;
 const ENTRY_SIZE: usize = 0x40;
 const MAGIC: u32 = 0x5258_4541; // RXEA
+const MAX_IMAGE_DATA_LEN: usize = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextureDescriptor {
@@ -76,12 +77,15 @@ impl AssetFile {
         }
         let image_len =
             u32::from_be_bytes(header[8..12].try_into().expect("fixed header range")) as usize;
+        if image_len > MAX_IMAGE_DATA_LEN {
+            return Err(AssetError::DataTooLarge);
+        }
 
-        // Read only the image-data section declared by the asset header. Reading to EOF
-        // first would also allocate any trailing bytes in a malformed or concatenated file.
-        // Do not reserve the untrusted header length up front. A corrupt file can declare
-        // nearly 4 GiB while containing no image data at all.
+        // Read only the declared image-data section, not any trailing bytes.
         let mut image_data = Vec::new();
+        image_data
+            .try_reserve_exact(image_len)
+            .map_err(|_| AssetError::DataTooLarge)?;
         reader.take(image_len as u64).read_to_end(&mut image_data)?;
         if image_data.len() < image_len {
             return Err(AssetError::TruncatedImageData);
