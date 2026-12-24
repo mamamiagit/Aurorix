@@ -311,7 +311,16 @@ public sealed class AssetFile
         var existing = _entries[index];
         var newBlob = new List<byte>(_imageData.Length + swapped.Length);
 
-        if (existing is { HasImage: true })
+        if (existing is { HasImage: true } &&
+            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength))
+        {
+            // Another slot references at least part of this same byte range. Keep the original
+            // bytes in place for that slot and append the replacement instead of rewriting them.
+            entry.ImageDataIndex = (uint)_imageData.Length;
+            newBlob.AddRange(_imageData);
+            newBlob.AddRange(swapped);
+        }
+        else if (existing is { HasImage: true })
         {
             newBlob.AddRange(_imageData.AsSpan(0, (int)existing.ImageDataIndex).ToArray());
             int tailStart = (int)(existing.ImageDataIndex + existing.ImageDataLength);
@@ -322,7 +331,7 @@ public sealed class AssetFile
             newBlob.AddRange(swapped);
             newBlob.AddRange(tail);
 
-            // Shift ImageDataIndex for every other entry that pointed after the removed region
+            // Shift ImageDataIndex for every other entry that pointed after the removed region.
             ShiftOtherEntries(index, existing.ImageDataIndex, removedLength, (uint)swapped.Length);
         }
         else
@@ -356,7 +365,15 @@ public sealed class AssetFile
         var existing = _entries[index];
         var newBlob = new List<byte>(_imageData.Length + sourceBytes.Length);
 
-        if (existing is { HasImage: true })
+        if (existing is { HasImage: true } &&
+            HasOverlappingImageData(index, existing.ImageDataIndex, existing.ImageDataLength))
+        {
+            // Preserve any other slot that aliases this byte range.
+            copiedEntry.ImageDataIndex = (uint)_imageData.Length;
+            newBlob.AddRange(_imageData);
+            newBlob.AddRange(sourceBytes);
+        }
+        else if (existing is { HasImage: true })
         {
             newBlob.AddRange(_imageData.AsSpan(0, (int)existing.ImageDataIndex).ToArray());
             int tailStart = (int)(existing.ImageDataIndex + existing.ImageDataLength);
@@ -376,6 +393,23 @@ public sealed class AssetFile
         copiedEntry.ImageDataLength = sourceEntry.ImageDataLength;
         _entries[index] = copiedEntry;
         _imageData = newBlob.ToArray();
+    }
+
+    private bool HasOverlappingImageData(int changedIndex, uint offset, uint length)
+    {
+        if (length == 0) return false;
+        long end = (long)offset + length;
+        for (int i = 0; i < PackEntryCount; i++)
+        {
+            if (i == changedIndex || _entries[i] is not { HasImage: true } other || other.ImageDataLength == 0)
+                continue;
+
+            long otherStart = other.ImageDataIndex;
+            long otherEnd = otherStart + other.ImageDataLength;
+            if (otherStart < end && offset < otherEnd)
+                return true;
+        }
+        return false;
     }
 
     private void ShiftOtherEntries(int changedIndex, uint oldOffset, uint oldLength, uint newLength)
