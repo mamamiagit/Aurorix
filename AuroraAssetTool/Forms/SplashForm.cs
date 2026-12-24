@@ -14,6 +14,7 @@ public sealed class SplashForm : Form
     public bool Continue { get; private set; }
 
     private readonly bool _darkMode;
+    private readonly CancellationTokenSource _connectivityCts = new();
     private readonly Label _statusLabel = new();
     private readonly LegacyGreenProgressBar _progressBar = new();
     private readonly Button _retryButton = new();
@@ -121,7 +122,8 @@ public sealed class SplashForm : Form
         _statusLabel.Text = "Checking network connectivity...";
         _statusLabel.ForeColor = fore;
 
-        bool online = await IsInternetAvailableAsync();
+        bool online = await IsInternetAvailableAsync(_connectivityCts.Token);
+        if (IsDisposed || Disposing) return;
 
         _progressBar.Style = ProgressBarStyle.Continuous;
         _progressBar.Value = 100;
@@ -136,7 +138,7 @@ public sealed class SplashForm : Form
         _continueButton.Focus();
     }
 
-    private static async Task<bool> IsInternetAvailableAsync()
+    private static async Task<bool> IsInternetAvailableAsync(CancellationToken cancellationToken)
     {
         // Try a few well-known, high-uptime endpoints rather than relying on just one -
         // a single domain can be blocked by a firewall/DNS filter, or briefly slow, even
@@ -154,17 +156,31 @@ public sealed class SplashForm : Form
         {
             try
             {
-                using var response = await http.GetAsync(url);
+                using var response = await http.GetAsync(url, cancellationToken);
                 if (response.IsSuccessStatusCode || (int)response.StatusCode == 204)
                     return true;
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
             catch
             {
-                // try the next one
+                // try the next endpoint
             }
         }
 
         return false;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _connectivityCts.Cancel();
+            _connectivityCts.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     /// <summary>
