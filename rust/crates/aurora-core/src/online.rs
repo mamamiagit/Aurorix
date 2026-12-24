@@ -22,6 +22,16 @@ pub struct GameInfo {
 pub enum ArtworkKind { Background, Banner, Boxart, Icon }
 
 impl ArtworkKind {
+    /// Returns the asset-file slot assigned to this artwork type.
+    pub fn asset_slot(self) -> usize {
+        match self {
+            Self::Icon => 0,
+            Self::Banner => 1,
+            Self::Boxart => 2,
+            Self::Background => 4,
+        }
+    }
+
     fn file_name(self) -> &'static str {
         match self { Self::Background => "background.jpg", Self::Banner => "banner.png", Self::Boxart => "boxart.jpg", Self::Icon => "icon.png" }
     }
@@ -260,6 +270,14 @@ mod tests {
         assert_eq!(normalize_title_id("0x4D5307E6").unwrap(), "4D5307E6");
         assert!(normalize_title_id("4D5307E").is_err());
         assert!(normalize_title_id("GG5307E6").is_err());
+    }
+
+    #[test]
+    fn artwork_kinds_map_to_their_fixed_asset_slots() {
+        assert_eq!(ArtworkKind::Icon.asset_slot(), 0);
+        assert_eq!(ArtworkKind::Banner.asset_slot(), 1);
+        assert_eq!(ArtworkKind::Boxart.asset_slot(), 2);
+        assert_eq!(ArtworkKind::Background.asset_slot(), 4);
     }
 
     #[test]
