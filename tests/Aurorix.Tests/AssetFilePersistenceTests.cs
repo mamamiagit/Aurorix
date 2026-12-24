@@ -96,7 +96,7 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
-    public void LoadOrCreatePreservingExisting_RejectsOversizedImageDataLength()
+    public void LoadOrCreate_RejectsOversizedImageDataLengthWithoutTreatingFileAsDamage()
     {
         AssetFile.CreateNew().Save(_assetPath);
         using (var stream = new FileStream(_assetPath, FileMode.Open, FileAccess.Write, FileShare.None))
@@ -105,10 +105,26 @@ public sealed class AssetFilePersistenceTests : IDisposable
             stream.Write(new byte[] { 0x20, 0x00, 0x00, 0x01 }); // 512 MiB + 1
         }
 
-        var error = Assert.Throws<InvalidDataException>(
-            () => AssetFile.LoadOrCreatePreservingExisting(_assetPath));
+        bool wasDamaged = true;
+        var error = Assert.Throws<NotSupportedException>(
+            () => AssetFile.LoadOrCreate(_assetPath, out wasDamaged));
 
-        Assert.Contains("safety limit", error.Message);
+        Assert.False(wasDamaged);
+        Assert.Contains("supported maximum", error.Message);
+        Assert.Equal(2048, new FileInfo(_assetPath).Length);
+    }
+
+    [Fact]
+    public void LoadOrCreatePreservingExisting_RejectsOversizedImageDataLength()
+    {
+        AssetFile.CreateNew().Save(_assetPath);
+        using (var stream = new FileStream(_assetPath, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            stream.Position = 8;
+            stream.Write(new byte[] { 0x20, 0x00, 0x00, 0x01 });
+        }
+
+        Assert.Throws<NotSupportedException>(() => AssetFile.LoadOrCreatePreservingExisting(_assetPath));
         Assert.Equal(2048, new FileInfo(_assetPath).Length);
     }
 
