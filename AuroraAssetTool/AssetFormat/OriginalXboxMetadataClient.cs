@@ -367,6 +367,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             // When that happens, hash a second time and accept only identical, stable content.
             if (Volatile.Read(ref _workbookChangeVersion) != changeVersion)
             {
+                // Snapshot the notification version before the second hash. If another
+                // notification arrives during hashing, retry instead of associating the
+                // newly observed version with a potentially older fingerprint.
+                long confirmationVersion = Volatile.Read(ref _workbookChangeVersion);
                 string confirmation;
                 try
                 {
@@ -384,7 +388,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 verified.Refresh();
                 if (!verified.Exists || before.Length != verified.Length ||
                     before.LastWriteTimeUtc != verified.LastWriteTimeUtc ||
-                    !string.Equals(fingerprint, confirmation, StringComparison.Ordinal))
+                    !string.Equals(fingerprint, confirmation, StringComparison.Ordinal) ||
+                    confirmationVersion != Volatile.Read(ref _workbookChangeVersion))
                 {
                     if (attempt < maxAttempts)
                     {
@@ -396,7 +401,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                 fingerprint = confirmation;
                 after = verified;
-                changeVersion = Volatile.Read(ref _workbookChangeVersion);
+                changeVersion = confirmationVersion;
             }
 
             bool changed = !string.Equals(_workbookFingerprintPath, path, StringComparison.OrdinalIgnoreCase) ||
