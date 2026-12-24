@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\AuroraAssetTool\AuroraAssetTool.csproj" />
     <Compile Include="..\Aurorix.Tests\ImageIOTests.cs" Link="ImageIOTests.cs" />
     <Compile Include="..\Aurorix.Tests\AssetFilePreservationTests.cs" Link="AssetFilePreservationTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AssetFileConcurrentSaveTests.cs" Link="AssetFileConcurrentSaveTests.cs" />
   </ItemGroup>
 
 </Project>
