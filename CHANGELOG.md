@@ -4,9 +4,9 @@ Aurorix is in **beta**. Releases stay within the 0.9.x version series until the 
 stable release, 1.0.0. Y = features and bug fixes, Z = tiny tweaks.
 
 ## 0.9.1
-- Move the Windows application and test projects to .NET 10 LTS and update SkiaSharp to the
-  maintained 4.x release line.
-- Move the Windows application and CI to supported .NET 10 LTS, updating Microsoft.Data.Sqlite to 10.0.16. Bound Original Xbox metadata response-body reads by the configured HTTP timeout.
+- Move the Windows application, tests, and CI to .NET 10 LTS. Update Microsoft.Data.Sqlite to
+  10.0.16 and SkiaSharp to the maintained 4.x release line. Bound Original Xbox metadata
+  response-body reads by the configured HTTP timeout.
 - Improve Original Xbox metadata matching by normalizing leading articles, merging non-empty
   provider values, and using x360db when important fields are missing.
 - Report batch metadata provider failures separately from confirmed games that were not found.
