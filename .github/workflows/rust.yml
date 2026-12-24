@@ -35,6 +35,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: Generate Cargo.lock for reproducibility
+        working-directory: rust
+        run: cargo generate-lockfile
+      - name: Upload generated Cargo.lock
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: aurorix-cargo-lockfile
+          path: rust/Cargo.lock
       - name: Format Rust sources
         working-directory: rust
         run: cargo fmt --all -- --check
