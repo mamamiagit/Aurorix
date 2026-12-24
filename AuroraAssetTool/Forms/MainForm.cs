@@ -2840,7 +2840,7 @@ public sealed class MainForm : Form
 
         try
         {
-            _ = Directory.GetAttributes(gameData);
+            _ = File.GetAttributes(gameData);
         }
         catch (Exception ex)
         {
