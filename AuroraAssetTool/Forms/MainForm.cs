@@ -2441,8 +2441,19 @@ public sealed class MainForm : Form
 
         try
         {
+            string backupPath = _dbEditor.CreateBackup();
             int updated = _dbEditor.SaveChanges(_dbCurrentTable);
-            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s) to content.db.";
+            if (updated == 0)
+            {
+                try { File.Delete(backupPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                _dbStatusLabel.Text = "No changes to save.";
+            }
+            else
+            {
+                _dbStatusLabel.Text = $"Saved {updated} changed row(s) to content.db. Backup: {backupPath}";
+            }
         }
         catch (Exception ex)
         {
