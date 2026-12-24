@@ -54,7 +54,10 @@ pub struct ContentDatabase {
 
 impl ContentDatabase {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let connection = Connection::open(path).map_err(db_error)?;
+        // Opening a missing content.db must fail instead of silently creating an empty database
+        // at the selected path.
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(db_error)?;
         connection
             .busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
@@ -790,6 +793,15 @@ mod tests {
             assert_eq!(unchanged.rows[0][1].as_deref(), Some("Original publisher"));
         }
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn opening_missing_database_does_not_create_an_empty_file() {
+        let path = fixture_path();
+        assert!(!path.exists());
+
+        assert!(ContentDatabase::open(&path).is_err());
+        assert!(!path.exists());
     }
 
     #[test]
