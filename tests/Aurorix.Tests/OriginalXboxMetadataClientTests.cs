@@ -55,6 +55,75 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task MobCatDatabase_UsesGitHubFallbackWhenWebsiteReturnsInvalidContent()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-source-fallback-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string sourcePath = Path.Combine(directory, "source.db");
+        string cacheDirectory = Path.Combine(directory, "cache");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            await using (var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder { DataSource = sourcePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT, Publisher TEXT);
+                    INSERT INTO TitleIDs (TitleId, Full_Name, Publisher)
+                    VALUES ('4D530004', 'Halo: Combat Evolved', 'Microsoft');
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            byte[] validDatabase = await File.ReadAllBytesAsync(sourcePath);
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri!.Host == "mobcat.zip")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("<html>provider maintenance</html>")
+                    });
+                }
+
+                if (request.RequestUri.Host == "raw.githubusercontent.com")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(validDatabase)
+                    });
+                }
+
+                throw new InvalidOperationException($"Unexpected metadata URL: {request.RequestUri}");
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var method = typeof(OriginalXboxMetadataClient).GetMethod(
+                "GetMobCatDatabaseAsync", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(method);
+            string result = await (Task<string>)method!.Invoke(client, new object[] { CancellationToken.None })!;
+
+            Assert.Equal(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db"), result);
+            Assert.True(await ValidateSqliteCacheAsync(result));
+            Assert.Equal(3, handler.RequestCount);
+            Assert.Equal(2, handler.Requests.Count(url => url.Contains("mobcat.zip", StringComparison.Ordinal)));
+            Assert.Single(handler.Requests.Where(url => url.Contains("raw.githubusercontent.com", StringComparison.Ordinal)));
+            await using var verify = new SqliteConnection($"Data Source={result};Mode=ReadOnly;Pooling=False");
+            await verify.OpenAsync();
+            await using var query = verify.CreateCommand();
+            query.CommandText = "SELECT Full_Name FROM TitleIDs WHERE TitleId = '4D530004'";
+            Assert.Equal("Halo: Combat Evolved", await query.ExecuteScalarAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredSqliteCache_IsUsedWhenProviderReturnsServerError()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
