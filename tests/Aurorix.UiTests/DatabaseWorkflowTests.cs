@@ -63,8 +63,7 @@ public sealed class DatabaseWorkflowTests
         {
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
-            var desktop = automation.GetDesktop();
-            var window = WaitForWindow(desktop, TimeSpan.FromSeconds(30));
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
             var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
@@ -181,10 +180,6 @@ public sealed class DatabaseWorkflowTests
         command.CommandText = "SELECT TitleName FROM Games WHERE Id = 1";
         return command.ExecuteScalar() as string;
     }
-
-    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForWindow(
-        FlaUI.Core.AutomationElements.AutomationElement desktop, TimeSpan timeout) =>
-        WaitForElement(desktop, cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)), timeout);
 
     private static FlaUI.Core.AutomationElements.AutomationElement? WaitForElement(
         FlaUI.Core.AutomationElements.AutomationElement parent,
