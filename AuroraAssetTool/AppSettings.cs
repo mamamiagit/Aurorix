@@ -50,11 +50,11 @@ public sealed class AppSettings
     public void Save()
     {
         string path = FilePath;
-        string? diagnosticPath = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_DIAGNOSTIC_PATH");
+        string? settingsDiagnosticPath = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_DIAGNOSTIC_PATH");
         try
         {
-            if (!string.IsNullOrWhiteSpace(diagnosticPath))
-                File.AppendAllText(diagnosticPath, $"Settings save started: {path}{Environment.NewLine}");
+            if (!string.IsNullOrWhiteSpace(settingsDiagnosticPath))
+                File.AppendAllText(settingsDiagnosticPath, $"Settings save started: {path}{Environment.NewLine}");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string json = SerializeForStorage();
             string tempPath = path + $".{Guid.NewGuid():N}.tmp";
@@ -62,8 +62,8 @@ public sealed class AppSettings
             {
                 File.WriteAllText(tempPath, json);
                 File.Move(tempPath, path, overwrite: true);
-                if (!string.IsNullOrWhiteSpace(diagnosticPath))
-                    File.AppendAllText(diagnosticPath, $"Settings save succeeded: {path}{Environment.NewLine}");
+                if (!string.IsNullOrWhiteSpace(settingsDiagnosticPath))
+                    File.AppendAllText(settingsDiagnosticPath, $"Settings save succeeded: {path}{Environment.NewLine}");
             }
             finally
             {
@@ -74,9 +74,9 @@ public sealed class AppSettings
         {
             // Keep the normal best-effort behavior. UI tests can opt into diagnostics so a
             // failed credential save is distinguishable from a test looking in the wrong folder.
-            if (!string.IsNullOrWhiteSpace(diagnosticPath))
+            if (!string.IsNullOrWhiteSpace(settingsDiagnosticPath))
             {
-                try { File.AppendAllText(diagnosticPath, $"Settings save path: {path}{Environment.NewLine}Settings save error: {ex}{Environment.NewLine}"); }
+                try { File.AppendAllText(settingsDiagnosticPath, $"Settings save path: {path}{Environment.NewLine}Settings save error: {ex}{Environment.NewLine}"); }
                 catch { /* diagnostics must never change normal save behavior */ }
             }
         }
