@@ -13,6 +13,7 @@ public sealed record CoverInfo(string CoverId, int Rating, bool Official, string
 /// </summary>
 public sealed class XboxUnityClient : IDisposable
 {
+    private const int MaxCoverResults = 100;
     private const string ProductionBaseUrl = "https://xboxunity.net/Resources/Lib";
     private readonly string _baseUrl;
     private readonly HttpClient _http;
@@ -48,6 +49,9 @@ public sealed class XboxUnityClient : IDisposable
 
         foreach (var item in coversElement.EnumerateArray())
         {
+            if (results.Count >= MaxCoverResults)
+                break;
+
             string coverId = item.GetProperty("CoverID").GetString() ?? "";
             int rating = TryGetInt(item, "Rating");
             bool official = item.TryGetProperty("Official", out var o) && o.GetString() == "1";
