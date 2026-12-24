@@ -7,6 +7,18 @@ namespace AuroraAssetTool.Tests;
 public sealed class XboxUnityClientTests
 {
     [Fact]
+    public async Task GetCoversAsync_LimitsLargeProviderResponsesToOneHundredResults()
+    {
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), new ManyCoversHandler());
+
+        var covers = await client.GetCoversAsync("4D5307E6");
+
+        Assert.Equal(100, covers.Count);
+        Assert.Equal("cover-0", covers[0].CoverId);
+        Assert.Equal("cover-99", covers[^1].CoverId);
+    }
+
+    [Fact]
     public async Task DefaultProductionEndpointUsesHttps()
     {
         var handler = new RecordingHandler();
@@ -73,6 +85,21 @@ public sealed class XboxUnityClientTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => client.DownloadCoverAsync(coverId, "large"));
         Assert.Equal(0, handler.RequestCount);
+    }
+
+    private sealed class ManyCoversHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            string covers = string.Join(",", Enumerable.Range(0, 150)
+                .Select(index => $"{{\"CoverID\":\"cover-{index}\"}}"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{{\"Covers\":[{covers}]}}")
+            });
+        }
     }
 
     private sealed class RecordingHandler : HttpMessageHandler
