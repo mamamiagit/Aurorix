@@ -465,25 +465,32 @@ fn cell_to_sql_value(
     match original_type {
         DatabaseValueType::Null => {
             if declared.contains("INT") {
-                parse_integer()
+                if value.is_empty() { Ok(Value::Null) } else { parse_integer() }
             } else if declared.contains("REAL")
                 || declared.contains("FLOA")
                 || declared.contains("DOUB")
             {
-                parse_real()
+                if value.is_empty() { Ok(Value::Null) } else { parse_real() }
             } else if declared.contains("NUM") {
-                value
-                    .parse::<i64>()
-                    .map(Value::Integer)
-                    .or_else(|_| value.parse::<f64>().map(Value::Real))
-                    .or_else(|_| Ok(Value::Text(value.to_owned())))
-                    .map_err(|_| AssetError::Database(format!("invalid value for column '{column}'")))
+                if value.is_empty() {
+                    Ok(Value::Null)
+                } else if let Ok(integer) = value.parse::<i64>() {
+                    Ok(Value::Integer(integer))
+                } else if let Ok(real) = value.parse::<f64>() {
+                    Ok(Value::Real(real))
+                } else {
+                    Ok(Value::Text(value.to_owned()))
+                }
             } else {
                 Ok(Value::Text(value.to_owned()))
             }
         }
-        DatabaseValueType::Integer => parse_integer(),
-        DatabaseValueType::Real => parse_real(),
+        DatabaseValueType::Integer => {
+            if value.is_empty() { Ok(Value::Null) } else { parse_integer() }
+        }
+        DatabaseValueType::Real => {
+            if value.is_empty() { Ok(Value::Null) } else { parse_real() }
+        }
         DatabaseValueType::Text => Ok(Value::Text(value.to_owned())),
         DatabaseValueType::Blob => Err(AssetError::Database(format!(
             "binary column '{column}' cannot be edited in the table grid"
