@@ -47,6 +47,21 @@ public sealed class ImageIOTests
     }
 
     [Fact]
+    public void ValidateEncodedSize_RejectsFilesOverTheByteLimit()
+    {
+        var method = typeof(ImageIO).GetMethod(
+            "ValidateEncodedSize",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(method);
+
+        var invocation = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            method!.Invoke(null, new object[] { 128L * 1024 * 1024 + 1, "test image" }));
+
+        Assert.IsType<InvalidDataException>(invocation.InnerException);
+        Assert.Contains("byte safety limit", invocation.InnerException!.Message.ToLowerInvariant());
+    }
+
+    [Fact]
     public void LoadBitmapFromBytes_RejectsNullInput()
     {
         Assert.Throws<ArgumentNullException>(() => ImageIO.LoadBitmap((byte[])null!));
