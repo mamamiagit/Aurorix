@@ -96,6 +96,23 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void LoadOrCreatePreservingExisting_RejectsOversizedImageDataLength()
+    {
+        AssetFile.CreateNew().Save(_assetPath);
+        using (var stream = new FileStream(_assetPath, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            stream.Position = 8;
+            stream.Write(new byte[] { 0x20, 0x00, 0x00, 0x01 }); // 512 MiB + 1
+        }
+
+        var error = Assert.Throws<InvalidDataException>(
+            () => AssetFile.LoadOrCreatePreservingExisting(_assetPath));
+
+        Assert.Contains("safety limit", error.Message);
+        Assert.Equal(2048, new FileInfo(_assetPath).Length);
+    }
+
+    [Fact]
     public void LoadOrCreatePreservingExisting_RejectsDamagedFileWithoutChangingIt()
     {
         byte[] original = new byte[2048];
