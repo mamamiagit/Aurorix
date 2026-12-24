@@ -74,7 +74,6 @@ public sealed class AppSettings
         {
             // Keep the normal best-effort behavior. UI tests can opt into diagnostics so a
             // failed credential save is distinguishable from a test looking in the wrong folder.
-            string? diagnosticPath = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_DIAGNOSTIC_PATH");
             if (!string.IsNullOrWhiteSpace(diagnosticPath))
             {
                 try { File.AppendAllText(diagnosticPath, $"Settings save path: {path}{Environment.NewLine}Settings save error: {ex}{Environment.NewLine}"); }
