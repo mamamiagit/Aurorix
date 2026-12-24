@@ -466,9 +466,10 @@ public sealed class OriginalXboxMetadataClientTests
         return (bool)method!.Invoke(client, new object[] { path })!;
     }
 
-    private static void AddTextEntry(ZipArchive archive, string path, string content)
+    private static void AddTextEntry(ZipArchive archive, string path, string content,
+        CompressionLevel compressionLevel = CompressionLevel.Optimal)
     {
-        var entry = archive.CreateEntry(path);
+        var entry = archive.CreateEntry(path, compressionLevel);
         using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
         writer.Write(content);
     }
@@ -563,9 +564,10 @@ public sealed class OriginalXboxMetadataClientTests
         Assert.Equal(releaseDate, resultType.GetProperty("ReleaseDate")!.GetValue(result));
     }
 
-    private static void AddWorksheet(ZipArchive archive, string path, string[][] rows)
+    private static void AddWorksheet(ZipArchive archive, string path, string[][] rows,
+        CompressionLevel compressionLevel = CompressionLevel.Optimal)
     {
-        var entry = archive.CreateEntry(path);
+        var entry = archive.CreateEntry(path, compressionLevel);
         using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
         writer.Write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
         for (int rowIndex = 0; rowIndex < rows.Length; rowIndex++)
