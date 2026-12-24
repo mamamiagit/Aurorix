@@ -765,6 +765,14 @@ public sealed class MainForm : Form
         if (folders.Count == 0) return false;
         string primaryFolder = folders[0];
 
+        // Validate every destination before downloading or writing anything. Recovery-oriented
+        // loading could otherwise treat a damaged GL file as empty and erase its banner.
+        foreach (string folder in folders)
+        {
+            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GC{titleId}.asset"));
+            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, $"GL{titleId}.asset"));
+        }
+
         bool coverOk = false;
         try
         {
@@ -777,7 +785,7 @@ public sealed class MainForm : Form
                 Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
                 {
-                    var gcFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
+                    var gcFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
                     gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
                     foreach (var folder in folders)
                         gcFile.Save(Path.Combine(folder, $"GC{titleId}.asset"));
@@ -795,7 +803,7 @@ public sealed class MainForm : Form
         {
             byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId);
             using var bitmap = ImageIO.LoadBitmap(iconBytes);
-            var glFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
+            var glFile = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
             glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
             foreach (var folder in folders)
                 glFile.Save(Path.Combine(folder, $"GL{titleId}.asset"));
