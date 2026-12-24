@@ -794,8 +794,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 }
 
 
-/// <summary>Decides whether the Xbox 360 metadata source should be queried to fill gaps
-/// left by the Original Xbox title index and synopsis workbook.</summary>
+/// <summary>Decides whether x360db is needed for missing text metadata or its supplemental
+/// Xbox Live rating, which the Original Xbox sources do not provide.</summary>
 public static class MetadataFallbackPolicy
 {
     // The Original Xbox source does not provide Xbox Live user ratings. Query x360db
