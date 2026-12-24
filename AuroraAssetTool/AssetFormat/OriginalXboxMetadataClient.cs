@@ -23,6 +23,8 @@ public sealed record OriginalXboxGameInfo(
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
     private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
+    private const string MobCatFallbackUrl =
+        "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
@@ -80,7 +82,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (id.Length != 8 || !id.All(Uri.IsHexDigit))
             throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetMobCatDatabaseAsync(cancellationToken);
         MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
         if (string.IsNullOrWhiteSpace(title?.Name)) return null;
 
@@ -90,6 +92,24 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
         return new OriginalXboxGameInfo(id, gameName, metadata.Description,
             metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
+    }
+
+    private async Task<string> GetMobCatDatabaseAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await GetCachedFileAsync(
+                "MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+            ex is InvalidDataException or HttpRequestException or TimeoutException)
+        {
+            // The website is the primary source, but it has intermittently returned HTML
+            // instead of the database. The upstream GitHub repository keeps a valid SQLite
+            // snapshot that can be used when the hosted download is unavailable.
+            return await GetCachedFileAsync(
+                "MobCatsOGXboxTitleIDs-v2.db", MobCatFallbackUrl, cancellationToken);
+        }
     }
 
     private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
