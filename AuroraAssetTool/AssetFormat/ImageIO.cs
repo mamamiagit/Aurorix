@@ -43,7 +43,6 @@ public static class ImageIO
         return Array.IndexOf(SupportedExtensions, ext) >= 0;
     }
 
-    /// <summary>Loads any supported image format (including WebP) into a System.Drawing.Bitmap.</summary>
     /// <summary>
     /// Decodes image bytes into a bitmap that no longer depends on the source stream's lifetime.
     /// </summary>
@@ -60,6 +59,7 @@ public static class ImageIO
         return new Bitmap(source);
     }
 
+    /// <summary>Loads any supported image format (including WebP) into a System.Drawing.Bitmap.</summary>
     public static Bitmap LoadBitmap(string path)
     {
         using var codec = SKCodec.Create(path)
