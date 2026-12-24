@@ -35,6 +35,231 @@ public sealed class OnlineAssetsWorkflowTests
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
+    [Fact]
+    public void X360Db_download_saves_background_icon_and_banner_to_every_matching_folder()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunX360DbArtworkWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "x360db artwork UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunX360DbArtworkWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+
+        string root = Path.Combine(Path.GetTempPath(), "AurorixX360DbUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        string gameData = Path.Combine(root, "GameData");
+        string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
+        string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");
+        Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(firstFolder);
+        Directory.CreateDirectory(secondFolder);
+
+        using var fixtureServer = new XboxUnityFixtureServer();
+        fixtureServer.Start();
+
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.ArgumentList.Add("--xboxunity-base-url");
+        startInfo.ArgumentList.Add(fixtureServer.BaseUri.ToString());
+        startInfo.ArgumentList.Add("--x360db-base-url");
+        startInfo.ArgumentList.Add(fixtureServer.BaseUri.ToString());
+        startInfo.Environment["APPDATA"] = appData;
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            var window = WaitForElement(desktop,
+                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
+            var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
+            Assert.NotNull(gameDataInput);
+            Assert.NotNull(titleIdInput);
+            gameDataInput!.Patterns.Value.Pattern.SetValue(gameData);
+            titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
+
+            var onlineTab = WaitForElement(window,
+                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(onlineTab);
+            onlineTab!.Click();
+
+            var downloadButton = WaitForElement(window, cf => cf.ByAutomationId("GetX360DbArtwork"), TimeSpan.FromSeconds(10));
+            var status = WaitForElement(window, cf => cf.ByAutomationId("OnlineAssetsStatus"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(downloadButton);
+            Assert.NotNull(status);
+            downloadButton!.Click();
+
+            const string expectedStatus =
+                "Done for 12345678. Saved: Background (2/2 folders), Icon (2/2 folders), Banner (2/2 folders).";
+            Assert.True(WaitUntil(() => SafeName(status!) == expectedStatus, TimeSpan.FromSeconds(30)),
+                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}");
+
+            VerifySavedArtwork(Path.Combine(firstFolder, "BK12345678.asset"), AssetType.Background,
+                Color.FromArgb(255, 32, 160, 224));
+            VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Icon,
+                Color.FromArgb(255, 220, 80, 40));
+            VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Banner,
+                Color.FromArgb(255, 40, 190, 90));
+
+            VerifySavedArtwork(Path.Combine(secondFolder, "BK12345678.asset"), AssetType.Background,
+                Color.FromArgb(255, 32, 160, 224));
+            VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Icon,
+                Color.FromArgb(255, 220, 80, 40));
+            VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Banner,
+                Color.FromArgb(255, 40, 190, 90));
+
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/background.jpg", StringComparison.Ordinal));
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/icon.png", StringComparison.Ordinal));
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/banner.png", StringComparison.Ordinal));
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void Igdb_screenshot_action_prompts_for_credentials_before_network_access()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunIgdbCredentialPromptWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "IGDB credential prompt UI workflow did not finish within two minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunIgdbCredentialPromptWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+
+        string appData = Path.Combine(Path.GetTempPath(), "AurorixIgdbUiTest", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(appData);
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["APPDATA"] = appData;
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            var window = WaitForElement(desktop,
+                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var onlineTab = WaitForElement(window!,
+                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(onlineTab);
+            onlineTab!.Click();
+
+            var screenshotsButton = WaitForElement(window, cf => cf.ByAutomationId("GetIgdbScreenshots"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(screenshotsButton);
+            screenshotsButton!.Click();
+
+            var dialog = WaitForElement(desktop,
+                cf => cf.ByName("IGDB not configured").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(dialog);
+            var okButton = WaitForElement(dialog!,
+                cf => cf.ByName("OK").And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(okButton);
+            okButton!.Click();
+            Assert.True(WaitUntil(() =>
+                desktop.FindFirstDescendant(cf => cf.ByName("IGDB not configured").And(cf.ByControlType(ControlType.Window))) is null,
+                TimeSpan.FromSeconds(5)), "The IGDB credentials prompt did not close.");
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(appData, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void VerifySavedArtwork(string path, AssetType type, Color expectedColor)
+    {
+        Assert.True(File.Exists(path), $"The artwork asset was not created: {path}");
+        var asset = AssetFile.LoadOrCreate(path, out bool damaged);
+        Assert.False(damaged, $"The saved asset was reported as damaged: {path}");
+        Assert.True(asset.HasImage(type), $"The saved asset has no {type} image: {path}");
+
+        using Bitmap? decoded = asset.GetImage(type);
+        Assert.NotNull(decoded);
+        Color pixel = decoded!.GetPixel(decoded.Width / 2, decoded.Height / 2);
+        Assert.InRange(Math.Abs(pixel.R - expectedColor.R), 0, 24);
+        Assert.InRange(Math.Abs(pixel.G - expectedColor.G), 0, 24);
+        Assert.InRange(Math.Abs(pixel.B - expectedColor.B), 0, 24);
+        Assert.Equal(expectedColor.A, pixel.A);
+    }
+
     private static void RunOnlineAssetsWorkflow()
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
@@ -258,6 +483,9 @@ public sealed class OnlineAssetsWorkflowTests
             CreatePng(Color.FromArgb(255, 220, 80, 40), 128, 192),
             CreatePng(Color.FromArgb(255, 40, 190, 90), 128, 192),
         ];
+        private readonly byte[] _x360DbBackground = CreateJpeg(Color.FromArgb(255, 32, 160, 224), 128, 128);
+        private readonly byte[] _x360DbIcon = CreatePng(Color.FromArgb(255, 220, 80, 40), 64, 64);
+        private readonly byte[] _x360DbBanner = CreatePng(Color.FromArgb(255, 40, 190, 90), 128, 64);
 
         public XboxUnityFixtureServer()
         {
@@ -322,6 +550,21 @@ public sealed class OnlineAssetsWorkflowTests
                             contentType = "application/json";
                         }
                     }
+                    else if (context.Request.Url?.AbsolutePath.EndsWith("/titles/12345678/artwork/background.jpg", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        body = _x360DbBackground;
+                        contentType = "image/jpeg";
+                    }
+                    else if (context.Request.Url?.AbsolutePath.EndsWith("/titles/12345678/artwork/icon.png", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        body = _x360DbIcon;
+                        contentType = "image/png";
+                    }
+                    else if (context.Request.Url?.AbsolutePath.EndsWith("/titles/12345678/artwork/banner.png", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        body = _x360DbBanner;
+                        contentType = "image/png";
+                    }
                     else if (context.Request.Url?.AbsolutePath.EndsWith("/Cover.php", StringComparison.OrdinalIgnoreCase) == true)
                     {
                         string coverId = context.Request.QueryString["cid"] ?? "";
@@ -361,6 +604,16 @@ public sealed class OnlineAssetsWorkflowTests
                     catch (HttpListenerException) { }
                 }
             }
+        }
+
+        private static byte[] CreateJpeg(Color color, int width, int height)
+        {
+            using var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+                graphics.Clear(color);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, ImageFormat.Jpeg);
+            return stream.ToArray();
         }
 
         private static byte[] CreatePng(Color color, int width, int height)
