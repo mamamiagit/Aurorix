@@ -32,6 +32,21 @@ public sealed class ImageIOTests
     }
 
     [Fact]
+    public void ValidateDimensions_RejectsExcessivePixelCounts()
+    {
+        var method = typeof(ImageIO).GetMethod(
+            "ValidateDimensions",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(method);
+
+        var invocation = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            method!.Invoke(null, new object[] { 8192, 4097, "test image" }));
+
+        Assert.IsType<InvalidDataException>(invocation.InnerException);
+        Assert.Contains("pixel safety limit", invocation.InnerException!.Message.ToLowerInvariant());
+    }
+
+    [Fact]
     public void LoadBitmapFromBytes_RejectsNullInput()
     {
         Assert.Throws<ArgumentNullException>(() => ImageIO.LoadBitmap((byte[])null!));
