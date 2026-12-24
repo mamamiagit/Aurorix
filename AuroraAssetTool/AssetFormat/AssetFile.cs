@@ -474,6 +474,10 @@ public sealed class AssetFile
     /// </summary>
     public void Save(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if ((uint)_imageData.Length > MaxImageDataLength)
+            throw new InvalidDataException(
+                $"Asset image data exceeds the {MaxImageDataLength}-byte safety limit.");
         string destinationPath = Path.GetFullPath(path);
         string directory = Path.GetDirectoryName(destinationPath)!;
         string tempPath = Path.Combine(directory,
