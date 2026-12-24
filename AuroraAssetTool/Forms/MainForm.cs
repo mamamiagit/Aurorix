@@ -2873,7 +2873,7 @@ public sealed class MainForm : Form
         try
         {
             int updated = _dbEditor.SaveChanges(_dbCurrentTable);
-            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s) to content.db.";
+            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s). Backup: {Path.GetFileName(_dbEditor.LastBackupPath ?? "content.db backup")}";
         }
         catch (Exception ex)
         {
