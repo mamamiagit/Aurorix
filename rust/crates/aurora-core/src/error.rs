@@ -11,7 +11,11 @@ pub enum AssetError {
     #[error("image decode failed: {0}")]
     ImageDecode(String),
     #[error("image dimensions {width}x{height} exceed the supported {max_pixels}-pixel limit")]
-    ImagePixelCountTooLarge { width: u32, height: u32, max_pixels: u64 },
+    ImagePixelCountTooLarge {
+        width: u32,
+        height: u32,
+        max_pixels: u64,
+    },
     #[error("SQLite error: {0}")]
     Database(String),
     #[error("I/O error: {0}")]
