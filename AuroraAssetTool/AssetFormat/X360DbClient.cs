@@ -63,11 +63,14 @@ public sealed class X360DbClient : IDisposable
 
         var root = doc.RootElement;
 
-        string? titleFull = root.TryGetProperty("title", out var titleEl) && titleEl.TryGetProperty("full", out var fullEl)
-            ? fullEl.GetString() : null;
+        string? titleFull = GetNestedString(root, "title", "full");
 
         List<string>? genre = root.TryGetProperty("genre", out var genreEl) && genreEl.ValueKind == JsonValueKind.Array
-            ? genreEl.EnumerateArray().Select(e => e.GetString() ?? "").Where(s => s.Length > 0).ToList()
+            ? genreEl.EnumerateArray()
+                .Where(element => element.ValueKind == JsonValueKind.String)
+                .Select(element => element.GetString()!)
+                .Where(value => value.Length > 0)
+                .ToList()
             : null;
 
         string? developer = GetString(root, "developer");
@@ -75,8 +78,7 @@ public sealed class X360DbClient : IDisposable
         string? releaseDate = GetString(root, "release_date");
         string? userRating = GetString(root, "user_rating");
 
-        string? descriptionFull = root.TryGetProperty("description", out var descEl) && descEl.TryGetProperty("full", out var descFullEl)
-            ? descFullEl.GetString() : null;
+        string? descriptionFull = GetNestedString(root, "description", "full");
 
         X360DbArtwork? artwork = null;
         if (root.TryGetProperty("artwork", out var artEl))
@@ -136,6 +138,27 @@ public sealed class X360DbClient : IDisposable
         safeUri = parsed;
         return true;
     }
+
+    private static string? GetNestedString(JsonElement root, string parent, string child) =>
+        root.TryGetProperty(parent, out var parentElement) &&
+        parentElement.ValueKind == JsonValueKind.Object &&
+        parentElement.TryGetProperty(child, out var childElement) &&
+        childElement.ValueKind == JsonValueKind.String
+            ? childElement.GetString()
+            : null;
+
+    private static bool IsValidMetadataDocument(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object &&
+        IsObjectOrMissing(root, "title") &&
+        IsObjectOrMissing(root, "description") &&
+        IsObjectOrMissing(root, "artwork") &&
+        IsArrayOrMissing(root, "genre");
+
+    private static bool IsObjectOrMissing(JsonElement root, string property) =>
+        !root.TryGetProperty(property, out var element) || element.ValueKind == JsonValueKind.Object;
+
+    private static bool IsArrayOrMissing(JsonElement root, string property) =>
+        !root.TryGetProperty(property, out var element) || element.ValueKind == JsonValueKind.Array;
 
     private static string? GetString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
@@ -202,7 +225,7 @@ public sealed class X360DbClient : IDisposable
                 byte[] bytes = await HttpContentReader.ReadLimitedAsync(
                     response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
                 var document = JsonDocument.Parse(bytes);
-                if (document.RootElement.ValueKind == JsonValueKind.Object)
+                if (IsValidMetadataDocument(document.RootElement))
                     return document;
 
                 document.Dispose();
