@@ -5,6 +5,8 @@ use aurora_core::{
     AssetFile, Compression,
 };
 use eframe::egui;
+mod game_data_ui;
+use game_data_ui::{GameDataFolderState, inspect_game_data_folder};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -81,6 +83,9 @@ where
 #[derive(Default)]
 struct AuroraApp {
     active_tab: AppTab,
+    game_data_path: String,
+    game_data_status: String,
+    game_data_entries: Vec<aurora_core::game_data::GameDataEntry>,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
     asset_dirty: bool,
@@ -1174,7 +1179,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Aurora Asset Tool",
         eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
+        Box::new(|_cc| Ok(Box::new(AuroraApp::new()))),
     )
 }
 
