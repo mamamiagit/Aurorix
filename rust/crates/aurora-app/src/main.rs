@@ -54,9 +54,7 @@ where
 
     let result = operation();
     if cancelled.load(Ordering::Acquire) {
-        return Err(
-            "Online request cancelled. The active network operation has finished.".into(),
-        );
+        return Err("Online request cancelled. The active network operation has finished.".into());
     }
     result
 }
@@ -820,12 +818,14 @@ impl AuroraApp {
                 }
             }
             if self.online_rx.is_some() && ui.button("Cancel online request").clicked() {
-            if let Some(cancel) = &self.online_cancel {
-                cancel.store(true, Ordering::Release);
+                if let Some(cancel) = &self.online_cancel {
+                    cancel.store(true, Ordering::Release);
+                }
+                self.online_status =
+                    "Cancellation requested. Waiting for the active network operation to finish."
+                        .into();
             }
-            self.online_status = "Cancellation requested. Waiting for the active network operation to finish.".into();
-        }
-        ui.label(&self.online_status);
+            ui.label(&self.online_status);
         });
     }
 
@@ -1191,7 +1191,11 @@ mod online_cancellation_tests {
 
         let result = run_online_operation(&cancelled, || {
             called.set(true);
-            Ok(OnlineResult::IgdbScreenshots(Vec::new(), String::new(), String::new()))
+            Ok(OnlineResult::IgdbScreenshots(
+                Vec::new(),
+                String::new(),
+                String::new(),
+            ))
         });
 
         assert!(matches!(result, Err(error) if error.contains("cancelled before it started")));
@@ -1207,7 +1211,9 @@ mod online_cancellation_tests {
             Ok(OnlineResult::IgdbScreenshots(Vec::new(), String::new(), String::new()))
         });
 
-        assert!(matches!(result, Err(error) if error.contains("active network operation has finished")));
+        assert!(
+            matches!(result, Err(error) if error.contains("active network operation has finished"))
+        );
     }
 
     #[test]
@@ -1215,10 +1221,16 @@ mod online_cancellation_tests {
         let cancelled = AtomicBool::new(false);
 
         let result = run_online_operation(&cancelled, || {
-            Ok(OnlineResult::IgdbScreenshots(vec!["shot".into()], "Game".into(), "12345678".into()))
+            Ok(OnlineResult::IgdbScreenshots(
+                vec!["shot".into()],
+                "Game".into(),
+                "12345678".into(),
+            ))
         });
 
-        assert!(matches!(result, Ok(OnlineResult::IgdbScreenshots(ids, _, _)) if ids == vec!["shot"]));
+        assert!(
+            matches!(result, Ok(OnlineResult::IgdbScreenshots(ids, _, _)) if ids == vec!["shot"])
+        );
     }
 }
 
