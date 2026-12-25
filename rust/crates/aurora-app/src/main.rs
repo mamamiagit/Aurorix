@@ -492,6 +492,17 @@ impl AuroraApp {
             Some(rx) => rx.try_recv(),
             None => return,
         };
+        if self
+            .online_cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Acquire))
+        {
+            self.online_rx = None;
+            self.online_cancel = None;
+            self.online_status =
+                "Online request cancelled. The active network operation has finished.".into();
+            return;
+        }
         match received {
             Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
                 self.online_rx = None;
