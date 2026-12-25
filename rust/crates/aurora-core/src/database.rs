@@ -5,6 +5,7 @@ use rusqlite::{
     Connection, OpenFlags,
 };
 use std::path::Path;
+use rusqlite::OptionalExtension;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn {
@@ -110,6 +111,22 @@ impl ContentDatabase {
             )));
         }
         let quoted = quote_identifier(table);
+        let schema_sql: Option<String> = self.connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db_error)?;
+        if schema_sql
+            .as_deref()
+            .is_some_and(|sql| sql.to_ascii_uppercase().contains("WITHOUT ROWID"))
+        {
+            return Err(AssetError::Database(format!(
+                "table '{table}' uses WITHOUT ROWID; the current editor requires rowid-based tables and cannot safely edit it"
+            )));
+        }
         let total_rows: i64 = self
             .connection
             .query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| {
