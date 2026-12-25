@@ -2,39 +2,57 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AuroraAssetTool.AssetFormat;
 
-public sealed record CoverInfo(string CoverId, int Rating, bool Official, string Username, int FileSizeKb, string UploadedDate);
+public sealed record CoverInfo(
+    string CoverId,
+    int Rating,
+    bool Official,
+    string Username,
+    int FileSizeKb,
+    string UploadedDate,
+    bool IsArchive = false,
+    string? ImageUrl = null);
 
 /// <summary>
-/// Talks to XboxUnity.net's public cover and title endpoints. Cover IDs are decimal IDs,
-/// and image requests follow the provider's size-then-cid query format.
+/// Searches XboxUnity first, with the Internet Archive's public XboxUnity cover dump as a
+/// fallback when XboxUnity's image CDN is unavailable.
 /// </summary>
 public sealed class XboxUnityClient : IDisposable
 {
     private const int MaxCoverResults = 100;
+    private const int MaxArchiveVariants = 100;
     private const int MaxRedirects = 5;
     private const string ProductionBaseUrl = "https://xboxunity.net/Resources/Lib";
+    private const string ProductionArchiveBaseUrl =
+        "https://archive.org/download/xboxunity-covers-fulldump_202311/xboxunity-covers-fulldump/";
+    private static readonly Regex ArchiveDirectoryLink = new(
+        "<a\\s+href=\\"(?<id>[^\\"/]+)/\\">(?<label>[^<]+)/</a>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     private readonly Uri _baseUri;
+    private readonly Uri _archiveBaseUri;
     private readonly string _providerHost;
     private readonly HttpClient _http;
 
-    public XboxUnityClient(Uri? baseUri = null, HttpMessageHandler? handler = null, TimeSpan? timeout = null)
+    public XboxUnityClient(
+        Uri? baseUri = null,
+        HttpMessageHandler? handler = null,
+        TimeSpan? timeout = null,
+        Uri? archiveBaseUri = null)
     {
         Uri requestedBaseUri = baseUri ?? new Uri(ProductionBaseUrl, UriKind.Absolute);
-        if (!requestedBaseUri.IsAbsoluteUri ||
-            (requestedBaseUri.Scheme != Uri.UriSchemeHttp && requestedBaseUri.Scheme != Uri.UriSchemeHttps) ||
-            string.IsNullOrWhiteSpace(requestedBaseUri.Host))
-        {
-            throw new ArgumentException("XboxUnity base URI must be an absolute HTTP or HTTPS URI.", nameof(baseUri));
-        }
+        ValidateHttpBaseUri(requestedBaseUri, nameof(baseUri));
+        Uri requestedArchiveBaseUri = archiveBaseUri ?? new Uri(ProductionArchiveBaseUrl, UriKind.Absolute);
+        ValidateHttpBaseUri(requestedArchiveBaseUri, nameof(archiveBaseUri));
 
-        var builder = new UriBuilder(requestedBaseUri) { Query = "", Fragment = "" };
-        _baseUri = new Uri(builder.Uri.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
+        _baseUri = NormalizeBaseUri(requestedBaseUri);
+        _archiveBaseUri = NormalizeBaseUri(requestedArchiveBaseUri);
         _providerHost = _baseUri.Host;
 
-        _http = new HttpClient(handler ?? (requestedBaseUri.IsLoopback
+        _http = new HttpClient(handler ?? (requestedBaseUri.IsLoopback || requestedArchiveBaseUri.IsLoopback
             ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
             : new HttpClientHandler { AllowAutoRedirect = false }))
         {
@@ -43,7 +61,21 @@ public sealed class XboxUnityClient : IDisposable
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
 
-    /// <summary>Looks up all covers available for the given 8-character hex Title ID.</summary>
+    private static void ValidateHttpBaseUri(Uri uri, string parameterName)
+    {
+        if (!uri.IsAbsoluteUri ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(uri.Host))
+            throw new ArgumentException("Base URI must be an absolute HTTP or HTTPS URI.", parameterName);
+    }
+
+    private static Uri NormalizeBaseUri(Uri uri)
+    {
+        var builder = new UriBuilder(uri) { Query = "", Fragment = "" };
+        return new Uri(builder.Uri.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
+    }
+
+    /// <summary>Looks up XboxUnity covers for the given 8-character hexadecimal Title ID.</summary>
     public async Task<List<CoverInfo>> GetCoversAsync(string titleId)
     {
         titleId = NormalizeTitleId(titleId);
@@ -78,6 +110,124 @@ public sealed class XboxUnityClient : IDisposable
 
             results.Add(new CoverInfo(coverId!, rating, official, username, fileSizeKb, uploaded));
         }
+        return results;
+    }
+
+    /// <summary>
+    /// Gets covers that are currently displayable. XboxUnity remains primary. When its cover
+    /// CDN is returning errors, the archived XboxUnity dump is checked and its first working
+    /// image is moved to the front of the list.
+    /// </summary>
+    public async Task<(List<CoverInfo> Covers, bool UsedArchive)> GetCoversWithFallbackAsync(string titleId)
+    {
+        titleId = NormalizeTitleId(titleId);
+        List<CoverInfo> xboxUnityCovers = [];
+        Exception? xboxUnityFailure = null;
+
+        try
+        {
+            xboxUnityCovers = await GetCoversAsync(titleId);
+            if (xboxUnityCovers.Count > 0)
+            {
+                // Probe one image, not only the metadata endpoint. CoverInfo.php can work
+                // while assets.xboxunity.net is unavailable.
+                await DownloadCoverAsync(xboxUnityCovers[0], "small");
+                return (xboxUnityCovers, false);
+            }
+        }
+        catch (Exception ex) when (IsFallbackEligible(ex))
+        {
+            xboxUnityFailure = ex;
+        }
+
+        List<CoverInfo> archiveCovers;
+        try
+        {
+            archiveCovers = await GetArchiveCoversAsync(titleId);
+        }
+        catch (Exception archiveError) when (IsFallbackEligible(archiveError))
+        {
+            if (xboxUnityFailure is not null)
+                throw new HttpRequestException(
+                    $"XboxUnity images failed and the Internet Archive backup could not be searched for Title ID {titleId}.",
+                    new AggregateException(xboxUnityFailure, archiveError));
+            throw;
+        }
+
+        if (archiveCovers.Count == 0)
+        {
+            if (xboxUnityFailure is not null)
+                throw new HttpRequestException(
+                    $"XboxUnity images are unavailable and the Internet Archive has no cover backup for Title ID {titleId}.",
+                    xboxUnityFailure);
+            return (xboxUnityCovers, false);
+        }
+
+        Exception? archiveImageFailure = null;
+        for (int i = 0; i < archiveCovers.Count; i++)
+        {
+            try
+            {
+                // Ensure the selected backup can actually be downloaded before presenting it.
+                await DownloadCoverAsync(archiveCovers[i], "large");
+                if (i > 0)
+                {
+                    CoverInfo working = archiveCovers[i];
+                    archiveCovers.RemoveAt(i);
+                    archiveCovers.Insert(0, working);
+                }
+                return (archiveCovers, true);
+            }
+            catch (Exception ex) when (IsFallbackEligible(ex))
+            {
+                archiveImageFailure = ex;
+            }
+        }
+
+        throw new HttpRequestException(
+            $"XboxUnity images are unavailable and none of the Internet Archive images could be downloaded for Title ID {titleId}.",
+            archiveImageFailure ?? xboxUnityFailure);
+    }
+
+    /// <summary>Reads the Internet Archive directory for a title and returns available cover variants.</summary>
+    public async Task<List<CoverInfo>> GetArchiveCoversAsync(string titleId)
+    {
+        titleId = NormalizeTitleId(titleId);
+        Uri uri = new(_archiveBaseUri, $"{titleId}/");
+        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return [];
+
+        response.EnsureSuccessStatusCode();
+        byte[] html = await HttpContentReader.ReadLimitedAsync(
+            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        string body = System.Text.Encoding.UTF8.GetString(html);
+
+        var results = new List<CoverInfo>();
+        foreach (Match match in ArchiveDirectoryLink.Matches(body))
+        {
+            if (results.Count >= MaxArchiveVariants)
+                break;
+
+            string variantId = WebUtility.HtmlDecode(match.Groups["id"].Value);
+            string label = WebUtility.HtmlDecode(match.Groups["label"].Value);
+            if (!variantId.Equals(label, StringComparison.Ordinal) || !IsValidCoverId(variantId))
+                continue;
+
+            string imageUrl = new Uri(_archiveBaseUri, $"{titleId}/{variantId}/boxart.png").AbsoluteUri;
+            results.Add(new CoverInfo(
+                variantId,
+                Rating: 0,
+                Official: false,
+                Username: "Internet Archive",
+                FileSizeKb: 0,
+                UploadedDate: "",
+                IsArchive: true,
+                ImageUrl: imageUrl));
+        }
+
         return results;
     }
 
@@ -116,7 +266,7 @@ public sealed class XboxUnityClient : IDisposable
         };
     }
 
-    /// <summary>Downloads cover image bytes. XboxUnity expects size before cid in the query string.</summary>
+    /// <summary>Downloads an XboxUnity cover by its decimal cover ID.</summary>
     public async Task<byte[]> DownloadCoverAsync(string coverId, string size = "medium")
     {
         if (!IsValidCoverId(coverId))
@@ -126,6 +276,20 @@ public sealed class XboxUnityClient : IDisposable
 
         string query = $"Cover.php?size={size}&cid={Uri.EscapeDataString(coverId)}";
         return await DownloadBytesAsync(new Uri(_baseUri, query));
+    }
+
+    /// <summary>Downloads either an XboxUnity cover or a direct Internet Archive backup image.</summary>
+    public Task<byte[]> DownloadCoverAsync(CoverInfo cover, string size = "medium")
+    {
+        ArgumentNullException.ThrowIfNull(cover);
+        if (cover.ImageUrl is null)
+            return DownloadCoverAsync(cover.CoverId, size);
+
+        if (!Uri.TryCreate(cover.ImageUrl, UriKind.Absolute, out Uri? imageUri) ||
+            !IsAllowedRedirect(imageUri, _archiveBaseUri))
+            throw new ArgumentException("Archive cover URL must use the configured Internet Archive host.", nameof(cover));
+
+        return DownloadBytesAsync(imageUri);
     }
 
     /// <summary>Downloads the raw PNG icon (64x64) for the given Title ID.</summary>
@@ -178,25 +342,24 @@ public sealed class XboxUnityClient : IDisposable
              mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase)))
         {
             throw new HttpRequestException(
-                $"XboxUnity returned {mediaType} instead of image data for {response.RequestMessage?.RequestUri ?? uri}.");
+                $"The cover provider returned {mediaType} instead of image data for {response.RequestMessage?.RequestUri ?? uri}.");
         }
 
         byte[] bytes = await HttpContentReader.ReadLimitedAsync(
             response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
         if (bytes.Length == 0)
-            throw new InvalidDataException($"XboxUnity returned an empty image response for {response.RequestMessage?.RequestUri ?? uri}.");
+            throw new InvalidDataException($"The cover provider returned an empty image response for {response.RequestMessage?.RequestUri ?? uri}.");
         return bytes;
     }
 
     /// <summary>
-    /// Follows provider redirects explicitly. This handles relative Location headers, rejects
-    /// malformed/external redirect targets, and avoids relying on platform-specific automatic
-    /// redirect behavior in HttpClientHandler.
+    /// Follows redirects explicitly, repairs XboxUnity's malformed one-slash scheme, and limits
+    /// redirect targets to the originating provider (XboxUnity or Internet Archive).
     /// </summary>
     private async Task<HttpResponseMessage> SendGetFollowingRedirectsAsync(Uri initialUri, CancellationToken cancellationToken)
     {
         if (!initialUri.IsAbsoluteUri || string.IsNullOrWhiteSpace(initialUri.Host))
-            throw new UriFormatException($"XboxUnity request URI is invalid: '{initialUri}'.");
+            throw new UriFormatException($"Cover provider request URI is invalid: '{initialUri}'.");
 
         Uri currentUri = initialUri;
         for (int redirectCount = 0; ; redirectCount++)
@@ -217,20 +380,20 @@ public sealed class XboxUnityClient : IDisposable
             {
                 response.Dispose();
                 throw new HttpRequestException(
-                    $"XboxUnity returned an invalid redirect URL for {currentUri}.", ex);
+                    $"The cover provider returned an invalid redirect URL for {currentUri}.", ex);
             }
 
             if (string.IsNullOrWhiteSpace(locationText))
             {
                 response.Dispose();
                 throw new HttpRequestException(
-                    $"XboxUnity returned HTTP {(int)response.StatusCode} without a valid Location header for {currentUri}.");
+                    $"The cover provider returned HTTP {(int)response.StatusCode} without a valid Location header for {currentUri}.");
             }
 
             if (redirectCount >= MaxRedirects)
             {
                 response.Dispose();
-                throw new HttpRequestException($"XboxUnity exceeded {MaxRedirects} redirects while loading {initialUri}.");
+                throw new HttpRequestException($"The cover provider exceeded {MaxRedirects} redirects while loading {initialUri}.");
             }
 
             string normalizedLocation = NormalizeRedirectLocation(locationText);
@@ -245,24 +408,20 @@ public sealed class XboxUnityClient : IDisposable
             {
                 response.Dispose();
                 throw new HttpRequestException(
-                    $"XboxUnity returned an invalid redirect URL '{locationText}' for {currentUri}.", ex);
+                    $"The cover provider returned an invalid redirect URL '{locationText}' for {currentUri}.", ex);
             }
 
-            // XboxUnity currently advertises cover files on its own assets.xboxunity.net
-            // subdomain using HTTP. Keep that provider-issued scheme, but only after the
-            // redirect target has passed the strict same-provider host and port checks.
-            if (!IsAllowedRedirect(nextUri))
+            if (!IsAllowedRedirect(nextUri, initialUri))
             {
                 response.Dispose();
                 throw new HttpRequestException(
-                    $"XboxUnity redirected to an unsupported URL '{nextUri}'. Only HTTP(S) XboxUnity hosts are accepted.");
+                    $"The cover provider redirected to an unsupported URL '{nextUri}'. The target must remain on the originating provider's host or subdomain.");
             }
 
             response.Dispose();
             currentUri = nextUri;
         }
     }
-
 
     private static string NormalizeRedirectLocation(string location)
     {
@@ -281,7 +440,7 @@ public sealed class XboxUnityClient : IDisposable
         return value;
     }
 
-    private bool IsAllowedRedirect(Uri uri)
+    private bool IsAllowedRedirect(Uri uri, Uri initialUri)
     {
         if (!uri.IsAbsoluteUri || string.IsNullOrWhiteSpace(uri.Host) ||
             uri.UserInfo.Length != 0 || !uri.IsDefaultPort)
@@ -290,13 +449,33 @@ public sealed class XboxUnityClient : IDisposable
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
             return false;
 
-        return uri.Host.Equals(_providerHost, StringComparison.OrdinalIgnoreCase) ||
-               uri.Host.EndsWith("." + _providerHost, StringComparison.OrdinalIgnoreCase);
+        string trustedRoot = IsArchiveHost(initialUri.Host) ? GetArchiveTrustedRoot(initialUri.Host) : _providerHost;
+        return uri.Host.Equals(trustedRoot, StringComparison.OrdinalIgnoreCase) ||
+               uri.Host.EndsWith("." + trustedRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsArchiveHost(string host) =>
+        host.Equals(_archiveBaseUri.Host, StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith("." + _archiveBaseUri.Host, StringComparison.OrdinalIgnoreCase);
+
+    private static string GetArchiveTrustedRoot(string initialHost)
+    {
+        // Production uses archive.org and redirects to its own ia*.us.archive.org hosts.
+        // Tests and custom endpoints are restricted to the configured archive host itself.
+        return initialHost.Equals("archive.org", StringComparison.OrdinalIgnoreCase) ||
+               initialHost.EndsWith(".archive.org", StringComparison.OrdinalIgnoreCase)
+            ? "archive.org"
+            : initialHost;
     }
 
     private static bool IsRedirect(HttpStatusCode statusCode) =>
         statusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
             HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
+
+    private static bool IsFallbackEligible(Exception exception) =>
+        exception is HttpRequestException ||
+        exception is OperationCanceledException ||
+        exception is UriFormatException;
 
     private static bool IsValidCoverId(string? coverId) =>
         !string.IsNullOrWhiteSpace(coverId) &&
