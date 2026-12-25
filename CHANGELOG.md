@@ -1,10 +1,21 @@
 # Changelog
 
 ## 0.9.3
-- Fix XboxUnity cover downloads when the provider returns malformed single-slash HTTP redirects. Normalize the redirect safely and follow image-host redirects.
-- Restore cover artwork display in the main interface and game sidebar. Add live Windows coverage that downloads and decodes real XboxUnity cover images.
-- Improve scanned-game discovery by resolving Xbox 360 and Original Xbox titles, retaining Title IDs, and sorting names alphabetically.
-- Improve offline scan behavior and provider fallback reliability.
+
+### Fixed
+- Fixed XboxUnity cover downloads when the provider returns malformed single-slash HTTP redirects. Redirects are normalized safely, including redirects to external image hosts.
+- Restored cover artwork display in both the main interface and the game sidebar.
+
+### Improved
+- Improved game scanning to resolve recognizable names for Xbox 360 and Original Xbox titles.
+- Kept Title IDs visible alongside resolved game names and sorted the game list alphabetically by title.
+- Improved offline scan behavior so local discovery remains usable when online metadata providers fail.
+- Improved provider fallback and error handling for online title and artwork lookups.
+
+### Build and testing
+- Windows releases are now distributed as a single self-contained `Aurorix.exe`. No .NET installation or supporting files are required.
+- Added live Windows coverage that downloads and decodes real XboxUnity cover images.
+- Expanded automated coverage for game scanning, provider fallback, and artwork handling.
 - Publish Windows builds as a single self-contained `Aurorix.exe`, without extra files to extract.
 
 
