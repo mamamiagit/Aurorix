@@ -1,6 +1,31 @@
 using AuroraAssetTool.AssetFormat;
 using Microsoft.Data.Sqlite;
 
+if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
+{
+    const string titleId = "5343080B";
+    Console.WriteLine($"XboxUnity live cover image smoke test for Title ID {titleId}...");
+
+    using var xboxUnity = new XboxUnityClient();
+    var covers = await xboxUnity.GetCoversAsync(titleId);
+    Require(covers.Count > 0, $"XboxUnity returned no covers for Title ID {titleId}.");
+
+    int imagesVerified = 0;
+    foreach (CoverInfo cover in covers.Take(3))
+    {
+        byte[] imageBytes = await xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
+        using var image = ImageIO.LoadBitmap(imageBytes);
+        Require(image.Width > 0 && image.Height > 0, $"Cover {cover.CoverId} did not decode to a valid image.");
+        Console.WriteLine($"Cover {cover.CoverId}: {image.Width}x{image.Height}, {imageBytes.Length:N0} bytes");
+        imagesVerified++;
+    }
+
+    Require(imagesVerified > 0, "No XboxUnity cover images were verified.");
+    Console.WriteLine($"XboxUnity live image test passed. Verified {imagesVerified} cover image(s).");
+    return;
+}
+
+
 static void Require(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
