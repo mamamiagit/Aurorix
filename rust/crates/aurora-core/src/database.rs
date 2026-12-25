@@ -464,7 +464,7 @@ impl ContentDatabase {
         }
 
         let tx = self.connection.transaction().map_err(db_error)?;
-        let mut updated = 0usize;
+        let mut updated_rows = std::collections::HashSet::new();
         for change in changes {
             let columns = {
                 let mut statement = tx
@@ -509,10 +509,12 @@ impl ContentDatabase {
                     change.table, change.row_id, change.field
                 )));
             }
-            updated += affected;
+            if affected == 1 {
+                updated_rows.insert((change.table.clone(), change.row_id));
+            }
         }
         tx.commit().map_err(db_error)?;
-        Ok(updated)
+        Ok(updated_rows.len())
     }
 
     pub fn apply_metadata(&mut self, title_id_hex: &str, metadata: &GameMetadata) -> Result<usize> {
