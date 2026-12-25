@@ -8,11 +8,12 @@ use eframe::egui;
 mod game_data_ui;
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::{SystemTime, UNIX_EPOCH},
@@ -39,6 +40,12 @@ enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
+}
+
+struct GameDataTitleLookupResult {
+    generation: u64,
+    title_id: String,
+    name: Option<String>,
 }
 
 /// Runs one provider operation with cooperative cancellation. A blocking HTTP call cannot be
@@ -86,6 +93,11 @@ struct AuroraApp {
     game_data_path: String,
     game_data_status: String,
     game_data_entries: Vec<aurora_core::game_data::GameDataEntry>,
+    game_data_names: BTreeMap<String, String>,
+    game_data_lookup_rx: Option<Receiver<GameDataTitleLookupResult>>,
+    game_data_lookup_cancel: Option<Arc<AtomicBool>>,
+    game_data_lookup_generation: u64,
+    game_data_lookup_remaining: usize,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
     asset_dirty: bool,
@@ -146,6 +158,9 @@ impl Drop for AuroraApp {
         if let Some(cancel) = self.online_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
+        if let Some(cancel) = self.game_data_lookup_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -160,14 +175,157 @@ impl AuroraApp {
         app
     }
 
-    fn persist_game_data_path(path: &Path) -> Result<(), String> {
-        let Some(settings_file) = game_data_ui::default_settings_file() else {
-            return Ok(());
+    fn cancel_game_data_name_lookup(&mut self) {
+        if let Some(cancel) = self.game_data_lookup_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.game_data_lookup_rx = None;
+        self.game_data_lookup_remaining = 0;
+        self.game_data_names.clear();
+        self.game_data_lookup_generation = self.game_data_lookup_generation.wrapping_add(1);
+    }
+
+    fn start_game_data_name_resolution(&mut self) {
+        if self.game_data_entries.is_empty() {
+            return;
+        }
+
+        let generation = self.game_data_lookup_generation;
+        let title_ids = self
+            .game_data_entries
+            .iter()
+            .map(|entry| entry.title_id.clone())
+            .collect::<VecDeque<_>>();
+        let count = title_ids.len();
+        let jobs = Arc::new(Mutex::new(title_ids));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::channel();
+        self.game_data_lookup_rx = Some(receiver);
+        self.game_data_lookup_cancel = Some(Arc::clone(&cancelled));
+        self.game_data_lookup_remaining = count;
+        self.game_data_status =
+            format!("{count} game(s) loaded. Looking up names in the background.");
+
+        for _ in 0..count.min(5) {
+            let jobs = Arc::clone(&jobs);
+            let sender = sender.clone();
+            let cancelled = Arc::clone(&cancelled);
+            thread::spawn(move || {
+                let x360db = X360DbClient::new().ok();
+                let xboxunity = XboxUnityClient::new().ok();
+
+                loop {
+                    if cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let title_id = jobs.lock().ok().and_then(|mut queue| queue.pop_front());
+                    let Some(title_id) = title_id else {
+                        break;
+                    };
+
+                    let name = game_data_ui::resolve_title_name_with(
+                        &title_id,
+                        |id| match &x360db {
+                            Some(client) => client
+                                .get_game_info(id)
+                                .map(|info| info.and_then(|game| game.title))
+                                .map_err(|error| error.to_string()),
+                            None => Err("x360db client could not be initialized".into()),
+                        },
+                        // MobCat is supplied by the Original Xbox metadata client from #178.
+                        // Keep this provider position so XboxUnity remains the final fallback.
+                        |_id| Ok(None),
+                        |id| match &xboxunity {
+                            Some(client) => client
+                                .lookup_title_name(id)
+                                .map_err(|error| error.to_string()),
+                            None => Err("XboxUnity client could not be initialized".into()),
+                        },
+                    );
+
+                    if cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if sender
+                        .send(GameDataTitleLookupResult {
+                            generation,
+                            title_id,
+                            name,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+    }
+
+    fn poll_game_data_name_results(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.game_data_lookup_rx.as_ref() else {
+            return;
         };
-        game_data_ui::save_game_data_path(&settings_file, path)
+        let results = receiver.try_iter().collect::<Vec<_>>();
+        for result in results {
+            if result.generation != self.game_data_lookup_generation {
+                continue;
+            }
+            if let Some(name) = result.name {
+                self.game_data_names.insert(result.title_id, name);
+            }
+            self.game_data_lookup_remaining = self.game_data_lookup_remaining.saturating_sub(1);
+        }
+
+        if self.game_data_lookup_remaining == 0 {
+            self.game_data_lookup_rx = None;
+            self.game_data_lookup_cancel = None;
+            let unresolved = self
+                .game_data_entries
+                .len()
+                .saturating_sub(self.game_data_names.len());
+            self.game_data_status = if unresolved == 0 {
+                format!(
+                    "{} game(s) loaded and sorted by title.",
+                    self.game_data_entries.len()
+                )
+            } else {
+                format!(
+                    "{} game(s) loaded and sorted. {unresolved} title name(s) could not be resolved.",
+                    self.game_data_entries.len()
+                )
+            };
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+
+    fn sorted_game_data_titles(&self) -> Vec<(String, String, usize)> {
+        let mut titles = self
+            .game_data_entries
+            .iter()
+            .map(|entry| {
+                (
+                    self.game_data_names
+                        .get(&entry.title_id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Unknown Title ({})", entry.title_id)),
+                    entry.title_id.clone(),
+                    entry.install_directories.len(),
+                )
+            })
+            .collect::<Vec<_>>();
+        titles.sort_by(|left, right| {
+            left.0
+                .to_lowercase()
+                .cmp(&right.0.to_lowercase())
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        titles
     }
 
     fn set_game_data_path(&mut self, path: PathBuf) {
+        self.cancel_game_data_name_lookup();
         match inspect_game_data_folder(&path) {
             Ok(folder) => {
                 self.game_data_path = path.display().to_string();
@@ -182,10 +340,15 @@ impl AuroraApp {
                     }
                 };
                 if !cfg!(test) {
-                    if let Err(error) = Self::persist_game_data_path(&path) {
-                        self.game_data_status =
-                            format!("{} Settings were not saved: {error}", self.game_data_status);
+                    if let Some(settings_file) = game_data_ui::default_settings_file() {
+                        if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path) {
+                            self.game_data_status = format!(
+                                "{} Settings were not saved: {error}",
+                                self.game_data_status
+                            );
+                        }
                     }
+                    self.start_game_data_name_resolution();
                 }
             }
             Err(error) => {
@@ -767,6 +930,8 @@ impl eframe::App for AuroraApp {
         }
 
         self.poll_online(ctx);
+        self.poll_game_data_name_results(ctx);
+        let game_data_titles = self.sorted_game_data_titles();
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Aurora Asset Tool");
@@ -792,10 +957,20 @@ impl eframe::App for AuroraApp {
             });
             ui.label(&self.game_data_status);
             if !self.game_data_entries.is_empty() {
-                ui.label(format!(
-                    "{} unique Title ID(s) discovered.",
-                    self.game_data_entries.len()
-                ));
+                ui.collapsing(
+                    format!("Discovered games ({})", self.game_data_entries.len()),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(120.0)
+                            .show(ui, |ui| {
+                                for (name, title_id, installs) in &game_data_titles {
+                                    ui.label(format!(
+                                        "{name} ({title_id}) · {installs} install(s)"
+                                    ));
+                                }
+                            });
+                    },
+                );
             }
         });
 
@@ -1326,6 +1501,33 @@ mod game_data_app_tests {
         assert!(app.game_data_entries.is_empty());
 
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn resolved_game_titles_sort_case_insensitively_with_title_id_tiebreaking() {
+        let mut app = AuroraApp::default();
+        app.game_data_entries = vec![
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000002".into(),
+                install_directories: vec![PathBuf::from("second")],
+            },
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000001".into(),
+                install_directories: vec![PathBuf::from("first")],
+            },
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000003".into(),
+                install_directories: Vec::new(),
+            },
+        ];
+        app.game_data_names.insert("00000002".into(), "halo".into());
+        app.game_data_names.insert("00000001".into(), "Halo".into());
+
+        let sorted = app.sorted_game_data_titles();
+        assert_eq!(
+            sorted.iter().map(|entry| entry.1.as_str()).collect::<Vec<_>>(),
+            vec!["00000001", "00000002", "00000003"]
+        );
+        assert_eq!(sorted[2].0, "Unknown Title (00000003)");
     }
 }
 
