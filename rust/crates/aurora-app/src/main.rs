@@ -1,11 +1,11 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
+    image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     AssetFile, Compression,
 };
 use eframe::egui;
 use std::{
-    io::Cursor,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -16,50 +16,6 @@ use std::{
 };
 
 static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-const MAX_IMAGE_DIMENSION: u32 = 8192;
-const MAX_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
-
-fn validate_image_dimensions(width: u32, height: u32) -> Result<(), String> {
-    if width == 0
-        || height == 0
-        || width > MAX_IMAGE_DIMENSION
-        || height > MAX_IMAGE_DIMENSION
-        || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS
-    {
-        return Err(format!(
-            "image dimensions {width}x{height} exceed the supported limit"
-        ));
-    }
-    Ok(())
-}
-
-fn load_image_file(path: &Path) -> Result<image::RgbaImage, String> {
-    let reader = image::ImageReader::open(path)
-        .map_err(|error| error.to_string())?
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|error| error.to_string())?;
-    validate_image_dimensions(width, height)?;
-    image::open(path)
-        .map(|image| image.to_rgba8())
-        .map_err(|error| error.to_string())
-}
-
-fn decode_image_bytes(bytes: &[u8]) -> Result<image::RgbaImage, String> {
-    let reader = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|error| error.to_string())?;
-    validate_image_dimensions(width, height)?;
-    image::load_from_memory(bytes)
-        .map(|image| image.to_rgba8())
-        .map_err(|error| error.to_string())
-}
 
 /// Creates a new backup filename for each database write instead of overwriting one
 /// fixed .bak file and silently discarding the previous recovery point.
@@ -257,7 +213,7 @@ impl AuroraApp {
         else {
             return;
         };
-        let image = match load_image_file(&path) {
+        let image = match decode_image_path(&path) {
             Ok(image) => image,
             Err(error) => {
                 self.status = format!("Image import failed: {error}");
@@ -1107,76 +1063,6 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::rename(source, destination)
-}
-
-#[cfg(test)]
-mod image_input_tests {
-    use super::{decode_image_bytes, load_image_file, validate_image_dimensions};
-    use image::{ImageFormat, Rgba, RgbaImage};
-    use std::io::Cursor;
-
-    #[test]
-    fn rejects_zero_and_oversized_dimensions() {
-        assert!(validate_image_dimensions(0, 1).is_err());
-        assert!(validate_image_dimensions(8193, 1).is_err());
-        assert!(validate_image_dimensions(8192, 8192).is_err());
-        assert!(validate_image_dimensions(8192, 4096).is_ok());
-    }
-
-    #[test]
-    fn decodes_valid_image_bytes() {
-        let mut source = RgbaImage::new(8, 6);
-        for pixel in source.pixels_mut() {
-            *pixel = Rgba([40, 120, 200, 255]);
-        }
-        let mut bytes = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(source)
-            .write_to(&mut bytes, ImageFormat::Png)
-            .unwrap();
-
-        let decoded = decode_image_bytes(bytes.get_ref()).unwrap();
-
-        assert_eq!(decoded.dimensions(), (8, 6));
-        assert_eq!(decoded.get_pixel(4, 3), &Rgba([40, 120, 200, 255]));
-    }
-
-    #[test]
-    fn rejects_oversized_image_bytes_before_full_decode() {
-        let source = RgbaImage::new(8193, 1);
-        let mut bytes = Cursor::new(Vec::new());
-        source.write_to(&mut bytes, ImageFormat::Png).unwrap();
-
-        assert!(decode_image_bytes(bytes.get_ref())
-            .unwrap_err()
-            .contains("dimensions"));
-    }
-
-    #[test]
-    fn rejects_oversized_image_file_before_full_decode() {
-        let path = std::env::temp_dir().join(format!(
-            "aurorix-image-import-{}-{}.png",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let source = RgbaImage::new(8193, 1);
-        source.save(&path).unwrap();
-
-        let result = load_image_file(&path);
-        let _ = std::fs::remove_file(&path);
-
-        assert!(result.unwrap_err().contains("dimensions"));
-    }
-}
-
-fn main() -> eframe::Result<()> {
-    eframe::run_native(
-        "Aurora Asset Tool",
-        eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
-    )
 }
 
 #[cfg(test)]
