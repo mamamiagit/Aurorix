@@ -58,7 +58,6 @@ pub fn resize_cover_to_fit(
     Ok(canvas)
 }
 
-
 /// Reads image dimensions from the file header before decoding pixel data.
 pub fn decode_image_path(path: &Path) -> Result<DynamicImage> {
     let file = File::open(path).map_err(AssetError::from)?;
@@ -167,7 +166,8 @@ mod tests {
         assert_eq!((decoded.width(), decoded.height()), (4, 3));
     }
     fn rgb_bytes(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
-        let image = DynamicImage::ImageRgb8(RgbImage::from_pixel(width, height, Rgb([20, 80, 140])));
+        let image =
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(width, height, Rgb([20, 80, 140])));
         let mut output = Cursor::new(Vec::new());
         image.write_to(&mut output, format).unwrap();
         output.into_inner()
@@ -192,10 +192,14 @@ mod tests {
     #[test]
     fn supported_image_extensions_match_the_csharp_file_filter() {
         for extension in ["png", "PNG", "jpg", "jpeg", "bmp", "webp", "gif"] {
-            assert!(is_supported_image_file(Path::new(&format!("cover.{extension}"))));
+            assert!(is_supported_image_file(Path::new(&format!(
+                "cover.{extension}"
+            ))));
         }
         for extension in ["tif", "tiff", "svg", "heic", "png.exe", ""] {
-            assert!(!is_supported_image_file(Path::new(&format!("cover.{extension}"))));
+            assert!(!is_supported_image_file(Path::new(&format!(
+                "cover.{extension}"
+            ))));
         }
     }
 
@@ -242,7 +246,6 @@ mod tests {
             Err(AssetError::ImageDecode(_))
         ));
     }
-
 
     #[test]
     fn rejects_forged_dimensions_before_decoding_image_bytes() {
