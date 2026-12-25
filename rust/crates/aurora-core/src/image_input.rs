@@ -123,11 +123,7 @@ mod tests {
     #[test]
     fn rejects_forged_dimensions_before_decoding_image_bytes() {
         let cases = [
-            (
-                MAX_ARTWORK_IMAGE_DIMENSION + 1,
-                1,
-                "per-dimension limit",
-            ),
+            (MAX_ARTWORK_IMAGE_DIMENSION + 1, 1, "per-dimension limit"),
             (8192, 4097, "total pixel limit"),
         ];
 
