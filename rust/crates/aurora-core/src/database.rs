@@ -601,13 +601,14 @@ mod tests {
     use super::*;
 
     fn fixture_path() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
+        let fixture_id = NEXT_FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
+
         std::env::temp_dir().join(format!(
-            "aurora-content-db-{}-{}.sqlite",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            "aurora-content-db-{}-{fixture_id}.sqlite",
+            std::process::id()
         ))
     }
 
