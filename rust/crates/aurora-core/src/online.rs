@@ -618,6 +618,24 @@ mod tests {
 
 
 
+
+    fn serve_redirect_response(
+        location: String,
+    ) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind redirect test server");
+        let address = listener.local_addr().expect("redirect server address");
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept redirect request");
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 302 Found\\r\\nLocation: {location}\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (format!("http://{address}"), worker)
+    }
+
     #[test]
     fn x360db_uses_fallback_when_primary_returns_malformed_json() {
         let (primary, primary_worker) = serve_json_response("{ malformed", None);
@@ -635,6 +653,39 @@ mod tests {
 
         assert_eq!(info.title.as_deref(), Some("Fallback game"));
         primary_worker.join().expect("primary server thread");
+        fallback_worker.join().expect("fallback server thread");
+    }
+
+
+    #[test]
+    fn x360db_does_not_follow_provider_redirects() {
+        let target_listener =
+            TcpListener::bind("127.0.0.1:0").expect("bind redirect target listener");
+        target_listener
+            .set_nonblocking(true)
+            .expect("make redirect target nonblocking");
+        let target_address = target_listener.local_addr().expect("target address");
+        let (primary, primary_worker) = serve_redirect_response(format!(
+            "http://{target_address}/redirected"
+        ));
+        let (fallback, fallback_worker) = serve_json_response(
+            r#"{"title":{"full":"Fallback after redirect"}}"#,
+            None,
+        );
+        let client = X360DbClient::with_bases(primary, fallback, Duration::from_secs(2))
+            .expect("create test client");
+
+        let info = client
+            .get_game_info("4D5307E6")
+            .expect("lookup game")
+            .expect("fallback game metadata");
+
+        assert_eq!(info.title.as_deref(), Some("Fallback after redirect"));
+        assert!(matches!(
+            target_listener.accept(),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+        ));
+        primary_worker.join().expect("redirect server thread");
         fallback_worker.join().expect("fallback server thread");
     }
 
