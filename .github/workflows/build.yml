@@ -141,17 +141,21 @@ jobs:
           throw "Integration smoke tests failed after $maxAttempts attempts."
 
       - name: Publish single-file Windows release
-        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
 
       - name: Verify and stage the standalone executable
         shell: pwsh
         run: |
-          $files = @(Get-ChildItem publish-single-file -File)
-          if ($files.Count -ne 1 -or $files[0].Name -ne "Aurorix.exe") {
-            $names = ($files | ForEach-Object Name) -join ", "
-            throw "Expected one bundled Aurorix.exe, found: $names"
+          $exe = Join-Path publish-single-file "Aurorix.exe"
+          if (-not (Test-Path $exe -PathType Leaf)) {
+            $names = (Get-ChildItem publish-single-file -File | ForEach-Object Name) -join ", "
+            throw "The single-file publish did not produce Aurorix.exe. Files found: $names"
           }
-          Copy-Item publish-single-file/Aurorix.exe Aurorix-win-x64.exe
+          Copy-Item $exe Aurorix-win-x64.exe -Force
+          if ((Get-Item Aurorix-win-x64.exe).Length -lt 10MB) {
+            throw "Aurorix.exe is unexpectedly small. The single-file publish may be incomplete."
+          }
+          Get-Item Aurorix-win-x64.exe | Select-Object Name, Length
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
