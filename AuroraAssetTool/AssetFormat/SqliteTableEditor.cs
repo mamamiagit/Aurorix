@@ -50,7 +50,8 @@ public sealed class SqliteTableEditor : IDisposable
             while (schemaReader.Read())
             {
                 // PRAGMA table_list columns: schema, name, type, ncol, wr, strict.
-                if (!string.Equals(schemaReader.GetString(1), tableName, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(schemaReader.GetString(0), "main", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(schemaReader.GetString(1), tableName, StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 tableFound = true;
