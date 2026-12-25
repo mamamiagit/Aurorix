@@ -1640,7 +1640,6 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::rename(source, destination)
 }
 
-
 /// Creates a unique backup file next to the destination. The file is reserved with
 /// create_new so an earlier recovery point is never overwritten.
 fn create_temp_backup_file(destination: &Path) -> io::Result<(PathBuf, std::fs::File)> {
@@ -1743,7 +1742,9 @@ where
     drop(temp_file);
     if let Err(error) = write_result {
         let _ = std::fs::remove_file(&temp_path);
-        return Err(format!("could not finish writing the temporary asset: {error}"));
+        return Err(format!(
+            "could not finish writing the temporary asset: {error}"
+        ));
     }
 
     let backup_path = if initial_metadata.is_some() {
@@ -2286,7 +2287,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod save_copy_safety_tests {
     use super::atomic_save_asset_copy;
@@ -2304,10 +2304,8 @@ mod save_copy_safety_tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir().join(format!(
-                "aurorix-save-copy-{}-{nonce}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("aurorix-save-copy-{}-{nonce}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -2332,7 +2330,8 @@ mod save_copy_safety_tests {
         std::fs::write(&destination, b"old destination bytes").unwrap();
 
         let backup = atomic_save_asset_copy(Some(&source), &destination, |file| {
-            file.write_all(b"new asset bytes").map_err(|error| error.to_string())
+            file.write_all(b"new asset bytes")
+                .map_err(|error| error.to_string())
         })
         .unwrap()
         .unwrap();
@@ -2340,7 +2339,9 @@ mod save_copy_safety_tests {
         assert_eq!(std::fs::read(&source).unwrap(), b"source asset bytes");
         assert_eq!(std::fs::read(&destination).unwrap(), b"new asset bytes");
         assert_eq!(std::fs::read(&backup).unwrap(), b"old destination bytes");
-        assert!(backup.extension().is_some_and(|extension| extension == "bak"));
+        assert!(backup
+            .extension()
+            .is_some_and(|extension| extension == "bak"));
     }
 
     #[test]
@@ -2349,7 +2350,8 @@ mod save_copy_safety_tests {
         let destination = root.path().join("new.asset");
 
         let backup = atomic_save_asset_copy(None, &destination, |file| {
-            file.write_all(b"new file").map_err(|error| error.to_string())
+            file.write_all(b"new file")
+                .map_err(|error| error.to_string())
         })
         .unwrap();
 
@@ -2364,7 +2366,8 @@ mod save_copy_safety_tests {
         std::fs::write(&destination, b"original").unwrap();
 
         let result = atomic_save_asset_copy(None, &destination, |file| {
-            file.write_all(b"partial").map_err(|error| error.to_string())?;
+            file.write_all(b"partial")
+                .map_err(|error| error.to_string())?;
             Err("simulated interrupted write".into())
         });
 
@@ -2381,7 +2384,8 @@ mod save_copy_safety_tests {
         std::fs::write(&source, b"keep original").unwrap();
 
         let error = atomic_save_asset_copy(Some(&source), &source, |file| {
-            file.write_all(b"replacement").map_err(|error| error.to_string())
+            file.write_all(b"replacement")
+                .map_err(|error| error.to_string())
         })
         .unwrap_err();
 
