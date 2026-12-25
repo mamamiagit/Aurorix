@@ -219,7 +219,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             catch (HttpRequestException ex)
             {
                 throw new HttpRequestException(
-                    $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}': {ex.Message}",
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}'. {lastResponseDiagnostics} {ex.Message}",
                     ex, ex.StatusCode);
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -246,7 +246,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         int read = await stream.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
         string hex = Convert.ToHexString(header.AsSpan(0, read));
         bool isSqlite = read >= 16 &&
-            header.AsSpan(0, 16).SequenceEqual(System.Text.Encoding.ASCII.GetBytes("SQLite format 3\\0"));
+            header.AsSpan(0, 16).SequenceEqual(System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0"));
         string classification = isSqlite ? "SQLite database header" : "non-SQLite/unknown header";
         return $"File signature: {classification}; first {read} bytes (hex): {hex}.";
     }
