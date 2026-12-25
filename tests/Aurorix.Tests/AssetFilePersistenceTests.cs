@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Buffers.Binary;
-using System.Buffers.Binary;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
 

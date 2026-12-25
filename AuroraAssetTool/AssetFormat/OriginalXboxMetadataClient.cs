@@ -126,6 +126,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             }
 
             string temp = path + ".download";
+            string lastResponseDiagnostics = "No HTTP response received.";
             try
             {
                 for (int attempt = 1; attempt <= 2; attempt++)
@@ -141,6 +142,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
                         retryDelay = GetRetryDelay(response, attempt);
+                        string finalUrl = response.RequestMessage?.RequestUri is Uri finalUri
+                            ? finalUri.GetLeftPart(UriPartial.Path)
+                            : new Uri(url).GetLeftPart(UriPartial.Path);
+                        string contentType = response.Content.Headers.ContentType?.MediaType ?? "(not supplied)";
+                        string contentLength = response.Content.Headers.ContentLength?.ToString(
+                            System.Globalization.CultureInfo.InvariantCulture) ?? "(not supplied)";
+                        lastResponseDiagnostics = $"HTTP {(int)response.StatusCode} {response.StatusCode}; final URL '{finalUrl}'; content type '{contentType}'; content length '{contentLength}'.";
                         response.EnsureSuccessStatusCode();
                         await using (var output = File.Create(temp))
                             await HttpContentReader.CopyLimitedAsync(
@@ -154,12 +162,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                         if (!isValidDownload)
                         {
+                            string signature = await DescribeFileSignatureAsync(temp, attemptToken);
                             File.Delete(temp);
                             if (attempt == 2)
                             {
                                 string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
                                 throw new InvalidDataException(
-                                    $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts.");
+                                    $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts. {lastResponseDiagnostics} {signature}");
                             }
                             continue;
                         }
@@ -210,7 +219,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             catch (HttpRequestException ex)
             {
                 throw new HttpRequestException(
-                    $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}': {ex.Message}",
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}'. {lastResponseDiagnostics} {ex.Message}",
                     ex, ex.StatusCode);
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -221,13 +230,25 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             catch (InvalidDataException ex)
             {
                 throw new InvalidDataException(
-                    $"Original Xbox metadata provider '{new Uri(url).Host}' returned invalid '{fileName}': {ex.Message}", ex);
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' returned invalid '{fileName}'. {lastResponseDiagnostics} {ex.Message}", ex);
             }
         }
         finally
         {
             _cacheGate.Release();
         }
+    }
+
+    private static async Task<string> DescribeFileSignatureAsync(string path, CancellationToken cancellationToken)
+    {
+        byte[] header = new byte[16];
+        await using var stream = File.OpenRead(path);
+        int read = await stream.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
+        string hex = Convert.ToHexString(header.AsSpan(0, read));
+        bool isSqlite = read >= 16 &&
+            header.AsSpan(0, 16).SequenceEqual(System.Text.Encoding.ASCII.GetBytes("SQLite format 3\0"));
+        string classification = isSqlite ? "SQLite database header" : "non-SQLite/unknown header";
+        return $"File signature: {classification}; first {read} bytes (hex): {hex}.";
     }
 
     private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
@@ -466,18 +487,19 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         try
         {
             using var archive = ZipFile.OpenRead(path);
+            if (archive.Entries.Count > XmlEntryBudget.MaxEntries)
+                return false;
+
             var contentTypesEntry = archive.GetEntry("[Content_Types].xml");
             var workbookEntry = archive.GetEntry("xl/workbook.xml");
             var relationshipsEntry = archive.GetEntry("xl/_rels/workbook.xml.rels");
             if (contentTypesEntry is null || workbookEntry is null || relationshipsEntry is null)
                 return false;
 
-            XDocument contentTypes;
-            XDocument workbook;
-            XDocument relationships;
-            using (var stream = contentTypesEntry.Open()) contentTypes = XDocument.Load(stream);
-            using (var stream = workbookEntry.Open()) workbook = XDocument.Load(stream);
-            using (var stream = relationshipsEntry.Open()) relationships = XDocument.Load(stream);
+            var xmlBudget = new XmlEntryBudget();
+            XDocument contentTypes = xmlBudget.Load(contentTypesEntry);
+            XDocument workbook = xmlBudget.Load(workbookEntry);
+            XDocument relationships = xmlBudget.Load(relationshipsEntry);
 
             if (contentTypes.Root?.Name.LocalName != "Types" ||
                 workbook.Root?.Name.LocalName != "workbook" ||
@@ -541,8 +563,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             // orphaned parts. Validate all of them so a malformed extra part cannot break lookup.
             foreach (var worksheetEntry in worksheetEntries)
             {
-                using var stream = worksheetEntry.Open();
-                var worksheet = XDocument.Load(stream);
+                var worksheet = xmlBudget.Load(worksheetEntry);
                 if (worksheet.Root?.Name != spreadsheet + "worksheet" ||
                     worksheet.Root.Element(spreadsheet + "sheetData") is null)
                     return false;
@@ -551,8 +572,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             var sharedStringsEntry = archive.GetEntry("xl/sharedStrings.xml");
             if (sharedStringsEntry is not null)
             {
-                using var stream = sharedStringsEntry.Open();
-                var sharedStrings = XDocument.Load(stream);
+                var sharedStrings = xmlBudget.Load(sharedStringsEntry);
                 if (sharedStrings.Root?.Name != spreadsheet + "sst")
                     return false;
             }
@@ -685,7 +705,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private static Dictionary<string, SynopsisFields> BuildSynopsisIndex(string workbookPath)
     {
         using var archive = ZipFile.OpenRead(workbookPath);
-        var shared = ReadSharedStrings(archive);
+        if (archive.Entries.Count > XmlEntryBudget.MaxEntries)
+            throw new InvalidDataException("Synopsis workbook contains too many ZIP entries.");
+        var xmlBudget = new XmlEntryBudget();
+        var shared = ReadSharedStrings(archive, xmlBudget);
         var index = new Dictionary<string, SynopsisFields>(StringComparer.Ordinal);
 
         // Parse each worksheet once and merge regional rows into a normalized title index.
@@ -694,8 +717,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                      && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
             .OrderBy(e => e.FullName, StringComparer.OrdinalIgnoreCase))
         {
-            using var stream = sheetEntry.Open();
-            var document = XDocument.Load(stream);
+            var document = xmlBudget.Load(sheetEntry);
             XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
             var rows = document.Descendants(ns + "row").Select(row =>
                 row.Elements(ns + "c").ToDictionary(c => ColumnIndex((string?)c.Attribute("r") ?? ""),
@@ -762,14 +784,64 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         column >= 0 && row.TryGetValue(column, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim() : null;
 
-    private static List<string> ReadSharedStrings(ZipArchive archive)
+    private static List<string> ReadSharedStrings(ZipArchive archive, XmlEntryBudget xmlBudget)
     {
         var entry = archive.GetEntry("xl/sharedStrings.xml");
         if (entry is null) return new List<string>();
-        using var stream = entry.Open();
         XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-        return XDocument.Load(stream).Descendants(ns + "si")
+        return xmlBudget.Load(entry).Descendants(ns + "si")
             .Select(si => string.Concat(si.Descendants(ns + "t").Select(t => t.Value))).ToList();
+    }
+
+    /// <summary>
+    /// Reads workbook XML with per-entry and aggregate decompressed-byte limits. ZIP metadata
+    /// is checked up front, but the actual decompressed stream is also counted while reading.
+    /// DTD processing and external XML resolution are disabled.
+    /// </summary>
+    private sealed class XmlEntryBudget
+    {
+        private const long MaxEntryBytes = 32L * 1024 * 1024;
+        private const long MaxTotalBytes = 128L * 1024 * 1024;
+        internal const int MaxEntries = 1024;
+        private long _totalBytes;
+        private int _entryCount;
+
+        public XDocument Load(ZipArchiveEntry entry)
+        {
+            if (++_entryCount > MaxEntries)
+                throw new InvalidDataException("Synopsis workbook contains too many XML entries.");
+            if (entry.Length < 0 || entry.Length > MaxEntryBytes ||
+                entry.Length > MaxTotalBytes - _totalBytes)
+                throw new InvalidDataException($"Synopsis workbook XML entry '{entry.FullName}' exceeds the allowed size.");
+
+            using var input = entry.Open();
+            using var buffer = new MemoryStream();
+            byte[] chunk = new byte[81920];
+            long entryBytes = 0;
+            while (true)
+            {
+                int read = input.Read(chunk, 0, chunk.Length);
+                if (read == 0) break;
+                entryBytes += read;
+                if (entryBytes > MaxEntryBytes || _totalBytes + entryBytes > MaxTotalBytes)
+                    throw new InvalidDataException($"Decompressed synopsis workbook XML exceeds the allowed size at '{entry.FullName}'.");
+                buffer.Write(chunk, 0, read);
+            }
+
+            _totalBytes += entryBytes;
+            buffer.Position = 0;
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaxEntryBytes,
+                MaxCharactersFromEntities = 0,
+                IgnoreComments = true,
+                IgnoreProcessingInstructions = true
+            };
+            using var reader = XmlReader.Create(buffer, settings);
+            return XDocument.Load(reader, LoadOptions.None);
+        }
     }
 
     private static string? ReadCell(XElement cell, XNamespace ns, List<string> shared)

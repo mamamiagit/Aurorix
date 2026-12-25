@@ -1540,7 +1540,12 @@ public sealed partial class MainForm : Form
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
-            _iconBannerStatusLabel.Text = savedCount > 1 ? $"{slotName} saved to {savedCount} matching folders." : $"{slotName} saved.";
+            _iconBannerStatusLabel.Text = ArtworkSaveStatus.Format(slotName, savedCount);
+            if (savedCount == 0)
+            {
+                MessageBox.Show(this, _iconBannerStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
         }
         catch (Exception ex)
         {
@@ -1663,7 +1668,12 @@ public sealed partial class MainForm : Form
             SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
-            _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
+            _screenshotStatusLabel.Text = ArtworkSaveStatus.Format("Screenshot", savedCount);
+            if (savedCount == 0)
+            {
+                MessageBox.Show(this, _screenshotStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
         }
         catch (Exception ex)
         {
@@ -2497,8 +2507,7 @@ public sealed partial class MainForm : Form
         try
         {
             string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
-            int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
-                titleName, description, publisher, developer, releaseDate, liveRating);
+            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, createBackup: false);
             _x360DbStatusLabel.Text =
                 $"Updated {updated} row(s) in content.db. Backup: {Path.GetFileName(backupPath)}";
         }
@@ -2804,14 +2813,11 @@ public sealed partial class MainForm : Form
                 return;
             }
 
-            var changedIds = new HashSet<string>(changes.Select(c => c.HexTitleId), StringComparer.OrdinalIgnoreCase);
-            var changedItems = items.Where(i => changedIds.Contains(i.HexTitleId)).ToList();
-
             _toolsStatusLabel.Text = "Saving a backup of content.db...";
             string backupPath = await Task.Run(() => ContentDbUpdater.BackupDatabase(dbPath));
 
             _toolsStatusLabel.Text = "Writing changes...";
-            int rows = await Task.Run(() => ContentDbUpdater.ApplyBatch(dbPath, changedItems));
+            int rows = await Task.Run(() => ContentDbUpdater.ApplyPreviewBatch(dbPath, changes, createBackup: false));
 
             _toolsStatusLabel.Text = $"Updated {changes.Count} game(s) ({rows} row(s)) in content.db.";
             MessageBox.Show(this,
@@ -2965,8 +2971,7 @@ public sealed partial class MainForm : Form
             // using a journal/WAL file, and so repeated backups never overwrite each other.
             string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
 
-            int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
-                info.TitleName, info.Description, info.Publisher, info.Developer, normalizedDate);
+            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, createBackup: false);
             _x360DbStatusLabel.Text = $"Updated {updated} content.db row(s). Backup: {Path.GetFileName(backupPath)}";
         }
         catch (Exception ex)

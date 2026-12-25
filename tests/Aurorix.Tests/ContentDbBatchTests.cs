@@ -184,8 +184,8 @@ public sealed class ContentDbBatchTests : IDisposable
             new ContentDbBatchItem("4D530910", ForzaMeta()),
         });
 
-        // Halo: 1 row in ContentItems + 1 in DvdCache; Forza: 1 row (Publisher only matches anyway).
-        Assert.Equal(3, rows);
+        // Only the two Halo rows have actual previewed changes. Forza already matches and is not rewritten.
+        Assert.Equal(2, rows);
         var createdBackups = Directory.GetFiles(Path.GetDirectoryName(_dbPath)!, backupPattern)
             .Where(path => !backupsBefore.Contains(path))
             .ToArray();

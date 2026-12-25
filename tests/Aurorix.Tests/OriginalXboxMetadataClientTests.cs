@@ -27,6 +27,36 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task InvalidMobCatResponse_IncludesHttpAndPayloadDiagnostics()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-invalid-response-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>upstream error</html>")
+                }));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Contains("HTTP 200 OK", error.Message);
+            Assert.Contains("metadata.invalid/titleids.db", error.Message);
+            Assert.Contains("text/plain", error.Message);
+            Assert.Contains("File signature", error.Message);
+            Assert.Equal(2, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task SqliteCacheValidation_AcceptsHealthyDatabase()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-valid-{Guid.NewGuid():N}.db");
@@ -542,14 +572,22 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
-    private sealed class GeneratedByteStream(long remaining) : Stream
+    private sealed class GeneratedByteStream : Stream
     {
-        private long _remaining = remaining;
+        private readonly long _length;
+        private long _remaining;
+
+        public GeneratedByteStream(long length)
+        {
+            _length = length;
+            _remaining = length;
+        }
+
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
-        public override long Length => remaining;
-        public override long Position { get => remaining - _remaining; set => throw new NotSupportedException(); }
+        public override long Length => _length;
+        public override long Position { get => _length - _remaining; set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count)
         {
             int read = (int)Math.Min(count, _remaining);
@@ -905,6 +943,33 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+    [Fact]
+    public void SynopsisCacheValidation_RejectsOversizedDecompressedWorksheetXml()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-oversized-xml-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            CreateValidWorkbook(path);
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
+            {
+                archive.GetEntry("xl/worksheets/sheet1.xml")!.Delete();
+                var entry = archive.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Optimal);
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                writer.Write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+                string padding = new(' ', 1024 * 1024);
+                for (int i = 0; i < 33; i++)
+                    writer.Write(padding);
+                writer.Write("</sheetData></worksheet>");
+            }
+
+            Assert.False(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     private static bool ValidateSynopsisWorkbook(string path)
     {
         var method = typeof(OriginalXboxMetadataClient).GetMethod(
@@ -1002,6 +1067,50 @@ public sealed class OriginalXboxMetadataClientTests
     {
         Assert.Throws<ArgumentException>(() => MetadataLookupDiagnostics.CountGamesWithErrors(
             new[] { true }, Array.Empty<bool>()));
+    }
+
+    [Fact]
+    public void SynopsisWorkbookValidation_RejectsArchivesWithExcessiveEntryCount()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-entry-count-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                AddMinimalWorkbookParts(archive);
+                for (int i = 0; i < 1022; i++)
+                {
+                    var entry = archive.CreateEntry($"custom/part-{i:D4}.xml");
+                    using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                    writer.Write("<part />");
+                }
+            }
+
+            Assert.False(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private static void AddMinimalWorkbookParts(ZipArchive archive)
+    {
+        AddZipEntry(archive, "[Content_Types].xml",
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\" />");
+        AddZipEntry(archive, "xl/workbook.xml",
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\" /></sheets></workbook>");
+        AddZipEntry(archive, "xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\" /></Relationships>");
+        AddZipEntry(archive, "xl/worksheets/sheet1.xml",
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData /></worksheet>");
+    }
+
+    private static void AddZipEntry(ZipArchive archive, string path, string content)
+    {
+        var entry = archive.CreateEntry(path);
+        using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+        writer.Write(content);
     }
 
     private static void AssertSynopsis(string workbookPath, string title, string description,
