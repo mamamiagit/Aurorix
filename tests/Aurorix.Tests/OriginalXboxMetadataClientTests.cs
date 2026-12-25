@@ -572,14 +572,22 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
-    private sealed class GeneratedByteStream(long remaining) : Stream
+    private sealed class GeneratedByteStream : Stream
     {
-        private long _remaining = remaining;
+        private readonly long _length;
+        private long _remaining;
+
+        public GeneratedByteStream(long length)
+        {
+            _length = length;
+            _remaining = length;
+        }
+
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
-        public override long Length => remaining;
-        public override long Position { get => remaining - _remaining; set => throw new NotSupportedException(); }
+        public override long Length => _length;
+        public override long Position { get => _length - _remaining; set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count)
         {
             int read = (int)Math.Min(count, _remaining);
