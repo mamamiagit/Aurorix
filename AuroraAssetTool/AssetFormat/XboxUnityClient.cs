@@ -18,14 +18,14 @@ public sealed class XboxUnityClient : IDisposable
     private readonly string _baseUrl;
     private readonly HttpClient _http;
 
-    public XboxUnityClient(Uri? baseUri = null, HttpMessageHandler? handler = null)
+    public XboxUnityClient(Uri? baseUri = null, HttpMessageHandler? handler = null, TimeSpan? timeout = null)
     {
         _baseUrl = (baseUri?.ToString() ?? ProductionBaseUrl).TrimEnd('/');
         _http = new HttpClient(handler ?? (baseUri?.IsLoopback == true
             ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
             : new HttpClientHandler { AllowAutoRedirect = false }))
         {
-            Timeout = TimeSpan.FromSeconds(15),
+            Timeout = timeout ?? TimeSpan.FromSeconds(15),
         };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
