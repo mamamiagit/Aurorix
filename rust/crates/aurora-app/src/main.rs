@@ -6,6 +6,8 @@ use aurora_core::{
 };
 use eframe::egui;
 mod game_data_ui;
+mod game_data_artwork;
+use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallArtworkReport};
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -98,6 +100,12 @@ struct AuroraApp {
     game_data_lookup_cancel: Option<Arc<AtomicBool>>,
     game_data_lookup_generation: u64,
     game_data_lookup_remaining: usize,
+    game_data_selected_title_id: Option<String>,
+    game_data_artwork_pending: Option<MultiInstallArtworkPlan>,
+    game_data_artwork_rx: Option<Receiver<std::result::Result<MultiInstallArtworkReport, String>>>,
+    game_data_artwork_cancel: Option<Arc<AtomicBool>>,
+    game_data_artwork_status: String,
+    game_data_artwork_last_report: Option<MultiInstallArtworkReport>,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
     asset_dirty: bool,
@@ -159,6 +167,9 @@ impl Drop for AuroraApp {
             cancel.store(true, Ordering::Release);
         }
         if let Some(cancel) = self.game_data_lookup_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        if let Some(cancel) = self.game_data_artwork_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
     }
@@ -377,6 +388,138 @@ impl AuroraApp {
                     "No Aurora GameData folder found on available drives. Select it manually."
                         .into();
             }
+        }
+    }
+
+    fn poll_multi_install_artwork(&mut self) {
+        let received = self.game_data_artwork_rx.as_ref().and_then(|receiver| match receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("The multi-install artwork worker stopped unexpectedly.".into())),
+        });
+        if let Some(result) = received {
+            self.game_data_artwork_rx = None;
+            self.game_data_artwork_cancel = None;
+            match result {
+                Ok(report) => {
+                    let applied = report.applied_count();
+                    let total = report.results.len();
+                    let rolled_back = report.results.iter().filter(|item| item.state == game_data_artwork::InstallUpdateState::RolledBack).count();
+                    let rollback_failed = report.results.iter().filter(|item| item.state == game_data_artwork::InstallUpdateState::RollbackFailed).count();
+                    self.game_data_artwork_status = if report.succeeded() {
+                        format!("Applied artwork to all {total} installs for {}.", report.title_id)
+                    } else {
+                        format!("Applied to {applied}/{total} installs. Rolled back: {rolled_back}. Rollback failures: {rollback_failed}. Cancellation: {}.", report.cancelled)
+                    };
+                    self.game_data_artwork_last_report = Some(report);
+                }
+                Err(error) => {
+                    self.game_data_artwork_status = format!("Artwork update was not started or could not be completed: {error}");
+                    self.game_data_artwork_last_report = None;
+                }
+            }
+        }
+    }
+
+    fn prepare_multi_install_artwork(&mut self) {
+        let Some(title_id) = self.game_data_selected_title_id.clone() else {
+            self.game_data_artwork_status = "Select a GameData title first.".into();
+            return;
+        };
+        let Some(kind) = artwork_kind_for_slot(self.selected_slot) else {
+            self.game_data_artwork_status = "The selected slot cannot be applied to GameData.".into();
+            return;
+        };
+        if self.asset.is_none() {
+            self.game_data_artwork_status = "Open an asset file with an image in the selected slot first.".into();
+            return;
+        }
+        match game_data_artwork::plan_multi_install_artwork(
+            Path::new(&self.game_data_path),
+            &title_id,
+            kind,
+            &[self.selected_slot],
+        ) {
+            Ok(plan) => {
+                self.game_data_artwork_pending = Some(plan);
+                self.game_data_artwork_last_report = None;
+                self.game_data_artwork_status = "Review the target installs before applying.".into();
+            }
+            Err(error) => self.game_data_artwork_status = error,
+        }
+    }
+
+    fn start_multi_install_artwork(&mut self) {
+        let Some(plan) = self.game_data_artwork_pending.take() else {
+            return;
+        };
+        let Some(source) = self.asset.clone() else {
+            self.game_data_artwork_status = "No source asset is open.".into();
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let result = game_data_artwork::apply_multi_install_artwork(
+                &plan,
+                &source,
+                &worker_cancelled,
+            );
+            let _ = sender.send(result);
+        });
+        self.game_data_artwork_rx = Some(receiver);
+        self.game_data_artwork_cancel = Some(cancelled);
+        self.game_data_artwork_status = "Applying artwork to every matching install. You can request cancellation.".into();
+        self.game_data_artwork_last_report = None;
+    }
+
+    fn multi_install_artwork_dialog(&mut self, ctx: &egui::Context) {
+        let Some(plan) = self.game_data_artwork_pending.clone() else {
+            return;
+        };
+        let mut apply = false;
+        let mut dismiss = false;
+        egui::Window::new(format!("Confirm artwork update for {}", plan.title_id))
+            .collapsible(false)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Aurorix will update {} in {} matching install folders. Existing artwork in this slot will be replaced. Each install's other slots will be preserved.",
+                    plan.kind.file_name(&plan.title_id),
+                    plan.targets.len()
+                ));
+                ui.separator();
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    for target in &plan.targets {
+                        let occupied = if target.occupied_slots.is_empty() {
+                            "selected slot is empty".to_string()
+                        } else {
+                            format!("will replace slot(s) {:?}", target.occupied_slots)
+                        };
+                        ui.label(format!(
+                            "{} · {}",
+                            target.install_directory.display(),
+                            occupied
+                        ));
+                    }
+                });
+                ui.separator();
+                ui.label("All destinations are checked and staged before the first file is replaced. A commit failure or cancellation rolls back installs already updated.");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        dismiss = true;
+                    }
+                    if ui.button("Apply to all installs").clicked() {
+                        apply = true;
+                    }
+                });
+            });
+        if dismiss {
+            self.game_data_artwork_pending = None;
+            self.game_data_artwork_status = "Artwork update cancelled. No files were changed.".into();
+        } else if apply {
+            self.start_multi_install_artwork();
         }
     }
 
@@ -932,6 +1075,7 @@ impl eframe::App for AuroraApp {
 
         self.poll_online(ctx);
         self.poll_game_data_name_results(ctx);
+        self.poll_multi_install_artwork();
         let game_data_titles = self.sorted_game_data_titles();
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -965,13 +1109,51 @@ impl eframe::App for AuroraApp {
                             .max_height(120.0)
                             .show(ui, |ui| {
                                 for (name, title_id, installs) in &game_data_titles {
-                                    ui.label(format!(
-                                        "{name} ({title_id}) · {installs} install(s)"
-                                    ));
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!(
+                                            "{name} ({title_id}) · {installs} install(s)"
+                                        ));
+                                        let selected = self.game_data_selected_title_id.as_deref() == Some(title_id.as_str());
+                                        if ui.small_button(if selected { "Selected" } else { "Select" }).clicked() {
+                                            self.game_data_selected_title_id = Some(title_id.clone());
+                                            self.game_data_artwork_last_report = None;
+                                            self.game_data_artwork_status.clear();
+                                        }
+                                    });
                                 }
                             });
                     },
                 );
+            }
+            if let Some(title_id) = self.game_data_selected_title_id.clone() {
+                if let Some(entry) = self.game_data_entries.iter().find(|entry| entry.title_id == title_id) {
+                    ui.separator();
+                    ui.label(format!("Selected title {title_id}: {} install folder(s)", entry.install_directories.len()));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add_enabled(self.asset.is_some() && self.game_data_artwork_rx.is_none(), egui::Button::new("Apply selected artwork slot to all installs")).clicked() {
+                            self.prepare_multi_install_artwork();
+                        }
+                        if self.game_data_artwork_rx.is_some() && ui.button("Request cancellation").clicked() {
+                            if let Some(cancel) = &self.game_data_artwork_cancel {
+                                cancel.store(true, Ordering::Release);
+                            }
+                            self.game_data_artwork_status = "Cancellation requested. Any committed installs will be rolled back before the operation stops.".into();
+                        }
+                    });
+                    if !self.game_data_artwork_status.is_empty() {
+                        ui.label(&self.game_data_artwork_status);
+                    }
+                    if let Some(report) = &self.game_data_artwork_last_report {
+                        ui.collapsing("Per-install results", |ui| {
+                            for result in &report.results {
+                                ui.label(format!("{:?}: {} · {}", result.state, result.install_directory.display(), result.message));
+                                if let Some(backup) = &result.recovery_backup {
+                                    ui.label(format!("Recovery backup retained at {}", backup.display()));
+                                }
+                            }
+                        });
+                    }
+                }
             }
         });
 
@@ -979,6 +1161,7 @@ impl eframe::App for AuroraApp {
             AppTab::Assets => self.asset_ui(ctx),
             AppTab::Database => self.database_ui(ctx),
         }
+        self.multi_install_artwork_dialog(ctx);
     }
 }
 
@@ -1329,6 +1512,16 @@ fn artwork_result_is_current(
             .eq_ignore_ascii_case(current_title_id.trim())
         && request_game_name
             .is_none_or(|name| name.trim().eq_ignore_ascii_case(current_game_name.trim()))
+}
+
+fn artwork_kind_for_slot(index: usize) -> Option<ArtworkAssetKind> {
+    match index {
+        0 | 1 => Some(ArtworkAssetKind::IconBanner),
+        2 => Some(ArtworkAssetKind::Cover),
+        4 => Some(ArtworkAssetKind::Background),
+        5..=24 => Some(ArtworkAssetKind::Screenshots),
+        _ => None,
+    }
 }
 
 fn slot_name(index: usize) -> &'static str {
