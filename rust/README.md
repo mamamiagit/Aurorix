@@ -33,10 +33,6 @@ Imported and downloaded artwork is validated before full bitmap decoding. The Ru
 
 Both the C# and Rust asset readers enforce a shared 512 MiB maximum for the complete encoded image-data section. The declared length is checked before payload allocation or reading, and replacement/write operations reject data that would exceed the same limit. Truncated files below the limit retain the existing recovery behavior in the C# reader, while the Rust reader reports truncated image data.
 
-## Feature parity tracking
-
-See [`docs/RUST_FEATURE_PARITY.md`](../docs/RUST_FEATURE_PARITY.md) for the tracked C# versus Rust feature matrix and the release-readiness gate.
-
 ## Current limitations
 
 - The database editor does not yet provide schema changes, row insertion, or row deletion.
