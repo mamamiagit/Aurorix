@@ -16,13 +16,9 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ## Quick start
 
-1. Download a Windows x64 package from [Releases](https://github.com/mamamiagit/Aurorix/releases/latest).
-2. Choose the package that matches your setup:
-   - **Framework-dependent:** smaller download. Requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
-   - **Self-contained:** includes the runtime and does not require a separate .NET installation.
-3. Extract the ZIP file to a folder.
-4. Run `Aurorix.exe`.
-5. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
+1. Download `Aurorix.exe` from [Releases](https://github.com/mamamiagit/Aurorix/releases/latest).
+2. Run the executable. The Windows x64 release is self-contained, so you do not need to install .NET or extract supporting files.
+3. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
 
 > [!TIP]
 > The usual USB path is `\\Apps\\Aurora\\Data\\GameData`. The tool can scan connected drives for this layout.
@@ -45,10 +41,11 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 - **IGDB:** retrieve screenshots by game name. Requires a free Twitch developer Client ID and Client Secret configured in Settings.
 - Browse cover results before choosing which one to save.
 - Download artwork for all detected games and check which assets are missing.
+- Cover downloads handle XboxUnity redirects and display artwork in the main interface and game sidebar.
 
 ### Game browser
 
-Scan the selected `GameData` folder and resolve Title IDs to game names. Select a game from the list to load its Title ID into the editor.
+Scan the selected `GameData` folder and resolve Title IDs to recognizable Xbox 360 and Original Xbox game names. Game names are sorted alphabetically, and their Title IDs remain visible. The local scan remains usable when online title-name providers cannot be reached.
 
 ### Database editor
 
@@ -69,8 +66,7 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 | Use | Requirement |
 |---|---|
-| Run the framework-dependent package | Windows and [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) |
-| Run the self-contained package | Windows x64 |
+| Run the v0.9.3 Windows release | Windows x64. No separate .NET installation required. |
 | Build from source | Windows and .NET 10 SDK |
 | Retrieve IGDB screenshots | Twitch developer Client ID and Client Secret |
 
@@ -87,7 +83,7 @@ dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release
 dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 ```
 
-The project targets .NET 10 WinForms. GitHub Actions runs the test suite and builds framework-dependent and self-contained Windows x64 packages.
+The project targets .NET 10 WinForms. GitHub Actions runs the test suite and builds the Windows x64 single-file release executable.
 
 ## Online providers and credentials
 
