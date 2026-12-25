@@ -497,14 +497,17 @@ pub fn apply_multi_install_artwork(
                 }
             };
             drop(backup_file);
-            if let Err(error) = fs::copy(&target.asset_path, &backup_path)
-                .map(|_| ())
-                .and_then(|_| {
-                    OpenOptions::new()
-                        .write(true)
-                        .open(&backup_path)?
-                        .sync_all()
-                })
+            let backup_result = (|| -> io::Result<()> {
+                let mut original = File::open(&target.asset_path)?;
+                let mut backup = OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(&backup_path)?;
+                io::copy(&mut original, &mut backup)?;
+                backup.flush()?;
+                backup.sync_all()
+            })();
+            if let Err(error) = backup_result
             {
                 let _ = fs::remove_file(&backup_path);
                 let _ = fs::remove_file(&staged_path);
@@ -799,7 +802,9 @@ mod tests {
     fn cancellation_before_staging_changes_no_install() {
         let root = TestDirectory::new();
         let first = install(root.path(), "4D5307E6_00000001");
-        let plan = plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]).unwrap();
+        let plan =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
+                .unwrap();
         let cancelled = AtomicBool::new(true);
 
         let report = apply_multi_install_artwork(&plan, &source_asset(), &cancelled).unwrap();
@@ -876,11 +881,14 @@ mod tests {
         let root = TestDirectory::new();
         let first = install(root.path(), "4D5307E6_00000001");
         let second = install(root.path(), "4D5307E6_00000002");
-        let plan = plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]).unwrap();
+        let plan =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
+                .unwrap();
         fs::remove_dir_all(second).unwrap();
 
-        let error = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
-            .unwrap_err();
+        let error =
+            apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
+                .unwrap_err();
 
         assert!(
             error.contains("install folders were found") || error.contains("install list changed")
