@@ -40,7 +40,7 @@ Both the C# and Rust asset readers enforce a shared 512 MiB maximum for the comp
 - Original Xbox metadata lookup and the MobCat/Excel metadata merge workflow are not implemented in the Rust version.
 - Full UI parity with the C# version, including all artwork tabs, batch downloads, folder scanning, and every provider workflow, is not complete.
 - CI compiles and tests the Rust core on Windows, Linux, and macOS, but there is not yet automated desktop UI interaction coverage for the egui application.
-- A Cargo.lock is generated as a CI artifact but is not yet committed. Commit it before release so all platforms use the same resolved dependency versions.
+- `Cargo.lock` is committed at `rust/Cargo.lock`, and Rust CI uses `--locked` so all platforms build against the same resolved dependency versions.
 
 Do not use this beta build to overwrite a working GameData folder. Keep backups of original asset files and content.db.
 
