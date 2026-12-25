@@ -39,6 +39,8 @@ enum OnlineResult {
     IgdbScreenshots(Vec<String>, String, String),
 }
 
+/// Runs one provider operation with cooperative cancellation. A blocking HTTP call cannot be
+/// interrupted once it starts, so a cancellation request discards its result when it returns.
 fn run_online_operation<F>(
     cancelled: &AtomicBool,
     operation: F,
