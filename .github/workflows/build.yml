@@ -126,6 +126,8 @@ jobs:
   live-integration:
     if: github.event_name != 'pull_request' || github.head_ref == 'fix/xboxunity-cover-search-timeout'
     needs: build
+    # Keep provider availability visible without making it a release-blocking check.
+    continue-on-error: true
     runs-on: windows-latest
     permissions:
       contents: read
