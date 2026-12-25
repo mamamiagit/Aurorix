@@ -25,7 +25,7 @@ public sealed class XboxUnityClient : IDisposable
             ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
             : new HttpClientHandler { AllowAutoRedirect = false }))
         {
-            Timeout = timeout ?? TimeSpan.FromSeconds(15),
+            Timeout = timeout ?? TimeSpan.FromSeconds(60),
         };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
