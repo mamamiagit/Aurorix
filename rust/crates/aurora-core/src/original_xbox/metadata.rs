@@ -13,7 +13,10 @@ pub fn should_query_x360db_fallback(_original: Option<&OriginalXboxGameInfo>) ->
 }
 
 fn non_empty(value: Option<&str>) -> Option<String> {
-    value.map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned)
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 fn first_available(primary: Option<&str>, fallback: Option<&str>) -> Option<String> {
@@ -43,12 +46,10 @@ fn civil_from_unix_days(days_since_epoch: i64) -> (i32, u32, u32) {
         shifted - 146_096
     } / 146_097;
     let day_of_era = shifted - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524
-        - day_of_era / 146_096)
-        / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let mut year = year_of_era + era * 400;
-    let day_of_year =
-        day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_part = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month_part + 2) / 5 + 1;
     let month = month_part + if month_part < 10 { 3 } else { -9 };
@@ -93,17 +94,15 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
             numeric[1].parse::<u32>().ok()?,
         )
     } else if numeric.len() == 2 {
-        let month = value
-            .split_whitespace()
-            .find_map(|part| {
-                let prefix = part
-                    .trim_matches(|character: char| !character.is_ascii_alphabetic())
-                    .get(..3)?;
-                month_names
-                    .iter()
-                    .position(|month| month.eq_ignore_ascii_case(prefix))
-                    .map(|index| index as u32 + 1)
-            })?;
+        let month = value.split_whitespace().find_map(|part| {
+            let prefix = part
+                .trim_matches(|character: char| !character.is_ascii_alphabetic())
+                .get(..3)?;
+            month_names
+                .iter()
+                .position(|month| month.eq_ignore_ascii_case(prefix))
+                .map(|index| index as u32 + 1)
+        })?;
         if value.find(char::is_numeric)? > value.find(char::is_alphabetic)? {
             (
                 numeric[1].parse::<i32>().ok()?,
@@ -134,7 +133,9 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
         })?;
         let year = parts.iter().find_map(|part| {
             let clean = part.trim_matches(|character: char| !character.is_ascii_digit());
-            (clean.len() == 4).then(|| clean.parse::<i32>().ok()).flatten()
+            (clean.len() == 4)
+                .then(|| clean.parse::<i32>().ok())
+                .flatten()
         })?;
         let day = parts.iter().find_map(|part| {
             let clean = part.trim_matches(|character: char| !character.is_ascii_digit());
@@ -166,11 +167,11 @@ pub fn merge_metadata(
     original: Option<&OriginalXboxGameInfo>,
     fallback: Option<&GameInfo>,
 ) -> Result<GameMetadata, OriginalXboxError> {
-    let requested = normalize_title_id(requested_title_id)
-        .map_err(|_| OriginalXboxError::InvalidTitleId)?;
+    let requested =
+        normalize_title_id(requested_title_id).map_err(|_| OriginalXboxError::InvalidTitleId)?;
     if let Some(info) = original {
-        let actual = normalize_title_id(&info.title_id)
-            .map_err(|_| OriginalXboxError::InvalidTitleId)?;
+        let actual =
+            normalize_title_id(&info.title_id).map_err(|_| OriginalXboxError::InvalidTitleId)?;
         if actual != requested {
             return Err(OriginalXboxError::InvalidData {
                 file: "MobCat/synopsis",
@@ -254,7 +255,10 @@ mod tests {
         let merged = merge_metadata("0x5345080B", Some(&original()), Some(&fallback())).unwrap();
 
         assert_eq!(merged.title_name.as_deref(), Some("Halo: Combat Evolved"));
-        assert_eq!(merged.description.as_deref(), Some("Original Xbox synopsis"));
+        assert_eq!(
+            merged.description.as_deref(),
+            Some("Original Xbox synopsis")
+        );
         assert_eq!(merged.publisher.as_deref(), Some("Microsoft"));
         assert_eq!(merged.developer.as_deref(), Some("Bungie"));
         assert_eq!(merged.release_date.as_deref(), Some("2001-11-15"));
@@ -299,7 +303,14 @@ mod tests {
 
     #[test]
     fn invalid_or_missing_live_ratings_are_ignored() {
-        for value in [None, Some(""), Some("NaN"), Some("inf"), Some("-0.1"), Some("5.1")] {
+        for value in [
+            None,
+            Some(""),
+            Some("NaN"),
+            Some("inf"),
+            Some("-0.1"),
+            Some("5.1"),
+        ] {
             assert_eq!(parse_live_rating(value), None);
         }
         assert_eq!(parse_live_rating(Some("4.25")), Some(4.25));
@@ -342,7 +353,10 @@ mod tests {
 
     #[test]
     fn live_rating_uses_invariant_decimal_parsing_and_preserves_precision() {
-        assert_eq!(parse_live_rating(Some("4.123456789012345")), Some(4.123456789012345));
+        assert_eq!(
+            parse_live_rating(Some("4.123456789012345")),
+            Some(4.123456789012345)
+        );
         assert_eq!(parse_live_rating(Some("4,7")), None);
     }
 
