@@ -174,10 +174,12 @@ impl AuroraApp {
                         format!("{} game(s) found.", self.game_data_entries.len())
                     }
                 };
-                if let Some(settings_file) = game_data_ui::default_settings_file() {
-                    if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path) {
-                        self.game_data_status =
-                            format!("{} Settings were not saved: {error}", self.game_data_status);
+                if !cfg!(test) {
+                    if let Some(settings_file) = game_data_ui::default_settings_file() {
+                        if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path) {
+                            self.game_data_status =
+                                format!("{} Settings were not saved: {error}", self.game_data_status);
+                        }
                     }
                 }
             }
@@ -1260,6 +1262,60 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::new(AuroraApp::new()))),
     )
+}
+
+#[cfg(test)]
+mod game_data_app_tests {
+    use super::AuroraApp;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn test_directory() -> PathBuf {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "aurorix-gamedata-app-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn selecting_and_rescanning_a_folder_updates_the_visible_game_state() {
+        let root = test_directory();
+        let mut app = AuroraApp::default();
+
+        app.set_game_data_path(root.clone());
+        assert_eq!(app.game_data_status, "Selected folder is empty.");
+
+        fs::create_dir(root.join("4D5307E6_00000001")).unwrap();
+        app.rescan_game_data();
+
+        assert_eq!(app.game_data_entries.len(), 1);
+        assert_eq!(app.game_data_entries[0].title_id, "4D5307E6");
+        assert_eq!(app.game_data_status, "1 game(s) found.");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_selection_clears_stale_game_entries_and_reports_the_path() {
+        let root = test_directory();
+        fs::create_dir(root.join("4D5307E6_00000001")).unwrap();
+        let mut app = AuroraApp::default();
+
+        app.set_game_data_path(root.clone());
+        assert_eq!(app.game_data_entries.len(), 1);
+
+        app.set_game_data_path(root.join("removed"));
+        assert!(app.game_data_status.contains("missing or inaccessible"));
+        assert!(app.game_data_entries.is_empty());
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]
