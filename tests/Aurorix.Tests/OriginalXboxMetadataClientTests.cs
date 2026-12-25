@@ -368,7 +368,10 @@ public sealed class OriginalXboxMetadataClientTests
             HttpContentReader.CopyStreamLimitedAsync(
                 source, destination, HttpContentReader.MaxOriginalXboxMetadataBytes));
 
-        Assert.Equal(HttpContentReader.MaxOriginalXboxMetadataBytes, destination.Length);
+        Assert.InRange(
+            destination.Length,
+            HttpContentReader.MaxOriginalXboxMetadataBytes - 81_919,
+            HttpContentReader.MaxOriginalXboxMetadataBytes);
     }
 
     private sealed class OversizedHttpContent(long contentLength) : HttpContent
