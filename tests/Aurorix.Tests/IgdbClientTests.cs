@@ -109,6 +109,30 @@ public sealed class IgdbClientTests
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
 
+    [Fact]
+    public async Task SearchScreenshotsAsync_ReportsTokenEndpointTimeout()
+    {
+        using var client = new IgdbClient(
+            "client-id",
+            "client-secret",
+            new TimeoutHandler(),
+            TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.SearchScreenshotsAsync("Halo 2"));
+    }
+
+    private sealed class TimeoutHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The timeout handler should never return a response.");
+        }
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
