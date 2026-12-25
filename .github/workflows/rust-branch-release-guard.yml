@@ -1,0 +1,43 @@
+name: Rust branch release guard
+
+on:
+  pull_request:
+    branches: [rust-rewrite]
+    paths:
+      - ".github/workflows/build.yml"
+      - ".github/workflows/rust-branch-release-guard.yml"
+  push:
+    branches: [rust-rewrite]
+    paths:
+      - ".github/workflows/build.yml"
+      - ".github/workflows/rust-branch-release-guard.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Verify the legacy C# workflow cannot publish from rust-rewrite
+        shell: bash
+        run: |
+          workflow=".github/workflows/build.yml"
+
+          if grep -Eq '^[[:space:]]+tags:' "$workflow"; then
+            echo "The legacy C# workflow must not have a tag trigger." >&2
+            exit 1
+          fi
+
+          if grep -Eq '^  release:' "$workflow"; then
+            echo "The legacy C# workflow must not contain a release job." >&2
+            exit 1
+          fi
+
+          if ! grep -Fq 'branches: [main, upstream-desktop-upgrades]' "$workflow"; then
+            echo "The legacy C# workflow must remain restricted to the C# maintenance branches." >&2
+            exit 1
+          fi
+
+          echo "Legacy C# release publishing is disabled on rust-rewrite."
