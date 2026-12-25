@@ -144,6 +144,7 @@ impl Default for X360DbClient {
 impl X360DbClient {
     pub fn new() -> Result<Self> {
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
@@ -318,6 +319,7 @@ pub struct XboxUnityClient {
 impl XboxUnityClient {
     pub fn new() -> Result<Self> {
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
