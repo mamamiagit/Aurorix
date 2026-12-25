@@ -883,9 +883,8 @@ mod tests {
                 .unwrap();
         fs::remove_dir_all(second).unwrap();
 
-        let error =
-            apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
-                .unwrap_err();
+        let error = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
+            .unwrap_err();
 
         assert!(
             error.contains("install folders were found") || error.contains("install list changed")
