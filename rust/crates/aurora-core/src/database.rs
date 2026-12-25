@@ -434,7 +434,12 @@ impl ContentDatabase {
             }
             if !matches!(
                 change.field.as_str(),
-                "TitleName" | "Description" | "Publisher" | "Developer" | "ReleaseDate" | "LiveRating"
+                "TitleName"
+                    | "Description"
+                    | "Publisher"
+                    | "Developer"
+                    | "ReleaseDate"
+                    | "LiveRating"
             ) {
                 return Err(AssetError::Database(format!(
                     "metadata preview contains an unsupported field '{}'",
@@ -447,9 +452,11 @@ impl ContentDatabase {
                 ));
             }
             if change.field == "LiveRating" {
-                let rating = change.new_value.parse::<f64>().ok().filter(|value| {
-                    value.is_finite() && (0.0..=5.0).contains(value)
-                });
+                let rating = change
+                    .new_value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite() && (0.0..=5.0).contains(value));
                 if rating.is_none() {
                     return Err(AssetError::Database(
                         "LiveRating must be a finite number between 0 and 5".into(),
@@ -495,12 +502,7 @@ impl ContentDatabase {
             let affected = tx
                 .execute(
                     &sql,
-                    params![
-                        change.new_value,
-                        change.row_id,
-                        title_id,
-                        change.old_value
-                    ],
+                    params![change.new_value, change.row_id, title_id, change.old_value],
                 )
                 .map_err(db_error)?;
             if affected != 1 {
@@ -895,9 +897,9 @@ mod tests {
             };
             let preview = database.preview_metadata("5345080B", &metadata).unwrap();
             assert_eq!(preview.len(), 3);
-            assert!(preview.iter().any(|change| {
-                change.field == "LiveRating" && change.new_value == "4.7"
-            }));
+            assert!(preview
+                .iter()
+                .any(|change| { change.field == "LiveRating" && change.new_value == "4.7" }));
             assert!(preview.iter().all(|change| change.title_id == 1397039115));
 
             assert_eq!(
