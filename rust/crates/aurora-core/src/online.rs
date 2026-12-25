@@ -587,6 +587,83 @@ impl IgdbClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    fn serve_json_response(
+        body: &'static str,
+        delay: Option<Duration>,
+    ) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+        let address = listener.local_addr().expect("local server address");
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept provider request");
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request);
+            if let Some(delay) = delay {
+                thread::sleep(delay);
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (format!("http://{address}"), worker)
+    }
+
+
+
+    #[test]
+    fn x360db_uses_fallback_when_primary_returns_malformed_json() {
+        let (primary, primary_worker) = serve_json_response("{ malformed", None);
+        let (fallback, fallback_worker) = serve_json_response(
+            r#"{"title":{"full":"Fallback game"}}"#,
+            None,
+        );
+        let client = X360DbClient::with_bases(primary, fallback, Duration::from_secs(2))
+            .expect("create test client");
+
+        let info = client
+            .get_game_info("4D5307E6")
+            .expect("lookup game")
+            .expect("fallback game metadata");
+
+        assert_eq!(info.title.as_deref(), Some("Fallback game"));
+        primary_worker.join().expect("primary server thread");
+        fallback_worker.join().expect("fallback server thread");
+    }
+
+    #[test]
+    fn x360db_uses_fallback_after_primary_timeout() {
+        let (primary, primary_worker) = serve_json_response(
+            r#"{"title":{"full":"Too late"}}"#,
+            Some(Duration::from_millis(200)),
+        );
+        let (fallback, fallback_worker) = serve_json_response(
+            r#"{"title":{"full":"Fallback after timeout"}}"#,
+            None,
+        );
+        let client = X360DbClient::with_bases(
+            primary,
+            fallback,
+            Duration::from_millis(40),
+        )
+        .expect("create test client");
+
+        let info = client
+            .get_game_info("4D5307E6")
+            .expect("lookup game")
+            .expect("fallback game metadata");
+
+        assert_eq!(info.title.as_deref(), Some("Fallback after timeout"));
+        primary_worker.join().expect("primary server thread");
+        fallback_worker.join().expect("fallback server thread");
+    }
 
     #[test]
     fn twitch_client_secret_is_sent_in_the_post_body_not_the_url() {
