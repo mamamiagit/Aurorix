@@ -25,6 +25,10 @@ This is the parallel Rust implementation. The C# application remains the establi
 - IGDB screenshot results are limited to one exact Xbox 360 game-name match.
 - Cross-platform CI configuration for Windows, Linux, and macOS.
 
+## Artwork image safety limits
+
+Imported and downloaded artwork is validated before full bitmap decoding. The Rust image loader rejects encoded images over 128 MiB, dimensions above 8,192 pixels on either side, and images above 32 million total pixels. Online artwork responses are separately limited to 32 MiB. The same decoder is used for x360db, XboxUnity, and IGDB artwork before the image can be applied to an asset slot.
+
 ## Asset image-data safety limit
 
 Both the C# and Rust asset readers enforce a shared 512 MiB maximum for the complete encoded image-data section. The declared length is checked before payload allocation or reading, and replacement/write operations reject data that would exceed the same limit. Truncated files below the limit retain the existing recovery behavior in the C# reader, while the Rust reader reports truncated image data.
