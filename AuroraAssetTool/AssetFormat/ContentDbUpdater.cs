@@ -161,9 +161,9 @@ public static class ContentDbUpdater
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = $"UPDATE {quotedTable} SET {quotedField} = @newValue WHERE rowid = @rowId AND {quotedField} IS @oldValue";
-            command.Parameters.AddWithValue("@newValue", change.NewValue ?? (object)DBNull.Value);
+            command.Parameters.AddWithValue("@newValue", (object?)change.NewValue ?? DBNull.Value);
             command.Parameters.AddWithValue("@rowId", rowId);
-            command.Parameters.AddWithValue("@oldValue", change.OldValue ?? (object)DBNull.Value);
+            command.Parameters.AddWithValue("@oldValue", (object?)change.OldValue ?? DBNull.Value);
 
             if (command.ExecuteNonQuery() != 1)
                 throw new InvalidOperationException($"The metadata preview is stale: '{change.Field}' in row {rowId} of '{table}' changed after the preview was created. No metadata changes were committed. Rebuild the preview.");
