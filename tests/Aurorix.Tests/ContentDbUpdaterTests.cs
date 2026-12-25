@@ -144,6 +144,46 @@ public sealed class ContentDbUpdaterTests
         }
     }
 
+    [Fact]
+    public void ApplyPreviewBatch_RejectsExternalEditsAndRollsBackTheWholeBatch()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            var item = new ContentDbBatchItem(
+                "4D5307E6",
+                new ContentDbMetadata("Updated title", null, null, null, null));
+            var preview = ContentDbUpdater.PreviewBatch(path, new[] { item });
+            Assert.Single(preview);
+            Assert.Equal(3, preview[0].Changes.Count);
+
+            using (var external = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                external.Open();
+                using var command = external.CreateCommand();
+                command.CommandText = "UPDATE ContentItems SET TitleName = 'External edit' WHERE rowid = (SELECT MIN(rowid) FROM ContentItems)";
+                command.ExecuteNonQuery();
+            }
+
+            var error = Assert.Throws<InvalidOperationException>(
+                () => ContentDbUpdater.ApplyPreviewBatch(path, preview));
+            Assert.Contains("preview is stale", error.Message, StringComparison.OrdinalIgnoreCase);
+
+            using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
+            verify.Open();
+            using var read = verify.CreateCommand();
+            read.CommandText = "SELECT TitleName FROM ContentItems UNION ALL SELECT TitleName FROM DvdCache ORDER BY TitleName";
+            using var reader = read.ExecuteReader();
+            var values = new List<string>();
+            while (reader.Read()) values.Add(reader.GetString(0));
+            Assert.Equal(new[] { "External edit", "Old B", "Old C" }, values);
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
     private sealed class SingleUseEnumerable<T>(IEnumerable<T> values) : IEnumerable<T>
     {
         private bool _enumerated;
