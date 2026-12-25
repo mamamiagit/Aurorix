@@ -837,7 +837,7 @@ impl AuroraApp {
                     self.start_igdb_download();
                 }
             }
-            if self.online_rx.is_some() && ui.button("Cancel online request").clicked() {
+            if self.online_rx.is_some() && ui.button("Request cancellation").clicked() {
                 if let Some(cancel) = &self.online_cancel {
                     cancel.store(true, Ordering::Release);
                 }
