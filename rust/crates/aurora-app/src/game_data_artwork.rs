@@ -484,7 +484,12 @@ pub fn apply_multi_install_artwork(
             drop(backup_file);
             if let Err(error) = fs::copy(&target.asset_path, &backup_path)
                 .map(|_| ())
-                .and_then(|_| File::open(&backup_path)?.sync_all())
+                .and_then(|_| {
+                    OpenOptions::new()
+                        .write(true)
+                        .open(&backup_path)?
+                        .sync_all()
+                })
             {
                 let _ = fs::remove_file(&backup_path);
                 let _ = fs::remove_file(&staged_path);
