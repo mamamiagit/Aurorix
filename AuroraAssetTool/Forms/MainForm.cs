@@ -505,14 +505,20 @@ public sealed partial class MainForm : Form
         _gameSelector.DropDownStyle = ComboBoxStyle.DropDownList;
         _gameSelector.Width = 320;
         _gameSelector.SelectedIndexChanged += (_, _) =>
-        {            if (_gameSelector.SelectedItem is GameEntry entry)
+        {
+            if (_gameSelector.SelectedItem is GameEntry entry)
                 _titleIdBox.Text = entry.TitleId;
         };
         gamesRow.Controls.Add(_gameSelector);
-        _scanGamesButton.Text = "Scan For Games";        _scanGamesButton.AutoSize = true;
+        _scanGamesButton.Text = "Scan For Games";
+        _scanGamesButton.AutoSize = true;
         _scanGamesButton.Margin = new Padding(8, 3, 0, 0);
         _scanGamesButton.Click += async (_, _) => await ScanGamesAsync();
         gamesRow.Controls.Add(_scanGamesButton);
+
+        _gameScanStatusLabel.AutoSize = true;
+        _gameScanStatusLabel.Margin = new Padding(8, 6, 0, 0);
+        gamesRow.Controls.Add(_gameScanStatusLabel);
 
         container.Controls.Add(gamesRow, 0, 1);
 
@@ -913,79 +919,106 @@ public sealed partial class MainForm : Form
         public override string ToString() => DisplayName;
     }
 
-    private async Task ScanGamesAsync()
+    private Task ScanGamesAsync()
     {
         string gameData = _gameDataPathBox.Text.Trim();
         if (string.IsNullOrEmpty(gameData))
         {
             MessageBox.Show(this, "Set a GameData folder first.", "Can't scan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
+            return Task.CompletedTask;
         }
 
         _scanGamesButton.Enabled = false;
         _gameSelector.Items.Clear();
         _gameScanStatusLabel.Text = "Scanning folders...";
 
-        List<string> titleIds;
         try
         {
-            titleIds = Directory.GetDirectories(gameData)
+            if (!Directory.Exists(gameData))
+            {
+                _gameScanStatusLabel.Text = $"GameData folder not found: {gameData}";
+                return Task.CompletedTask;
+            }
+
+            // Scanning is deliberately local and offline. Do not make the game list depend
+            // on XboxUnity being reachable or responsive.
+            var entries = Directory.GetDirectories(gameData)
                 .Select(Path.GetFileName)
                 .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
                 .Select(name => name![..8])
-                .Distinct()
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(titleId => titleId, StringComparer.OrdinalIgnoreCase)
+                .Select(titleId => new GameEntry(titleId, $"Unknown Title ({titleId})"))
                 .ToList();
+
+            foreach (var entry in entries)
+                _gameSelector.Items.Add(entry);
+
+            _gameScanStatusLabel.Text = entries.Count == 0
+                ? "No game folders found (expected TitleId_ContentId names)."
+                : $"{entries.Count} game(s) loaded. Looking up names in the background.";
+
+            if (entries.Count > 0)
+                _ = ResolveGameNamesInBackgroundAsync(entries);
+
+            return Task.CompletedTask;
         }
         catch (Exception ex)
         {
             _gameScanStatusLabel.Text = FileOperationError.Format(ex, "scan the GameData folder", gameData);
-            _scanGamesButton.Enabled = true;
-            return;
+            return Task.CompletedTask;
         }
-
-        if (titleIds.Count == 0)
+        finally
         {
-            _gameScanStatusLabel.Text = "No game folders found (expected TitleId_ContentId names).";
             _scanGamesButton.Enabled = true;
-            return;
         }
+    }
 
-        _gameScanStatusLabel.Text = $"Found {titleIds.Count} folder(s). Looking up names...";
-
-        var entries = new GameEntry[titleIds.Count];
+    private async Task ResolveGameNamesInBackgroundAsync(List<GameEntry> entries)
+    {
         using var throttle = new SemaphoreSlim(5);
         int completed = 0;
-
-        var lookups = titleIds.Select(async (titleId, index) =>
+        var lookups = entries.Select(async entry =>
         {
             await throttle.WaitAsync();
             try
             {
                 string? name = null;
-                try { name = await _xboxUnity.LookupTitleNameAsync(titleId); }
-                catch { /* fall back to Title ID below */ }
+                try { name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId); }
+                catch { /* Local game discovery must still work when XboxUnity is unavailable. */ }
 
-                entries[index] = new GameEntry(titleId,
-                    string.IsNullOrWhiteSpace(name) ? $"Unknown Title ({titleId})" : $"{name} ({titleId})");
+                if (!string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke((MethodInvoker)(() =>
+                    {
+                        for (int i = 0; i < _gameSelector.Items.Count; i++)
+                        {
+                            if (_gameSelector.Items[i] is GameEntry current &&
+                                current.TitleId.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                _gameSelector.Items[i] = new GameEntry(entry.TitleId, $"{name} ({entry.TitleId})");
+                                break;
+                            }
+                        }
+                    }));
+                }
             }
             finally
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (IsHandleCreated)
-                    BeginInvoke((MethodInvoker)(() => _gameScanStatusLabel.Text = $"Looking up names... {done}/{titleIds.Count}"));
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke((MethodInvoker)(() =>
+                    {
+                        if (done == entries.Count)
+                            _gameScanStatusLabel.Text = $"{entries.Count} game(s) loaded.";
+                    }));
+                }
             }
         });
 
         await Task.WhenAll(lookups);
-
-        var sorted = entries.OrderBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
-        _gameSelector.Items.Clear();
-        foreach (var entry in sorted)
-            _gameSelector.Items.Add(entry);
-
-        _gameScanStatusLabel.Text = $"{sorted.Count} game(s) loaded - pick one to set the Title ID above.";
-        _scanGamesButton.Enabled = true;
     }
 
     private static bool IsHex8(string s) => s.Length == 8 && s.All(Uri.IsHexDigit);
