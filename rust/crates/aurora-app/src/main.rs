@@ -1065,6 +1065,14 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::rename(source, destination)
 }
 
+fn main() -> eframe::Result<()> {
+    eframe::run_native(
+        "Aurora Asset Tool",
+        eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
+    )
+}
+
 #[cfg(test)]
 mod database_backup_path_tests {
     use super::unique_database_backup_path;
