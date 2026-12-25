@@ -7,21 +7,21 @@ if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
     Console.WriteLine($"XboxUnity live cover image smoke test for Title ID {titleId}...");
 
     using var xboxUnity = new XboxUnityClient();
-    var covers = await xboxUnity.GetCoversAsync(titleId);
-    Require(covers.Count > 0, $"XboxUnity returned no covers for Title ID {titleId}.");
+    var (covers, usedArchive) = await xboxUnity.GetCoversWithFallbackAsync(titleId);
+    Require(covers.Count > 0, $"Neither XboxUnity nor the Internet Archive returned covers for Title ID {titleId}.");
 
     int imagesVerified = 0;
     foreach (CoverInfo cover in covers.Take(3))
     {
-        byte[] imageBytes = await xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
+        byte[] imageBytes = await xboxUnity.DownloadCoverAsync(cover, "large");
         using var image = ImageIO.LoadBitmap(imageBytes);
         Require(image.Width > 0 && image.Height > 0, $"Cover {cover.CoverId} did not decode to a valid image.");
-        Console.WriteLine($"Cover {cover.CoverId}: {image.Width}x{image.Height}, {imageBytes.Length:N0} bytes");
+        Console.WriteLine($"{(cover.IsArchive ? "Internet Archive" : "XboxUnity")} cover {cover.CoverId}: {image.Width}x{image.Height}, {imageBytes.Length:N0} bytes");
         imagesVerified++;
     }
 
-    Require(imagesVerified > 0, "No XboxUnity cover images were verified.");
-    Console.WriteLine($"XboxUnity live image test passed. Verified {imagesVerified} cover image(s).");
+    Require(imagesVerified > 0, "No live cover images were verified.");
+    Console.WriteLine($"Live cover image test passed using {(usedArchive ? "the Internet Archive fallback" : "XboxUnity")}. Verified {imagesVerified} cover image(s).");
     return;
 }
 
