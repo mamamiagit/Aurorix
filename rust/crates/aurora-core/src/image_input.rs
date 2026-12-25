@@ -87,6 +87,32 @@ mod tests {
         output.into_inner()
     }
 
+    fn png_with_declared_dimensions(width: u32, height: u32) -> Vec<u8> {
+        // Keep the encoded image tiny while claiming dimensions that would require
+        // an excessive decoded bitmap.
+        let mut bytes = png_bytes(1, 1);
+        bytes[16..20].copy_from_slice(&width.to_be_bytes());
+        bytes[20..24].copy_from_slice(&height.to_be_bytes());
+        let crc = png_crc32(&bytes[12..29]);
+        bytes[29..33].copy_from_slice(&crc.to_be_bytes());
+        bytes
+    }
+
+    fn png_crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffff;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
     #[test]
     fn decodes_small_image_bytes() {
         let bytes = png_bytes(4, 3);
@@ -95,18 +121,33 @@ mod tests {
     }
 
     #[test]
-    fn rejects_oversized_image_bytes_before_decode() {
-        let bytes = png_bytes(MAX_ARTWORK_IMAGE_DIMENSION + 1, 1);
-        assert!(matches!(
-            decode_image_bytes(&bytes),
-            Err(AssetError::ImageDimensionsTooLarge { width, height: 1, max: MAX_ARTWORK_IMAGE_DIMENSION })
-                if width == MAX_ARTWORK_IMAGE_DIMENSION + 1
-        ));
+    fn rejects_forged_dimensions_before_decoding_image_bytes() {
+        let cases = [
+            (
+                MAX_ARTWORK_IMAGE_DIMENSION + 1,
+                1,
+                "per-dimension limit",
+            ),
+            (8192, 4097, "total pixel limit"),
+        ];
+
+        for (width, height, label) in cases {
+            let bytes = png_with_declared_dimensions(width, height);
+            let result = decode_image_bytes(&bytes);
+            assert!(
+                matches!(
+                    result,
+                    Err(AssetError::ImageDimensionsTooLarge { .. })
+                        | Err(AssetError::ImagePixelCountTooLarge { .. })
+                ),
+                "{label} should reject {width}x{height} before decoding: {result:?}"
+            );
+        }
     }
 
     #[test]
-    fn rejects_oversized_image_path_before_decode() {
-        let bytes = png_bytes(1, MAX_ARTWORK_IMAGE_DIMENSION + 1);
+    fn rejects_forged_dimensions_before_decoding_image_path() {
+        let bytes = png_with_declared_dimensions(8192, 4097);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -122,8 +163,11 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(AssetError::ImageDimensionsTooLarge { width: 1, height, max: MAX_ARTWORK_IMAGE_DIMENSION })
-                if height == MAX_ARTWORK_IMAGE_DIMENSION + 1
+            Err(AssetError::ImagePixelCountTooLarge {
+                width: 8192,
+                height: 4097,
+                max_pixels: MAX_ARTWORK_IMAGE_PIXELS,
+            })
         ));
     }
 
