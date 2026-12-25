@@ -1,56 +1,38 @@
-# BC3 hardware check (issue #28)
+# BC3 hardware validation (issue #28)
 
-Needs a real Xbox 360 running Aurora. CI and desktop decoders cannot close this.
+<escape> </escape>
+**Status: Passed on physical Xbox 360 hardware.**
 
-## Get the right build
+## Test environment
 
-Do **not** use the v0.9.0 release: it has the older BC3 encoder. Use `Aurorix-win-x64-release` from a
-successful [Build run on `main`](https://github.com/mamamiagit/Aurorix/actions/workflows/build.yml?query=branch%3Amain)
-(commit `70cfd20` or later).
-
-## Steps
-
-1. Back up your Aurora `GameData` folder.
-2. In Aurorix, open **Settings**: turn **Use BC3 Compression** on and **Auto-Resize Cover Art** off.
-3. Pick four games you can spare and drag `1-cover-gradients.png`, `2-cover-edges.png`, `3-cover-text.png`, and `4-cover-transparency.png` from `tools/bc3-hardware-kit/images/` onto their covers.
-4. On another game, drag `5-background.png` from that folder onto Background and `6-icon.png` onto Icon.
-5. Put the drive back in the console and view each game in Aurora.
-6. Compare with the same file name in `tools/bc3-hardware-kit/expected/`. That is what a correct decode looks like.
-   Photograph anything different.
-7. If something looks wrong, turn BC3 compression off, import that image again and recheck.
-   Wrong both ways points away from the BC3 encoder (the uncompressed path has its own possible faults).
-
-## What is normal
-
-- A cover wraps the whole case, so the red and blue corners are on the back and green and white on the front.
-- Small off-colour dots where three colours meet, and slight banding in gradients. BC3 stores two
-  colours per 4x4 block, and the `expected/` images show the same.
-
-## What is a failure
-
-Diagonal shearing or streaks, swapped corner colours (R/G/B/W), solid blocks or noise, lost transparency,
-or an image that does not load.
+- Console: Xbox 360 Slim Trinity.
+- Dashboard: 2.0.17559.0.
+- Aurora: 0.7b r1655.
+- Aurorix: Build #879, commit `a54674a3b2397a1525fa61f89b18de77e55ec996`.
+- Use BC3 Compression: enabled.
+- Auto-Resize Cover Art: disabled.
 
 ## Results
 
-Console model:  
-Aurora version:  
-Aurorix commit:  
-Date:  
+All six supplied hardware-test images were imported through Aurorix and viewed on the console in Aurora. All six passed.
 
-| File | Pass / fail | Notes |
+| File | Result | Notes |
 |---|---|---|
-| 1-cover-gradients | | |
-| 2-cover-edges | | |
-| 3-cover-text | | |
-| 4-cover-transparency | | |
-| 5-background | | |
-| 6-icon | | |
+| `1-cover-gradients.png` | Pass | Displayed correctly. |
+| `2-cover-edges.png` | Pass | Displayed correctly. |
+| `3-cover-text.png` | Pass | Displayed correctly. |
+| `4-cover-transparency.png` | Pass | Displayed correctly, transparency intact. |
+| `5-background.png` | Pass | Displayed correctly. |
+| `6-icon.png` | Pass | Displayed correctly. |
 
-## Already checked without hardware
+No color shifts, visible compression artifacts, transparency defects, or load failures were observed during this validation.
 
-At commit `70cfd20`, the encoder's output for all six images was decoded by both Aurorix and Pillow's
-DXT5 decoder, with zero pixel difference. Average loss against the source was close to Pillow's own DXT5
-encoder. This says nothing about the Xbox 360 texture header, byte swapping or pitch.
+## Scope and limitations
 
-Images are in `tools/bc3-hardware-kit/images/`. Recreate them with `python tools/bc3-hardware-kit/make_images.py`.
+This validation confirms the six supplied test images on the hardware and software configuration listed above. It does not claim exhaustive testing of every possible image size, texture descriptor, or Aurora installation.
+
+The test kit and desktop reference images remain in `tools/bc3-hardware-kit/`.
+
+## Related issue
+
+Issue [#28](https://github.com/mamamiagit/Aurorix/issues/28) is complete.
