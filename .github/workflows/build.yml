@@ -1,18 +1,14 @@
-name: Build
+name: Legacy C# validation (no release)
 
+# This copy exists on rust-rewrite for validation only. It must never publish
+# the legacy C# application. The production C# release workflow remains on main.
 on:
   push:
-    branches: [main, upstream-desktop-upgrades, rust-rewrite]
-    tags: ["v*"]
+    branches: [main, upstream-desktop-upgrades]
   pull_request:
+    branches: [main, upstream-desktop-upgrades]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version, e.g. 0.6.0. Leave empty to just build (no release)."
-        required: false
-        type: string
 
-# Build and pull-request jobs must never receive repository write access.
 permissions:
   contents: read
 
@@ -49,43 +45,3 @@ jobs:
           name: AuroraAssetStudio-win-x64
           path: AuroraAssetStudio-win-x64.zip
           if-no-files-found: error
-
-  release:
-    # This branch is the parallel Rust rewrite. Never publish the legacy C# package from it.
-    if: false
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Resolve release tag
-        id: tag
-        shell: bash
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          if [ "$REF_TYPE" = "tag" ]; then
-            tag="$REF_NAME"
-          else
-            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Version must look like 0.6.0, got '$VERSION'" >&2
-              exit 1
-            fi
-            tag="v$VERSION"
-          fi
-          echo "name=$tag" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: AuroraAssetStudio-win-x64
-
-      - name: Release
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
-        with:
-          tag_name: ${{ steps.tag.outputs.name }}
-          target_commitish: ${{ github.sha }}
-          name: Aurora Asset Studio ${{ steps.tag.outputs.name }}
-          files: AuroraAssetStudio-win-x64.zip
-          generate_release_notes: true
