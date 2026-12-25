@@ -619,9 +619,7 @@ mod tests {
         (format!("http://{address}"), worker)
     }
 
-    fn serve_redirect_response(
-        location: String,
-    ) -> (String, thread::JoinHandle<()>) {
+    fn serve_redirect_response(location: String) -> (String, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind redirect test server");
         let address = listener.local_addr().expect("redirect server address");
         let worker = thread::spawn(move || {
@@ -662,9 +660,8 @@ mod tests {
             .set_nonblocking(true)
             .expect("make redirect target nonblocking");
         let target_address = target_listener.local_addr().expect("target address");
-        let (primary, primary_worker) = serve_redirect_response(format!(
-            "http://{target_address}/redirected"
-        ));
+        let (primary, primary_worker) =
+            serve_redirect_response(format!("http://{target_address}/redirected"));
         let (fallback, fallback_worker) =
             serve_json_response(r#"{"title":{"full":"Fallback after redirect"}}"#, None);
         let client = X360DbClient::with_bases(primary, fallback, Duration::from_secs(2))
