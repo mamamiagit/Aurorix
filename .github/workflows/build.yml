@@ -2,15 +2,20 @@ name: Build
 
 on:
   push:
-    branches: [main, upstream-desktop-upgrades, feature/original-xbox-metadata]
+    branches: [main, upstream-desktop-upgrades, feature/original-xbox-metadata, rust-rewrite]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version, e.g. 0.6.0. Leave empty to just build (no release)."
+        description: "Must match the project and changelog version. Leave empty to just build."
         required: false
         type: string
+
+# Keep only the latest build for a given branch or pull request.
+concurrency:
+  group: aurorix-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # Build and pull-request jobs must never receive repository write access.
 permissions:
@@ -19,12 +24,51 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      project_version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      - name: Validate project and changelog versions
+        id: version
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          [xml]$project = Get-Content AuroraAssetTool/AuroraAssetTool.csproj
+          $versions = @($project.Project.PropertyGroup.Version | Where-Object { $_ })
+          if ($versions.Count -ne 1) {
+            throw "Expected exactly one Version property in AuroraAssetTool.csproj."
+          }
+          $projectVersion = $versions[0].Trim()
+          if ($projectVersion -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Project version '$projectVersion' is not a stable x.y.z version."
+          }
+
+          $heading = Select-String -Path CHANGELOG.md -Pattern '^## (\d+\.\d+\.\d+)$' |
+            Select-Object -First 1
+          if (-not $heading) {
+            throw "CHANGELOG.md has no version heading."
+          }
+          $changelogVersion = $heading.Matches[0].Groups[1].Value
+          if ($changelogVersion -ne $projectVersion) {
+            throw "Project version $projectVersion does not match CHANGELOG.md $changelogVersion."
+          }
+
+          if ($env:REF_TYPE -eq "tag" -and $env:REF_NAME -ne "v$projectVersion") {
+            throw "Release tag '$($env:REF_NAME)' does not match project version v$projectVersion."
+          }
+          if ($env:INPUT_VERSION -and $env:INPUT_VERSION -ne $projectVersion) {
+            throw "Requested release version '$($env:INPUT_VERSION)' does not match project version $projectVersion."
+          }
+
+          "value=$projectVersion" >> $env:GITHUB_OUTPUT
+
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Restore
         run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
@@ -43,7 +87,7 @@ jobs:
 
       - name: Run Windows UI automation tests
         env:
-          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net8.0-windows/Aurorix.exe
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net10.0-windows/Aurorix.exe
         run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
 
       - name: Upload Windows UI test results
@@ -54,6 +98,8 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
+      # Live provider smoke tests are run on pushes/tags/manual dispatch, not on every PR.
+      # Deterministic fixture-backed unit and UI tests remain required for pull requests.
       - name: Run integration smoke tests
         if: github.event_name != 'pull_request'
         shell: pwsh
@@ -103,7 +149,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '' && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -116,15 +162,23 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           VERSION: ${{ inputs.version }}
+          PROJECT_VERSION: ${{ needs.build.outputs.project_version }}
         run: |
           if [ "$REF_TYPE" = "tag" ]; then
             tag="$REF_NAME"
+            version="${tag#v}"
           else
-            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Version must look like 0.6.0, got '$VERSION'" >&2
-              exit 1
-            fi
+            version="$VERSION"
             tag="v$VERSION"
+          fi
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must look like x.y.z, got '$version'" >&2
+            exit 1
+          fi
+          if [ "$version" != "$PROJECT_VERSION" ]; then
+            echo "Release version $version does not match project/changelog version $PROJECT_VERSION." >&2
+            exit 1
           fi
           echo "name=$tag" >> "$GITHUB_OUTPUT"
 

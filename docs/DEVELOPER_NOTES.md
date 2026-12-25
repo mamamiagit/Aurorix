@@ -68,15 +68,16 @@ dotnet build -c Release
 ```
 
 BC3 (DXT5) compression is hand-implemented in `AssetFormat/Bc3Codec.cs`, so there's no external
-dependency for that. The one real NuGet dependency is **SkiaSharp**, used only for decoding
-WebP/GIF (formats Windows' built-in image support can't read) - it's a long-established,
-widely-used library, picked specifically to avoid a repeat of the earlier API-drift issue.
-`dotnet restore` needs network access to pull it down the first time.
+dependency for that. The main NuGet dependencies are **Microsoft.Data.Sqlite** for SQLite access and **SkiaSharp**
+for image decoding, including WebP and GIF. The Windows native SkiaSharp assets are included
+through the matching package. BC3 compression and Xbox 360 asset serialization are implemented
+inside Aurorix. `dotnet restore` needs network access to pull the packages down the first time.
 
-Note: the hand-rolled BC3 encoder uses a simple min/max-luminance endpoint selection rather than
-an exhaustive best-fit search, so compressed cover art will look correct but not quite as sharp
-as what a production-grade encoder (like the one in Aurora Asset Editor itself) would produce.
-A higher-quality endpoint search is a possible future improvement.
+Note: the hand-rolled BC3 encoder selects RGB565 color endpoints along a principal axis estimated
+from RGB covariance, then assigns each texel to the nearest BC3 palette entry. It does not perform
+an exhaustive iterative best-fit search, so image quality can still differ from other encoders.
+The six-image test kit provides desktop reference outputs, but actual console rendering remains
+unverified until issue #28's hardware checklist is completed.
 
 ## Texture descriptor: corrupted cover art, and the pitch field
 

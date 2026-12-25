@@ -383,6 +383,7 @@ public sealed partial class MainForm : Form
     /// </summary>
     private sealed class ThemedTabControl : TabControl
     {
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool DarkMode { get; set; }
 
         public ThemedTabControl()
@@ -2073,15 +2074,33 @@ public sealed partial class MainForm : Form
                 return;
             }
             string assetPath = Path.Combine(folder, fileName);
-            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
+            var expectedFingerprints = targetFolders.ToDictionary(
+                targetFolder => Path.Combine(targetFolder, fileName),
+                targetPath => FileFingerprint.Compute(targetPath),
+                StringComparer.OrdinalIgnoreCase);
 
-            int saved = 0;
+            var downloadedImages = new List<byte[]>();
             for (int i = 0; i < screenshots.Count && i < 20; i++)
+                downloadedImages.Add(await igdb.DownloadImageAsync(screenshots[i].ImageId));
+            int saved = downloadedImages.Count;
+
+            foreach (var (targetPath, expectedFingerprint) in expectedFingerprints)
             {
-                byte[] bytes = await igdb.DownloadImageAsync(screenshots[i].ImageId);
-                using var bitmap = ImageIO.LoadBitmap(bytes);
+                if (!string.Equals(expectedFingerprint, FileFingerprint.Compute(targetPath), StringComparison.Ordinal))
+                {
+                    _igdbStatusLabel.Text =
+                        $"Screenshot asset {Path.GetFileName(targetPath)} changed while IGDB was downloading. " +
+                        "The downloaded screenshots were not saved. Retry the download to avoid overwriting newer artwork.";
+                    return;
+                }
+            }
+
+            // Load the current asset only after confirming it has not changed during network awaits.
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
+            for (int i = 0; i < saved; i++)
+            {
+                using var bitmap = ImageIO.LoadBitmap(downloadedImages[i]);
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
-                saved++;
             }
 
             int savedFolders = SaveImagesToFolders(assetFile, fileName, targetFolders, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());

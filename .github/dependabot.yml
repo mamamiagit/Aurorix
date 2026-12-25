@@ -1,32 +1,67 @@
 version: 2
 updates:
-  - package-ecosystem: "nuget"
-    directory: "/AuroraAssetTool"
+  - package-ecosystem: nuget
+    directory: /AuroraAssetTool
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-  - package-ecosystem: "nuget"
-    directory: "/tests/Aurorix.Tests"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      nuget-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: nuget
+    directory: /tests/Aurorix.Tests
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-  - package-ecosystem: "nuget"
-    directory: "/tests/Aurorix.UiTests"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      nuget-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: nuget
+    directory: /tests/Aurorix.UiTests
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-  - package-ecosystem: "nuget"
-    directory: "/Aurorix.IntegrationTests"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      nuget-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: nuget
+    directory: /Aurorix.IntegrationTests
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-  - package-ecosystem: "github-actions"
-    directory: "/"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      nuget-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: cargo
+    directory: /rust
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      rust-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      github-actions:
+        patterns:
+          - "*"
