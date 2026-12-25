@@ -155,10 +155,10 @@ public sealed class X360DbClient : IDisposable
         IsArrayOrMissing(root, "genre");
 
     private static bool IsObjectOrMissing(JsonElement root, string property) =>
-        !root.TryGetProperty(property, out var element) || element.ValueKind == JsonValueKind.Object;
+        !root.TryGetProperty(property, out var element) || element.ValueKind is JsonValueKind.Object or JsonValueKind.Null;
 
     private static bool IsArrayOrMissing(JsonElement root, string property) =>
-        !root.TryGetProperty(property, out var element) || element.ValueKind == JsonValueKind.Array;
+        !root.TryGetProperty(property, out var element) || element.ValueKind is JsonValueKind.Array or JsonValueKind.Null;
 
     private static string? GetString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
