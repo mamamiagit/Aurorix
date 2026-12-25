@@ -8,8 +8,9 @@ use eframe::egui;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver},
+        Arc,
     },
     thread,
     time::{SystemTime, UNIX_EPOCH},
@@ -36,6 +37,45 @@ enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
+}
+
+fn run_online_operation<F>(
+    cancelled: &AtomicBool,
+    operation: F,
+) -> std::result::Result<OnlineResult, String>
+where
+    F: FnOnce() -> std::result::Result<OnlineResult, String>,
+{
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Online request cancelled before it started.".into());
+    }
+
+    let result = operation();
+    if cancelled.load(Ordering::Acquire) {
+        return Err(
+            "Online request cancelled. The active network operation has finished.".into(),
+        );
+    }
+    result
+}
+
+fn spawn_online_worker<F>(
+    operation: F,
+) -> (
+    Receiver<std::result::Result<OnlineResult, String>>,
+    Arc<AtomicBool>,
+)
+where
+    F: FnOnce() -> std::result::Result<OnlineResult, String> + Send + 'static,
+{
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = Arc::clone(&cancelled);
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let result = run_online_operation(&worker_cancelled, operation);
+        let _ = sender.send(result);
+    });
+    (receiver, cancelled)
 }
 
 #[derive(Default)]
@@ -69,6 +109,7 @@ struct AuroraApp {
     igdb_selected: usize,
     compression: ImageCompression,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
+    online_cancel: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -295,15 +336,14 @@ impl AuroraApp {
         self.clear_metadata_preview();
         self.game_info = None;
         let id = self.title_id.trim().to_owned();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = X360DbClient::new()
+        let (rx, cancel) = spawn_online_worker(move || {
+            X360DbClient::new()
                 .and_then(|client| client.get_game_info(&id))
                 .map(|info| OnlineResult::Info(Box::new(info), id.clone()))
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Searching x360db...".into();
     }
 
@@ -318,9 +358,8 @@ impl AuroraApp {
         let id = self.title_id.trim().to_owned();
         let destination_slot = kind.asset_slot();
         let asset_generation = self.asset_generation;
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = X360DbClient::new()
+        let (rx, cancel) = spawn_online_worker(move || {
+            X360DbClient::new()
                 .and_then(|client| client.download_artwork(&id, kind))
                 .map(|bytes| {
                     OnlineResult::Artwork(
@@ -331,8 +370,7 @@ impl AuroraApp {
                         None,
                     )
                 })
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
         self.online_status = "Downloading artwork...".into();
@@ -350,13 +388,11 @@ impl AuroraApp {
         let client_secret = self.igdb_client_secret.clone();
         let game_name = self.igdb_game_name.trim().to_owned();
         let title_id = self.title_id.trim().to_owned();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = IgdbClient::new(client_id, client_secret)
+        let (rx, cancel) = spawn_online_worker(move || {
+            IgdbClient::new(client_id, client_secret)
                 .and_then(|mut client| client.search_screenshots(&game_name, 10))
                 .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone()))
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
         self.online_status = "Searching IGDB for Xbox 360 screenshots...".into();
@@ -389,9 +425,8 @@ impl AuroraApp {
         let client_secret = self.igdb_client_secret.clone();
         let destination_slot = self.selected_slot;
         let asset_generation = self.asset_generation;
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = IgdbClient::new(client_id, client_secret)
+        let (rx, cancel) = spawn_online_worker(move || {
+            IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
                 .map(|bytes| {
                     OnlineResult::Artwork(
@@ -402,8 +437,7 @@ impl AuroraApp {
                         Some(game_name),
                     )
                 })
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
         self.online_status = "Downloading IGDB screenshot...".into();
@@ -419,13 +453,11 @@ impl AuroraApp {
         }
         let id = self.title_id.trim().to_owned();
         let asset_generation = self.asset_generation;
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = XboxUnityClient::new()
+        let (rx, cancel) = spawn_online_worker(move || {
+            XboxUnityClient::new()
                 .and_then(|client| client.download_icon(&id))
                 .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None))
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
         self.online_status = "Downloading icon from XboxUnity...".into();
@@ -439,6 +471,7 @@ impl AuroraApp {
         match received {
             Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
                 self.online_rx = None;
+                self.online_cancel = None;
                 if !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
                     self.online_status = "The Title ID changed while the lookup was running. The result was discarded.".into();
                     return;
@@ -774,7 +807,13 @@ impl AuroraApp {
                     self.start_igdb_download();
                 }
             }
-            ui.label(&self.online_status);
+            if self.online_rx.is_some() && ui.button("Cancel online request").clicked() {
+            if let Some(cancel) = &self.online_cancel {
+                cancel.store(true, Ordering::Release);
+            }
+            self.online_status = "Cancellation requested. Waiting for the active network operation to finish.".into();
+        }
+        ui.label(&self.online_status);
         });
     }
 
