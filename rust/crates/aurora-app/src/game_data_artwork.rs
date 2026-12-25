@@ -174,18 +174,18 @@ pub fn plan_multi_install_artwork(
         let existed_before = asset_path.exists();
         let mut occupied_slots = Vec::new();
         if existed_before {
-            let metadata = fs::metadata(&asset_path).map_err(|error| {
-                format!("Cannot inspect {}: {error}", asset_path.display())
-            })?;
+            let metadata = fs::metadata(&asset_path)
+                .map_err(|error| format!("Cannot inspect {}: {error}", asset_path.display()))?;
             if !metadata.is_file() {
                 return Err(format!(
                     "Artwork destination is not a regular file: {}",
                     asset_path.display()
                 ));
             }
-            let target_asset = AssetFile::read(File::open(&asset_path).map_err(|error| {
-                format!("Cannot read {}: {error}", asset_path.display())
-            })?)
+            let target_asset = AssetFile::read(
+                File::open(&asset_path)
+                    .map_err(|error| format!("Cannot read {}: {error}", asset_path.display()))?,
+            )
             .map_err(|error| {
                 format!(
                     "Cannot safely read existing artwork {}: {error}",
@@ -212,7 +212,9 @@ pub fn plan_multi_install_artwork(
     }
 
     if targets.is_empty() {
-        return Err(format!("No install folders were found for Title ID {title_id}."));
+        return Err(format!(
+            "No install folders were found for Title ID {title_id}."
+        ));
     }
 
     Ok(MultiInstallArtworkPlan {
@@ -348,7 +350,9 @@ fn rollback_committed(staged: &[StagedTarget]) -> Vec<InstallUpdateResult> {
                     };
                     drop(restore_file);
                     match synced {
-                        Ok(()) => crate::replace_file(&restore_path, &staged_target.target.asset_path),
+                        Ok(()) => {
+                            crate::replace_file(&restore_path, &staged_target.target.asset_path)
+                        }
                         Err(error) => {
                             let _ = fs::remove_file(&restore_path);
                             Err(error)
@@ -403,12 +407,8 @@ pub fn apply_multi_install_artwork(
     source: &AssetFile,
     cancelled: &AtomicBool,
 ) -> Result<MultiInstallArtworkReport, String> {
-    let fresh_plan = plan_multi_install_artwork(
-        &plan.game_data_root,
-        &plan.title_id,
-        plan.kind,
-        &plan.slots,
-    )?;
+    let fresh_plan =
+        plan_multi_install_artwork(&plan.game_data_root, &plan.title_id, plan.kind, &plan.slots)?;
     if fresh_plan.targets.len() != plan.targets.len()
         || fresh_plan
             .targets
@@ -447,7 +447,12 @@ pub fn apply_multi_install_artwork(
             AssetFile::read(File::open(&target.asset_path).map_err(|error| {
                 format!("Cannot reopen {}: {error}", target.asset_path.display())
             })?)
-            .map_err(|error| format!("Cannot safely update {}: {error}", target.asset_path.display()))?
+            .map_err(|error| {
+                format!(
+                    "Cannot safely update {}: {error}",
+                    target.asset_path.display()
+                )
+            })?
         } else {
             empty_asset()?
         };
@@ -457,7 +462,10 @@ pub fn apply_multi_install_artwork(
             Ok(value) => value,
             Err(error) => {
                 cleanup_staged(&staged);
-                return Err(format!("Cannot stage {}: {error}", target.asset_path.display()));
+                return Err(format!(
+                    "Cannot stage {}: {error}",
+                    target.asset_path.display()
+                ));
             }
         };
         let write_result = target_asset
@@ -469,16 +477,23 @@ pub fn apply_multi_install_artwork(
         if let Err(error) = write_result {
             let _ = fs::remove_file(&staged_path);
             cleanup_staged(&staged);
-            return Err(format!("Cannot prepare {}: {error}", target.asset_path.display()));
+            return Err(format!(
+                "Cannot prepare {}: {error}",
+                target.asset_path.display()
+            ));
         }
 
         let backup_path = if target.existed_before {
-            let (backup_path, backup_file) = match create_unique_temp(&target.asset_path, "backup") {
+            let (backup_path, backup_file) = match create_unique_temp(&target.asset_path, "backup")
+            {
                 Ok(value) => value,
                 Err(error) => {
                     let _ = fs::remove_file(&staged_path);
                     cleanup_staged(&staged);
-                    return Err(format!("Cannot reserve a recovery copy for {}: {error}", target.asset_path.display()));
+                    return Err(format!(
+                        "Cannot reserve a recovery copy for {}: {error}",
+                        target.asset_path.display()
+                    ));
                 }
             };
             drop(backup_file);
@@ -489,7 +504,10 @@ pub fn apply_multi_install_artwork(
                 let _ = fs::remove_file(&backup_path);
                 let _ = fs::remove_file(&staged_path);
                 cleanup_staged(&staged);
-                return Err(format!("Cannot back up {}: {error}", target.asset_path.display()));
+                return Err(format!(
+                    "Cannot back up {}: {error}",
+                    target.asset_path.display()
+                ));
             }
             Some(backup_path)
         } else {
@@ -539,7 +557,8 @@ pub fn apply_multi_install_artwork(
             results.extend(staged[index + 1..].iter().map(|entry| InstallUpdateResult {
                 install_directory: entry.target.install_directory.clone(),
                 state: InstallUpdateState::NotAttempted,
-                message: "Not attempted because another install changed during the operation.".into(),
+                message:
+                    "Not attempted because another install changed during the operation.".into(),
                 recovery_backup: None,
             }));
             return Ok(MultiInstallArtworkReport {
@@ -549,7 +568,9 @@ pub fn apply_multi_install_artwork(
             });
         }
 
-        if let Err(error) = crate::replace_file(&staged_target.staged_path, &staged_target.target.asset_path) {
+        if let Err(error) =
+            crate::replace_file(&staged_target.staged_path, &staged_target.target.asset_path)
+        {
             let rolled_back = rollback_committed(&staged[..committed]);
             cleanup_staged(&staged[committed..]);
             let mut results = rolled_back;
@@ -587,7 +608,12 @@ pub fn apply_multi_install_artwork(
                 state: InstallUpdateState::Applied,
                 message: backup_cleanup.as_ref().map_or_else(
                     || "Applied successfully.".into(),
-                    |(path, error)| format!("Applied. Could not remove recovery copy {}: {error}", path.display()),
+                    |(path, error)| {
+                        format!(
+                            "Applied. Could not remove recovery copy {}: {error}",
+                            path.display()
+                        )
+                    },
                 ),
                 recovery_backup: backup_cleanup.map(|(path, _)| path),
             }
@@ -646,7 +672,11 @@ mod tests {
     fn source_asset() -> AssetFile {
         let mut asset = AssetFile::read(Cursor::new(empty_asset_bytes())).unwrap();
         asset
-            .replace_image(2, &RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255])), aurora_core::Compression::None)
+            .replace_image(
+                2,
+                &RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255])),
+                aurora_core::Compression::None,
+            )
             .unwrap();
         asset
     }
@@ -668,7 +698,9 @@ mod tests {
         fs::write(first.join("GC4D5307E6.asset"), &bytes).unwrap();
         fs::write(second.join("GC4D5307E6.asset"), empty_asset_bytes()).unwrap();
 
-        let plan = plan_multi_install_artwork(root.path(), "4d5307e6", ArtworkAssetKind::Cover, &[2]).unwrap();
+        let plan =
+            plan_multi_install_artwork(root.path(), "4d5307e6", ArtworkAssetKind::Cover, &[2])
+                .unwrap();
 
         assert_eq!(plan.targets.len(), 2);
         assert_eq!(plan.targets[0].occupied_slots, vec![2]);
@@ -683,7 +715,11 @@ mod tests {
         let source = source_asset();
         let mut original = AssetFile::read(Cursor::new(empty_asset_bytes())).unwrap();
         original
-            .replace_image(4, &RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])), aurora_core::Compression::None)
+            .replace_image(
+                4,
+                &RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])),
+                aurora_core::Compression::None,
+            )
             .unwrap();
         let mut original_bytes = Vec::new();
         original.write(&mut original_bytes).unwrap();
@@ -692,15 +728,28 @@ mod tests {
 
         let mut source_before = Vec::new();
         source.write(&mut source_before).unwrap();
-        let plan = plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]).unwrap();
+        let plan =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
+                .unwrap();
         let report = apply_multi_install_artwork(&plan, &source, &AtomicBool::new(false)).unwrap();
 
         assert!(report.succeeded());
         assert_eq!(report.applied_count(), 2);
-        assert_eq!(fs::read(second.join("unrelated.txt")).unwrap(), b"leave me alone");
-        assert_eq!(fs::read(first.join("GC4D5307E6.asset")).unwrap(), {
+        assert_eq!(
+            fs::read(second.join("unrelated.txt")).unwrap(),
+            b"leave me alone"
+        );
+        assert_eq!(
+            fs::read(first.join("GC4D5307E6.asset")).unwrap(),
+            {
             let mut expected = AssetFile::read(Cursor::new(original_bytes)).unwrap();
-            expected.replace_image(2, &RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255])), aurora_core::Compression::None).unwrap();
+            expected
+                .replace_image(
+                    2,
+                    &RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255])),
+                    aurora_core::Compression::None,
+                )
+                .unwrap();
             let mut bytes = Vec::new();
             expected.write(&mut bytes).unwrap();
             bytes
@@ -718,7 +767,9 @@ mod tests {
         fs::write(first.join("GC4D5307E6.asset"), b"damaged").unwrap();
         fs::write(second.join("GC4D5307E6.asset"), empty_asset_bytes()).unwrap();
 
-        let error = plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]).unwrap_err();
+        let error =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
+                .unwrap_err();
 
         assert!(error.contains("Cannot safely read existing artwork"));
         assert_eq!(fs::read(second.join("GC4D5307E6.asset")).unwrap(), empty_asset_bytes());
@@ -810,18 +861,33 @@ mod tests {
         let plan = plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]).unwrap();
         fs::remove_dir_all(second).unwrap();
 
-        let error = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false)).unwrap_err();
+        let error = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
+            .unwrap_err();
 
-        assert!(error.contains("install folders were found") || error.contains("install list changed"));
+        assert!(
+            error.contains("install folders were found") || error.contains("install list changed")
+        );
         assert!(!first.join("GC4D5307E6.asset").exists());
     }
 
     #[test]
     fn artwork_kinds_map_to_the_csharp_asset_file_prefixes() {
-        assert_eq!(ArtworkAssetKind::Cover.file_name("4D5307E6"), "GC4D5307E6.asset");
-        assert_eq!(ArtworkAssetKind::Background.file_name("4D5307E6"), "BK4D5307E6.asset");
-        assert_eq!(ArtworkAssetKind::IconBanner.file_name("4D5307E6"), "GL4D5307E6.asset");
-        assert_eq!(ArtworkAssetKind::Screenshots.file_name("4D5307E6"), "SS4D5307E6.asset");
+        assert_eq!(
+            ArtworkAssetKind::Cover.file_name("4D5307E6"),
+            "GC4D5307E6.asset"
+        );
+        assert_eq!(
+            ArtworkAssetKind::Background.file_name("4D5307E6"),
+            "BK4D5307E6.asset"
+        );
+        assert_eq!(
+            ArtworkAssetKind::IconBanner.file_name("4D5307E6"),
+            "GL4D5307E6.asset"
+        );
+        assert_eq!(
+            ArtworkAssetKind::Screenshots.file_name("4D5307E6"),
+            "SS4D5307E6.asset"
+        );
     }
 
 }
