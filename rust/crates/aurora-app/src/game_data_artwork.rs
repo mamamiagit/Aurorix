@@ -496,17 +496,14 @@ pub fn apply_multi_install_artwork(
                     ));
                 }
             };
-            drop(backup_file);
+            let mut backup_file = backup_file;
             let backup_result = (|| -> io::Result<()> {
                 let mut original = File::open(&target.asset_path)?;
-                let mut backup = OpenOptions::new()
-                    .write(true)
-                    .truncate(true)
-                    .open(&backup_path)?;
-                io::copy(&mut original, &mut backup)?;
-                backup.flush()?;
-                backup.sync_all()
+                io::copy(&mut original, &mut backup_file)?;
+                backup_file.flush()?;
+                backup_file.sync_all()
             })();
+            drop(backup_file);
             if let Err(error) = backup_result {
                 let _ = fs::remove_file(&backup_path);
                 let _ = fs::remove_file(&staged_path);
