@@ -2,6 +2,7 @@ use aurora_core::{
     database::{ContentDatabase, GameMetadata},
     image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
+    original_xbox::OriginalXboxClient,
     AssetFile, Compression,
 };
 use eframe::egui;
@@ -212,6 +213,7 @@ impl AuroraApp {
             let cancelled = Arc::clone(&cancelled);
             thread::spawn(move || {
                 let x360db = X360DbClient::new().ok();
+                let original_xbox = OriginalXboxClient::new().ok();
                 let xboxunity = XboxUnityClient::new().ok();
 
                 loop {
@@ -232,9 +234,13 @@ impl AuroraApp {
                                 .map_err(|error| error.to_string()),
                             None => Err("x360db client could not be initialized".into()),
                         },
-                        // MobCat is supplied by the Original Xbox metadata client from #178.
-                        // Keep this provider position so XboxUnity remains the final fallback.
-                        |_id| Ok(None),
+                        |id| match &original_xbox {
+                            Some(client) => client
+                                .get_game_info(id, &cancelled)
+                                .map(|info| info.and_then(|game| game.title_name))
+                                .map_err(|error| error.to_string()),
+                            None => Err("Original Xbox/MobCat client could not be initialized".into()),
+                        },
                         |id| match &xboxunity {
                             Some(client) => client
                                 .lookup_title_name(id)
