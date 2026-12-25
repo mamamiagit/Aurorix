@@ -176,9 +176,7 @@ impl AuroraApp {
                 };
                 if !cfg!(test) {
                     if let Some(settings_file) = game_data_ui::default_settings_file() {
-                        if let Err(error) =
-                            game_data_ui::save_game_data_path(&settings_file, &path)
-                        {
+                        if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path) {
                             self.game_data_status = format!(
                                 "{} Settings were not saved: {error}",
                                 self.game_data_status
