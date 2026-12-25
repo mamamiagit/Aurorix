@@ -130,6 +130,7 @@ fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
 
 pub struct X360DbClient {
     http: Client,
+    base_urls: [String; 2],
     // Marketplace URLs originate in external metadata. This client never follows redirects,
     // preventing a trusted Xbox CDN URL from redirecting requests to arbitrary hosts.
     marketplace_http: Client,
@@ -143,20 +144,29 @@ impl Default for X360DbClient {
 
 impl X360DbClient {
     pub fn new() -> Result<Self> {
+        Self::with_bases(
+            "https://xenia-manager.github.io/x360db".into(),
+            "https://raw.githubusercontent.com/xenia-manager/x360db/main".into(),
+            Duration::from_secs(15),
+        )
+    }
+
+    fn with_bases(primary: String, fallback: String, timeout: Duration) -> Result<Self> {
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
+            .timeout(timeout)
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
         let marketplace_http = Client::builder()
-            .timeout(Duration::from_secs(15))
+            .timeout(timeout)
             .user_agent("AuroraAssetTool-Rust/0.1")
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
         Ok(Self {
             http,
+            base_urls: [primary.trim_end_matches('/').into(), fallback.trim_end_matches('/').into()],
             marketplace_http,
         })
     }
@@ -164,11 +174,9 @@ impl X360DbClient {
     pub fn get_game_info(&self, title_id: &str) -> Result<Option<GameInfo>> {
         let id = normalize_title_id(title_id)?;
         let path = format!("titles/{id}/info.json");
-        let Some(body) = self.get_text_fallback(&path)? else {
+        let Some(json) = self.get_json_fallback(&path)? else {
             return Ok(None);
         };
-        let json: Value = serde_json::from_str(&body)
-            .map_err(|e| AssetError::Online(format!("invalid x360db JSON: {e}")))?;
         let title = json
             .get("title")
             .and_then(|v| v.get("full"))
@@ -243,30 +251,28 @@ impl X360DbClient {
         }
     }
 
-    fn get_text_fallback(&self, path: &str) -> Result<Option<String>> {
-        for base in [
-            "https://xenia-manager.github.io/x360db",
-            "https://raw.githubusercontent.com/xenia-manager/x360db/main",
-        ] {
-            match self.http.get(format!("{base}/{path}")).send() {
-                Ok(response) if response.status().is_success() => {
-                    let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
-                    let text = String::from_utf8(bytes).map_err(|error| {
-                        AssetError::Online(format!("metadata was not UTF-8: {error}"))
-                    })?;
-                    return Ok(Some(text));
+    fn get_json_fallback(&self, path: &str) -> Result<Option<Value>> {
+        for base in &self.base_urls {
+            let Ok(response) = self.http.get(format!("{base}/{path}")).send() else {
+                continue;
+            };
+            if !response.status().is_success() {
+                continue;
+            }
+            let Ok(bytes) = response_bytes(response, MAX_METADATA_RESPONSE_BYTES) else {
+                continue;
+            };
+            if let Ok(json) = serde_json::from_slice::<Value>(&bytes) {
+                if json.is_object() {
+                    return Ok(Some(json));
                 }
-                Ok(_) | Err(_) => {}
             }
         }
         Ok(None)
     }
 
     fn get_bytes_fallback(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        for base in [
-            "https://xenia-manager.github.io/x360db",
-            "https://raw.githubusercontent.com/xenia-manager/x360db/main",
-        ] {
+        for base in &self.base_urls {
             match self.http.get(format!("{base}/{path}")).send() {
                 Ok(response) if response.status().is_success() => {
                     return response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some);
