@@ -141,7 +141,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
                         response.EnsureSuccessStatusCode();
                         await using (var output = File.Create(temp))
-                            await response.Content.CopyToAsync(output, attemptToken);
+                            await HttpContentReader.CopyLimitedAsync(
+                                response.Content, output, HttpContentReader.MaxOriginalXboxMetadataBytes, attemptToken);
 
                         bool isValidDownload = true;
                         if (validateSqlite)

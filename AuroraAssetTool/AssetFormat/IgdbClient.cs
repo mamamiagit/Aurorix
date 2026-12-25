@@ -33,7 +33,7 @@ public sealed class IgdbClient : IDisposable
         _clientId = clientId;
         _clientSecret = clientSecret;
         _http = handler is null
-            ? new HttpClient { Timeout = TimeSpan.FromSeconds(15) }
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) }
             : new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
 

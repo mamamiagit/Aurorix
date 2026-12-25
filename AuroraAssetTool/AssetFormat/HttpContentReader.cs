@@ -42,8 +42,75 @@ public static class HttpContentReader
         using var timeoutSource = new CancellationTokenSource(timeout ?? DefaultReadTimeout);
         using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, timeoutSource.Token);
-        await using var source = await content.ReadAsStreamAsync(linkedSource.Token);
-        return await CopyStreamLimitedAsync(source, destination, maxBytes, linkedSource.Token);
+        using var limitedDestination = new LimitedWriteStream(destination, maxBytes);
+        await content.CopyToAsync(limitedDestination, linkedSource.Token);
+        return limitedDestination.BytesWritten;
+    }
+
+    private sealed class LimitedWriteStream(Stream destination, long maxBytes) : Stream
+    {
+        public long BytesWritten { get; private set; }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => BytesWritten;
+
+        public override long Position
+        {
+            get => BytesWritten;
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => destination.Flush();
+
+        public override Task FlushAsync(CancellationToken cancellationToken) =>
+            destination.FlushAsync(cancellationToken);
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+
+        public override void SetLength(long value) =>
+            throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            EnsureWithinLimit(count);
+            destination.Write(buffer, offset, count);
+            BytesWritten += count;
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            EnsureWithinLimit(buffer.Length);
+            destination.Write(buffer);
+            BytesWritten += buffer.Length;
+        }
+
+        public override Task WriteAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask WriteAsync(
+            ReadOnlyMemory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            EnsureWithinLimit(buffer.Length);
+            await destination.WriteAsync(buffer, cancellationToken);
+            BytesWritten += buffer.Length;
+        }
+
+        private void EnsureWithinLimit(int count)
+        {
+            if (count < 0 || BytesWritten > maxBytes - count)
+                throw new InvalidDataException($"HTTP response exceeded the {maxBytes}-byte size limit.");
+        }
     }
 
     public static async Task<long> CopyStreamLimitedAsync(
