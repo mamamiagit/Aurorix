@@ -124,7 +124,7 @@ public sealed class ContentDbUpdaterTests
 
             var error = Assert.Throws<InvalidOperationException>(
                 () => ContentDbUpdater.ApplyPreviewChanges(path, preview));
-            Assert.Contains("preview is stale", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("preview is stale", error.Message);
 
             using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
             verify.Open();
