@@ -109,6 +109,31 @@ public sealed class IgdbClientTests
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
 
+
+    [Fact]
+    public async Task SearchScreenshotsAsync_ReusesUnexpiredAccessToken()
+    {
+        int tokenRequests = 0;
+        int gameRequests = 0;
+        using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+            {
+                tokenRequests++;
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
+            }
+
+            gameRequests++;
+            return JsonResponse("""[{"name":"Halo 2","screenshots":[]}]""");
+        }));
+
+        await client.SearchScreenshotsAsync("Halo 2");
+        await client.SearchScreenshotsAsync("Halo 2");
+
+        Assert.Equal(1, tokenRequests);
+        Assert.Equal(2, gameRequests);
+    }
+
     [Fact]
     public async Task SearchScreenshotsAsync_ReportsTokenEndpointTimeout()
     {
