@@ -17,6 +17,8 @@ public static class ImageIO
     public const int AuroraCoverWidth = 900;
     public const int AuroraCoverHeight = 600;
 
+    // These limits apply to every image entering an Aurora asset, including remote downloads.
+    // Check the encoded byte count and codec header before allocating a decoded bitmap.
     private const int MaxAssetImageDimension = 8192;
     private const long MaxAssetImagePixels = 32L * 1024 * 1024;
     private const long MaxAssetImageBytes = 128L * 1024 * 1024;
