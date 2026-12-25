@@ -1031,6 +1031,82 @@ public sealed class OriginalXboxMetadataClientTests
             new[] { true }, Array.Empty<bool>()));
     }
 
+    [Fact]
+    public void SynopsisWorkbookValidation_RejectsOversizedDecompressedWorksheet()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-oversized-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                AddMinimalWorkbookParts(archive);
+                var entry = archive.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Optimal);
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                writer.Write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row><c><v>");
+                writer.Write(new string('x', 33 * 1024 * 1024));
+                writer.Write("</v></c></row></sheetData></worksheet>");
+            }
+
+            Assert.False(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SynopsisWorkbookValidation_RejectsArchivesWithExcessiveEntryCount()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-entry-count-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                AddMinimalWorkbookParts(archive);
+                for (int i = 0; i < 1022; i++)
+                {
+                    var entry = archive.CreateEntry($"custom/part-{i:D4}.xml");
+                    using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                    writer.Write("<part />");
+                }
+            }
+
+            Assert.False(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private static bool ValidateSynopsisWorkbook(string path)
+    {
+        var method = typeof(OriginalXboxMetadataClient).GetMethod(
+            "IsValidSynopsisWorkbook", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+        return (bool)method!.Invoke(null, new object[] { path })!;
+    }
+
+    private static void AddMinimalWorkbookParts(ZipArchive archive)
+    {
+        AddZipEntry(archive, "[Content_Types].xml",
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\" />");
+        AddZipEntry(archive, "xl/workbook.xml",
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\" /></sheets></workbook>");
+        AddZipEntry(archive, "xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\" /></Relationships>");
+        AddZipEntry(archive, "xl/worksheets/sheet1.xml",
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData /></worksheet>");
+    }
+
+    private static void AddZipEntry(ZipArchive archive, string path, string content)
+    {
+        var entry = archive.CreateEntry(path);
+        using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+        writer.Write(content);
+    }
+
     private static void AssertSynopsis(string workbookPath, string title, string description,
         string publisher, string developer, string releaseDate)
     {
