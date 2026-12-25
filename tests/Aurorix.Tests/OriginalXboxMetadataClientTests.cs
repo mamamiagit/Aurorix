@@ -27,6 +27,36 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task InvalidMobCatResponse_IncludesHttpAndPayloadDiagnostics()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-invalid-response-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>upstream error</html>")
+                }));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Contains("HTTP 200 OK", error.Message);
+            Assert.Contains("metadata.invalid/titleids.db", error.Message);
+            Assert.Contains("text/plain", error.Message);
+            Assert.Contains("File signature", error.Message);
+            Assert.Equal(2, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task SqliteCacheValidation_AcceptsHealthyDatabase()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-valid-{Guid.NewGuid():N}.db");
