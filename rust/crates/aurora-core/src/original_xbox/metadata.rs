@@ -196,9 +196,7 @@ pub fn merge_metadata(
     let release_date = normalize_release_date(
         original.and_then(|info| info.release_date.as_deref()),
     )
-    .or_else(|| {
-        normalize_release_date(fallback.and_then(|info| info.release_date.as_deref()))
-    });
+    .or_else(|| normalize_release_date(fallback.and_then(|info| info.release_date.as_deref())));
 
     Ok(GameMetadata {
         title_name: first_available(
