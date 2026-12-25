@@ -2319,10 +2319,6 @@ mod save_copy_safety_tests {
 
     impl Drop for TestDirectory {
         fn drop(&mut self) {
-            let _ = std::fs::set_permissions(
-                &self.0,
-                std::fs::Permissions::from_readonly(false),
-            );
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
