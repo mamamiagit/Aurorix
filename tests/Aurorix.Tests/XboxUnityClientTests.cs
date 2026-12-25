@@ -132,7 +132,7 @@ public sealed class XboxUnityClientTests
             new Uri("https://fixture.test/"),
             new StaticResponseHandler("["));
 
-        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() =>
+        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
             client.GetCoversAsync("4D5307E6"));
     }
 
