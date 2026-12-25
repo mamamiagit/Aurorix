@@ -365,7 +365,7 @@ fn rollback_committed(staged: &[StagedTarget]) -> Vec<InstallUpdateResult> {
             }
         };
 
-        let (state, message, recovery_backup) = match rollback {
+        let (state, mut message, mut recovery_backup) = match rollback {
             Ok(()) => (
                 InstallUpdateState::RolledBack,
                 "The update was rolled back.".into(),
@@ -377,6 +377,14 @@ fn rollback_committed(staged: &[StagedTarget]) -> Vec<InstallUpdateResult> {
                 staged_target.backup_path.clone(),
             ),
         };
+        if state == InstallUpdateState::RolledBack {
+            if let Some(backup) = &staged_target.backup_path {
+                if let Err(error) = fs::remove_file(backup) {
+                    message = format!("The update was rolled back, but its recovery copy could not be removed: {error}");
+                    recovery_backup = Some(backup.clone());
+                }
+            }
+        }
         results.push(InstallUpdateResult {
             install_directory: staged_target.target.install_directory.clone(),
             state,
@@ -475,6 +483,7 @@ pub fn apply_multi_install_artwork(
             };
             drop(backup_file);
             if let Err(error) = fs::copy(&target.asset_path, &backup_path)
+                .map(|_| ())
                 .and_then(|_| File::open(&backup_path)?.sync_all())
             {
                 let _ = fs::remove_file(&backup_path);
@@ -569,16 +578,18 @@ pub fn apply_multi_install_artwork(
         .iter()
         .map(|entry| {
             let backup_cleanup = entry.backup_path.as_ref().and_then(|path| {
-                fs::remove_file(path).err().map(|error| format!(
-                    "Applied. Could not remove recovery copy {}: {error}",
-                    path.display()
-                ))
+                fs::remove_file(path)
+                    .err()
+                    .map(|error| (path.clone(), error.to_string()))
             });
             InstallUpdateResult {
                 install_directory: entry.target.install_directory.clone(),
                 state: InstallUpdateState::Applied,
-                message: backup_cleanup.unwrap_or_else(|| "Applied successfully.".into()),
-                recovery_backup: None,
+                message: backup_cleanup.as_ref().map_or_else(
+                    || "Applied successfully.".into(),
+                    |(path, error)| format!("Applied. Could not remove recovery copy {}: {error}", path.display()),
+                ),
+                recovery_backup: backup_cleanup.map(|(path, _)| path),
             }
         })
         .collect();
