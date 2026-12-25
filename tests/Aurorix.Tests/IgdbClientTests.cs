@@ -109,6 +109,70 @@ public sealed class IgdbClientTests
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
 
+
+    [Fact]
+    public async Task SearchScreenshotsAsync_ReusesUnexpiredAccessToken()
+    {
+        int tokenRequests = 0;
+        int gameRequests = 0;
+        using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+            {
+                tokenRequests++;
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
+            }
+
+            gameRequests++;
+            return JsonResponse("""[{"name":"Halo 2","screenshots":[]}]""");
+        }));
+
+        await client.SearchScreenshotsAsync("Halo 2");
+        await client.SearchScreenshotsAsync("Halo 2");
+
+        Assert.Equal(1, tokenRequests);
+        Assert.Equal(2, gameRequests);
+    }
+
+    [Fact]
+    public async Task SearchScreenshotsAsync_ReportsTokenEndpointTimeout()
+    {
+        using var client = new IgdbClient(
+            "client-id",
+            "client-secret",
+            new TimeoutHandler(),
+            TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.SearchScreenshotsAsync("Halo 2"));
+    }
+
+    private sealed class TimeoutHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The timeout handler should never return a response.");
+        }
+    }
+
+    [Fact]
+    public async Task SearchScreenshotsAsync_RejectsMalformedProviderJson()
+    {
+        using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
+
+            return JsonResponse("[");
+        }));
+
+        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
+            client.SearchScreenshotsAsync("Halo 2"));
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

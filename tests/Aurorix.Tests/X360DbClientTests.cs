@@ -147,6 +147,87 @@ public sealed class X360DbClientTests
         Assert.Equal(1, marketplaceRequests);
     }
 
+
+    [Fact]
+    public async Task GetGameInfoAsync_FallsBackWhenPrimaryReturnsMalformedJson()
+    {
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                if (request.RequestUri!.Host == "fixture-primary.test")
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{ not valid json") };
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":{"full":"Fallback title"}}""")
+                };
+            }));
+
+        var result = await client.GetGameInfoAsync("4D5307E6");
+
+        Assert.NotNull(result);
+        Assert.Equal("Fallback title", result!.TitleFull);
+    }
+
+
+    [Fact]
+    public async Task GetGameInfoAsync_FallsBackWhenPrimaryMetadataHasInvalidShape()
+    {
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                if (request.RequestUri!.Host == "fixture-primary.test")
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"title":"not an object"}""")
+                    };
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":{"full":"Valid fallback"}}""")
+                };
+            }));
+
+        var result = await client.GetGameInfoAsync("4D5307E6");
+
+        Assert.NotNull(result);
+        Assert.Equal("Valid fallback", result!.TitleFull);
+    }
+
+    [Fact]
+    public async Task GetGameInfoAsync_FallsBackAfterPrimaryTimeout()
+    {
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new PrimaryTimeoutFallbackHandler(),
+            TimeSpan.FromMilliseconds(50));
+
+        var result = await client.GetGameInfoAsync("4D5307E6");
+
+        Assert.NotNull(result);
+        Assert.Equal("Fallback after timeout", result!.TitleFull);
+    }
+
+    private sealed class PrimaryTimeoutFallbackHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.Host == "fixture-primary.test")
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"title":{"full":"Fallback after timeout"}}""")
+            };
+        }
+    }
+
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

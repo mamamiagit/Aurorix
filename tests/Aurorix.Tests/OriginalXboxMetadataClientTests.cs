@@ -55,6 +55,45 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task FreshSqliteCache_IsReusedWithoutAProviderRequest()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-fresh-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = cachePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT);";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                throw new InvalidOperationException("A fresh cache must not contact the provider."));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(
+                client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db");
+
+            Assert.Equal(cachePath, result);
+            Assert.Equal(0, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredSqliteCache_IsUsedWhenProviderReturnsServerError()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
@@ -242,6 +281,50 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+
+    [Fact]
+    public async Task WorkbookDownload_HonorsRetryAfterHeader()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-retry-after-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string sourcePath = Path.Combine(directory, "source.xlsx");
+        string cacheDirectory = Path.Combine(directory, "cache");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            CreateValidWorkbook(sourcePath);
+            byte[] workbook = await File.ReadAllBytesAsync(sourcePath);
+            int attempts = 0;
+            using var handler = new StubHttpMessageHandler((_, _) =>
+            {
+                attempts++;
+                if (attempts == 1)
+                {
+                    var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero);
+                    return Task.FromResult(response);
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(workbook)
+                });
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx",
+                "https://metadata.invalid/workbook.xlsx");
+
+            Assert.True(ValidateSynopsisWorkbook(result));
+            Assert.Equal(2, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task WorkbookDownload_DoesNotRetryPermanentClientError()
     {
@@ -261,6 +344,81 @@ public sealed class OriginalXboxMetadataClientTests
             Assert.Contains("metadata.invalid", exception.Message, StringComparison.Ordinal);
             Assert.Contains("XboxWorldwideGameInfo.xlsx", exception.Message, StringComparison.Ordinal);
             Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredSqliteCache_IsNotReplacedByInvalidDownload()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = cachePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT);";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            byte[] original = await File.ReadAllBytesAsync(cachePath);
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>upstream error</html>")
+                }));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(
+                client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db");
+
+            Assert.Equal(cachePath, result);
+            Assert.Equal(original, await File.ReadAllBytesAsync(cachePath));
+            Assert.True(await ValidateSqliteCacheAsync(result));
+            Assert.Equal(2, handler.RequestCount);
+            Assert.False(File.Exists(cachePath + ".download"));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task FreshWorkbookCache_IsReusedWithoutAProviderRequest()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-fresh-workbook-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "XboxWorldwideGameInfo.xlsx");
+        try
+        {
+            CreateValidWorkbook(cachePath);
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                throw new InvalidOperationException("A fresh cache must not contact the provider."));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(
+                client, "XboxWorldwideGameInfo.xlsx", "https://metadata.invalid/workbook.xlsx");
+
+            Assert.Equal(cachePath, result);
+            Assert.Equal(0, handler.RequestCount);
         }
         finally
         {
