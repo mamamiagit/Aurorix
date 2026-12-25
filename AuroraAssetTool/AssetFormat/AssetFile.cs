@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
 
@@ -18,6 +19,7 @@ public sealed class AssetFile
 
     private readonly AssetPackEntry?[] _entries = new AssetPackEntry?[PackEntryCount];
     private byte[] _imageData = Array.Empty<byte>();
+    private byte[] _preservedHeader = new byte[HeaderSize];
 
     /// <summary>True if Load() found this file cut short or otherwise damaged (e.g. the drive
     /// was pulled mid-save) and had to drop one or more images that were not fully there.</summary>
@@ -121,6 +123,11 @@ public sealed class AssetFile
             // residue when a file is parsed and written again.
             file._entries[i] = entry;
         }
+
+        stream.Position = 0;
+        file._preservedHeader = reader.ReadBytes(HeaderSize);
+        if (file._preservedHeader.Length != HeaderSize)
+            throw new EndOfStreamException("The Aurora asset header is shorter than 2048 bytes.");
 
         stream.Position = HeaderSize;
         // Read only what is really there: a file cut short (drive pulled mid-save) holds less
@@ -239,6 +246,7 @@ public sealed class AssetFile
         Width = source.Width,
         Height = source.Height,
         Pitch = source.Pitch,
+        PreservedRawEntry = source.PreservedRawEntry is null ? null : (byte[])source.PreservedRawEntry.Clone(),
     };
 
     /// <summary>Returns true if this asset file contains image data for the given slot.</summary>
@@ -520,25 +528,33 @@ public sealed class AssetFile
             if (entry.Type.IsScreenshot()) screenshotCount++;
         }
 
-        writer.WriteUInt32BE(Magic);
-        writer.WriteUInt32BE(1u); // version
-        writer.WriteUInt32BE((uint)_imageData.Length);
-        writer.WriteUInt32BE(assetTypesFlag);
-        writer.WriteUInt32BE(screenshotCount);
+        // Preserve unrecognized future asset flags rather than clearing bits this version
+        // does not understand.
+        const uint KnownAssetTypesMask = 0x01FFFFFF;
+        uint originalFlags = BinaryPrimitives.ReadUInt32BigEndian(_preservedHeader.AsSpan(12, 4));
+        assetTypesFlag |= originalFlags & ~KnownAssetTypesMask;
 
-        for (int i = 0; i < PackEntryCount; i++)
+        byte[] headerBytes = (byte[])_preservedHeader.Clone();
+        using (var headerStream = new MemoryStream(headerBytes, writable: true))
+        using (var headerWriter = new BinaryWriter(headerStream))
         {
-            long entryOffset = PackArrayOffset + (long)i * AssetPackEntry.EntrySize;
-            var entry = _entries[i] ?? new AssetPackEntry { Type = TypeForIndex(i), HasImage = false };
-            entry.Write(writer, entryOffset);
+            headerWriter.WriteUInt32BE(Magic);
+            headerWriter.WriteUInt32BE(1u); // version
+            headerWriter.WriteUInt32BE((uint)_imageData.Length);
+            headerWriter.WriteUInt32BE(assetTypesFlag);
+            headerWriter.WriteUInt32BE(screenshotCount);
+
+            for (int i = 0; i < PackEntryCount; i++)
+            {
+                long entryOffset = PackArrayOffset + (long)i * AssetPackEntry.EntrySize;
+                var entry = _entries[i] ?? new AssetPackEntry { Type = TypeForIndex(i), HasImage = false };
+                entry.Write(headerWriter, entryOffset);
+            }
         }
 
-        // zero-pad the rest of the 2048-byte header
-        long padStart = PackArrayOffset + (long)PackEntryCount * AssetPackEntry.EntrySize;
-        writer.BaseStream.Position = padStart;
-        writer.Write(new byte[HeaderSize - padStart]);
-
-        writer.BaseStream.Position = HeaderSize;
+        // The original 2048-byte header is the template. Only modeled fields and changed
+        // entries are updated, leaving reserved bytes untouched.
+        writer.Write(headerBytes);
         writer.Write(_imageData);
         writer.Flush();
         stream.Flush(flushToDisk: true);
