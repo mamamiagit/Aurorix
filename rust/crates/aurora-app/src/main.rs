@@ -1502,6 +1502,33 @@ mod game_data_app_tests {
 
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn resolved_game_titles_sort_case_insensitively_with_title_id_tiebreaking() {
+        let mut app = AuroraApp::default();
+        app.game_data_entries = vec![
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000002".into(),
+                install_directories: vec![PathBuf::from("second")],
+            },
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000001".into(),
+                install_directories: vec![PathBuf::from("first")],
+            },
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000003".into(),
+                install_directories: Vec::new(),
+            },
+        ];
+        app.game_data_names.insert("00000002".into(), "halo".into());
+        app.game_data_names.insert("00000001".into(), "Halo".into());
+
+        let sorted = app.sorted_game_data_titles();
+        assert_eq!(
+            sorted.iter().map(|entry| entry.1.as_str()).collect::<Vec<_>>(),
+            vec!["00000001", "00000002", "00000003"]
+        );
+        assert_eq!(sorted[2].0, "Unknown Title (00000003)");
+    }
 }
 
 #[cfg(test)]
