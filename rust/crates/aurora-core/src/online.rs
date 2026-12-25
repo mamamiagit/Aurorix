@@ -289,7 +289,6 @@ impl X360DbClient {
     }
 }
 
-
 fn is_valid_x360db_metadata(json: &Value) -> bool {
     if !json.is_object() {
         return false;
@@ -323,11 +322,13 @@ fn is_valid_x360db_metadata(json: &Value) -> bool {
         && json.get("artwork").is_none_or(|value| {
             value.is_null()
                 || (value.is_object()
-                    && ["background", "banner", "boxart", "icon"].iter().all(|key| {
-                        value
-                            .get(key)
-                            .is_none_or(|url| url.is_null() || url.is_string())
-                    }))
+                    && ["background", "banner", "boxart", "icon"]
+                        .iter()
+                        .all(|key| {
+                            value
+                                .get(key)
+                                .is_none_or(|url| url.is_null() || url.is_string())
+                        }))
         })
 }
 
