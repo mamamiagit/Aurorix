@@ -32,15 +32,12 @@ jobs:
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           workspaces: rust
-      - name: Generate Cargo.lock for reproducibility
-        working-directory: rust
-        run: cargo generate-lockfile
       - name: Format Rust sources
         working-directory: rust
         run: cargo fmt --all -- --check
       - name: Clippy
         working-directory: rust
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
     strategy:
@@ -56,19 +53,9 @@ jobs:
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           workspaces: rust
-      - name: Generate Cargo.lock for reproducibility
-        working-directory: rust
-        run: cargo generate-lockfile
-      - name: Upload generated Cargo.lock
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: aurorix-cargo-lockfile
-          path: rust/Cargo.lock
-          if-no-files-found: error
       - name: Tests
         working-directory: rust
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Release build
         working-directory: rust
-        run: cargo build --release -p aurora-app
+        run: cargo build --release -p aurora-app --locked
