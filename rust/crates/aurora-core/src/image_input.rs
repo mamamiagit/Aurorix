@@ -4,13 +4,60 @@ use std::{
     path::Path,
 };
 
-use image::{DynamicImage, ImageReader};
+use image::{imageops::FilterType, DynamicImage, ImageReader, Rgb, RgbImage, Rgba, RgbaImage};
 
 use crate::{AssetError, Result};
 
 pub const MAX_ARTWORK_IMAGE_DIMENSION: u32 = 8192;
 pub const MAX_ARTWORK_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
 pub const MAX_ARTWORK_IMAGE_BYTES: u64 = 128 * 1024 * 1024;
+
+pub const AURORA_COVER_WIDTH: u32 = 900;
+pub const AURORA_COVER_HEIGHT: u32 = 600;
+
+const SUPPORTED_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "webp", "gif"];
+
+/// Mirrors C# ImageIO.IsSupportedImageFile. Decoding itself is based on file content,
+/// not the extension, so this should be used for file-picker/drop validation only.
+pub fn is_supported_image_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            SUPPORTED_IMAGE_EXTENSIONS
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
+}
+
+/// Resizes a cover image to the requested canvas while preserving its aspect ratio.
+/// The source is centered on a transparent background, matching C# ImageIO.ResizeToFit.
+/// Catmull-Rom is used as the Rust image crate's high-quality bicubic-style filter.
+pub fn resize_cover_to_fit(
+    source: &RgbaImage,
+    target_width: u32,
+    target_height: u32,
+) -> Result<RgbaImage> {
+    if source.width() == 0 || source.height() == 0 || target_width == 0 || target_height == 0 {
+        return Err(AssetError::ImageDecode(
+            "cover resize requires non-zero source and target dimensions".into(),
+        ));
+    }
+    let scale = (f64::from(target_width) / f64::from(source.width()))
+        .min(f64::from(target_height) / f64::from(source.height()));
+    let new_width = (f64::from(source.width()) * scale)
+        .round()
+        .clamp(1.0, f64::from(target_width)) as u32;
+    let new_height = (f64::from(source.height()) * scale)
+        .round()
+        .clamp(1.0, f64::from(target_height)) as u32;
+    let resized = image::imageops::resize(source, new_width, new_height, FilterType::CatmullRom);
+    let mut canvas = RgbaImage::from_pixel(target_width, target_height, Rgba([0, 0, 0, 0]));
+    let x = i64::from((target_width - new_width) / 2);
+    let y = i64::from((target_height - new_height) / 2);
+    image::imageops::overlay(&mut canvas, &resized, x, y);
+    Ok(canvas)
+}
+
 
 /// Reads image dimensions from the file header before decoding pixel data.
 pub fn decode_image_path(path: &Path) -> Result<DynamicImage> {
@@ -119,6 +166,83 @@ mod tests {
         let decoded = decode_image_bytes(&bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (4, 3));
     }
+    fn rgb_bytes(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
+        let image = DynamicImage::ImageRgb8(RgbImage::from_pixel(width, height, Rgb([20, 80, 140])));
+        let mut output = Cursor::new(Vec::new());
+        image.write_to(&mut output, format).unwrap();
+        output.into_inner()
+    }
+
+    #[test]
+    fn decodes_every_image_format_supported_by_the_csharp_importer() {
+        for format in [
+            ImageFormat::Png,
+            ImageFormat::Jpeg,
+            ImageFormat::Bmp,
+            ImageFormat::Gif,
+            ImageFormat::WebP,
+        ] {
+            let bytes = rgb_bytes(7, 5, format);
+            let decoded = decode_image_bytes(&bytes)
+                .unwrap_or_else(|error| panic!("{format:?} should decode: {error}"));
+            assert_eq!((decoded.width(), decoded.height()), (7, 5), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn supported_image_extensions_match_the_csharp_file_filter() {
+        for extension in ["png", "PNG", "jpg", "jpeg", "bmp", "webp", "gif"] {
+            assert!(is_supported_image_file(Path::new(&format!("cover.{extension}"))));
+        }
+        for extension in ["tif", "tiff", "svg", "heic", "png.exe", ""] {
+            assert!(!is_supported_image_file(Path::new(&format!("cover.{extension}"))));
+        }
+    }
+
+    #[test]
+    fn cover_resize_preserves_aspect_ratio_and_centers_on_transparent_canvas() {
+        let source = RgbaImage::from_pixel(4, 2, Rgba([10, 20, 30, 255]));
+        let resized = resize_cover_to_fit(&source, 900, 600).unwrap();
+
+        assert_eq!((resized.width(), resized.height()), (900, 600));
+        assert_eq!(resized.get_pixel(450, 100), &Rgba([10, 20, 30, 255]));
+        assert_eq!(resized.get_pixel(450, 10), &Rgba([0, 0, 0, 0]));
+        assert_eq!(resized.get_pixel(450, 590), &Rgba([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn cover_resize_handles_tall_images_with_transparent_side_bars() {
+        let source = RgbaImage::from_pixel(2, 4, Rgba([40, 50, 60, 255]));
+        let resized = resize_cover_to_fit(&source, 900, 600).unwrap();
+
+        assert_eq!((resized.width(), resized.height()), (900, 600));
+        assert_eq!(resized.get_pixel(450, 300), &Rgba([40, 50, 60, 255]));
+        assert_eq!(resized.get_pixel(10, 300), &Rgba([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn cover_resize_rejects_zero_sized_sources_and_targets() {
+        assert!(resize_cover_to_fit(&RgbaImage::new(0, 1), 900, 600).is_err());
+        assert!(resize_cover_to_fit(&RgbaImage::new(1, 1), 0, 600).is_err());
+    }
+
+    #[test]
+    fn accepts_the_documented_dimension_and_pixel_boundaries() {
+        assert!(validate_dimensions(8192, 4096).is_ok());
+        assert!(matches!(
+            validate_dimensions(8192, 4097),
+            Err(AssetError::ImagePixelCountTooLarge { .. })
+        ));
+        assert!(matches!(
+            validate_dimensions(8193, 1),
+            Err(AssetError::ImageDimensionsTooLarge { .. })
+        ));
+        assert!(matches!(
+            validate_dimensions(0, 1),
+            Err(AssetError::ImageDecode(_))
+        ));
+    }
+
 
     #[test]
     fn rejects_forged_dimensions_before_decoding_image_bytes() {
