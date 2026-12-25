@@ -915,6 +915,50 @@ mod tests {
     }
 
     #[test]
+    fn exact_preview_apply_updates_all_region_and_cache_rows_once() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, LiveRating REAL);
+                    CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT, LiveRating REAL);
+                    INSERT INTO ContentItems VALUES
+                        (1297287142, 'North America', NULL),
+                        (1297287142, 'Europe', NULL);
+                    INSERT INTO DvdCache VALUES (1297287142, 'Cache copy', NULL);",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let metadata = GameMetadata {
+                title_name: Some("Updated exact-title name".into()),
+                live_rating: Some(4.123456789012345),
+                ..GameMetadata::default()
+            };
+            let preview = database.preview_metadata("4D5307E6", &metadata).unwrap();
+            assert_eq!(preview.len(), 6);
+            assert_eq!(
+                database
+                    .apply_preview_changes("4D5307E6", &preview)
+                    .unwrap(),
+                3,
+                "return the number of distinct rows, not cells"
+            );
+            for table in ["ContentItems", "DvdCache"] {
+                assert!(database
+                    .page(table, 20, 0)
+                    .unwrap()
+                    .rows
+                    .iter()
+                    .all(|row| row[1].as_deref() == Some("Updated exact-title name")));
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn applying_a_stale_preview_rolls_back_all_prior_field_updates() {
         let path = fixture_path();
         {
