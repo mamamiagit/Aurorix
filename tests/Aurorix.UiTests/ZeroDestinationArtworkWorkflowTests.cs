@@ -13,13 +13,16 @@ namespace Aurorix.UiTests;
 
 public sealed class ZeroDestinationArtworkWorkflowTests
 {
-    [Fact]
-    public void Icon_import_reports_failure_when_matching_folder_disappears_before_save()
+    [Theory]
+    [InlineData("Icon/Banner", "IconPreview", "ReplaceSelectedIconBanner", "IconBannerStatus")]
+    [InlineData("Screenshots", "ScreenshotPreview", "ReplaceSelectedScreenshot", "ScreenshotStatus")]
+    public void Artwork_import_reports_failure_when_matching_folder_disappears_before_save(
+        string tabName, string previewAutomationId, string importButtonAutomationId, string statusAutomationId)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { RunTest(); }
+            try { RunTest(tabName, previewAutomationId, importButtonAutomationId, statusAutomationId); }
             catch (Exception ex) { failure = ex; }
         });
 
@@ -30,7 +33,7 @@ public sealed class ZeroDestinationArtworkWorkflowTests
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static void RunTest()
+    private static void RunTest(string tabName, string previewAutomationId, string importButtonAutomationId, string statusAutomationId)
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
@@ -76,19 +79,22 @@ public sealed class ZeroDestinationArtworkWorkflowTests
             titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
 
             var tab = window.FindFirstDescendant(cf =>
-                cf.ByName("Icon/Banner").And(cf.ByControlType(ControlType.TabItem)));
+                cf.ByName(tabName).And(cf.ByControlType(ControlType.TabItem)));
             Assert.NotNull(tab);
             tab!.Click();
             Thread.Sleep(250);
 
-            var iconPreview = window.FindFirstDescendant(cf => cf.ByAutomationId("IconPreview"));
-            Assert.NotNull(iconPreview);
-            iconPreview!.Click();
+            if (!string.IsNullOrWhiteSpace(previewAutomationId))
+            {
+                var preview = window.FindFirstDescendant(cf => cf.ByAutomationId(previewAutomationId));
+                Assert.NotNull(preview);
+                preview!.Click();
+            }
 
             // Simulate a removable drive or folder disappearing after the asset was loaded.
             Directory.Delete(gameFolder, recursive: true);
 
-            var replaceButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ReplaceSelectedIconBanner"));
+            var replaceButton = window.FindFirstDescendant(cf => cf.ByAutomationId(importButtonAutomationId));
             Assert.NotNull(replaceButton);
             replaceButton!.Click();
 
@@ -114,7 +120,7 @@ public sealed class ZeroDestinationArtworkWorkflowTests
                 TimeSpan.FromSeconds(15));
             Assert.NotNull(failureDialog);
 
-            var status = window.FindFirstDescendant(cf => cf.ByAutomationId("IconBannerStatus"));
+            var status = window.FindFirstDescendant(cf => cf.ByAutomationId(statusAutomationId));
             Assert.NotNull(status);
             Assert.Contains("was not written", status!.Name, StringComparison.OrdinalIgnoreCase);
 
