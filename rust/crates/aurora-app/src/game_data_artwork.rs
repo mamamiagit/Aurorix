@@ -757,4 +757,71 @@ mod tests {
         assert!(plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[3]).is_err());
         assert!(plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[]).is_err());
     }
+    #[test]
+    fn rollback_restores_existing_install_and_removes_new_install_output() {
+        let root = TestDirectory::new();
+        let existing_dir = install(root.path(), "4D5307E6_00000001");
+        let new_dir = install(root.path(), "4D5307E6_00000002");
+        let existing_path = existing_dir.join("GC4D5307E6.asset");
+        let new_path = new_dir.join("GC4D5307E6.asset");
+        let backup_path = existing_dir.join(".aurorix-backup.test");
+        let staged_path = existing_dir.join(".aurorix-stage.test");
+        fs::write(&existing_path, b"new contents").unwrap();
+        fs::write(&backup_path, b"original contents").unwrap();
+        fs::write(&new_path, b"newly created contents").unwrap();
+
+        let staged = [
+            StagedTarget {
+                target: ArtworkTarget {
+                    install_directory: existing_dir,
+                    asset_path: existing_path.clone(),
+                    existed_before: true,
+                    occupied_slots: vec![2],
+                },
+                staged_path: staged_path.clone(),
+                backup_path: Some(backup_path.clone()),
+            },
+            StagedTarget {
+                target: ArtworkTarget {
+                    install_directory: new_dir,
+                    asset_path: new_path.clone(),
+                    existed_before: false,
+                    occupied_slots: Vec::new(),
+                },
+                staged_path,
+                backup_path: None,
+            },
+        ];
+
+        let results = rollback_committed(&staged);
+
+        assert_eq!(results[0].state, InstallUpdateState::RolledBack);
+        assert_eq!(results[1].state, InstallUpdateState::RolledBack);
+        assert_eq!(fs::read(existing_path).unwrap(), b"original contents");
+        assert!(!new_path.exists());
+        assert!(!backup_path.exists());
+    }
+
+    #[test]
+    fn refuses_to_commit_when_an_install_disappears_after_confirmation() {
+        let root = TestDirectory::new();
+        let first = install(root.path(), "4D5307E6_00000001");
+        let second = install(root.path(), "4D5307E6_00000002");
+        let plan = plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]).unwrap();
+        fs::remove_dir_all(second).unwrap();
+
+        let error = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false)).unwrap_err();
+
+        assert!(error.contains("install folders were found") || error.contains("install list changed"));
+        assert!(!first.join("GC4D5307E6.asset").exists());
+    }
+
+    #[test]
+    fn artwork_kinds_map_to_the_csharp_asset_file_prefixes() {
+        assert_eq!(ArtworkAssetKind::Cover.file_name("4D5307E6"), "GC4D5307E6.asset");
+        assert_eq!(ArtworkAssetKind::Background.file_name("4D5307E6"), "BK4D5307E6.asset");
+        assert_eq!(ArtworkAssetKind::IconBanner.file_name("4D5307E6"), "GL4D5307E6.asset");
+        assert_eq!(ArtworkAssetKind::Screenshots.file_name("4D5307E6"), "SS4D5307E6.asset");
+    }
+
 }
