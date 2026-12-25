@@ -907,6 +907,31 @@ mod tests {
     }
 
     #[test]
+    fn without_rowid_tables_return_a_clear_unsupported_error() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE CompositeKey (
+                        FirstKey TEXT NOT NULL,
+                        SecondKey TEXT NOT NULL,
+                        Value TEXT,
+                        PRIMARY KEY (FirstKey, SecondKey)
+                    ) WITHOUT ROWID;
+                    INSERT INTO CompositeKey VALUES ('A', 'B', 'Value');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let error = database.page("CompositeKey", 10, 0).unwrap_err();
+            assert!(error.to_string().contains("WITHOUT ROWID"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn text_values_matching_blob_display_are_still_editable() {
         let path = fixture_path();
         {
