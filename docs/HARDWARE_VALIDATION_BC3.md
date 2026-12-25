@@ -1,6 +1,5 @@
 # BC3 hardware validation (issue #28)
 
-<escape> </escape>
 **Status: Passed on physical Xbox 360 hardware.**
 
 ## Test environment
