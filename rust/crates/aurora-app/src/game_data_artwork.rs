@@ -341,7 +341,7 @@ fn rollback_committed(staged: &[StagedTarget]) -> Vec<InstallUpdateResult> {
     for staged_target in staged.iter().rev() {
         let rollback = if let Some(backup) = &staged_target.backup_path {
             match create_unique_temp(&staged_target.target.asset_path, "restore") {
-                Ok((restore_path, mut restore_file)) => {
+                Ok((restore_path, restore_file)) => {
                     let copied = fs::copy(backup, &restore_path);
                     let synced = if copied.is_ok() {
                         restore_file.sync_all()
@@ -697,7 +697,7 @@ mod tests {
         let root = TestDirectory::new();
         let first = install(root.path(), "4D5307E6_00000001");
         let second = install(root.path(), "4D5307E6_00000002");
-        let mut occupied = source_asset();
+        let occupied = source_asset();
         let mut bytes = Vec::new();
         occupied.write(&mut bytes).unwrap();
         fs::write(first.join("GC4D5307E6.asset"), &bytes).unwrap();
