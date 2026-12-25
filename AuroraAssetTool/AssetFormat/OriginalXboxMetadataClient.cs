@@ -162,11 +162,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                         if (!isValidDownload)
                         {
+                            string signature = await DescribeFileSignatureAsync(temp, attemptToken);
                             File.Delete(temp);
                             if (attempt == 2)
                             {
                                 string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
-                                string signature = await DescribeFileSignatureAsync(temp, attemptToken);
                                 throw new InvalidDataException(
                                     $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts. {lastResponseDiagnostics} {signature}");
                             }
