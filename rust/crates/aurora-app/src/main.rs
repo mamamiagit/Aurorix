@@ -82,6 +82,7 @@ where
 struct AuroraApp {
     active_tab: AppTab,
     asset: Option<AssetFile>,
+    asset_path: Option<PathBuf>,
     asset_dirty: bool,
     asset_generation: u64,
     selected_slot: usize,
@@ -207,6 +208,8 @@ impl AuroraApp {
         {
             Ok(asset) => {
                 self.asset = Some(asset);
+                self.asset_path =
+                    Some(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
                 self.asset_dirty = false;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = format!("Loaded {}", path.display());
@@ -225,6 +228,16 @@ impl AuroraApp {
         else {
             return;
         };
+        if self
+            .asset_path
+            .as_deref()
+            .is_some_and(|source| same_existing_file(source, &path))
+        {
+            self.status =
+                "Saving over the original asset is disabled. Choose a different destination."
+                    .into();
+            return;
+        }
         let (temp, mut file) = match create_temp_asset_file(&path) {
             Ok(created) => created,
             Err(error) => {
@@ -1078,6 +1091,16 @@ fn slot_name(index: usize) -> &'static str {
     }
 }
 
+fn same_existing_file(source: &Path, destination: &Path) -> bool {
+    match (
+        std::fs::canonicalize(source),
+        std::fs::canonicalize(destination),
+    ) {
+        (Ok(source), Ok(destination)) => source == destination,
+        _ => source == destination,
+    }
+}
+
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn create_temp_asset_file(destination: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
@@ -1153,6 +1176,60 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
     )
+}
+
+#[cfg(test)]
+mod save_copy_path_tests {
+    use super::same_existing_file;
+    use std::fs;
+
+    fn test_directory() -> std::path::PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "aurorix-save-copy-path-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn rejects_the_original_asset_path() {
+        let directory = test_directory();
+        let source = directory.join("original.asset");
+        fs::write(&source, b"original").unwrap();
+
+        assert!(same_existing_file(&source, &source));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_normalized_alias_of_the_original_path() {
+        let directory = test_directory();
+        let source = directory.join("original.asset");
+        fs::write(&source, b"original").unwrap();
+        let alias = directory.join(".").join("original.asset");
+
+        assert!(same_existing_file(&source, &alias));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn allows_a_different_copy_destination() {
+        let directory = test_directory();
+        let source = directory.join("original.asset");
+        let destination = directory.join("copy.asset");
+        fs::write(&source, b"original").unwrap();
+
+        assert!(!same_existing_file(&source, &destination));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
 }
 
 #[cfg(test)]
