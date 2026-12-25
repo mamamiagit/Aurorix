@@ -188,7 +188,6 @@ impl AuroraApp {
                             self.game_data_status
                         );
                     }
-                    self.start_game_data_name_resolution();
                 }
             }
             Err(error) => {
