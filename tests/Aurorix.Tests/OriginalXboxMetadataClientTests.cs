@@ -1080,14 +1080,6 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
-    private static bool ValidateSynopsisWorkbook(string path)
-    {
-        var method = typeof(OriginalXboxMetadataClient).GetMethod(
-            "IsValidSynopsisWorkbook", BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(method);
-        return (bool)method!.Invoke(null, new object[] { path })!;
-    }
-
     private static void AddMinimalWorkbookParts(ZipArchive archive)
     {
         AddZipEntry(archive, "[Content_Types].xml",
