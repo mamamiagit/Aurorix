@@ -103,6 +103,47 @@ public sealed class ContentDbUpdaterTests
         }
     }
 
+    [Fact]
+    public void ApplyPreviewChanges_RejectsExternalEditsMadeAfterPreview()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            const string titleId = "4D5307E6";
+            var preview = ContentDbUpdater.PreviewChanges(
+                path, titleId, "Updated title", null, null, null, null);
+            Assert.Equal(3, preview.Count);
+
+            using (var external = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                external.Open();
+                using var command = external.CreateCommand();
+                command.CommandText = "UPDATE ContentItems SET TitleName = 'External edit' WHERE rowid = (SELECT MIN(rowid) FROM ContentItems)";
+                command.ExecuteNonQuery();
+            }
+
+            var error = Assert.Throws<InvalidOperationException>(
+                () => ContentDbUpdater.ApplyPreviewChanges(path, preview));
+            Assert.Contains("preview is stale", error.Message, StringComparison.OrdinalIgnoreCase);
+
+            using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
+            verify.Open();
+            using var read = verify.CreateCommand();
+            read.CommandText = "SELECT TitleName FROM ContentItems ORDER BY rowid";
+            using var reader = read.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal("External edit", reader.GetString(0));
+            Assert.True(reader.Read());
+            Assert.Equal("Old B", reader.GetString(0));
+            Assert.True(reader.Read());
+            Assert.Equal("Old C", reader.GetString(0));
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
     private sealed class SingleUseEnumerable<T>(IEnumerable<T> values) : IEnumerable<T>
     {
         private bool _enumerated;
