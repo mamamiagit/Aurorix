@@ -36,6 +36,9 @@ pub struct DatabasePage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetadataChange {
     pub table: String,
+    /// Normalized numeric Xbox Title ID. Included so a preview cannot be applied
+    /// after a row has been reassigned to a different game.
+    pub title_id: i64,
     pub row_id: i64,
     pub field: String,
     pub old_value: Option<String>,
@@ -48,6 +51,7 @@ pub struct GameMetadata {
     pub publisher: Option<String>,
     pub developer: Option<String>,
     pub release_date: Option<String>,
+    pub live_rating: Option<f64>,
 }
 pub struct ContentDatabase {
     connection: Connection,
@@ -364,6 +368,7 @@ impl ContentDatabase {
                 "Publisher",
                 "Developer",
                 "ReleaseDate",
+                "LiveRating",
             ] {
                 if !available.contains(field) {
                     continue;
@@ -374,7 +379,7 @@ impl ContentDatabase {
                     continue;
                 };
                 let sql = format!(
-                    "SELECT rowid, {} FROM {} WHERE \"TitleId\"=?1",
+                    "SELECT rowid, CAST({} AS TEXT) FROM {} WHERE \"TitleId\"=?1",
                     quote_identifier(field),
                     quote_identifier(table)
                 );
@@ -389,16 +394,125 @@ impl ContentDatabase {
                     if old.as_deref().map(str::trim) != Some(new_value.trim()) {
                         changes.push(MetadataChange {
                             table: table.to_owned(),
+                            title_id,
                             row_id,
                             field: field.to_owned(),
                             old_value: old,
-                            new_value: new_value.to_owned(),
+                            new_value: new_value.clone(),
                         });
                     }
                 }
             }
         }
         Ok(changes)
+    }
+
+    /// Applies an exact reviewed preview. Every row is checked against the Title ID and
+    /// old value captured during preview. Any conflict aborts the entire transaction.
+    pub fn apply_preview_changes(
+        &mut self,
+        title_id_hex: &str,
+        changes: &[MetadataChange],
+    ) -> Result<usize> {
+        let title_id = parse_title_id(title_id_hex)?;
+        if changes.is_empty() {
+            return Ok(0);
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        for change in changes {
+            if change.title_id != title_id {
+                return Err(AssetError::Database(
+                    "metadata preview belongs to a different Title ID".into(),
+                ));
+            }
+            if !matches!(change.table.as_str(), "ContentItems" | "DvdCache") {
+                return Err(AssetError::Database(format!(
+                    "metadata preview contains an unsupported table '{}'",
+                    change.table
+                )));
+            }
+            if !matches!(
+                change.field.as_str(),
+                "TitleName" | "Description" | "Publisher" | "Developer" | "ReleaseDate" | "LiveRating"
+            ) {
+                return Err(AssetError::Database(format!(
+                    "metadata preview contains an unsupported field '{}'",
+                    change.field
+                )));
+            }
+            if change.row_id <= 0 || change.new_value.trim().is_empty() {
+                return Err(AssetError::Database(
+                    "metadata preview contains an invalid row or empty provider value".into(),
+                ));
+            }
+            if change.field == "LiveRating" {
+                let rating = change.new_value.parse::<f64>().ok().filter(|value| {
+                    value.is_finite() && (0.0..=5.0).contains(value)
+                });
+                if rating.is_none() {
+                    return Err(AssetError::Database(
+                        "LiveRating must be a finite number between 0 and 5".into(),
+                    ));
+                }
+            }
+            if !seen.insert((change.table.as_str(), change.row_id, change.field.as_str())) {
+                return Err(AssetError::Database(
+                    "metadata preview contains duplicate field updates".into(),
+                ));
+            }
+        }
+
+        let tx = self.connection.transaction().map_err(db_error)?;
+        let mut updated = 0usize;
+        for change in changes {
+            let columns = {
+                let mut statement = tx
+                    .prepare(&format!(
+                        "PRAGMA table_info({})",
+                        quote_identifier(&change.table)
+                    ))
+                    .map_err(db_error)?;
+                let rows = statement
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .map_err(db_error)?;
+                rows.collect::<rusqlite::Result<std::collections::HashSet<_>>>()
+                    .map_err(db_error)?
+            };
+            if !columns.contains("TitleId") || !columns.contains(&change.field) {
+                return Err(AssetError::Database(format!(
+                    "{}.{} is no longer available in content.db",
+                    change.table, change.field
+                )));
+            }
+
+            let sql = format!(
+                "UPDATE {} SET {}=?1 WHERE rowid=?2 AND \"TitleId\"=?3 AND CAST({} AS TEXT) IS ?4",
+                quote_identifier(&change.table),
+                quote_identifier(&change.field),
+                quote_identifier(&change.field)
+            );
+            let affected = tx
+                .execute(
+                    &sql,
+                    params![
+                        change.new_value,
+                        change.row_id,
+                        title_id,
+                        change.old_value
+                    ],
+                )
+                .map_err(db_error)?;
+            if affected != 1 {
+                return Err(AssetError::Database(format!(
+                    "metadata changed after preview for {} row {} field {}. Refresh the preview before applying.",
+                    change.table, change.row_id, change.field
+                )));
+            }
+            updated += affected;
+        }
+        tx.commit().map_err(db_error)?;
+        Ok(updated)
     }
 
     pub fn apply_metadata(&mut self, title_id_hex: &str, metadata: &GameMetadata) -> Result<usize> {
@@ -441,6 +555,7 @@ impl ContentDatabase {
                 "Publisher",
                 "Developer",
                 "ReleaseDate",
+                "LiveRating",
             ] {
                 if !table_columns.contains(field) {
                     continue;
@@ -449,7 +564,7 @@ impl ContentDatabase {
                     metadata_value(metadata, field).filter(|v| !v.trim().is_empty())
                 {
                     sets.push(format!("{} = ?", quote_identifier(field)));
-                    values.push(value.to_owned());
+                    values.push(value);
                 }
             }
             if !sets.is_empty() {
@@ -548,16 +663,24 @@ fn cell_to_sql_value(
     }
 }
 
-fn metadata_value<'a>(m: &'a GameMetadata, field: &str) -> Option<&'a str> {
+fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
     match field {
-        "TitleName" => m.title_name.as_deref(),
-        "Description" => m.description.as_deref(),
-        "Publisher" => m.publisher.as_deref(),
-        "Developer" => m.developer.as_deref(),
+        "TitleName" => m.title_name.clone(),
+        "Description" => m.description.clone(),
+        "Publisher" => m.publisher.clone(),
+        "Developer" => m.developer.clone(),
         "ReleaseDate" => m
             .release_date
             .as_deref()
-            .filter(|value| valid_iso_date(value)),
+            .filter(|value| valid_iso_date(value))
+            .map(str::to_owned),
+        "LiveRating" => m
+            .live_rating
+            .filter(|value| value.is_finite() && (0.0..=5.0).contains(value))
+            .map(|value| {
+                let value = format!("{value:.2}");
+                value.trim_end_matches('0').trim_end_matches('.').to_owned()
+            }),
         _ => None,
     }
 }
