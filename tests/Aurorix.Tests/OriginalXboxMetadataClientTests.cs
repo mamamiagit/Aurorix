@@ -329,6 +329,90 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+    [Fact]
+    public async Task MetadataDownload_RejectsDeclaredResponseLargerThanLimit()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-oversized-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new OversizedHttpContent(HttpContentReader.MaxOriginalXboxMetadataBytes + 1)
+                }));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db",
+                    "https://metadata.invalid/titleids.db"));
+
+            Assert.Equal(1, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_RejectsOversizedStreamingBodyWithoutContentLength()
+    {
+        using var source = new GeneratedByteStream(17);
+        using var content = new StreamContent(source);
+        using var destination = new MemoryStream();
+        Assert.Null(content.Headers.ContentLength);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            HttpContentReader.CopyLimitedAsync(content, destination, 16));
+
+        Assert.True(destination.Length <= 16);
+    }
+
+    private sealed class OversizedHttpContent(long contentLength) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new InvalidOperationException("The body must not be read when Content-Length exceeds the limit.");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = contentLength;
+            return true;
+        }
+    }
+
+    private sealed class GeneratedByteStream(long remaining) : Stream
+    {
+        private long _remaining = remaining;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => remaining;
+        public override long Position { get => remaining - _remaining; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = (int)Math.Min(count, _remaining);
+            Array.Clear(buffer, offset, read);
+            _remaining -= read;
+            return read;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = (int)Math.Min(buffer.Length, _remaining);
+            buffer.Span[..read].Clear();
+            _remaining -= read;
+            return ValueTask.FromResult(read);
+        }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private static Task<string> GetCachedFileAsync(OriginalXboxMetadataClient client, string fileName, string url,
         CancellationToken? cancellationToken = null)
     {

@@ -22,8 +22,8 @@ public sealed class XboxUnityClient : IDisposable
     {
         _baseUrl = (baseUri?.ToString() ?? ProductionBaseUrl).TrimEnd('/');
         _http = new HttpClient(handler ?? (baseUri?.IsLoopback == true
-            ? new HttpClientHandler { UseProxy = false }
-            : new HttpClientHandler()))
+            ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
+            : new HttpClientHandler { AllowAutoRedirect = false }))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
