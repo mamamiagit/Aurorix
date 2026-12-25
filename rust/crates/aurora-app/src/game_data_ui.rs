@@ -154,7 +154,7 @@ pub fn save_game_data_path(settings_file: &Path, path: &Path) -> Result<(), Stri
     let temporary = settings_file.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temporary, path.to_string_lossy().as_bytes())
         .map_err(|error| format!("Cannot write GameData settings: {error}"))?;
-    fs::rename(&temporary, settings_file).map_err(|error| {
+    crate::replace_file(&temporary, settings_file).map_err(|error| {
         let _ = fs::remove_file(&temporary);
         format!("Cannot save GameData settings: {error}")
     })
