@@ -9,11 +9,11 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Aurora asset parsing and writing | Complete | Complete | Maintain shared-format regression fixtures and malformed-file tests. |
 | BC3 encode/decode and Xbox 360 endian/pitch handling | Complete | Partial | Keep cross-implementation fixtures and validate Rust-generated output on physical Xbox 360 hardware. The recorded six-image hardware test used the C# production build. |
 | Single-file asset editing | Complete | Complete | Verify save-copy behavior and source preservation. |
-| GameData discovery and title resolution | Complete | Partial | #169 adds folder browsing, two-layout drive discovery, validation, path persistence, and offline scanning. #170 adds bounded background lookup, x360db → MobCat → XboxUnity fallback, Unknown Title fallback, and deterministic sorting. Multi-install artwork operations are tracked by #171, with UI automation still outstanding. |
-| Multi-folder artwork updates | Complete | Missing | Apply changes to every matching install with preflight and accurate partial-failure reporting. |
+| GameData discovery and title resolution | Complete | Partial | #169 adds folder browsing, two-layout drive discovery, validation, path persistence, and offline scanning. #170 adds bounded background lookup, x360db → MobCat → XboxUnity fallback, Unknown Title fallback, and deterministic sorting. #171 adds staged multi-install artwork updates, per-install reporting and rollback. UI automation remains #185. |
+| Multi-folder artwork updates | Complete | Partial | #171 adds target selection and summary, per-install outcomes, all-target staging, recovery copies, destination conflict checks, cooperative cancellation, and rollback. Full desktop UI automation remains #185. |
 | Cover, Background, Icon/Banner, Screenshots | Complete | Partial | Implement all workflows, slot selection, preview invalidation, and save behavior. |
 | Online artwork providers | Complete | Partial | Match provider coverage, redirect validation, response limits, cancellation, and fallback behavior. |
-| Original Xbox metadata | Complete | Partial | #178 implements MobCat lookup, synopsis workbook acquisition/validation/cache, and exact-title matching. #179 still needs metadata preview/apply and the content.db merge workflow. |
+| Original Xbox metadata | Complete | Partial | #178 implements MobCat lookup and synopsis workbook acquisition/validation/cache. #179 adds original-first metadata merge, x360db LiveRating fallback, exact-preview transactional apply across matching ContentItems/DvdCache rows, and stale-preview rejection. Full UI automation remains #185. |
 | Metadata preview and batch apply | Complete | Partial | Match preview semantics, batch behavior, conflict detection, and backup guarantees. |
 | SQLite table browsing and editing | Complete | Partial | Match type preservation, row targeting, optimistic concurrency, and unsupported-schema handling. |
 | Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
@@ -54,6 +54,30 @@ Limitations:
 - The real MobCat database was unreachable from the development environment, so its schema follows the C# reader and has not been exercised against the live file.
 - The workbook also has a `titleid` column. Neither implementation uses it.
 - `release_date` is returned as stored (for example `26 Mar 2002`); C# normalizes it when applying, which belongs to #179.
+
+## Original Xbox metadata matching and safe apply (#179)
+
+C# production references on `main`:
+- `AuroraAssetTool/Forms/MainForm.cs` around `UpdateContentDbMetadataAsync` (around lines 2430-2510) queries Original Xbox metadata first, asks x360db for missing descriptive fields and LiveRating, merges each field with Original Xbox precedence, normalizes release dates, previews changes and asks for confirmation.
+- `AuroraAssetTool/AssetFormat/ContentDbUpdater.cs` `PreviewChanges` and `ApplyPreviewChanges` preview every matching row in `ContentItems` and `DvdCache`, skip blank provider values, support optional `LiveRating`/`LiveRaters` columns, apply only the exact preview, reject stale old values in the UPDATE predicate, and report the number of distinct rows updated.
+- `tests/Aurorix.Tests/ContentDbUpdaterTests.cs` covers multiple rows across both tables and stale-preview rejection/transaction rollback.
+
+Rust implementation:
+- `rust/crates/aurora-core/src/original_xbox/metadata.rs` merges exact Title ID matches. Original Xbox values take precedence when non-empty. x360db fills missing title/description/publisher/developer/date fields and supplies `LiveRating`. A failed optional x360db request does not discard a successful Original Xbox result.
+- Release-date normalization accepts ISO dates, common workbook text forms, US month/day/year and Excel/OLE Automation serial values in the same 1..100000 range as C#.
+- LiveRating parsing is invariant-culture, finite, and limited to 0..5. Values retain up to 16 fractional digits. `LiveRaters` is not populated because the current x360db schema supplies no rater count. Existing `LiveRaters` values remain untouched.
+- `ContentDatabase::preview_metadata` targets every existing matching row in both metadata tables and includes only non-empty changes. Each preview row carries numeric Title ID, table, rowid, field, old value and proposed value.
+- `apply_preview_changes` applies the exact captured preview inside one SQLite transaction. Each UPDATE checks the original rowid, Title ID and old value. Any changed or reassigned row aborts the transaction, so a stale preview cannot partially update the database. The result count is distinct rows, matching the C# updater.
+- The Rust UI now passes the captured preview to `apply_preview_changes`, not the mutable metadata fields. It creates a consistent SQLite backup before applying, and clears the preview only after a successful commit.
+
+Focused tests cover Original Xbox precedence and x360db gap filling, missing/blank provider values, wrong Title IDs, invalid and Excel serial release dates, invalid LiveRating values, duplicate/region rows across both metadata tables, precise rating serialization, and rollback when old values or Title IDs change after preview.
+
+Intentional differences:
+- Rust uses an additional Title ID predicate during apply as well as rowid and old-value checks, preventing a preview from following a row that was reassigned to another Title ID.
+- C# also supports an optional `LiveRaters` count. The current x360db schema provides no count, so Rust intentionally leaves that column unchanged.
+- Rust's backup path is uniquely generated by the application and uses SQLite's backup API, including committed WAL contents.
+
+Remaining verification: CI on Linux, Windows and macOS, followed by UI automation of lookup, preview, cancel, backup and apply in #185.
 
 ## Release readiness gate
 
