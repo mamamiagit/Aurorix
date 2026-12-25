@@ -1713,7 +1713,7 @@ mod online_cancellation_tests {
     fn uncancelled_operation_returns_its_result() {
         let cancelled = AtomicBool::new(false);
 
-        let result = run_online_operation(&cancelled, || {
+        let result = run_online_operation(&cancelled, |_| {
             Ok(OnlineResult::IgdbScreenshots(
                 vec!["shot".into()],
                 "Game".into(),
