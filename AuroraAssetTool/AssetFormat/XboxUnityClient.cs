@@ -248,13 +248,9 @@ public sealed class XboxUnityClient : IDisposable
                     $"XboxUnity returned an invalid redirect URL '{locationText}' for {currentUri}.", ex);
             }
 
-            // XboxUnity's image host currently emits malformed values such as
-            // "http:/assets.xboxunity.net/...". Normalize the missing slash above,
-            // then upgrade this same-provider redirect to HTTPS instead of following
-            // an insecure downgrade from the HTTPS API.
-            if (currentUri.Scheme == Uri.UriSchemeHttps && nextUri.Scheme == Uri.UriSchemeHttp)
-                nextUri = new UriBuilder(nextUri) { Scheme = Uri.UriSchemeHttps, Port = -1 }.Uri;
-
+            // XboxUnity currently advertises cover files on its own assets.xboxunity.net
+            // subdomain using HTTP. Keep that provider-issued scheme, but only after the
+            // redirect target has passed the strict same-provider host and port checks.
             if (!IsAllowedRedirect(nextUri))
             {
                 response.Dispose();
