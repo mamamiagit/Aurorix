@@ -278,7 +278,9 @@ impl X360DbClient {
         for base in &self.base_urls {
             match self.http.get(format!("{base}/{path}")).send() {
                 Ok(response) if response.status().is_success() => {
-                    return response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some);
+                    if let Ok(bytes) = response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES) {
+                        return Ok(Some(bytes));
+                    }
                 }
                 Ok(_) | Err(_) => {}
             }
