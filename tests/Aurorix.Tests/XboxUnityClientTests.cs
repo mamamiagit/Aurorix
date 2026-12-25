@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Net;
 using System.Net.Http.Headers;
 using AuroraAssetTool.AssetFormat;
@@ -236,6 +238,14 @@ public sealed class XboxUnityClientTests
             });
     }
 
+    private static byte[] CreatePng()
+    {
+        using var bitmap = new Bitmap(2, 2);
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, ImageFormat.Png);
+        return stream.ToArray();
+    }
+
     private sealed class XboxUnityArchiveFallbackHandler : HttpMessageHandler
     {
         public List<Uri> RequestUris { get; } = new();
@@ -270,7 +280,7 @@ public sealed class XboxUnityClientTests
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new ByteArrayContent([1, 2, 3])
+                    Content = new ByteArrayContent(CreatePng())
                 });
             }
 
