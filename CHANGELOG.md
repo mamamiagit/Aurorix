@@ -16,7 +16,6 @@
 - Windows releases are now distributed as a single self-contained `Aurorix.exe`. No .NET installation or supporting files are required.
 - Added live Windows coverage that downloads and decodes real XboxUnity cover images.
 - Expanded automated coverage for game scanning, provider fallback, and artwork handling.
-- Publish Windows builds as a single self-contained `Aurorix.exe`, without extra files to extract.
 
 
 Aurorix is in **beta**. Releases stay within the 0.9.x version series until the first
