@@ -314,11 +314,7 @@ mod tests {
         assert_eq!(name.as_deref(), Some("Unity fallback"));
         assert_eq!(
             calls.into_inner(),
-            vec![
-                "x360db:4D5307E6",
-                "mobcat:4D5307E6",
-                "xboxunity:4D5307E6"
-            ]
+            vec!["x360db:4D5307E6", "mobcat:4D5307E6", "xboxunity:4D5307E6"]
         );
     }
 
