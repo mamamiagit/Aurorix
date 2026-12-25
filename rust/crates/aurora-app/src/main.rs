@@ -341,7 +341,9 @@ impl AuroraApp {
                 };
                 if !cfg!(test) {
                     if let Some(settings_file) = game_data_ui::default_settings_file() {
-                        if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path) {
+                        if let Err(error) =
+                            game_data_ui::save_game_data_path(&settings_file, &path)
+                        {
                             self.game_data_status = format!(
                                 "{} Settings were not saved: {error}",
                                 self.game_data_status
@@ -1524,7 +1526,10 @@ mod game_data_app_tests {
 
         let sorted = app.sorted_game_data_titles();
         assert_eq!(
-            sorted.iter().map(|entry| entry.1.as_str()).collect::<Vec<_>>(),
+            sorted
+                .iter()
+                .map(|entry| entry.1.as_str())
+                .collect::<Vec<_>>(),
             vec!["00000001", "00000002", "00000003"]
         );
         assert_eq!(sorted[2].0, "Unknown Title (00000003)");
