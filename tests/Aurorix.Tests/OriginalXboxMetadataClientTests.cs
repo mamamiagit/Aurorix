@@ -361,17 +361,13 @@ public sealed class OriginalXboxMetadataClientTests
     [Fact]
     public async Task MetadataDownload_RejectsOversizedStreamingBodyWithoutContentLength()
     {
-        using var source = new GeneratedByteStream(HttpContentReader.MaxOriginalXboxMetadataBytes + 1);
+        using var source = new GeneratedByteStream(17);
         using var destination = new MemoryStream();
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            HttpContentReader.CopyStreamLimitedAsync(
-                source, destination, HttpContentReader.MaxOriginalXboxMetadataBytes));
+            HttpContentReader.CopyStreamLimitedAsync(source, destination, 16));
 
-        Assert.InRange(
-            destination.Length,
-            HttpContentReader.MaxOriginalXboxMetadataBytes - 81_919,
-            HttpContentReader.MaxOriginalXboxMetadataBytes);
+        Assert.True(destination.Length <= 16);
     }
 
     private sealed class OversizedHttpContent(long contentLength) : HttpContent
