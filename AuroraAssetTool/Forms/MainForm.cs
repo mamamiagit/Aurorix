@@ -1540,7 +1540,15 @@ public sealed partial class MainForm : Form
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
-            _iconBannerStatusLabel.Text = savedCount > 1 ? $"{slotName} saved to {savedCount} matching folders." : $"{slotName} saved.";
+            if (savedCount == 0)
+            {
+                _iconBannerStatusLabel.Text = $"No matching GameData folders were saved. {slotName} was not written.";
+                MessageBox.Show(this, _iconBannerStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _iconBannerStatusLabel.Text = savedCount > 1
+                ? $"{slotName} saved to {savedCount} matching folders."
+                : $"{slotName} saved.";
         }
         catch (Exception ex)
         {
@@ -1663,7 +1671,15 @@ public sealed partial class MainForm : Form
             SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
             int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
-            _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
+            if (savedCount == 0)
+            {
+                _screenshotStatusLabel.Text = "No matching GameData folders were saved. The screenshot was not written.";
+                MessageBox.Show(this, _screenshotStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _screenshotStatusLabel.Text = savedCount > 1
+                ? $"Saved to {savedCount} matching folders."
+                : "Screenshot saved.";
         }
         catch (Exception ex)
         {
