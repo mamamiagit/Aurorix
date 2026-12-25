@@ -1192,7 +1192,7 @@ mod online_cancellation_tests {
             Ok(OnlineResult::IgdbScreenshots(Vec::new(), String::new(), String::new()))
         });
 
-        assert!(result.unwrap_err().contains("cancelled before it started"));
+        assert!(matches!(result, Err(error) if error.contains("cancelled before it started")));
         assert!(!called.get());
     }
 
@@ -1205,7 +1205,7 @@ mod online_cancellation_tests {
             Ok(OnlineResult::IgdbScreenshots(Vec::new(), String::new(), String::new()))
         });
 
-        assert!(result.unwrap_err().contains("active network operation has finished"));
+        assert!(matches!(result, Err(error) if error.contains("active network operation has finished")));
     }
 
     #[test]
