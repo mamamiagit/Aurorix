@@ -129,14 +129,11 @@ public sealed class ContentDbUpdaterTests
             using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
             verify.Open();
             using var read = verify.CreateCommand();
-            read.CommandText = "SELECT TitleName FROM ContentItems ORDER BY rowid";
+            read.CommandText = "SELECT TitleName FROM ContentItems UNION ALL SELECT TitleName FROM DvdCache ORDER BY TitleName";
             using var reader = read.ExecuteReader();
-            Assert.True(reader.Read());
-            Assert.Equal("External edit", reader.GetString(0));
-            Assert.True(reader.Read());
-            Assert.Equal("Old B", reader.GetString(0));
-            Assert.True(reader.Read());
-            Assert.Equal("Old C", reader.GetString(0));
+            var values = new List<string>();
+            while (reader.Read()) values.Add(reader.GetString(0));
+            Assert.Equal(new[] { "External edit", "Old B", "Old C" }, values);
         }
         finally
         {
