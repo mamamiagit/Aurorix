@@ -98,6 +98,15 @@ jobs:
           $hash = (Get-FileHash "AuroraAssetStudio-win-x64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  AuroraAssetStudio-win-x64.zip" | Set-Content -Encoding ascii "SHA256SUMS.txt"
 
+      - name: Smoke test the published Windows package
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath AuroraAssetStudio-win-x64.zip -DestinationPath package-smoke -Force
+          $exe = Join-Path (Resolve-Path package-smoke).Path "Aurora Asset Studio.exe"
+          if (!(Test-Path $exe)) { throw "Published application executable was not found in the ZIP." }
+          $env:AURORIX_UI_TEST_EXE = $exe
+          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --no-build --no-restore --logger "trx;LogFileName=published-package-ui-tests.trx" --results-directory TestResults/package-smoke
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: AuroraAssetStudio-win-x64
