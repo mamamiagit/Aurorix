@@ -7,7 +7,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**. Upda
 | Capability | C# production app | Rust rewrite | Required work / evidence |
 |---|---|---|---|
 | Aurora asset parsing and writing | Complete | Complete | Maintain shared-format regression fixtures and malformed-file tests. |
-| BC3 encode/decode and Xbox 360 endian/pitch handling | Complete | Complete | Keep cross-implementation fixtures and physical-console validation evidence. |
+| BC3 encode/decode and Xbox 360 endian/pitch handling | Complete | Partial | Keep cross-implementation fixtures and validate Rust-generated output on physical Xbox 360 hardware. The recorded six-image hardware test used the C# production build. |
 | Single-file asset editing | Complete | Complete | Verify save-copy behavior and source preservation. |
 | GameData folder discovery and scanning | Complete | Missing | Implement folder selection, discovery, Title ID matching, duplicate install handling, and scan error reporting. |
 | Multi-folder artwork updates | Complete | Missing | Apply one change safely to every matching install, with preflight and accurate partial-failure reporting. |
