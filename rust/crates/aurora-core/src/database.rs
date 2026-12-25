@@ -1,4 +1,5 @@
 use crate::{AssetError, Result};
+use rusqlite::OptionalExtension;
 use rusqlite::{
     params,
     types::{Value, ValueRef},
@@ -110,6 +111,23 @@ impl ContentDatabase {
             )));
         }
         let quoted = quote_identifier(table);
+        let schema_sql: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db_error)?;
+        if schema_sql
+            .as_deref()
+            .is_some_and(|sql| sql.to_ascii_uppercase().contains("WITHOUT ROWID"))
+        {
+            return Err(AssetError::Database(format!(
+                "table '{table}' uses WITHOUT ROWID; the current editor requires rowid-based tables and cannot safely edit it"
+            )));
+        }
         let total_rows: i64 = self
             .connection
             .query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| {
@@ -890,6 +908,31 @@ mod tests {
     }
 
     #[test]
+    fn without_rowid_tables_return_a_clear_unsupported_error() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE CompositeKey (
+                        FirstKey TEXT NOT NULL,
+                        SecondKey TEXT NOT NULL,
+                        Value TEXT,
+                        PRIMARY KEY (FirstKey, SecondKey)
+                    ) WITHOUT ROWID;
+                    INSERT INTO CompositeKey VALUES ('A', 'B', 'Value');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let error = database.page("CompositeKey", 10, 0).unwrap_err();
+            assert!(error.to_string().contains("WITHOUT ROWID"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn text_values_matching_blob_display_are_still_editable() {
         let path = fixture_path();
         {
@@ -943,5 +986,29 @@ mod tests {
     fn rejects_malformed_title_ids() {
         assert!(parse_title_id("4D5307E").is_err());
         assert!(parse_title_id("not-a-hex").is_err());
+    }
+    #[test]
+    fn reports_without_rowid_tables_as_unsupported() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE CompositeKey (
+                        FirstKey TEXT NOT NULL,
+                        SecondKey TEXT NOT NULL,
+                        Value TEXT,
+                        PRIMARY KEY (FirstKey, SecondKey)
+                    ) WITHOUT ROWID;
+                    INSERT INTO CompositeKey VALUES ('A', 'B', 'Value');",
+                )
+                .unwrap();
+        }
+
+        let database = ContentDatabase::open(&path).unwrap();
+        let error = database.page("CompositeKey", 10, 0).unwrap_err();
+        assert!(error.to_string().contains("WITHOUT ROWID"));
+        drop(database);
+        let _ = std::fs::remove_file(path);
     }
 }
