@@ -1,3 +1,4 @@
+using System.Collections;
 using AuroraAssetTool.AssetFormat;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -70,6 +71,51 @@ public sealed class ContentDbUpdaterTests
         {
             CleanupDatabaseFiles(path);
         }
+    }
+
+
+    [Fact]
+    public void ApplyBatch_EnumeratesSingleUseInputOnlyOnce()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            var items = new SingleUseEnumerable<ContentDbBatchItem>(
+                new[]
+                {
+                    new ContentDbBatchItem(
+                        "4D5307E6",
+                        new ContentDbMetadata("Updated title", null, null, null, null))
+                });
+
+            int updated = ContentDbUpdater.ApplyBatch(path, items);
+
+            Assert.Equal(3, updated);
+            using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM (SELECT TitleName FROM ContentItems UNION ALL SELECT TitleName FROM DvdCache) WHERE TitleName = 'Updated title'";
+            Assert.Equal(3L, (long)command.ExecuteScalar()!);
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    private sealed class SingleUseEnumerable<T>(IEnumerable<T> values) : IEnumerable<T>
+    {
+        private bool _enumerated;
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            if (_enumerated)
+                throw new InvalidOperationException("This enumerable can only be enumerated once.");
+            _enumerated = true;
+            return values.GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     private static void CleanupDatabaseFiles(string path)
