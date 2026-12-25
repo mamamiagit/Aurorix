@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Buffers.Binary;
+using System.Buffers.Binary;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
 
@@ -184,5 +185,81 @@ public sealed class AssetFilePersistenceTests : IDisposable
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             asset.HasImage(AssetType.Icon | AssetType.Banner));
+    }
+
+    [Fact]
+    public void LoadAndSave_PreservesOpaqueHeaderAndSlotBytes()
+    {
+        byte[] original = CreateOpaqueAssetFixture(populatedSlots: 1);
+        File.WriteAllBytes(_assetPath, original);
+
+        var loaded = AssetFile.Load(_assetPath);
+        loaded.Save(_assetPath);
+
+        Assert.Equal(original, File.ReadAllBytes(_assetPath));
+    }
+
+    [Fact]
+    public void ReplaceImage_PreservesOtherSlotsOpaqueHeaderBytesAndReservedHeader()
+    {
+        byte[] original = CreateOpaqueAssetFixture(populatedSlots: 2);
+        File.WriteAllBytes(_assetPath, original);
+
+        var asset = AssetFile.Load(_assetPath);
+        using var replacement = new Bitmap(1, 1);
+        replacement.SetPixel(0, 0, Color.Crimson);
+        asset.ReplaceImage(AssetType.Icon, replacement, useCompression: false);
+        asset.Save(_assetPath);
+
+        byte[] saved = File.ReadAllBytes(_assetPath);
+        const int bannerEntryOffset = 0x14 + AssetPackEntry.EntrySize;
+        const int reservedHeaderOffset = 0x14 + 25 * AssetPackEntry.EntrySize;
+
+        // The banner's data offset is expected to move when the icon is replaced. Its
+        // extendedInfo and complete texture header must otherwise remain byte-for-byte intact.
+        Assert.Equal(
+            original.AsSpan(bannerEntryOffset + 4, AssetPackEntry.EntrySize - 4).ToArray(),
+            saved.AsSpan(bannerEntryOffset + 4, AssetPackEntry.EntrySize - 4).ToArray());
+        Assert.Equal(
+            original.AsSpan(reservedHeaderOffset, 2048 - reservedHeaderOffset).ToArray(),
+            saved.AsSpan(reservedHeaderOffset, 2048 - reservedHeaderOffset).ToArray());
+        Assert.Equal(128u, BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(bannerEntryOffset, 4)));
+    }
+
+    private static byte[] CreateOpaqueAssetFixture(int populatedSlots)
+    {
+        const int headerSize = 2048;
+        const int packArrayOffset = 0x14;
+        byte[] bytes = new byte[headerSize + populatedSlots];
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(0, 4), 0x52584541);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(4, 4), 1);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8, 4), (uint)populatedSlots);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(12, 4), (uint)((1 << populatedSlots) - 1));
+
+        for (int slot = 0; slot < populatedSlots; slot++)
+        {
+            int entryOffset = packArrayOffset + slot * AssetPackEntry.EntrySize;
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(entryOffset, 4), (uint)slot);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(entryOffset + 4, 4), 1);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(entryOffset + 8, 4), 0xA1B2C300u + (uint)slot);
+
+            int textureHeaderOffset = entryOffset + 12;
+            for (int i = 0; i < 52; i++)
+                bytes[textureHeaderOffset + i] = (byte)(0x30 + slot * 53 + i);
+
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(textureHeaderOffset, 4), 3);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(textureHeaderOffset + 4, 4), 1);
+            // Mark the texture as stacked so the fixture can carry opaque, nonstandard
+            // descriptor fields without asking the image decoder to interpret them.
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(textureHeaderOffset + 32, 4), 0x0000043F);
+            bytes[headerSize + slot] = (byte)(0xD0 + slot);
+        }
+
+        int reservedHeaderOffset = packArrayOffset + 25 * AssetPackEntry.EntrySize;
+        for (int i = reservedHeaderOffset; i < headerSize; i++)
+            bytes[i] = (byte)(i * 13 + 7);
+
+        return bytes;
     }
 }
