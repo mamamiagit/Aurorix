@@ -97,7 +97,7 @@ public sealed class AssetFilePersistenceTests : IDisposable
         byte[] actualHeader = new byte[2048];
         verifyStream.ReadExactly(actualHeader);
         Assert.Equal(header, actualHeader);
-        Assert.Equal(2048L + AssetFile.MaxImageDataLength + 1, verifyStream.Length);
+        Assert.Equal(2048L, verifyStream.Length);
     }
 
     [Fact]
@@ -123,7 +123,11 @@ public sealed class AssetFilePersistenceTests : IDisposable
         Assert.Throws<NotSupportedException>(() => AssetFile.LoadOrCreate(_assetPath, out wasDamaged));
 
         Assert.False(wasDamaged);
-        Assert.Equal(header, File.ReadAllBytes(_assetPath));
+        using var verifyStream = File.OpenRead(_assetPath);
+        byte[] actualHeader = new byte[2048];
+        verifyStream.ReadExactly(actualHeader);
+        Assert.Equal(header, actualHeader);
+        Assert.Equal(2048L + AssetFile.MaxImageDataLength + 1, verifyStream.Length);
     }
 
     [Fact]
