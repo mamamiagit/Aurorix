@@ -183,10 +183,8 @@ impl AuroraApp {
                 };
                 if !cfg!(test) {
                     if let Err(error) = Self::persist_game_data_path(&path) {
-                        self.game_data_status = format!(
-                            "{} Settings were not saved: {error}",
-                            self.game_data_status
-                        );
+                        self.game_data_status =
+                            format!("{} Settings were not saved: {error}", self.game_data_status);
                     }
                 }
             }
