@@ -133,7 +133,7 @@ public sealed class ContentDbUpdaterTests
             using var reader = read.ExecuteReader();
             var values = new List<string>();
             while (reader.Read()) values.Add(reader.GetString(0));
-            Assert.Equal(new[] { "External edit", "Old B", "Old C" }, values);
+            Assert.Equal(new[] { "New title", "New title", "External edit" }, values);
         }
         finally
         {
@@ -158,7 +158,7 @@ public sealed class ContentDbUpdaterTests
             {
                 external.Open();
                 using var command = external.CreateCommand();
-                command.CommandText = "UPDATE ContentItems SET TitleName = 'External edit' WHERE rowid = (SELECT MIN(rowid) FROM ContentItems)";
+                command.CommandText = "UPDATE DvdCache SET TitleName = 'External edit' WHERE rowid = (SELECT MIN(rowid) FROM DvdCache)";
                 command.ExecuteNonQuery();
             }
 
