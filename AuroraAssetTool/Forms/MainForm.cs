@@ -877,11 +877,11 @@ public sealed partial class MainForm : Form
         bool coverOk = false;
         try
         {
-            var covers = await _xboxUnity.GetCoversAsync(titleId);
+            var (covers, _) = await _xboxUnity.GetCoversWithFallbackAsync(titleId);
             if (covers.Count > 0)
             {
                 var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
-                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large");
+                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best, "large");
                 using var bitmap = ImageIO.LoadBitmap(coverBytes);
                 Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
                 try
@@ -1827,7 +1827,7 @@ public sealed partial class MainForm : Form
 
         try
         {
-            var covers = await _xboxUnity.GetCoversAsync(titleId);
+            var (covers, usedArchive) = await _xboxUnity.GetCoversWithFallbackAsync(titleId);
             if (searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
@@ -1843,7 +1843,9 @@ public sealed partial class MainForm : Form
             }
 
             _searchResults = covers;
-            _onlineStatusLabel.Text = $"Found {covers.Count} cover(s). Browse with Prev/Next or the list on the right.";
+            _onlineStatusLabel.Text = usedArchive
+                ? $"XboxUnity images are unavailable. Showing {covers.Count} archived cover(s) from the Internet Archive."
+                : $"Found {covers.Count} cover(s). Browse with Prev/Next or the list on the right.";
             BuildSidebarThumbnails();
             await ShowSlide(0);
         }
@@ -1887,13 +1889,14 @@ public sealed partial class MainForm : Form
             };
             var tip = new ToolTip();
             thumb.Disposed += (_, _) => tip.Dispose();
-            tip.SetToolTip(thumb, (cover.Official ? "Official" : $"by {cover.Username}") + $" - rating {cover.Rating}/5");
+            tip.SetToolTip(thumb, cover.IsArchive ? "Internet Archive backup cover" :
+                (cover.Official ? "Official" : $"by {cover.Username}") + $" - rating {cover.Rating}/5");
             thumb.Click += async (_, _) => await ShowSlide(index);
 
             _coverSidebar.Controls.Add(thumb);
             _sidebarThumbnails.Add(thumb);
 
-            _ = LoadSidebarThumbnailAsync(thumb, cover.CoverId);
+            _ = LoadSidebarThumbnailAsync(thumb, cover);
         }
     }
 
@@ -1912,7 +1915,7 @@ public sealed partial class MainForm : Form
         _coverSidebar.Controls.Clear();
     }
 
-    private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
+    private async Task LoadSidebarThumbnailAsync(PictureBox box, CoverInfo cover)
     {
         if (IsDisposed || box.IsDisposed) return;
 
@@ -1923,7 +1926,7 @@ public sealed partial class MainForm : Form
             entered = true;
             if (IsDisposed || box.IsDisposed) return;
 
-            byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
+            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "small");
             var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             if (box.IsDisposed || IsDisposed)
             {
@@ -1967,7 +1970,8 @@ public sealed partial class MainForm : Form
 
         var cover = _searchResults[index];
         _slideCounterLabel.Text = $"{index + 1} of {_searchResults.Count}";
-        _slideCaptionLabel.Text = (cover.Official ? "Official" : $"by {cover.Username}") + $" - rating {cover.Rating}/5";
+        _slideCaptionLabel.Text = cover.IsArchive ? "Internet Archive backup" :
+            (cover.Official ? "Official" : $"by {cover.Username}") + $" - rating {cover.Rating}/5";
         _slidePrevButton.Enabled = index > 0;
         _slideNextButton.Enabled = index < _searchResults.Count - 1;
         _useThisCoverButton.Enabled = false;
@@ -1977,7 +1981,7 @@ public sealed partial class MainForm : Form
 
         try
         {
-            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
+            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "large");
             var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
@@ -2034,7 +2038,7 @@ public sealed partial class MainForm : Form
         _useThisCoverButton.Enabled = false;
         try
         {
-            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
+            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "large");
             using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
