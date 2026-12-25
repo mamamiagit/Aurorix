@@ -744,9 +744,7 @@ mod tests {
             fs::read(second.join("unrelated.txt")).unwrap(),
             b"leave me alone"
         );
-        assert_eq!(
-            fs::read(first.join("GC4D5307E6.asset")).unwrap(),
-            {
+        assert_eq!(fs::read(first.join("GC4D5307E6.asset")).unwrap(), {
             let mut expected = AssetFile::read(Cursor::new(original_bytes)).unwrap();
             expected
                 .replace_image(
@@ -777,16 +775,22 @@ mod tests {
                 .unwrap_err();
 
         assert!(error.contains("Cannot safely read existing artwork"));
-        assert_eq!(fs::read(second.join("GC4D5307E6.asset")).unwrap(), empty_asset_bytes());
+        assert_eq!(
+            fs::read(second.join("GC4D5307E6.asset")).unwrap(),
+            empty_asset_bytes()
+        );
     }
 
     #[test]
     fn refuses_to_apply_if_the_target_set_changed_after_the_plan() {
         let root = TestDirectory::new();
         install(root.path(), "4D5307E6_00000001");
-        let plan = plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]).unwrap();
+        let plan =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
+                .unwrap();
         install(root.path(), "4D5307E6_00000002");
-        let report = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false)).unwrap_err();
+        let report = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
+            .unwrap_err();
 
         assert!(report.contains("install list changed"));
     }
@@ -809,9 +813,18 @@ mod tests {
     fn validates_title_id_slots_and_existing_asset_names() {
         let root = TestDirectory::new();
         install(root.path(), "4D5307E6_00000001");
-        assert!(plan_multi_install_artwork(root.path(), "../bad", ArtworkAssetKind::Cover, &[2]).is_err());
-        assert!(plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[3]).is_err());
-        assert!(plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[]).is_err());
+        assert!(
+            plan_multi_install_artwork(root.path(), "../bad", ArtworkAssetKind::Cover, &[2])
+                .is_err()
+        );
+        assert!(
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[3])
+                .is_err()
+        );
+        assert!(
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[])
+                .is_err()
+        );
     }
     #[test]
     fn rollback_restores_existing_install_and_removes_new_install_output() {
@@ -894,5 +907,4 @@ mod tests {
             "SS4D5307E6.asset"
         );
     }
-
 }
