@@ -862,6 +862,131 @@ mod tests {
     }
 
     #[test]
+    fn preview_includes_live_rating_and_apply_uses_the_exact_reviewed_values() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (
+                        TitleId INTEGER,
+                        TitleName TEXT,
+                        Description TEXT,
+                        LiveRating REAL
+                    );
+                    INSERT INTO ContentItems VALUES (
+                        1397039115,
+                        'Old title',
+                        'Old description',
+                        NULL
+                    );",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let metadata = GameMetadata {
+                title_name: Some("Halo: Combat Evolved".into()),
+                description: Some("Original Xbox synopsis".into()),
+                live_rating: Some(4.7),
+                ..GameMetadata::default()
+            };
+            let preview = database.preview_metadata("5345080B", &metadata).unwrap();
+            assert_eq!(preview.len(), 3);
+            assert!(preview.iter().any(|change| {
+                change.field == "LiveRating" && change.new_value == "4.7"
+            }));
+            assert!(preview.iter().all(|change| change.title_id == 1397039115));
+
+            assert_eq!(
+                database
+                    .apply_preview_changes("5345080B", &preview)
+                    .unwrap(),
+                3
+            );
+            let row = database.page("ContentItems", 10, 0).unwrap().rows.remove(0);
+            assert_eq!(row[1].as_deref(), Some("Halo: Combat Evolved"));
+            assert_eq!(row[2].as_deref(), Some("Original Xbox synopsis"));
+            assert_eq!(row[3].as_deref(), Some("4.7"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn applying_a_stale_preview_rolls_back_all_prior_field_updates() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Publisher TEXT);
+                    INSERT INTO ContentItems VALUES (1297287142, 'Old title', 'Old publisher');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let metadata = GameMetadata {
+                title_name: Some("New title".into()),
+                publisher: Some("New publisher".into()),
+                ..GameMetadata::default()
+            };
+            let preview = database.preview_metadata("4D5307E6", &metadata).unwrap();
+            let external = Connection::open(&path).unwrap();
+            external
+                .execute(
+                    "UPDATE ContentItems SET Publisher='External publisher' WHERE rowid=1",
+                    [],
+                )
+                .unwrap();
+            drop(external);
+
+            assert!(database
+                .apply_preview_changes("4D5307E6", &preview)
+                .is_err());
+            let row = database.page("ContentItems", 10, 0).unwrap().rows.remove(0);
+            assert_eq!(row[1].as_deref(), Some("Old title"));
+            assert_eq!(row[2].as_deref(), Some("External publisher"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn preview_cannot_be_applied_after_the_target_row_title_id_changes() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                    INSERT INTO ContentItems VALUES (1297287142, 'Old title');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let metadata = GameMetadata {
+                title_name: Some("New title".into()),
+                ..GameMetadata::default()
+            };
+            let preview = database.preview_metadata("4D5307E6", &metadata).unwrap();
+            let external = Connection::open(&path).unwrap();
+            external
+                .execute("UPDATE ContentItems SET TitleId=1 WHERE rowid=1", [])
+                .unwrap();
+            drop(external);
+
+            assert!(database
+                .apply_preview_changes("4D5307E6", &preview)
+                .is_err());
+            let row = database.page("ContentItems", 10, 0).unwrap().rows.remove(0);
+            assert_eq!(row[0], Some("1".into()));
+            assert_eq!(row[1].as_deref(), Some("Old title"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn table_save_rejects_external_changes_to_other_columns_in_the_row() {
         let path = fixture_path();
         {
