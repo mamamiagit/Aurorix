@@ -344,7 +344,6 @@ impl AuroraApp {
         });
         self.online_rx = Some(rx);
         self.online_cancel = Some(cancel);
-        self.online_cancel = Some(cancel);
         self.online_status = "Searching x360db...".into();
     }
 
@@ -476,7 +475,6 @@ impl AuroraApp {
         match received {
             Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
                 self.online_rx = None;
-                self.online_cancel = None;
                 self.online_cancel = None;
                 if !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
                     self.online_status = "The Title ID changed while the lookup was running. The result was discarded.".into();
@@ -1175,6 +1173,50 @@ mod online_poll_tests {
             .repaint_delay;
 
         assert!(repaint_delay <= Duration::from_millis(50));
+    }
+}
+
+
+#[cfg(test)]
+mod online_cancellation_tests {
+    use super::{run_online_operation, OnlineResult};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn cancellation_before_start_skips_the_network_operation() {
+        let cancelled = AtomicBool::new(true);
+        let called = std::cell::Cell::new(false);
+
+        let result = run_online_operation(&cancelled, || {
+            called.set(true);
+            Ok(OnlineResult::IgdbScreenshots(Vec::new(), String::new(), String::new()))
+        });
+
+        assert!(result.unwrap_err().contains("cancelled before it started"));
+        assert!(!called.get());
+    }
+
+    #[test]
+    fn cancellation_during_operation_discards_its_result() {
+        let cancelled = AtomicBool::new(false);
+
+        let result = run_online_operation(&cancelled, || {
+            cancelled.store(true, Ordering::Release);
+            Ok(OnlineResult::IgdbScreenshots(Vec::new(), String::new(), String::new()))
+        });
+
+        assert!(result.unwrap_err().contains("active network operation has finished"));
+    }
+
+    #[test]
+    fn uncancelled_operation_returns_its_result() {
+        let cancelled = AtomicBool::new(false);
+
+        let result = run_online_operation(&cancelled, || {
+            Ok(OnlineResult::IgdbScreenshots(vec!["shot".into()], "Game".into(), "12345678".into()))
+        });
+
+        assert!(matches!(result, Ok(OnlineResult::IgdbScreenshots(ids, _, _)) if ids == vec!["shot"]));
     }
 }
 
