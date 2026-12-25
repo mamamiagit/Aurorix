@@ -242,6 +242,50 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+
+    [Fact]
+    public async Task WorkbookDownload_HonorsRetryAfterHeader()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"og-xbox-retry-after-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string sourcePath = Path.Combine(directory, "source.xlsx");
+        string cacheDirectory = Path.Combine(directory, "cache");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            CreateValidWorkbook(sourcePath);
+            byte[] workbook = await File.ReadAllBytesAsync(sourcePath);
+            int attempts = 0;
+            using var handler = new StubHttpMessageHandler((_, _) =>
+            {
+                attempts++;
+                if (attempts == 1)
+                {
+                    var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero);
+                    return Task.FromResult(response);
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(workbook)
+                });
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(client, "XboxWorldwideGameInfo.xlsx",
+                "https://metadata.invalid/workbook.xlsx");
+
+            Assert.True(ValidateSynopsisWorkbook(result));
+            Assert.Equal(2, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task WorkbookDownload_DoesNotRetryPermanentClientError()
     {
