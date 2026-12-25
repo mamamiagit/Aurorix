@@ -7,8 +7,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -44,10 +43,7 @@ pub fn scan_game_data(root: impl AsRef<Path>) -> io::Result<Vec<GameDataEntry>> 
             continue;
         };
 
-        by_title
-            .entry(title_id)
-            .or_default()
-            .push(entry.path());
+        by_title.entry(title_id).or_default().push(entry.path());
     }
 
     Ok(by_title
@@ -148,7 +144,10 @@ mod tests {
         let entries = scan_game_data(temp.path()).expect("scan GameData");
 
         assert_eq!(
-            entries.iter().map(|entry| entry.title_id.as_str()).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(|entry| entry.title_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["4D5307E6", "584108B4"]
         );
         assert_eq!(entries[0].install_directories.len(), 1);
@@ -171,7 +170,10 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].title_id, "4D5307E6");
         assert_eq!(entries[0].install_directories.len(), 3);
-        assert!(entries[0].install_directories.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(entries[0]
+            .install_directories
+            .windows(2)
+            .all(|pair| pair[0] <= pair[1]));
     }
 
     #[test]
@@ -180,7 +182,9 @@ mod tests {
         let missing = temp.path().join("missing");
 
         assert_eq!(
-            scan_game_data(&missing).expect_err("missing root must be reported").kind(),
+            scan_game_data(&missing)
+                .expect_err("missing root must be reported")
+                .kind(),
             io::ErrorKind::NotFound
         );
     }
