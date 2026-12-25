@@ -22,8 +22,14 @@ internal static class Program
             // never read these test-only environment variables.
             XboxUnityClient? xboxUnity = null;
             string? xboxUnityBaseUrl = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
+            string? archiveBaseUrl = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_ARCHIVE_BASE_URL");
             if (Uri.TryCreate(xboxUnityBaseUrl, UriKind.Absolute, out var xboxUnityBaseUri))
-                xboxUnity = new XboxUnityClient(xboxUnityBaseUri);
+            {
+                Uri? archiveBaseUri = Uri.TryCreate(archiveBaseUrl, UriKind.Absolute, out var parsedArchiveBaseUri)
+                    ? parsedArchiveBaseUri
+                    : null;
+                xboxUnity = new XboxUnityClient(xboxUnityBaseUri, archiveBaseUri: archiveBaseUri);
+            }
 
             X360DbClient? x360Db = null;
             string? x360DbBaseUrl = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_X360DB_BASE_URL");
