@@ -166,7 +166,10 @@ impl X360DbClient {
             .map_err(|e| AssetError::Online(e.to_string()))?;
         Ok(Self {
             http,
-            base_urls: [primary.trim_end_matches('/').into(), fallback.trim_end_matches('/').into()],
+            base_urls: [
+                primary.trim_end_matches('/').into(),
+                fallback.trim_end_matches('/').into(),
+            ],
             marketplace_http,
         })
     }
@@ -616,9 +619,6 @@ mod tests {
         (format!("http://{address}"), worker)
     }
 
-
-
-
     fn serve_redirect_response(
         location: String,
     ) -> (String, thread::JoinHandle<()>) {
@@ -639,10 +639,8 @@ mod tests {
     #[test]
     fn x360db_uses_fallback_when_primary_returns_malformed_json() {
         let (primary, primary_worker) = serve_json_response("{ malformed", None);
-        let (fallback, fallback_worker) = serve_json_response(
-            r#"{"title":{"full":"Fallback game"}}"#,
-            None,
-        );
+        let (fallback, fallback_worker) =
+            serve_json_response(r#"{"title":{"full":"Fallback game"}}"#, None);
         let client = X360DbClient::with_bases(primary, fallback, Duration::from_secs(2))
             .expect("create test client");
 
@@ -656,7 +654,6 @@ mod tests {
         fallback_worker.join().expect("fallback server thread");
     }
 
-
     #[test]
     fn x360db_does_not_follow_provider_redirects() {
         let target_listener =
@@ -668,10 +665,8 @@ mod tests {
         let (primary, primary_worker) = serve_redirect_response(format!(
             "http://{target_address}/redirected"
         ));
-        let (fallback, fallback_worker) = serve_json_response(
-            r#"{"title":{"full":"Fallback after redirect"}}"#,
-            None,
-        );
+        let (fallback, fallback_worker) =
+            serve_json_response(r#"{"title":{"full":"Fallback after redirect"}}"#, None);
         let client = X360DbClient::with_bases(primary, fallback, Duration::from_secs(2))
             .expect("create test client");
 
@@ -695,16 +690,10 @@ mod tests {
             r#"{"title":{"full":"Too late"}}"#,
             Some(Duration::from_millis(200)),
         );
-        let (fallback, fallback_worker) = serve_json_response(
-            r#"{"title":{"full":"Fallback after timeout"}}"#,
-            None,
-        );
-        let client = X360DbClient::with_bases(
-            primary,
-            fallback,
-            Duration::from_millis(40),
-        )
-        .expect("create test client");
+        let (fallback, fallback_worker) =
+            serve_json_response(r#"{"title":{"full":"Fallback after timeout"}}"#, None);
+        let client = X360DbClient::with_bases(primary, fallback, Duration::from_millis(40))
+            .expect("create test client");
 
         let info = client
             .get_game_info("4D5307E6")
