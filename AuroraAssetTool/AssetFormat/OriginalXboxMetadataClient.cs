@@ -126,6 +126,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             }
 
             string temp = path + ".download";
+            string lastResponseDiagnostics = "No HTTP response received.";
             try
             {
                 for (int attempt = 1; attempt <= 2; attempt++)
@@ -141,6 +142,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
                         retryDelay = GetRetryDelay(response, attempt);
+                        string finalUrl = response.RequestMessage?.RequestUri is Uri finalUri
+                            ? finalUri.GetLeftPart(UriPartial.Path)
+                            : new Uri(url).GetLeftPart(UriPartial.Path);
+                        string contentType = response.Content.Headers.ContentType?.MediaType ?? "(not supplied)";
+                        string contentLength = response.Content.Headers.ContentLength?.ToString(
+                            System.Globalization.CultureInfo.InvariantCulture) ?? "(not supplied)";
+                        lastResponseDiagnostics = $"HTTP {(int)response.StatusCode} {response.StatusCode}; final URL '{finalUrl}'; content type '{contentType}'; content length '{contentLength}'.";
                         response.EnsureSuccessStatusCode();
                         await using (var output = File.Create(temp))
                             await HttpContentReader.CopyLimitedAsync(
@@ -158,8 +166,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                             if (attempt == 2)
                             {
                                 string expectedType = validateSqlite ? "SQLite database" : "Excel workbook";
+                                string signature = await DescribeFileSignatureAsync(temp, attemptToken);
                                 throw new InvalidDataException(
-                                    $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts.");
+                                    $"Downloaded metadata file '{fileName}' is not a valid {expectedType} after two attempts. {lastResponseDiagnostics} {signature}");
                             }
                             continue;
                         }
@@ -221,13 +230,25 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             catch (InvalidDataException ex)
             {
                 throw new InvalidDataException(
-                    $"Original Xbox metadata provider '{new Uri(url).Host}' returned invalid '{fileName}': {ex.Message}", ex);
+                    $"Original Xbox metadata provider '{new Uri(url).Host}' returned invalid '{fileName}'. {lastResponseDiagnostics} {ex.Message}", ex);
             }
         }
         finally
         {
             _cacheGate.Release();
         }
+    }
+
+    private static async Task<string> DescribeFileSignatureAsync(string path, CancellationToken cancellationToken)
+    {
+        byte[] header = new byte[16];
+        await using var stream = File.OpenRead(path);
+        int read = await stream.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
+        string hex = Convert.ToHexString(header.AsSpan(0, read));
+        bool isSqlite = read >= 16 &&
+            header.AsSpan(0, 16).SequenceEqual(System.Text.Encoding.ASCII.GetBytes("SQLite format 3\\0"));
+        string classification = isSqlite ? "SQLite database header" : "non-SQLite/unknown header";
+        return $"File signature: {classification}; first {read} bytes (hex): {hex}.";
     }
 
     private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
