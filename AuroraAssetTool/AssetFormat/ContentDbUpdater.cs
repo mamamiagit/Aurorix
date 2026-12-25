@@ -100,10 +100,24 @@ public static class ContentDbUpdater
     {
         var previewChanges = PreviewChanges(databasePath, hexTitleId, titleName, description, publisher, developer, releaseDate,
             metadataLiveRating, metadataLiveRaters);
+        return ApplyPreviewChanges(databasePath, previewChanges);
+    }
+
+    /// <summary>
+    /// Applies the exact changes shown to the user in a metadata preview. The original values
+    /// are checked atomically in each UPDATE so a stale preview cannot overwrite external edits.
+    /// </summary>
+    public static int ApplyPreviewChanges(
+        string databasePath,
+        IReadOnlyCollection<ContentDbFieldChange> previewChanges,
+        bool createBackup = true)
+    {
         if (previewChanges.Count == 0)
             return 0;
 
-        BackupDatabase(databasePath);
+        if (createBackup)
+            BackupDatabase(databasePath);
+
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
         using var transaction = connection.BeginTransaction();
@@ -296,18 +310,28 @@ public static class ContentDbUpdater
         if (batchItems.Count == 0)
             return 0;
 
-        var previewChanges = PreviewBatch(databasePath, batchItems)
-            .SelectMany(item => item.Changes)
-            .ToList();
-        if (previewChanges.Count == 0)
+        var previewChanges = PreviewBatch(databasePath, batchItems);
+        return ApplyPreviewBatch(databasePath, previewChanges);
+    }
+
+    /// <summary>Applies the exact per-game preview shown to the user for a batch update.</summary>
+    public static int ApplyPreviewBatch(
+        string databasePath,
+        IReadOnlyCollection<ContentDbBatchChange> previewChanges,
+        bool createBackup = true)
+    {
+        var fieldChanges = previewChanges.SelectMany(item => item.Changes).ToList();
+        if (fieldChanges.Count == 0)
             return 0;
 
-        BackupDatabase(databasePath);
+        if (createBackup)
+            BackupDatabase(databasePath);
+
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
         using var transaction = connection.BeginTransaction();
 
-        int updatedRows = ApplyPreviewChanges(connection, transaction, previewChanges);
+        int updatedRows = ApplyPreviewChanges(connection, transaction, fieldChanges);
         transaction.Commit();
         return updatedRows;
     }
