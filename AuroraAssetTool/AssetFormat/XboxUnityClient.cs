@@ -131,7 +131,7 @@ public sealed class XboxUnityClient : IDisposable
             {
                 // Probe one image, not only the metadata endpoint. CoverInfo.php can work
                 // while assets.xboxunity.net is unavailable.
-                await DownloadCoverAsync(xboxUnityCovers[0], "small");
+                await ProbeCoverImageAsync(xboxUnityCovers[0], "small");
                 return (xboxUnityCovers, false);
             }
         }
@@ -169,7 +169,7 @@ public sealed class XboxUnityClient : IDisposable
             try
             {
                 // Ensure the selected backup can actually be downloaded before presenting it.
-                await DownloadCoverAsync(archiveCovers[i], "large");
+                await ProbeCoverImageAsync(archiveCovers[i], "large");
                 if (i > 0)
                 {
                     CoverInfo working = archiveCovers[i];
@@ -187,6 +187,12 @@ public sealed class XboxUnityClient : IDisposable
         throw new HttpRequestException(
             $"XboxUnity images are unavailable and none of the Internet Archive images could be downloaded for Title ID {titleId}.",
             archiveImageFailure ?? xboxUnityFailure);
+    }
+
+    private async Task ProbeCoverImageAsync(CoverInfo cover, string size)
+    {
+        byte[] bytes = await DownloadCoverAsync(cover, size);
+        using var decoded = ImageIO.LoadBitmap(bytes);
     }
 
     /// <summary>Reads the Internet Archive directory for a title and returns available cover variants.</summary>
@@ -475,7 +481,8 @@ public sealed class XboxUnityClient : IDisposable
     private static bool IsFallbackEligible(Exception exception) =>
         exception is HttpRequestException ||
         exception is OperationCanceledException ||
-        exception is UriFormatException;
+        exception is UriFormatException ||
+        exception is InvalidDataException;
 
     private static bool IsValidCoverId(string? coverId) =>
         !string.IsNullOrWhiteSpace(coverId) &&
