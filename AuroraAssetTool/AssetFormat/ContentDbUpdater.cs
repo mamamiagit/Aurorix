@@ -122,7 +122,9 @@ public static class ContentDbUpdater
         connection.Open();
         using var transaction = connection.BeginTransaction();
 
-        int updatedRows = ApplyPreviewChanges(connection, transaction, previewChanges);
+        ApplyPreviewChanges(connection, transaction, previewChanges);
+        var titleIds = GetTitleIdsForChanges(connection, transaction, previewChanges);
+        int updatedRows = CountRowsForTitleIds(connection, transaction, titleIds);
         transaction.Commit();
         return updatedRows;
     }
@@ -311,14 +313,16 @@ public static class ContentDbUpdater
             return 0;
 
         var previewChanges = PreviewBatch(databasePath, batchItems);
-        return ApplyPreviewBatch(databasePath, previewChanges);
+        return ApplyPreviewBatch(databasePath, previewChanges,
+            hexTitleIdsForCount: batchItems.Select(item => item.HexTitleId).ToList());
     }
 
     /// <summary>Applies the exact per-game preview shown to the user for a batch update.</summary>
     public static int ApplyPreviewBatch(
         string databasePath,
         IReadOnlyCollection<ContentDbBatchChange> previewChanges,
-        bool createBackup = true)
+        bool createBackup = true,
+        IReadOnlyCollection<string>? hexTitleIdsForCount = null)
     {
         var fieldChanges = previewChanges.SelectMany(item => item.Changes).ToList();
         if (fieldChanges.Count == 0)
@@ -331,9 +335,66 @@ public static class ContentDbUpdater
         connection.Open();
         using var transaction = connection.BeginTransaction();
 
-        int updatedRows = ApplyPreviewChanges(connection, transaction, fieldChanges);
+        ApplyPreviewChanges(connection, transaction, fieldChanges);
+        var titleIds = hexTitleIdsForCount is { Count: > 0 }
+            ? hexTitleIdsForCount.Select(HexTitleIdToDecimal).ToHashSet()
+            : GetTitleIdsForChanges(connection, transaction, fieldChanges);
+        int updatedRows = CountRowsForTitleIds(connection, transaction, titleIds);
         transaction.Commit();
         return updatedRows;
+    }
+
+    private static HashSet<long> GetTitleIdsForChanges(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        IEnumerable<ContentDbFieldChange> changes)
+    {
+        var titleIds = new HashSet<long>();
+        foreach (var change in changes)
+        {
+            if (change.Table is not string table || change.RowId is not long rowId ||
+                !TablesWithMetadata.Contains(table))
+                throw new InvalidOperationException("The metadata preview contains an invalid row reference.");
+
+            string quotedTable = $"\"{table.Replace("\"", "\"\"")}\"";
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"SELECT TitleId FROM {quotedTable} WHERE rowid = @rowId";
+            command.Parameters.AddWithValue("@rowId", rowId);
+            object? value = command.ExecuteScalar();
+            if (value is null || value is DBNull)
+                throw new InvalidOperationException($"The metadata preview is stale: row {rowId} in '{table}' no longer exists.");
+            titleIds.Add(Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return titleIds;
+    }
+
+    private static int CountRowsForTitleIds(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        IEnumerable<long> titleIds)
+    {
+        int total = 0;
+        foreach (long titleId in titleIds.Distinct())
+        {
+            foreach (string table in TablesWithMetadata)
+            {
+                using var exists = connection.CreateCommand();
+                exists.Transaction = transaction;
+                exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @table";
+                exists.Parameters.AddWithValue("@table", table);
+                if (Convert.ToInt32(exists.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0)
+                    continue;
+
+                string quotedTable = $"\"{table.Replace("\"", "\"\"")}\"";
+                using var count = connection.CreateCommand();
+                count.Transaction = transaction;
+                count.CommandText = $"SELECT COUNT(*) FROM {quotedTable} WHERE TitleId = @titleId";
+                count.Parameters.AddWithValue("@titleId", titleId);
+                total += Convert.ToInt32(count.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+        return total;
     }
 
     /// <summary>Saves a full copy of the database next to it (content.backup-yyyyMMdd-HHmmss.db)
