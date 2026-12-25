@@ -29,7 +29,7 @@ No color shifts, visible compression artifacts, transparency defects, or load fa
 
 ## Scope and limitations
 
-This validation confirms the six supplied test images on the hardware and software configuration listed above. It does not claim exhaustive testing of every possible image size, texture descriptor, or Aurora installation.
+This validation confirms the six supplied test images from the C# production build on the hardware and software configuration listed above. It does not validate Rust-generated BC3 output or claim exhaustive testing of every possible image size, texture descriptor, or Aurora installation.
 
 The test kit and desktop reference images remain in `tools/bc3-hardware-kit/`.
 
