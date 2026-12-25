@@ -487,6 +487,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         try
         {
             using var archive = ZipFile.OpenRead(path);
+            if (archive.Entries.Count > XmlEntryBudget.MaxEntries)
+                return false;
+
             var contentTypesEntry = archive.GetEntry("[Content_Types].xml");
             var workbookEntry = archive.GetEntry("xl/workbook.xml");
             var relationshipsEntry = archive.GetEntry("xl/_rels/workbook.xml.rels");
@@ -797,7 +800,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         private const long MaxEntryBytes = 32L * 1024 * 1024;
         private const long MaxTotalBytes = 128L * 1024 * 1024;
-        private const int MaxEntries = 1024;
+        internal const int MaxEntries = 1024;
         private long _totalBytes;
         private int _entryCount;
 
