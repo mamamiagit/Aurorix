@@ -956,7 +956,10 @@ public sealed partial class MainForm : Form
 
             _gameScanStatusLabel.Text = entries.Count == 0
                 ? "No game folders found (expected TitleId_ContentId names)."
-                : $"{entries.Count} game(s) loaded. Select one to set the Title ID.";
+                : $"{entries.Count} game(s) loaded. Looking up names in the background.";
+
+            if (entries.Count > 0)
+                _ = ResolveGameNamesInBackgroundAsync(entries);
 
             return Task.CompletedTask;
         }
@@ -969,6 +972,53 @@ public sealed partial class MainForm : Form
         {
             _scanGamesButton.Enabled = true;
         }
+    }
+
+    private async Task ResolveGameNamesInBackgroundAsync(List<GameEntry> entries)
+    {
+        using var throttle = new SemaphoreSlim(5);
+        int completed = 0;
+        var lookups = entries.Select(async entry =>
+        {
+            await throttle.WaitAsync();
+            try
+            {
+                string? name = null;
+                try { name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId); }
+                catch { /* Local game discovery must still work when XboxUnity is unavailable. */ }
+
+                if (!string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke((MethodInvoker)(() =>
+                    {
+                        for (int i = 0; i < _gameSelector.Items.Count; i++)
+                        {
+                            if (_gameSelector.Items[i] is GameEntry current &&
+                                current.TitleId.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                _gameSelector.Items[i] = new GameEntry(entry.TitleId, $"{name} ({entry.TitleId})");
+                                break;
+                            }
+                        }
+                    }));
+                }
+            }
+            finally
+            {
+                throttle.Release();
+                int done = Interlocked.Increment(ref completed);
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke((MethodInvoker)(() =>
+                    {
+                        if (done == entries.Count)
+                            _gameScanStatusLabel.Text = $"{entries.Count} game(s) loaded.";
+                    }));
+                }
+            }
+        });
+
+        await Task.WhenAll(lookups);
     }
 
     private static bool IsHex8(string s) => s.Length == 8 && s.All(Uri.IsHexDigit);
