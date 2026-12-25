@@ -1695,7 +1695,7 @@ mod online_cancellation_tests {
     fn cancellation_during_operation_discards_its_result() {
         let cancelled = AtomicBool::new(false);
 
-        let result = run_online_operation(&cancelled, || {
+        let result = run_online_operation(&cancelled, |_| {
             cancelled.store(true, Ordering::Release);
             Ok(OnlineResult::IgdbScreenshots(
                 Vec::new(),
