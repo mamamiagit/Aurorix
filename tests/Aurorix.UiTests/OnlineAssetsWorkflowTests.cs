@@ -386,7 +386,7 @@ public sealed class OnlineAssetsWorkflowTests
             VerifySavedCover(Path.Combine(secondFolder, assetName), Color.FromArgb(255, 220, 80, 40));
 
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/CoverInfo.php?titleid=12345678", StringComparison.Ordinal));
-            Assert.Contains(fixtureServer.Requests, request => request.Contains("cid=fixture-cover-2", StringComparison.Ordinal));
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("cid=102", StringComparison.Ordinal));
             Assert.True(WaitUntil(() => fixtureServer.Requests.Any(request => request.Contains("size=small", StringComparison.Ordinal)),
                 TimeSpan.FromSeconds(10)), "The sidebar did not request thumbnail-sized cover images.");
             Assert.Contains(fixtureServer.Requests, request => request.Contains("size=large", StringComparison.Ordinal));
@@ -428,7 +428,7 @@ public sealed class OnlineAssetsWorkflowTests
             .GetAwaiter().GetResult();
         response.EnsureSuccessStatusCode();
         string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-        Assert.Contains("fixture-cover-1", body, StringComparison.Ordinal);
+        Assert.Contains("101", body, StringComparison.Ordinal);
         Assert.Contains(server.Requests, request => request.Contains("CoverInfo.php", StringComparison.Ordinal));
         server.ClearRequests();
     }
@@ -684,9 +684,9 @@ public sealed class OnlineAssetsWorkflowTests
                                 {
                                     Covers = new[]
                                     {
-                                        new { CoverID = "fixture-cover-1", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
-                                        new { CoverID = "fixture-cover-2", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
-                                        new { CoverID = "fixture-cover-3", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
+                                        new { CoverID = "101", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
+                                        new { CoverID = "102", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
+                                        new { CoverID = "103", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
                                     }
                                 });
                                 body = Encoding.UTF8.GetBytes(json);
@@ -713,9 +713,9 @@ public sealed class OnlineAssetsWorkflowTests
                             string coverId = GetQueryValue(requestUri, "cid") ?? "";
                             int index = coverId switch
                             {
-                                "fixture-cover-1" => 0,
-                                "fixture-cover-2" => 1,
-                                "fixture-cover-3" => 2,
+                                "101" => 0,
+                                "102" => 1,
+                                "103" => 2,
                                 _ => -1,
                             };
                             if (index < 0)
