@@ -8,6 +8,7 @@
 - Dashboard: 2.0.17559.0.
 - Aurora: 0.7b r1655.
 - Aurorix: Build #879, commit `a54674a3b2397a1525fa61f89b18de77e55ec996`.
+- Validation date: 2026-12-25.
 - Use BC3 Compression: enabled.
 - Auto-Resize Cover Art: disabled.
 
