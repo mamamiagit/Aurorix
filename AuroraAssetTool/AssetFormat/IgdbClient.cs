@@ -28,13 +28,13 @@ public sealed class IgdbClient : IDisposable
     private string? _accessToken;
     private DateTime _tokenExpiresAtUtc = DateTime.MinValue;
 
-    public IgdbClient(string clientId, string clientSecret, HttpMessageHandler? handler = null)
+    public IgdbClient(string clientId, string clientSecret, HttpMessageHandler? handler = null, TimeSpan? timeout = null)
     {
         _clientId = clientId;
         _clientSecret = clientSecret;
         _http = handler is null
-            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) }
-            : new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = timeout ?? TimeSpan.FromSeconds(15) }
+            : new HttpClient(handler) { Timeout = timeout ?? TimeSpan.FromSeconds(15) };
     }
 
     public bool HasCredentials => !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_clientSecret);
