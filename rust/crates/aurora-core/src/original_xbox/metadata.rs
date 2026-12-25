@@ -35,9 +35,42 @@ fn valid_date(year: i32, month: u32, day: u32) -> bool {
     (1..=days).contains(&day)
 }
 
+fn civil_from_unix_days(days_since_epoch: i64) -> (i32, u32, u32) {
+    let shifted = days_since_epoch + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524
+        - day_of_era / 146_096)
+        / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year =
+        day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = month_part + if month_part < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year += 1;
+    }
+    (year as i32, month as u32, day as u32)
+}
+
 /// Normalizes workbook and x360db dates to the ISO representation accepted by content.db.
 pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
     let value = value.map(str::trim).filter(|value| !value.is_empty())?;
+    if let Ok(serial) = value.parse::<f64>() {
+        if serial.is_finite() && (1.0..=100_000.0).contains(&serial) {
+            let unix_days = serial.floor() as i64 - 25_569;
+            let (year, month, day) = civil_from_unix_days(unix_days);
+            if valid_date(year, month, day) {
+                return Some(format!("{year:04}-{month:02}-{day:02}"));
+            }
+            return None;
+        }
+    }
     let numeric = value
         .split(|character: char| !character.is_ascii_digit())
         .filter(|part| !part.is_empty())
@@ -120,7 +153,7 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
 }
 
 pub fn parse_live_rating(value: Option<&str>) -> Option<f64> {
-    let value = value?.trim().replace(',', ".");
+    let value = value?.trim();
     let rating = value.parse::<f64>().ok()?;
     (rating.is_finite() && (0.0..=5.0).contains(&rating)).then_some(rating)
 }
@@ -293,6 +326,26 @@ mod tests {
             Some("2002-03-26")
         );
         assert!(normalize_release_date(Some("31/02/2002")).is_none());
+    }
+
+    #[test]
+    fn release_date_normalization_accepts_excel_ole_serial_values() {
+        assert_eq!(
+            normalize_release_date(Some("37210")).as_deref(),
+            Some("2001-11-15")
+        );
+        assert_eq!(
+            normalize_release_date(Some("37210.75")).as_deref(),
+            Some("2001-11-15")
+        );
+        assert!(normalize_release_date(Some("0")).is_none());
+        assert!(normalize_release_date(Some("100001")).is_none());
+    }
+
+    #[test]
+    fn live_rating_uses_invariant_decimal_parsing_and_preserves_precision() {
+        assert_eq!(parse_live_rating(Some("4.123456789012345")), Some(4.123456789012345));
+        assert_eq!(parse_live_rating(Some("4,7")), None);
     }
 
     #[test]
