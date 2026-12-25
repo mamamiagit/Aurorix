@@ -6,6 +6,7 @@ pub mod database;
 mod error;
 pub mod image_input;
 pub mod online;
+pub mod original_xbox;
 pub mod texture;
 
 pub use asset_file::{
