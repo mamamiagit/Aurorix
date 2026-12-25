@@ -629,7 +629,7 @@ mod tests {
             let mut request = [0_u8; 2048];
             let _ = stream.read(&mut request);
             let response = format!(
-                "HTTP/1.1 302 Found\\r\\nLocation: {location}\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             let _ = stream.write_all(response.as_bytes());
         });
