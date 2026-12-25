@@ -18,21 +18,41 @@ permissions:
 
 concurrency:
   group: rust-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  lint:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.101.0
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
+        with:
+          workspaces: rust
+      - name: Generate Cargo.lock for reproducibility
+        working-directory: rust
+        run: cargo generate-lockfile
+      - name: Format Rust sources
+        working-directory: rust
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.101.0
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           workspaces: rust
@@ -46,15 +66,9 @@ jobs:
           name: aurorix-cargo-lockfile
           path: rust/Cargo.lock
           if-no-files-found: error
-      - name: Format Rust sources
-        working-directory: rust
-        run: cargo fmt --all -- --check
       - name: Tests
         working-directory: rust
         run: cargo test --workspace
-      - name: Clippy
-        working-directory: rust
-        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Release build
         working-directory: rust
         run: cargo build --release -p aurora-app
