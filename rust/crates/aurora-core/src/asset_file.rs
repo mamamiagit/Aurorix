@@ -9,6 +9,7 @@ pub const ASSET_SLOT_COUNT: usize = 25;
 const PACK_ARRAY_OFFSET: usize = 0x14;
 const ENTRY_SIZE: usize = 0x40;
 const MAGIC: u32 = 0x5258_4541; // RXEA
+const MAX_IMAGE_DATA_LEN: usize = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextureDescriptor {
@@ -43,19 +44,28 @@ pub struct AssetFile {
     image_data: Vec<u8>,
 }
 
+fn read_header<R: Read>(reader: &mut R, header: &mut [u8]) -> Result<()> {
+    let mut actual = 0;
+    while actual < header.len() {
+        match reader.read(&mut header[actual..]) {
+            Ok(0) => {
+                return Err(AssetError::TruncatedHeader {
+                    expected: header.len(),
+                    actual,
+                });
+            }
+            Ok(count) => actual += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(AssetError::Io(error)),
+        }
+    }
+    Ok(())
+}
+
 impl AssetFile {
     pub fn read<R: Read>(mut reader: R) -> Result<Self> {
         let mut header = [0u8; ASSET_HEADER_SIZE];
-        reader.read_exact(&mut header).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                AssetError::TruncatedHeader {
-                    expected: ASSET_HEADER_SIZE,
-                    actual: 0,
-                }
-            } else {
-                AssetError::Io(e)
-            }
-        })?;
+        read_header(&mut reader, &mut header)?;
 
         let magic = u32::from_be_bytes(header[0..4].try_into().expect("fixed header range"));
         if magic != MAGIC {
@@ -67,13 +77,18 @@ impl AssetFile {
         }
         let image_len =
             u32::from_be_bytes(header[8..12].try_into().expect("fixed header range")) as usize;
+        if image_len > MAX_IMAGE_DATA_LEN {
+            return Err(AssetError::DataTooLarge);
+        }
 
+        // Read only the declared image-data section, not any trailing bytes.
+        // Do not reserve the declared size up front. Even a capped but truncated header
+        // could otherwise force a large allocation before the reader discovers EOF.
         let mut image_data = Vec::new();
-        reader.read_to_end(&mut image_data)?;
+        reader.take(image_len as u64).read_to_end(&mut image_data)?;
         if image_data.len() < image_len {
             return Err(AssetError::TruncatedImageData);
         }
-        image_data.truncate(image_len);
 
         let mut slots = Vec::with_capacity(ASSET_SLOT_COUNT);
         for index in 0..ASSET_SLOT_COUNT {
@@ -114,7 +129,7 @@ impl AssetFile {
             };
             if slot.has_image {
                 let end = (slot.image_data_index as u64) + (slot.image_data_length as u64);
-                if end > image_data.len() as u64 {
+                if slot.image_data_length == 0 || end > image_data.len() as u64 {
                     return Err(AssetError::InvalidImageRange { slot: index });
                 }
             }
@@ -278,14 +293,48 @@ impl AssetFile {
         if index >= ASSET_SLOT_COUNT {
             return Err(AssetError::InvalidSlot(index));
         }
-        let old = &self.slots[index];
-        let mut next = Vec::with_capacity(self.image_data.len().saturating_add(bytes.len()));
-        let new_offset;
-        if old.has_image {
+        let old = self.slots[index].clone();
+        let old_range = if old.has_image {
             let start = old.image_data_index as usize;
             let end = start
                 .checked_add(old.image_data_length as usize)
                 .ok_or(AssetError::InvalidImageRange { slot: index })?;
+            Some((start, end))
+        } else {
+            None
+        };
+        let old_data_is_shared = old_range.is_some_and(|(start, end)| {
+            self.slots.iter().enumerate().any(|(other_index, slot)| {
+                if other_index == index || !slot.has_image {
+                    return false;
+                }
+                let other_start = slot.image_data_index as usize;
+                let other_end = other_start.saturating_add(slot.image_data_length as usize);
+                start < other_end && other_start < end
+            })
+        });
+        let replace_in_place = old_range.is_some() && !old_data_is_shared;
+        let old_length = old_range.map_or(0, |(start, end)| end - start);
+        let new_length = if replace_in_place {
+            self.image_data
+                .len()
+                .checked_sub(old_length)
+                .and_then(|length| length.checked_add(bytes.len()))
+                .ok_or(AssetError::DataTooLarge)?
+        } else {
+            self.image_data
+                .len()
+                .checked_add(bytes.len())
+                .ok_or(AssetError::DataTooLarge)?
+        };
+        if new_length > MAX_IMAGE_DATA_LEN || new_length > u32::MAX as usize {
+            return Err(AssetError::DataTooLarge);
+        }
+
+        let mut next = Vec::with_capacity(new_length);
+        let new_offset;
+        if replace_in_place {
+            let (start, end) = old_range.ok_or(AssetError::InvalidImageRange { slot: index })?;
             next.extend_from_slice(&self.image_data[..start]);
             new_offset = u32::try_from(start).map_err(|_| AssetError::DataTooLarge)?;
             next.extend_from_slice(bytes);
@@ -331,6 +380,9 @@ impl AssetFile {
     }
 
     pub fn write<W: Write>(&self, mut writer: W) -> Result<()> {
+        if self.image_data.len() > MAX_IMAGE_DATA_LEN {
+            return Err(AssetError::DataTooLarge);
+        }
         let mut header = self.header;
         header[8..12].copy_from_slice(
             &(u32::try_from(self.image_data.len()).map_err(|_| AssetError::DataTooLarge)?)
@@ -360,6 +412,22 @@ impl AssetFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn reports_the_actual_number_of_bytes_read_from_a_truncated_header() {
+        let input = Cursor::new(vec![0xAA; 137]);
+
+        let error = AssetFile::read(input).unwrap_err();
+
+        assert!(matches!(
+            error,
+            AssetError::TruncatedHeader {
+                expected: ASSET_HEADER_SIZE,
+                actual: 137
+            }
+        ));
+    }
 
     #[test]
     fn rejects_non_asset_input() {
@@ -419,6 +487,87 @@ mod tests {
     }
 
     #[test]
+    fn replacing_one_shared_slot_preserves_the_other_slot_data() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE + 4];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&4u32.to_be_bytes());
+
+        for index in 0..2 {
+            let start = PACK_ARRAY_OFFSET + index * ENTRY_SIZE;
+            bytes[start..start + 4].copy_from_slice(&0u32.to_be_bytes());
+            bytes[start + 4..start + 8].copy_from_slice(&4u32.to_be_bytes());
+            bytes[start + 16..start + 20].copy_from_slice(&1u32.to_be_bytes());
+        }
+        bytes[ASSET_HEADER_SIZE..].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+
+        let mut file = AssetFile::read(&bytes[..]).expect("parse shared-data fixture");
+        file.replace_encoded(
+            0,
+            &[0xAA, 0xBB, 0xCC],
+            TextureDescriptor {
+                endian: 0,
+                format: 0x52,
+                width: 32,
+                height: 32,
+                pitch: 1,
+            },
+        )
+        .expect("replace first shared slot");
+
+        assert_eq!(
+            file.image_bytes(0).expect("first slot"),
+            Some(&[0xAA, 0xBB, 0xCC][..])
+        );
+        assert_eq!(
+            file.image_bytes(1).expect("second slot"),
+            Some(&[0x11, 0x22, 0x33, 0x44][..])
+        );
+    }
+
+    #[test]
+    fn reads_only_the_declared_image_data_and_ignores_trailing_bytes() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE + 3 + 1024];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&3u32.to_be_bytes());
+        bytes[ASSET_HEADER_SIZE..ASSET_HEADER_SIZE + 3].copy_from_slice(&[0x11, 0x22, 0x33]);
+        bytes[ASSET_HEADER_SIZE + 3..].fill(0xFF);
+
+        let mut cursor = std::io::Cursor::new(bytes);
+        let file = AssetFile::read(&mut cursor).expect("read declared image data");
+
+        assert_eq!(file.image_data(), &[0x11, 0x22, 0x33]);
+        assert_eq!(cursor.position(), (ASSET_HEADER_SIZE + 3) as u64);
+    }
+
+    #[test]
+    fn truncated_large_declared_image_data_does_not_require_preallocation() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&(MAX_IMAGE_DATA_LEN as u32).to_be_bytes());
+
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::TruncatedImageData)
+        ));
+    }
+
+    #[test]
+    fn rejects_oversized_declared_image_data_before_reading() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&((MAX_IMAGE_DATA_LEN as u32) + 1).to_be_bytes());
+
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::DataTooLarge)
+        ));
+    }
+
+    #[test]
     fn rejects_unsupported_asset_versions() {
         let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
@@ -427,6 +576,22 @@ mod tests {
         assert!(matches!(
             AssetFile::read(&bytes[..]),
             Err(AssetError::UnsupportedVersion(2))
+        ));
+    }
+
+    #[test]
+    fn rejects_zero_length_image_ranges() {
+        let mut bytes = vec![0u8; ASSET_HEADER_SIZE];
+        bytes[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        let start = PACK_ARRAY_OFFSET + 4 * ENTRY_SIZE;
+        bytes[start..start + 4].copy_from_slice(&0u32.to_be_bytes());
+        bytes[start + 4..start + 8].copy_from_slice(&0u32.to_be_bytes());
+        bytes[start + 16..start + 20].copy_from_slice(&1u32.to_be_bytes());
+
+        assert!(matches!(
+            AssetFile::read(&bytes[..]),
+            Err(AssetError::InvalidImageRange { slot: 4 })
         ));
     }
 
