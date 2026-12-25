@@ -2513,8 +2513,7 @@ public sealed partial class MainForm : Form
         try
         {
             string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
-            int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
-                titleName, description, publisher, developer, releaseDate, liveRating);
+            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, createBackup: false);
             _x360DbStatusLabel.Text =
                 $"Updated {updated} row(s) in content.db. Backup: {Path.GetFileName(backupPath)}";
         }
@@ -2820,14 +2819,11 @@ public sealed partial class MainForm : Form
                 return;
             }
 
-            var changedIds = new HashSet<string>(changes.Select(c => c.HexTitleId), StringComparer.OrdinalIgnoreCase);
-            var changedItems = items.Where(i => changedIds.Contains(i.HexTitleId)).ToList();
-
             _toolsStatusLabel.Text = "Saving a backup of content.db...";
             string backupPath = await Task.Run(() => ContentDbUpdater.BackupDatabase(dbPath));
 
             _toolsStatusLabel.Text = "Writing changes...";
-            int rows = await Task.Run(() => ContentDbUpdater.ApplyBatch(dbPath, changedItems));
+            int rows = await Task.Run(() => ContentDbUpdater.ApplyPreviewBatch(dbPath, changes, createBackup: false));
 
             _toolsStatusLabel.Text = $"Updated {changes.Count} game(s) ({rows} row(s)) in content.db.";
             MessageBox.Show(this,
@@ -2981,8 +2977,7 @@ public sealed partial class MainForm : Form
             // using a journal/WAL file, and so repeated backups never overwrite each other.
             string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
 
-            int updated = ContentDbUpdater.ApplyChanges(dbPath, titleId,
-                info.TitleName, info.Description, info.Publisher, info.Developer, normalizedDate);
+            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, createBackup: false);
             _x360DbStatusLabel.Text = $"Updated {updated} content.db row(s). Backup: {Path.GetFileName(backupPath)}";
         }
         catch (Exception ex)
