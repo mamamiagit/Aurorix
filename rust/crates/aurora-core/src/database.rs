@@ -1,11 +1,11 @@
 use crate::{AssetError, Result};
+use rusqlite::OptionalExtension;
 use rusqlite::{
     params,
     types::{Value, ValueRef},
     Connection, OpenFlags,
 };
 use std::path::Path;
-use rusqlite::OptionalExtension;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn {
@@ -111,7 +111,8 @@ impl ContentDatabase {
             )));
         }
         let quoted = quote_identifier(table);
-        let schema_sql: Option<String> = self.connection
+        let schema_sql: Option<String> = self
+            .connection
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
                 [table],
@@ -1010,5 +1011,4 @@ mod tests {
         drop(database);
         let _ = std::fs::remove_file(path);
     }
-
 }
