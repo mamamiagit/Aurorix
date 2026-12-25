@@ -208,10 +208,10 @@ public sealed class XboxUnityClient : IDisposable
             if (!IsRedirect(response.StatusCode))
                 return response;
 
-            Uri? location;
+            string? locationText;
             try
             {
-                location = response.Headers.Location;
+                locationText = response.Headers.Location?.OriginalString;
             }
             catch (FormatException ex)
             {
@@ -220,11 +220,11 @@ public sealed class XboxUnityClient : IDisposable
                     $"XboxUnity returned an invalid redirect URL for {currentUri}.", ex);
             }
 
-            if (location is null)
+            if (string.IsNullOrWhiteSpace(locationText))
             {
                 response.Dispose();
                 throw new HttpRequestException(
-                    $"XboxUnity returned HTTP {(int)response.StatusCode} without a Location header for {currentUri}.");
+                    $"XboxUnity returned HTTP {(int)response.StatusCode} without a valid Location header for {currentUri}.");
             }
 
             if (redirectCount >= MaxRedirects)
@@ -233,17 +233,27 @@ public sealed class XboxUnityClient : IDisposable
                 throw new HttpRequestException($"XboxUnity exceeded {MaxRedirects} redirects while loading {initialUri}.");
             }
 
+            string normalizedLocation = NormalizeRedirectLocation(locationText);
             Uri nextUri;
             try
             {
-                nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                nextUri = Uri.TryCreate(normalizedLocation, UriKind.Absolute, out Uri? absoluteUri)
+                    ? absoluteUri
+                    : new Uri(currentUri, normalizedLocation);
             }
             catch (UriFormatException ex)
             {
                 response.Dispose();
                 throw new HttpRequestException(
-                    $"XboxUnity returned an invalid redirect URL '{location}' for {currentUri}.", ex);
+                    $"XboxUnity returned an invalid redirect URL '{locationText}' for {currentUri}.", ex);
             }
+
+            // XboxUnity's image host currently emits malformed values such as
+            // "http:/assets.xboxunity.net/...". Normalize the missing slash above,
+            // then upgrade this same-provider redirect to HTTPS instead of following
+            // an insecure downgrade from the HTTPS API.
+            if (currentUri.Scheme == Uri.UriSchemeHttps && nextUri.Scheme == Uri.UriSchemeHttp)
+                nextUri = new UriBuilder(nextUri) { Scheme = Uri.UriSchemeHttps, Port = -1 }.Uri;
 
             if (!IsAllowedRedirect(nextUri))
             {
@@ -252,15 +262,27 @@ public sealed class XboxUnityClient : IDisposable
                     $"XboxUnity redirected to an unsupported URL '{nextUri}'. Only HTTP(S) XboxUnity hosts are accepted.");
             }
 
-            if (currentUri.Scheme == Uri.UriSchemeHttps && nextUri.Scheme != Uri.UriSchemeHttps)
-            {
-                response.Dispose();
-                throw new HttpRequestException("XboxUnity attempted to downgrade a secure request to HTTP.");
-            }
-
             response.Dispose();
             currentUri = nextUri;
         }
+    }
+
+
+    private static string NormalizeRedirectLocation(string location)
+    {
+        string value = location.Trim();
+
+        // Some XboxUnity Cover.php responses send "http:/host/path" instead of
+        // "http://host/path". Repair only this exact malformed scheme form.
+        if (value.StartsWith("http:/", StringComparison.OrdinalIgnoreCase) &&
+            !value.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            return "http://" + value["http:/".Length..].TrimStart('/');
+
+        if (value.StartsWith("https:/", StringComparison.OrdinalIgnoreCase) &&
+            !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return "https://" + value["https:/".Length..].TrimStart('/');
+
+        return value;
     }
 
     private bool IsAllowedRedirect(Uri uri)
