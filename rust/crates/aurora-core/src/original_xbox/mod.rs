@@ -8,8 +8,8 @@
 //! file outside its own cache directory.
 
 mod cache;
-mod mobcat;
 mod metadata;
+mod mobcat;
 mod titles;
 mod workbook;
 
