@@ -130,6 +130,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             {
                 for (int attempt = 1; attempt <= 2; attempt++)
                 {
+                    TimeSpan retryDelay = TimeSpan.FromSeconds(attempt);
                     try
                     {
                         // HttpClient.Timeout stops at response headers when using
@@ -139,6 +140,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         CancellationToken attemptToken = attemptTimeout.Token;
 
                         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
+                        retryDelay = GetRetryDelay(response, attempt);
                         response.EnsureSuccessStatusCode();
                         await using (var output = File.Create(temp))
                             await HttpContentReader.CopyLimitedAsync(
@@ -183,7 +185,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         if (File.Exists(temp)) File.Delete(temp);
                         // Retry only transport failures, timeouts, rate limits, and server errors.
                         // Caller cancellation and permanent client/data errors are never retried.
-                        await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
+                        await Task.Delay(retryDelay, cancellationToken);
                     }
                     catch
                     {
@@ -226,6 +228,21 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         {
             _cacheGate.Release();
         }
+    }
+
+    private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
+    {
+        if (response.Headers.RetryAfter is { } retryAfter)
+        {
+            TimeSpan? requestedDelay = retryAfter.Delta;
+            if (requestedDelay is null && retryAfter.Date is DateTimeOffset retryDate)
+                requestedDelay = retryDate - DateTimeOffset.UtcNow;
+
+            if (requestedDelay is TimeSpan delay)
+                return TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds, 0, 30_000));
+        }
+
+        return TimeSpan.FromSeconds(attempt);
     }
 
     private static bool IsTransientDownloadFailure(Exception exception, CancellationToken cancellationToken)
