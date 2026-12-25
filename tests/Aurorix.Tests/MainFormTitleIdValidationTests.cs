@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
+using AuroraAssetTool;
 using AuroraAssetTool.Forms;
 using Xunit;
 
@@ -17,7 +18,7 @@ public sealed class MainFormTitleIdValidationTests
             var gameData = Directory.CreateTempSubdirectory();
             try
             {
-                using var form = new MainForm();
+                using var form = new MainForm(new AppSettings());
 
                 var gameDataBox = (TextBox)typeof(MainForm)
                     .GetField("_gameDataPathBox", BindingFlags.NonPublic | BindingFlags.Instance)!
