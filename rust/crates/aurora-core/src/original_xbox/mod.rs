@@ -9,6 +9,7 @@
 
 mod cache;
 mod mobcat;
+mod metadata;
 mod titles;
 mod workbook;
 
@@ -28,6 +29,8 @@ const MOBCAT_FILE: &str = "MobCatsOGXboxTitleIDs-v2.db";
 const SYNOPSIS_FILE: &str = "XboxWorldwideGameInfo.xlsx";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub use metadata::{merge_metadata, normalize_release_date, parse_live_rating, should_query_x360db_fallback};
+
 pub struct OriginalXboxGameInfo {
     pub title_id: String,
     pub title_name: Option<String>,
