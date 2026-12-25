@@ -294,6 +294,17 @@ public sealed partial class MainForm : Form
     {
         foreach (Control control in controls)
         {
+            // Apply the theme foreground to every control before specialized styling.
+            // Native-backed controls such as LinkLabel otherwise retain their black defaults.
+            control.ForeColor = fore;
+
+            if (control is LinkLabel link)
+            {
+                link.LinkColor = darkMode ? Color.LightSkyBlue : SystemColors.HotTrack;
+                link.ActiveLinkColor = darkMode ? Color.White : SystemColors.HotTrack;
+                link.VisitedLinkColor = darkMode ? Color.Plum : Color.Purple;
+            }
+
             switch (control)
             {
                 case ComboBox combo:
