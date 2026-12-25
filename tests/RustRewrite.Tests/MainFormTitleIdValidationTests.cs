@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
+using AuroraAssetTool;
 using AuroraAssetTool.Forms;
 using Xunit;
 
