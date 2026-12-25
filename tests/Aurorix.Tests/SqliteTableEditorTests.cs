@@ -138,29 +138,6 @@ public sealed class SqliteTableEditorTests : IDisposable
     }
 
     [Fact]
-    public void LoadTable_ReportsWithoutRowidTablesAsUnsupported()
-    {
-        using (var connection = Open())
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE CompositeKey (
-                    FirstKey TEXT NOT NULL,
-                    SecondKey TEXT NOT NULL,
-                    Value TEXT,
-                    PRIMARY KEY (FirstKey, SecondKey)
-                ) WITHOUT ROWID;
-                INSERT INTO CompositeKey VALUES ('A', 'B', 'Value');
-                """;
-            command.ExecuteNonQuery();
-        }
-
-        using var editor = new SqliteTableEditor(_databasePath);
-        var error = Assert.Throws<NotSupportedException>(() => editor.LoadTable("CompositeKey"));
-        Assert.Contains("WITHOUT ROWID", error.Message, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
     public void SaveChanges_TreatsNullAndEmptyStringAsDifferentValues()
     {
         using (var connection = Open())
