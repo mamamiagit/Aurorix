@@ -984,21 +984,58 @@ public sealed partial class MainForm : Form
             try
             {
                 string? name = null;
-                try { name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId); }
-                catch { /* Local game discovery must still work when XboxUnity is unavailable. */ }
+
+                // x360db is the primary source for Xbox 360 titles. The previous
+                // XboxUnity-only lookup often returned no exact match, leaving every
+                // entry with the placeholder name.
+                try
+                {
+                    var xbox360Info = await _x360Db.GetGameInfoAsync(entry.TitleId);
+                    name = xbox360Info?.TitleFull;
+                }
+                catch { /* Continue to the other title databases. */ }
+
+                // GameData can also contain Original Xbox titles. MobCat's Title ID
+                // database provides a direct Title ID-to-name mapping for those.
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    try
+                    {
+                        var originalInfo = await _originalXbox.GetGameInfoAsync(entry.TitleId);
+                        name = originalInfo?.TitleName;
+                    }
+                    catch { /* Continue to the final fallback. */ }
+                }
+
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    try { name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId); }
+                    catch { /* Local game discovery must still work offline. */ }
+                }
 
                 if (!string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
                 {
+                    string resolvedName = name.Trim();
                     BeginInvoke((MethodInvoker)(() =>
                     {
-                        for (int i = 0; i < _gameSelector.Items.Count; i++)
+                        var currentEntries = _gameSelector.Items.Cast<object>()
+                            .OfType<GameEntry>()
+                            .Select(current => current.TitleId.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase)
+                                ? new GameEntry(current.TitleId, $"{resolvedName} ({current.TitleId})")
+                                : current)
+                            .OrderBy(current => current.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(current => current.TitleId, StringComparer.OrdinalIgnoreCase)
+                            .ToArray();
+
+                        _gameSelector.BeginUpdate();
+                        try
                         {
-                            if (_gameSelector.Items[i] is GameEntry current &&
-                                current.TitleId.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase))
-                            {
-                                _gameSelector.Items[i] = new GameEntry(entry.TitleId, $"{name} ({entry.TitleId})");
-                                break;
-                            }
+                            _gameSelector.Items.Clear();
+                            _gameSelector.Items.AddRange(currentEntries);
+                        }
+                        finally
+                        {
+                            _gameSelector.EndUpdate();
                         }
                     }));
                 }
@@ -1012,7 +1049,14 @@ public sealed partial class MainForm : Form
                     BeginInvoke((MethodInvoker)(() =>
                     {
                         if (done == entries.Count)
-                            _gameScanStatusLabel.Text = $"{entries.Count} game(s) loaded.";
+                        {
+                            int unresolved = _gameSelector.Items.Cast<object>()
+                                .OfType<GameEntry>()
+                                .Count(item => item.DisplayName.StartsWith("Unknown Title", StringComparison.Ordinal));
+                            _gameScanStatusLabel.Text = unresolved == 0
+                                ? $"{entries.Count} game(s) loaded and sorted by title."
+                                : $"{entries.Count} game(s) loaded and sorted. {unresolved} title name(s) could not be resolved.";
+                        }
                     }));
                 }
             }
