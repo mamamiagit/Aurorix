@@ -72,6 +72,32 @@ pub fn discover_game_data_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
+/// Resolves a Title ID using the C# provider order. Provider failures and empty
+/// names fall through without blocking the local GameData scan.
+pub fn resolve_title_name_with<X, M, U>(
+    title_id: &str,
+    x360db: X,
+    mobcat: M,
+    xboxunity: U,
+) -> Option<String>
+where
+    X: FnOnce(&str) -> Result<Option<String>, String>,
+    M: FnOnce(&str) -> Result<Option<String>, String>,
+    U: FnOnce(&str) -> Result<Option<String>, String>,
+{
+    fn usable_name(result: Result<Option<String>, String>) -> Option<String> {
+        result
+            .ok()
+            .flatten()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+    }
+
+    usable_name(x360db(title_id))
+        .or_else(|| usable_name(mobcat(title_id)))
+        .or_else(|| usable_name(xboxunity(title_id)))
+}
+
 /// Returns likely drive and removable-volume roots for the current platform.
 pub fn system_search_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
@@ -215,6 +241,96 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn title_name_resolution_prefers_x360db_and_stops_after_a_match() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let name = resolve_title_name_with(
+            "4D5307E6",
+            |id| {
+                calls.borrow_mut().push(format!("x360db:{id}"));
+                Ok(Some(" Halo 2 ".into()))
+            },
+            |id| {
+                calls.borrow_mut().push(format!("mobcat:{id}"));
+                Ok(Some("Original Xbox title".into()))
+            },
+            |id| {
+                calls.borrow_mut().push(format!("xboxunity:{id}"));
+                Ok(Some("Unity title".into()))
+            },
+        );
+
+        assert_eq!(name.as_deref(), Some("Halo 2"));
+        assert_eq!(calls.into_inner(), vec!["x360db:4D5307E6"]);
+    }
+
+    #[test]
+    fn title_name_resolution_falls_back_to_mobcat_after_x360db_failure() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let name = resolve_title_name_with(
+            "4D5307E6",
+            |id| {
+                calls.borrow_mut().push(format!("x360db:{id}"));
+                Err("provider unavailable".into())
+            },
+            |id| {
+                calls.borrow_mut().push(format!("mobcat:{id}"));
+                Ok(Some("Original Xbox game".into()))
+            },
+            |id| {
+                calls.borrow_mut().push(format!("xboxunity:{id}"));
+                Ok(Some("Unity title".into()))
+            },
+        );
+
+        assert_eq!(name.as_deref(), Some("Original Xbox game"));
+        assert_eq!(
+            calls.into_inner(),
+            vec!["x360db:4D5307E6", "mobcat:4D5307E6"]
+        );
+    }
+
+    #[test]
+    fn title_name_resolution_uses_xboxunity_after_empty_and_failed_results() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let name = resolve_title_name_with(
+            "4D5307E6",
+            |id| {
+                calls.borrow_mut().push(format!("x360db:{id}"));
+                Ok(Some("  ".into()))
+            },
+            |id| {
+                calls.borrow_mut().push(format!("mobcat:{id}"));
+                Err("database unavailable".into())
+            },
+            |id| {
+                calls.borrow_mut().push(format!("xboxunity:{id}"));
+                Ok(Some("Unity fallback".into()))
+            },
+        );
+
+        assert_eq!(name.as_deref(), Some("Unity fallback"));
+        assert_eq!(
+            calls.into_inner(),
+            vec![
+                "x360db:4D5307E6",
+                "mobcat:4D5307E6",
+                "xboxunity:4D5307E6"
+            ]
+        );
+    }
+
+    #[test]
+    fn title_name_resolution_keeps_unknown_fallback_when_all_sources_fail() {
+        let name = resolve_title_name_with(
+            "4D5307E6",
+            |_| Err("x360db unavailable".into()),
+            |_| Ok(None),
+            |_| Err("XboxUnity unavailable".into()),
+        );
+        assert_eq!(name, None);
     }
 
     #[test]
