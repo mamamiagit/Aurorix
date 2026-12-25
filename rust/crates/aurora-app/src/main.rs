@@ -9,8 +9,8 @@ use aurora_core::{
     AssetFile, Compression,
 };
 use eframe::egui;
-mod game_data_ui;
 mod game_data_artwork;
+mod game_data_ui;
 use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallArtworkReport};
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
@@ -254,7 +254,9 @@ impl AuroraApp {
                                 .get_game_info(id, &cancelled)
                                 .map(|info| info.and_then(|game| game.title_name))
                                 .map_err(|error| error.to_string()),
-                            None => Err("Original Xbox/MobCat client could not be initialized".into()),
+                            None => {
+                                Err("Original Xbox/MobCat client could not be initialized".into())
+                            }
                         },
                         |id| match &xboxunity {
                             Some(client) => client
@@ -402,11 +404,16 @@ impl AuroraApp {
     }
 
     fn poll_multi_install_artwork(&mut self) {
-        let received = self.game_data_artwork_rx.as_ref().and_then(|receiver| match receiver.try_recv() {
-            Ok(result) => Some(result),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err("The multi-install artwork worker stopped unexpectedly.".into())),
-        });
+        let received =
+            self.game_data_artwork_rx
+                .as_ref()
+                .and_then(|receiver| match receiver.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(
+                        "The multi-install artwork worker stopped unexpectedly.".into(),
+                    )),
+                });
         if let Some(result) = received {
             self.game_data_artwork_rx = None;
             self.game_data_artwork_cancel = None;
@@ -414,17 +421,34 @@ impl AuroraApp {
                 Ok(report) => {
                     let applied = report.applied_count();
                     let total = report.results.len();
-                    let rolled_back = report.results.iter().filter(|item| item.state == game_data_artwork::InstallUpdateState::RolledBack).count();
-                    let rollback_failed = report.results.iter().filter(|item| item.state == game_data_artwork::InstallUpdateState::RollbackFailed).count();
+                    let rolled_back = report
+                        .results
+                        .iter()
+                        .filter(|item| {
+                            item.state == game_data_artwork::InstallUpdateState::RolledBack
+                        })
+                        .count();
+                    let rollback_failed = report
+                        .results
+                        .iter()
+                        .filter(|item| {
+                            item.state == game_data_artwork::InstallUpdateState::RollbackFailed
+                        })
+                        .count();
                     self.game_data_artwork_status = if report.succeeded() {
-                        format!("Applied artwork to all {total} installs for {}.", report.title_id)
+                        format!(
+                            "Applied artwork to all {total} installs for {}.",
+                            report.title_id
+                        )
                     } else {
                         format!("Applied to {applied}/{total} installs. Rolled back: {rolled_back}. Rollback failures: {rollback_failed}. Cancellation: {}.", report.cancelled)
                     };
                     self.game_data_artwork_last_report = Some(report);
                 }
                 Err(error) => {
-                    self.game_data_artwork_status = format!("Artwork update was not started or could not be completed: {error}");
+                    self.game_data_artwork_status = format!(
+                        "Artwork update was not started or could not be completed: {error}"
+                    );
                     self.game_data_artwork_last_report = None;
                 }
             }
@@ -437,11 +461,13 @@ impl AuroraApp {
             return;
         };
         let Some(kind) = artwork_kind_for_slot(self.selected_slot) else {
-            self.game_data_artwork_status = "The selected slot cannot be applied to GameData.".into();
+            self.game_data_artwork_status =
+                "The selected slot cannot be applied to GameData.".into();
             return;
         };
         if self.asset.is_none() {
-            self.game_data_artwork_status = "Open an asset file with an image in the selected slot first.".into();
+            self.game_data_artwork_status =
+                "Open an asset file with an image in the selected slot first.".into();
             return;
         }
         match game_data_artwork::plan_multi_install_artwork(
@@ -453,7 +479,8 @@ impl AuroraApp {
             Ok(plan) => {
                 self.game_data_artwork_pending = Some(plan);
                 self.game_data_artwork_last_report = None;
-                self.game_data_artwork_status = "Review the target installs before applying.".into();
+                self.game_data_artwork_status =
+                    "Review the target installs before applying.".into();
             }
             Err(error) => self.game_data_artwork_status = error,
         }
@@ -471,16 +498,14 @@ impl AuroraApp {
         let worker_cancelled = Arc::clone(&cancelled);
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            let result = game_data_artwork::apply_multi_install_artwork(
-                &plan,
-                &source,
-                &worker_cancelled,
-            );
+            let result =
+                game_data_artwork::apply_multi_install_artwork(&plan, &source, &worker_cancelled);
             let _ = sender.send(result);
         });
         self.game_data_artwork_rx = Some(receiver);
         self.game_data_artwork_cancel = Some(cancelled);
-        self.game_data_artwork_status = "Applying artwork to every matching install. You can request cancellation.".into();
+        self.game_data_artwork_status =
+            "Applying artwork to every matching install. You can request cancellation.".into();
         self.game_data_artwork_last_report = None;
     }
 
@@ -527,7 +552,8 @@ impl AuroraApp {
             });
         if dismiss {
             self.game_data_artwork_pending = None;
-            self.game_data_artwork_status = "Artwork update cancelled. No files were changed.".into();
+            self.game_data_artwork_status =
+                "Artwork update cancelled. No files were changed.".into();
         } else if apply {
             self.start_multi_install_artwork();
         }
@@ -686,7 +712,12 @@ impl AuroraApp {
                 self.asset_dirty = true;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = if was_resized {
-                    format!("Resized and encoded cover to {}x{} in slot {}.", image.width(), image.height(), self.selected_slot)
+                    format!(
+                        "Resized and encoded cover to {}x{} in slot {}.",
+                        image.width(),
+                        image.height(),
+                        self.selected_slot
+                    )
                 } else {
                     format!(
                         "Encoded {}x{} image into slot {}",
