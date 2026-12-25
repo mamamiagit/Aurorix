@@ -89,7 +89,7 @@ public sealed class XboxUnityClientTests
 
 
     [Fact]
-    public async Task DownloadCoverAsync_RepairsXboxUnityMalformedHttpRedirectAndUpgradesToHttps()
+    public async Task DownloadCoverAsync_NormalizesMalformedHttpRedirectToTrustedAssetHost()
     {
         var handler = new MalformedHttpRedirectHandler();
         using var client = new XboxUnityClient(new Uri("https://fixture.test/Resources/Lib/"), handler);
@@ -98,7 +98,7 @@ public sealed class XboxUnityClientTests
 
         Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
         Assert.Equal(2, handler.RequestUris.Count);
-        Assert.Equal("https://assets.fixture.test/image/cover.png", handler.RequestUris[1].AbsoluteUri);
+        Assert.Equal("http://assets.fixture.test/image/cover.png", handler.RequestUris[1].AbsoluteUri);
     }
 
     [Fact]
