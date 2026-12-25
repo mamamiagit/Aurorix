@@ -7,9 +7,30 @@ use aurora_core::{
 use eframe::egui;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver},
+    },
     thread,
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Creates a new backup filename for each database write instead of overwriting one
+/// fixed .bak file and silently discarding the previous recovery point.
+fn unique_database_backup_path(path: &Path) -> PathBuf {
+    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = BACKUP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(
+        "{file_name}.backup-{}-{timestamp}-{sequence}.bak",
+        std::process::id()
+    ))
+}
 
 enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
@@ -155,13 +176,18 @@ impl AuroraApp {
         else {
             return;
         };
-        let temp = path.with_extension("asset.tmp");
-        let result = std::fs::File::create(&temp)
-            .map_err(aurora_core::AssetError::from)
-            .and_then(|mut file| {
-                asset.write(&mut file)?;
-                file.sync_all().map_err(aurora_core::AssetError::from)
-            });
+        let (temp, mut file) = match create_temp_asset_file(&path) {
+            Ok(created) => created,
+            Err(error) => {
+                self.status = format!("Save failed: {error}");
+                return;
+            }
+        };
+        let result = asset
+            .write(&mut file)
+            .and_then(|()| file.sync_all().map_err(aurora_core::AssetError::from));
+        drop(file);
+
         match result {
             Ok(()) => match replace_file(&temp, &path) {
                 Ok(()) => {
@@ -187,8 +213,8 @@ impl AuroraApp {
         else {
             return;
         };
-        let image = match decode_image_path(&path) {
-            Ok(image) => image.to_rgba8(),
+        let image = match decode_image_path(&path).map(|image| image.to_rgba8()) {
+            Ok(image) => image,
             Err(error) => {
                 self.status = format!("Image import failed: {error}");
                 return;
@@ -252,7 +278,20 @@ impl AuroraApp {
         }
     }
 
+    fn block_if_online_request_running(&mut self) -> bool {
+        if self.online_rx.is_some() {
+            self.online_status =
+                "An online request is already running. Wait for it to finish.".into();
+            true
+        } else {
+            false
+        }
+    }
+
     fn start_online_lookup(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         self.clear_metadata_preview();
         self.game_info = None;
         let id = self.title_id.trim().to_owned();
@@ -269,6 +308,9 @@ impl AuroraApp {
     }
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         if self.asset.is_none() {
             self.online_status = "Open an asset file before downloading artwork.".into();
             return;
@@ -297,6 +339,9 @@ impl AuroraApp {
     }
 
     fn start_igdb_search(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         self.igdb_screenshots.clear();
         self.igdb_result_game_name = None;
         self.igdb_result_title_id = None;
@@ -318,6 +363,9 @@ impl AuroraApp {
     }
 
     fn start_igdb_download(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         if self.asset.is_none() {
             self.online_status = "Open an asset file before downloading a screenshot.".into();
             return;
@@ -362,6 +410,9 @@ impl AuroraApp {
     }
 
     fn start_xboxunity_icon_download(&mut self) {
+        if self.block_if_online_request_running() {
+            return;
+        }
         if self.asset.is_none() {
             self.online_status = "Open an asset file before downloading artwork.".into();
             return;
@@ -448,12 +499,12 @@ impl AuroraApp {
                     return;
                 }
                 match bytes {
-                    Some(bytes) => match decode_image_bytes(&bytes) {
+                    Some(bytes) => match decode_image_bytes(&bytes).map(|image| image.to_rgba8()) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
                                 match asset.replace_image(
                                     destination_slot,
-                                    &image.to_rgba8(),
+                                    &image,
                                     self.compression.texture_mode(),
                                 ) {
                                     Ok(()) => {
@@ -488,7 +539,11 @@ impl AuroraApp {
                 self.online_status = "Online request stopped unexpectedly.".into();
                 self.online_rx = None;
             }
-            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Empty) => {
+                // eframe may sleep while idle. Keep polling until the worker sends its result
+                // so completed network requests appear without requiring another user input.
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
         }
     }
 }
@@ -813,7 +868,7 @@ impl AuroraApp {
                 if let (Some(original), Some(current), Some(path)) = (
                     self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
                 ) {
-                    let backup_path = path.with_extension("db.bak");
+                    let backup_path = unique_database_backup_path(&path);
                     let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
                     match backup_result {
                         Ok(()) => {
@@ -872,7 +927,7 @@ impl AuroraApp {
             }
             if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
                 if let Some(path) = self.database_path.clone() {
-                    let backup_path = path.with_extension("db.bak");
+                    let backup_path = unique_database_backup_path(&path);
                     let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
                     match backup_result {
                         Ok(()) => {
@@ -941,6 +996,33 @@ fn slot_name(index: usize) -> &'static str {
     }
 }
 
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn create_temp_asset_file(destination: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    for _ in 0..100 {
+        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp_path = parent.join(format!(".aurorix-{}-{sequence}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => return Ok((temp_path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate a unique temporary asset file",
+    ))
+}
+
 #[cfg(windows)]
 fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -964,8 +1046,6 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
         fn MoveFileExW(existing_name: *const u16, new_name: *const u16, flags: u32) -> i32;
     }
 
-    // SAFETY: both pointers refer to live, NUL-terminated UTF-16 buffers for the duration of
-    // the call. MoveFileExW does not retain either pointer after it returns.
     let succeeded = unsafe {
         MoveFileExW(
             source_wide.as_ptr(),
@@ -985,18 +1065,87 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::rename(source, destination)
 }
 
-fn main() -> eframe::Result<()> {
-    eframe::run_native(
-        "Aurora Asset Tool",
-        eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
-    )
+#[cfg(test)]
+mod database_backup_path_tests {
+    use super::unique_database_backup_path;
+
+    #[test]
+    fn each_database_write_gets_a_new_backup_path() {
+        let root = std::env::temp_dir().join(format!(
+            "aurorix-database-backup-path-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let database = root.join("content.db");
+
+        let first = unique_database_backup_path(&database);
+        std::fs::write(&first, b"previous recovery point").unwrap();
+        let second = unique_database_backup_path(&database);
+
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"previous recovery point");
+        assert!(!second.exists());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod online_poll_tests {
+    use super::AuroraApp;
+    use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    fn pending_online_request_schedules_a_repaint() {
+        let mut app = AuroraApp::default();
+        let (_sender, receiver) = mpsc::channel();
+        app.online_rx = Some(receiver);
+
+        let context = eframe::egui::Context::default();
+        let output = context.run(eframe::egui::RawInput::default(), |context| {
+            app.poll_online(context);
+        });
+        let repaint_delay = output
+            .viewport_output
+            .get(&eframe::egui::ViewportId::ROOT)
+            .expect("root viewport output")
+            .repaint_delay;
+
+        assert!(repaint_delay <= Duration::from_millis(50));
+    }
 }
 
 #[cfg(test)]
 mod metadata_preview_tests {
     use super::AuroraApp;
     use aurora_core::database::MetadataChange;
+
+    #[test]
+    fn overlapping_online_requests_are_rejected_without_replacing_the_receiver() {
+        let mut app = AuroraApp::default();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.online_rx = Some(receiver);
+
+        assert!(app.block_if_online_request_running());
+        assert!(app.online_rx.is_some());
+        assert_eq!(
+            app.online_status,
+            "An online request is already running. Wait for it to finish."
+        );
+
+        drop(sender);
+    }
+
+    #[test]
+    fn online_request_guard_allows_a_request_when_idle() {
+        let mut app = AuroraApp::default();
+        assert!(!app.block_if_online_request_running());
+        assert!(app.online_rx.is_none());
+    }
 
     #[test]
     fn invalidating_preview_removes_changes_from_the_previous_context() {
@@ -1088,9 +1237,10 @@ mod artwork_result_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::replace_file;
+    use crate::{create_temp_asset_file, replace_file};
     use std::{
         fs,
+        io::Write,
         time::{SystemTime, UNIX_EPOCH},
     };
 
@@ -1125,6 +1275,36 @@ mod tests {
         );
         assert!(!source.exists(), "source should be moved");
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
+    }
+
+    #[test]
+    fn temp_asset_files_do_not_overwrite_existing_temp_files() {
+        let directory = std::env::temp_dir().join(format!(
+            "aurorix-temp-asset-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let destination = directory.join("game.asset");
+
+        let (first_path, mut first_file) = create_temp_asset_file(&destination).unwrap();
+        first_file.write_all(b"keep this temporary file").unwrap();
+        first_file.sync_all().unwrap();
+        drop(first_file);
+
+        let (second_path, second_file) = create_temp_asset_file(&destination).unwrap();
+        drop(second_file);
+
+        assert_ne!(first_path, second_path);
+        assert_eq!(
+            std::fs::read(&first_path).unwrap(),
+            b"keep this temporary file"
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

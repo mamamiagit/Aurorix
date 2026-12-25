@@ -1,5 +1,9 @@
 use crate::{AssetError, Result};
-use rusqlite::{params, types::ValueRef, Connection};
+use rusqlite::{
+    params,
+    types::{Value, ValueRef},
+    Connection, OpenFlags,
+};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -9,12 +13,23 @@ pub struct DatabaseColumn {
     pub not_null: bool,
     pub primary_key: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DatabaseValueType {
+    Null,
+    Integer,
+    Real,
+    Text,
+    Blob,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabasePage {
     pub columns: Vec<String>,
+    pub column_types: Vec<String>,
     pub row_ids: Vec<i64>,
     pub rows: Vec<Vec<Option<String>>>,
     pub blob_cells: Vec<Vec<bool>>,
+    pub value_types: Vec<Vec<DatabaseValueType>>,
     pub total_rows: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +54,10 @@ pub struct ContentDatabase {
 
 impl ContentDatabase {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let connection = Connection::open(path).map_err(db_error)?;
+        // Opening a missing content.db must fail instead of silently creating an empty database
+        // at the selected path.
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(db_error)?;
         connection
             .busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
@@ -106,6 +124,10 @@ impl ContentDatabase {
             .iter()
             .map(|column| column.name.clone())
             .collect::<Vec<_>>();
+        let column_types = columns
+            .iter()
+            .map(|column| column.data_type.clone())
+            .collect::<Vec<_>>();
         let mut statement = self
             .connection
             .prepare(&format!("SELECT rowid, * FROM {quoted} LIMIT ?1 OFFSET ?2"))
@@ -116,20 +138,30 @@ impl ContentDatabase {
                 let row_id = row.get::<_, i64>(0)?;
                 let mut values = Vec::with_capacity(width);
                 let mut blob_cells = Vec::with_capacity(width);
+                let mut value_types = Vec::with_capacity(width);
                 for index in 0..width {
-                    let (value, is_blob) = match row.get_ref(index + 1)? {
-                        ValueRef::Null => (None, false),
-                        ValueRef::Integer(v) => (Some(v.to_string()), false),
-                        ValueRef::Real(v) => (Some(v.to_string()), false),
-                        ValueRef::Text(v) => (Some(String::from_utf8_lossy(v).into_owned()), false),
-                        ValueRef::Blob(v) => {
-                            (Some(format!("<{} bytes of binary data>", v.len())), true)
+                    let (value, is_blob, value_type) = match row.get_ref(index + 1)? {
+                        ValueRef::Null => (None, false, DatabaseValueType::Null),
+                        ValueRef::Integer(v) => {
+                            (Some(v.to_string()), false, DatabaseValueType::Integer)
                         }
+                        ValueRef::Real(v) => (Some(v.to_string()), false, DatabaseValueType::Real),
+                        ValueRef::Text(v) => (
+                            Some(String::from_utf8_lossy(v).into_owned()),
+                            false,
+                            DatabaseValueType::Text,
+                        ),
+                        ValueRef::Blob(v) => (
+                            Some(format!("<{} bytes of binary data>", v.len())),
+                            true,
+                            DatabaseValueType::Blob,
+                        ),
                     };
                     values.push(value);
                     blob_cells.push(is_blob);
+                    value_types.push(value_type);
                 }
-                Ok((row_id, values, blob_cells))
+                Ok((row_id, values, blob_cells, value_types))
             })
             .map_err(db_error)?;
         let records = records
@@ -138,16 +170,20 @@ impl ContentDatabase {
         let mut row_ids = Vec::with_capacity(records.len());
         let mut rows = Vec::with_capacity(records.len());
         let mut blob_cells = Vec::with_capacity(records.len());
-        for (row_id, values, blobs) in records {
+        let mut value_types = Vec::with_capacity(records.len());
+        for (row_id, values, blobs, types) in records {
             row_ids.push(row_id);
             rows.push(values);
             blob_cells.push(blobs);
+            value_types.push(types);
         }
         Ok(DatabasePage {
             columns: names,
+            column_types,
             row_ids,
             rows,
             blob_cells,
+            value_types,
             total_rows,
         })
     }
@@ -161,11 +197,41 @@ impl ContentDatabase {
     ) -> Result<usize> {
         validate_identifier(table)?;
         if original.columns != current.columns
+            || original.column_types.len() != original.columns.len()
+            || current.column_types.len() != current.columns.len()
             || original.row_ids != current.row_ids
             || original.rows.len() != current.rows.len()
             || original.blob_cells != current.blob_cells
+            || original.column_types != current.column_types
+            || original.value_types != current.value_types
             || original.blob_cells.len() != original.rows.len()
             || current.blob_cells.len() != current.rows.len()
+            || original.value_types.len() != original.rows.len()
+            || current.value_types.len() != current.rows.len()
+            || original
+                .rows
+                .iter()
+                .any(|row| row.len() != original.columns.len())
+            || current
+                .rows
+                .iter()
+                .any(|row| row.len() != current.columns.len())
+            || original
+                .blob_cells
+                .iter()
+                .any(|row| row.len() != original.columns.len())
+            || current
+                .blob_cells
+                .iter()
+                .any(|row| row.len() != current.columns.len())
+            || original
+                .value_types
+                .iter()
+                .any(|row| row.len() != original.columns.len())
+            || current
+                .value_types
+                .iter()
+                .any(|row| row.len() != current.columns.len())
         {
             return Err(AssetError::Database(
                 "table snapshot does not match the loaded table".into(),
@@ -176,8 +242,8 @@ impl ContentDatabase {
         for (row_index, row_id) in current.row_ids.iter().enumerate() {
             let mut sets = Vec::new();
             let mut concurrency = Vec::new();
-            let mut values = Vec::<Option<String>>::new();
-            let mut original_values = Vec::<Option<String>>::new();
+            let mut values = Vec::<Value>::new();
+            let mut original_values = Vec::<Value>::new();
             for (column_index, column) in current.columns.iter().enumerate() {
                 let original_value = original.rows[row_index][column_index].clone();
                 let current_value = current.rows[row_index][column_index].clone();
@@ -189,13 +255,23 @@ impl ContentDatabase {
                         )));
                     }
                     sets.push(format!("{} = ?", quote_identifier(column)));
-                    values.push(current_value);
+                    values.push(cell_to_sql_value(
+                        current_value.as_deref(),
+                        original.value_types[row_index][column_index],
+                        &original.column_types[column_index],
+                        column,
+                    )?);
                 }
-                // Compare every non-binary column, not just edited cells, so an external
-                // change elsewhere in the row cannot be silently overwritten.
+                // Compare every non-binary column using its original SQLite storage class, not
+                // a textified value, so numeric values and concurrent edits remain intact.
                 if !is_blob {
                     concurrency.push(format!("{} IS ?", quote_identifier(column)));
-                    original_values.push(original_value);
+                    original_values.push(cell_to_sql_value(
+                        original_value.as_deref(),
+                        original.value_types[row_index][column_index],
+                        &original.column_types[column_index],
+                        column,
+                    )?);
                 }
             }
             if sets.is_empty() {
@@ -379,6 +455,81 @@ impl ContentDatabase {
     }
 }
 
+fn cell_to_sql_value(
+    value: Option<&str>,
+    original_type: DatabaseValueType,
+    declared_type: &str,
+    column: &str,
+) -> Result<Value> {
+    let Some(value) = value else {
+        return Ok(Value::Null);
+    };
+
+    let declared = declared_type.to_ascii_uppercase();
+    let parse_integer = || {
+        value.parse::<i64>().map(Value::Integer).map_err(|_| {
+            AssetError::Database(format!("column '{column}' requires a valid integer"))
+        })
+    };
+    let parse_real = || {
+        value
+            .parse::<f64>()
+            .map(Value::Real)
+            .map_err(|_| AssetError::Database(format!("column '{column}' requires a valid number")))
+    };
+
+    match original_type {
+        DatabaseValueType::Null => {
+            if declared.contains("INT") {
+                if value.is_empty() {
+                    Ok(Value::Null)
+                } else {
+                    parse_integer()
+                }
+            } else if declared.contains("REAL")
+                || declared.contains("FLOA")
+                || declared.contains("DOUB")
+            {
+                if value.is_empty() {
+                    Ok(Value::Null)
+                } else {
+                    parse_real()
+                }
+            } else if declared.contains("NUM") {
+                if value.is_empty() {
+                    Ok(Value::Null)
+                } else if let Ok(integer) = value.parse::<i64>() {
+                    Ok(Value::Integer(integer))
+                } else if let Ok(real) = value.parse::<f64>() {
+                    Ok(Value::Real(real))
+                } else {
+                    Ok(Value::Text(value.to_owned()))
+                }
+            } else {
+                Ok(Value::Text(value.to_owned()))
+            }
+        }
+        DatabaseValueType::Integer => {
+            if value.is_empty() {
+                Ok(Value::Null)
+            } else {
+                parse_integer()
+            }
+        }
+        DatabaseValueType::Real => {
+            if value.is_empty() {
+                Ok(Value::Null)
+            } else {
+                parse_real()
+            }
+        }
+        DatabaseValueType::Text => Ok(Value::Text(value.to_owned())),
+        DatabaseValueType::Blob => Err(AssetError::Database(format!(
+            "binary column '{column}' cannot be edited in the table grid"
+        ))),
+    }
+}
+
 fn metadata_value<'a>(m: &'a GameMetadata, field: &str) -> Option<&'a str> {
     match field {
         "TitleName" => m.title_name.as_deref(),
@@ -419,7 +570,11 @@ fn valid_iso_date(value: &str) -> bool {
 }
 
 fn parse_title_id(value: &str) -> Result<i64> {
-    let value = value.trim().trim_start_matches("0x");
+    let value = value.trim();
+    let value = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
     if value.len() != 8 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AssetError::Database(
             "Title ID must contain exactly eight hexadecimal characters".into(),
@@ -600,6 +755,140 @@ mod tests {
     }
 
     #[test]
+    fn table_save_rejects_malformed_page_row_shapes_without_panicking() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleName TEXT, Publisher TEXT);
+                     INSERT INTO ContentItems VALUES ('Original', 'Original publisher');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("ContentItems", 10, 0).unwrap();
+
+            let mut short_current_row = original.clone();
+            short_current_row.rows[0].pop();
+            assert!(database
+                .save_changes("ContentItems", &original, &short_current_row)
+                .is_err());
+
+            let mut short_original_row = original.clone();
+            short_original_row.rows[0].pop();
+            assert!(database
+                .save_changes("ContentItems", &short_original_row, &original)
+                .is_err());
+
+            let mut short_blob_flags = original.clone();
+            short_blob_flags.blob_cells[0].pop();
+            assert!(database
+                .save_changes("ContentItems", &original, &short_blob_flags)
+                .is_err());
+
+            let unchanged = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(unchanged.rows[0][0].as_deref(), Some("Original"));
+            assert_eq!(unchanged.rows[0][1].as_deref(), Some("Original publisher"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn opening_missing_database_does_not_create_an_empty_file() {
+        let path = fixture_path();
+        assert!(!path.exists());
+
+        assert!(ContentDatabase::open(&path).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn table_save_preserves_integer_real_text_and_null_storage_classes() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(
+                "CREATE TABLE TypedValues (IntegerValue INTEGER, RealValue REAL, TextValue TEXT, NullInteger INTEGER, BinaryValue BLOB);
+                 INSERT INTO TypedValues VALUES (7, 1.25, 'before', NULL, X'010203');"
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("TypedValues", 10, 0).unwrap();
+            assert_eq!(
+                original.value_types[0],
+                vec![
+                    DatabaseValueType::Integer,
+                    DatabaseValueType::Real,
+                    DatabaseValueType::Text,
+                    DatabaseValueType::Null,
+                    DatabaseValueType::Blob,
+                ]
+            );
+
+            let mut edited = original.clone();
+            edited.rows[0][0] = Some("8".into());
+            edited.rows[0][1] = Some("2.5".into());
+            edited.rows[0][2] = Some("after".into());
+            edited.rows[0][3] = Some("42".into());
+            assert_eq!(
+                database
+                    .save_changes("TypedValues", &original, &edited)
+                    .unwrap(),
+                1
+            );
+
+            let types: (String, String, String, String, String) = database.connection
+                .query_row(
+                    "SELECT typeof(IntegerValue), typeof(RealValue), typeof(TextValue), typeof(NullInteger), typeof(BinaryValue) FROM TypedValues",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                ).unwrap();
+            assert_eq!(
+                types,
+                (
+                    "integer".into(),
+                    "real".into(),
+                    "text".into(),
+                    "integer".into(),
+                    "blob".into()
+                )
+            );
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn table_save_rejects_invalid_numeric_edits_without_changing_the_row() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE TypedValues (IntegerValue INTEGER, RealValue REAL);
+                 INSERT INTO TypedValues VALUES (7, 1.25);",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("TypedValues", 10, 0).unwrap();
+            let mut edited = original.clone();
+            edited.rows[0][0] = Some("not an integer".into());
+            assert!(database
+                .save_changes("TypedValues", &original, &edited)
+                .is_err());
+
+            let saved = database.page("TypedValues", 10, 0).unwrap();
+            assert_eq!(saved.rows[0][0].as_deref(), Some("7"));
+            assert_eq!(saved.rows[0][1].as_deref(), Some("1.25"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn text_values_matching_blob_display_are_still_editable() {
         let path = fixture_path();
         {
@@ -641,6 +930,12 @@ mod tests {
         assert!(!valid_iso_date("2025-02-29"));
         assert!(!valid_iso_date("2025-13-01"));
         assert!(!valid_iso_date("11/22/2005"));
+    }
+
+    #[test]
+    fn accepts_lowercase_and_uppercase_hex_prefixes() {
+        assert_eq!(parse_title_id("0x4D5307E6").unwrap(), 1_297_287_142);
+        assert_eq!(parse_title_id("0X4D5307E6").unwrap(), 1_297_287_142);
     }
 
     #[test]
