@@ -145,10 +145,10 @@ public sealed class XboxUnityClientTests
             CancellationToken cancellationToken)
         {
             string covers = string.Join(",", Enumerable.Range(1, 150)
-                .Select(index => $"{{""CoverID"":""{index}""}}"));
+                .Select(index => $"{{\"CoverID\":\"{index}\"}}"));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent($"{{""Covers"":[{covers}]}}")
+                Content = new StringContent($"{{\"Covers\":[{covers}]}}")
             });
         }
     }
