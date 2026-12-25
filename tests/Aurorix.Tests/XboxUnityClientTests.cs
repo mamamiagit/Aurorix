@@ -152,6 +152,157 @@ public sealed class XboxUnityClientTests
         Assert.Equal(0, handler.RequestCount);
     }
 
+
+    [Fact]
+    public async Task GetArchiveCoversAsync_ParsesMatchingNumericDirectoryEntries()
+    {
+        var handler = new ArchiveListingHandler(
+            "<html><a href=\\"../\\">../</a><a href=\\"225/\\">225/</a><a href=\\"226/\\">226/</a><a href=\\"bad/\\">bad/</a><a href=\\"227/\\">not-227/</a></html>");
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/Resources/Lib/"),
+            handler,
+            archiveBaseUri: new Uri("https://archive.fixture.test/covers/"));
+
+        var covers = await client.GetArchiveCoversAsync("5343080B");
+
+        Assert.Equal(new[] { "225", "226" }, covers.Select(cover => cover.CoverId));
+        Assert.All(covers, cover => Assert.True(cover.IsArchive));
+        Assert.Equal(
+            "https://archive.fixture.test/covers/5343080B/225/boxart.png",
+            covers[0].ImageUrl);
+    }
+
+    [Fact]
+    public async Task GetCoversWithFallbackAsync_UsesArchiveWhenXboxUnityImageCdnReturns520()
+    {
+        var handler = new XboxUnityArchiveFallbackHandler();
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/Resources/Lib/"),
+            handler,
+            archiveBaseUri: new Uri("https://archive.fixture.test/covers/"));
+
+        var result = await client.GetCoversWithFallbackAsync("5343080B");
+
+        Assert.True(result.UsedArchive);
+        Assert.Single(result.Covers);
+        Assert.Equal("225", result.Covers[0].CoverId);
+        Assert.True(result.Covers[0].IsArchive);
+        Assert.Equal(
+            "https://archive.fixture.test/covers/5343080B/225/boxart.png",
+            result.Covers[0].ImageUrl);
+        Assert.Contains(handler.RequestUris, uri => uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal));
+        Assert.Contains(handler.RequestUris, uri => uri.AbsolutePath.EndsWith("/covers/5343080B/225/boxart.png", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GetArchiveCoversAsync_FollowsArchiveSubdomainRedirects()
+    {
+        var handler = new ArchiveRedirectHandler();
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/Resources/Lib/"),
+            handler,
+            archiveBaseUri: new Uri("https://archive.fixture.test/covers/"));
+
+        var covers = await client.GetArchiveCoversAsync("5343080B");
+
+        Assert.Single(covers);
+        Assert.Equal(2, handler.RequestUris.Count);
+        Assert.Equal("https://cdn.archive.fixture.test/covers/5343080B/", handler.RequestUris[1].AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task DownloadCoverAsync_RejectsArchiveImageUrlsOutsideConfiguredHost()
+    {
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/Resources/Lib/"),
+            new RecordingHandler(),
+            archiveBaseUri: new Uri("https://archive.fixture.test/covers/"));
+
+        var cover = new CoverInfo("225", 0, false, "Internet Archive", 0, "", IsArchive: true,
+            ImageUrl: "https://untrusted.example/cover.png");
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.DownloadCoverAsync(cover, "large"));
+    }
+
+
+    private sealed class ArchiveListingHandler(string html) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(html)
+            });
+    }
+
+    private sealed class XboxUnityArchiveFallbackHandler : HttpMessageHandler
+    {
+        public List<Uri> RequestUris { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Uri uri = request.RequestUri!;
+            RequestUris.Add(uri);
+
+            if (uri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"Covers":[{"CoverID":"5514","Rating":"5","Official":"1"}]}""")
+                });
+            }
+
+            if (uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage((HttpStatusCode)520));
+
+            if (uri.AbsolutePath.EndsWith("/covers/5343080B/", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html><a href=\\"225/\\">225/</a></html>")
+                });
+            }
+
+            if (uri.AbsolutePath.EndsWith("/covers/5343080B/225/boxart.png", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([1, 2, 3])
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    private sealed class ArchiveRedirectHandler : HttpMessageHandler
+    {
+        public List<Uri> RequestUris { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestUris.Add(request.RequestUri!);
+            if (RequestUris.Count == 1)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri(
+                    "https://cdn.archive.fixture.test/covers/5343080B/",
+                    UriKind.Absolute);
+                return Task.FromResult(redirect);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html><a href=\\"225/\\">225/</a></html>")
+            });
+        }
+    }
+
     private sealed class ManyCoversHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
