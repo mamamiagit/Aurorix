@@ -1817,7 +1817,8 @@ public sealed partial class MainForm : Form
         _slidePreview.Image = null;
         previousSlideImage?.Dispose();
         ClearSidebarThumbnails();
-        _slideCounterLabel.Text = "Searching...";
+        // Keep progress in the single status line below. The counter is reserved for results.
+        _slideCounterLabel.Text = "No covers loaded";
         _slideCaptionLabel.Text = "";
         _slidePrevButton.Enabled = false;
         _slideNextButton.Enabled = false;
@@ -1882,7 +1883,7 @@ public sealed partial class MainForm : Form
                 BorderStyle = BorderStyle.FixedSingle,
                 Margin = new Padding(4),
                 Cursor = Cursors.Hand,
-                BackColor = Color.WhiteSmoke,
+                BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke,
             };
             var tip = new ToolTip();
             thumb.Disposed += (_, _) => tip.Dispose();
@@ -1933,9 +1934,16 @@ public sealed partial class MainForm : Form
             box.Image = image;
             previous?.Dispose();
         }
-        catch
+        catch (Exception ex)
         {
-            // leave the thumbnail blank on failure; it's still clickable
+            // Keep failed previews visibly integrated with the active theme and expose the
+            // failure on hover instead of leaving a bright, unexplained white placeholder.
+            if (!IsDisposed && !box.IsDisposed)
+            {
+                box.BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke;
+                box.AccessibleDescription = $"Cover thumbnail unavailable: {ex.Message}";
+                _tooltips.SetToolTip(box, box.AccessibleDescription);
+            }
         }
         finally
         {
@@ -1982,7 +1990,12 @@ public sealed partial class MainForm : Form
         catch (Exception ex)
         {
             if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed)
-                _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
+            {
+                _slidePreview.BackColor = _darkMode ? Color.FromArgb(10, 10, 11) : Color.WhiteSmoke;
+                _onlineStatusLabel.Text = ex is UriFormatException
+                    ? $"XboxUnity returned an invalid image URL or redirect for cover {cover.CoverId}. The provider response needs correction."
+                    : $"Failed to load cover {cover.CoverId}: {ex.Message}";
+            }
         }
     }
 
