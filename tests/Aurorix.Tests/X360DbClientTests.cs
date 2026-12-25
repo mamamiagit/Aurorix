@@ -170,6 +170,33 @@ public sealed class X360DbClientTests
         Assert.Equal("Fallback title", result!.TitleFull);
     }
 
+
+    [Fact]
+    public async Task GetGameInfoAsync_FallsBackWhenPrimaryMetadataHasInvalidShape()
+    {
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                if (request.RequestUri!.Host == "fixture-primary.test")
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"title":"not an object"}""")
+                    };
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":{"full":"Valid fallback"}}""")
+                };
+            }));
+
+        var result = await client.GetGameInfoAsync("4D5307E6");
+
+        Assert.NotNull(result);
+        Assert.Equal("Valid fallback", result!.TitleFull);
+    }
+
     [Fact]
     public async Task GetGameInfoAsync_FallsBackAfterPrimaryTimeout()
     {
