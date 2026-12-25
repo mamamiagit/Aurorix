@@ -38,7 +38,7 @@ fn unique_database_backup_path(path: &Path) -> PathBuf {
 }
 
 enum OnlineResult {
-    Info(Box<Option<GameInfo>>, String),
+    Info(Box<Option<GameInfo>>, GameMetadata, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
 }
@@ -56,13 +56,13 @@ fn run_online_operation<F>(
     operation: F,
 ) -> std::result::Result<OnlineResult, String>
 where
-    F: FnOnce() -> std::result::Result<OnlineResult, String>,
+    F: FnOnce(&AtomicBool) -> std::result::Result<OnlineResult, String>,
 {
     if cancelled.load(Ordering::Acquire) {
         return Err("Online request cancelled before it started.".into());
     }
 
-    let result = operation();
+    let result = operation(cancelled);
     if cancelled.load(Ordering::Acquire) {
         return Err("Online request cancelled. The active network operation has finished.".into());
     }
@@ -76,7 +76,7 @@ fn spawn_online_worker<F>(
     Arc<AtomicBool>,
 )
 where
-    F: FnOnce() -> std::result::Result<OnlineResult, String> + Send + 'static,
+    F: FnOnce(&AtomicBool) -> std::result::Result<OnlineResult, String> + Send + 'static,
 {
     let cancelled = Arc::new(AtomicBool::new(false));
     let worker_cancelled = Arc::clone(&cancelled);
@@ -118,6 +118,7 @@ struct AuroraApp {
     metadata: GameMetadata,
     metadata_preview: Vec<aurora_core::database::MetadataChange>,
     game_info: Option<GameInfo>,
+    online_metadata: Option<GameMetadata>,
     online_status: String,
     igdb_client_id: String,
     igdb_client_secret: String,
@@ -605,16 +606,40 @@ impl AuroraApp {
         }
         self.clear_metadata_preview();
         self.game_info = None;
+        self.online_metadata = None;
         let id = self.title_id.trim().to_owned();
-        let (rx, cancel) = spawn_online_worker(move || {
-            X360DbClient::new()
-                .and_then(|client| client.get_game_info(&id))
-                .map(|info| OnlineResult::Info(Box::new(info), id.clone()))
-                .map_err(|error| error.to_string())
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
+            let original_result = OriginalXboxClient::new()
+                .and_then(|client| client.get_game_info(&id, cancelled));
+            let original_error = original_result.as_ref().err().map(ToString::to_string);
+            let original = original_result.ok().flatten();
+
+            let fallback_result = if aurora_core::original_xbox::should_query_x360db_fallback(original.as_ref()) {
+                X360DbClient::new().and_then(|client| client.get_game_info(&id))
+            } else {
+                Ok(None)
+            };
+            let fallback_error = fallback_result.as_ref().err().map(ToString::to_string);
+            let fallback = fallback_result.ok().flatten();
+
+            if original.is_none() && fallback.is_none() {
+                let reason = original_error
+                    .or(fallback_error)
+                    .unwrap_or_else(|| "No exact Original Xbox or x360db match was found.".into());
+                return Err(reason);
+            }
+
+            let merged = aurora_core::original_xbox::merge_metadata(
+                &id,
+                original.as_ref(),
+                fallback.as_ref(),
+            )
+            .map_err(|error| error.to_string())?;
+            Ok(OnlineResult::Info(Box::new(fallback), merged, id.clone()))
         });
         self.online_rx = Some(rx);
         self.online_cancel = Some(cancel);
-        self.online_status = "Searching x360db...".into();
+        self.online_status = "Searching MobCat and the synopsis workbook, then supplementing missing fields and LiveRating from x360db...".into();
     }
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
@@ -758,7 +783,7 @@ impl AuroraApp {
             return;
         }
         match received {
-            Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
+            Ok(Ok(OnlineResult::Info(info, merged, request_title_id))) => {
                 self.online_rx = None;
                 self.online_cancel = None;
                 if !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
@@ -767,21 +792,14 @@ impl AuroraApp {
                 }
                 self.clear_metadata_preview();
                 self.game_info = *info;
-                if let Some(info) = &self.game_info {
-                    self.metadata = GameMetadata {
-                        title_name: info.title.clone(),
-                        description: info.description.clone(),
-                        publisher: info.publisher.clone(),
-                        developer: info.developer.clone(),
-                        release_date: info.release_date.clone(),
-                    };
-                    self.online_status =
-                        format!("Found {}", info.title.as_deref().unwrap_or(&info.title_id));
+                self.metadata = merged.clone();
+                self.online_metadata = Some(merged.clone());
+                let title = merged.title_name.as_deref().unwrap_or(&request_title_id);
+                self.online_status = if merged.live_rating.is_some() {
+                    format!("Found Original Xbox metadata for {title}, with x360db LiveRating.")
                 } else {
-                    self.online_status = "No matching game found in x360db.".into();
-                }
-                self.online_rx = None;
-                self.online_cancel = None;
+                    format!("Found Original Xbox metadata for {title}. No valid x360db LiveRating was available.")
+                };
             }
             Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
                 self.online_rx = None;
@@ -1266,15 +1284,16 @@ impl AuroraApp {
                 metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed();
                 if ui.button("Look up online metadata").clicked() { self.start_online_lookup(); }
             });
-            if let Some(info) = self.game_info.as_ref()
-                .filter(|info| info.title_id.eq_ignore_ascii_case(self.title_id.trim())) {
-                ui.label(format!("Online result: {}", info.title.as_deref().unwrap_or(&info.title_id)));
-                if ui.button("Load online result into fields").clicked() {
-                    self.metadata = GameMetadata {
-                        title_name: info.title.clone(), description: info.description.clone(),
-                        publisher: info.publisher.clone(), developer: info.developer.clone(),
-                        release_date: info.release_date.clone(),
-                    };
+            if let Some(merged) = self.online_metadata.as_ref() {
+                ui.label(format!(
+                    "Merged provider result: {}",
+                    merged.title_name.as_deref().unwrap_or(self.title_id.trim())
+                ));
+                if let Some(rating) = merged.live_rating {
+                    ui.label(format!("x360db LiveRating: {rating:.2}"));
+                }
+                if ui.button("Reload merged online metadata").clicked() {
+                    self.metadata = merged.clone();
                     self.metadata_preview.clear();
                 }
             }
@@ -1303,7 +1322,7 @@ impl AuroraApp {
                     match backup_result {
                         Ok(()) => {
                             let update_result = self.database.as_mut().expect("database is open")
-                                .apply_metadata(&self.title_id, &self.metadata);
+                                .apply_preview_changes(&self.title_id, &self.metadata_preview);
                             match update_result {
                                 Ok(count) => {
                                     self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
