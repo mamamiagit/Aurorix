@@ -159,7 +159,7 @@ public sealed class XboxUnityClientTests
     public async Task GetArchiveCoversAsync_ParsesMatchingNumericDirectoryEntries()
     {
         var handler = new ArchiveListingHandler(
-            "<html><a href=\\"../\\">../</a><a href=\\"225/\\">225/</a><a href=\\"226/\\">226/</a><a href=\\"bad/\\">bad/</a><a href=\\"227/\\">not-227/</a></html>");
+            """<html><a href="../">../</a><a href="225/">225/</a><a href="226/">226/</a><a href="bad/">bad/</a><a href="227/">not-227/</a></html>""");
         using var client = new XboxUnityClient(
             new Uri("https://fixture.test/Resources/Lib/"),
             handler,
@@ -272,7 +272,7 @@ public sealed class XboxUnityClientTests
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("<html><a href=\\"225/\\">225/</a></html>")
+                    Content = new StringContent("""<html><a href="225/">225/</a></html>""")
                 });
             }
 
@@ -308,7 +308,7 @@ public sealed class XboxUnityClientTests
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("<html><a href=\\"225/\\">225/</a></html>")
+                Content = new StringContent("""<html><a href="225/">225/</a></html>""")
             });
         }
     }
