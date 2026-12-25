@@ -2817,7 +2817,8 @@ public sealed partial class MainForm : Form
             string backupPath = await Task.Run(() => ContentDbUpdater.BackupDatabase(dbPath));
 
             _toolsStatusLabel.Text = "Writing changes...";
-            int rows = await Task.Run(() => ContentDbUpdater.ApplyPreviewBatch(dbPath, changes, createBackup: false));
+            int rows = await Task.Run(() => ContentDbUpdater.ApplyPreviewBatch(dbPath, changes, createBackup: false,
+                hexTitleIdsForCount: items.Select(item => item.HexTitleId).ToList()));
 
             _toolsStatusLabel.Text = $"Updated {changes.Count} game(s) ({rows} row(s)) in content.db.";
             MessageBox.Show(this,
