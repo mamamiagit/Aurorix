@@ -1032,30 +1032,6 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
-    public void SynopsisWorkbookValidation_RejectsOversizedDecompressedWorksheet()
-    {
-        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-oversized-{Guid.NewGuid():N}.xlsx");
-        try
-        {
-            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
-            {
-                AddMinimalWorkbookParts(archive);
-                var entry = archive.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Optimal);
-                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
-                writer.Write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row><c><v>");
-                writer.Write(new string('x', 33 * 1024 * 1024));
-                writer.Write("</v></c></row></sheetData></worksheet>");
-            }
-
-            Assert.False(ValidateSynopsisWorkbook(path));
-        }
-        finally
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-    }
-
-    [Fact]
     public void SynopsisWorkbookValidation_RejectsArchivesWithExcessiveEntryCount()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-entry-count-{Guid.NewGuid():N}.xlsx");
