@@ -235,7 +235,7 @@ public sealed class AssetFilePersistenceTests : IDisposable
         BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(0, 4), 0x52584541);
         BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(4, 4), 1);
         BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8, 4), (uint)populatedSlots);
-        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(12, 4), (uint)((1 << populatedSlots) - 1));
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(12, 4), (uint)((1 << populatedSlots) - 1) | 0x80000000u);
 
         for (int slot = 0; slot < populatedSlots; slot++)
         {
