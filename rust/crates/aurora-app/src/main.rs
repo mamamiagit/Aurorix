@@ -433,7 +433,7 @@ impl AuroraApp {
                         .count();
                     self.game_data_artwork_status = if report.succeeded() {
                         format!(
-                            "Applied artwork to all {total} installs for {}",
+                            "Applied artwork to all {total} installs for {}.",
                             report.title_id
                         )
                     } else {
