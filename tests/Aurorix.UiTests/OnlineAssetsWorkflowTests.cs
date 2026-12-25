@@ -80,6 +80,7 @@ public sealed class OnlineAssetsWorkflowTests
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
+        startInfo.Environment["AURORIX_UI_TEST_ARCHIVE_BASE_URL"] = fixtureServer.ArchiveBaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_X360DB_BASE_URL"] = fixtureServer.BaseUri.ToString();
 
         using var process = Process.Start(startInfo)
@@ -627,6 +628,7 @@ public sealed class OnlineAssetsWorkflowTests
         }
 
         public Uri BaseUri { get; }
+        public Uri ArchiveBaseUri => new(BaseUri, "/archive/");
         public string[] Requests => _requests.ToArray();
         public string[] ServerErrors => _serverErrors.ToArray();
 
@@ -671,7 +673,14 @@ public sealed class OnlineAssetsWorkflowTests
                         int statusCode = 200;
                         string statusText = "OK";
 
-                        if (requestUri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.OrdinalIgnoreCase))
+                        if (requestUri.AbsolutePath.StartsWith("/archive/", StringComparison.OrdinalIgnoreCase))
+                        {
+                            statusCode = 404;
+                            statusText = "Not Found";
+                            body = [];
+                            contentType = "text/html";
+                        }
+                        else if (requestUri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.OrdinalIgnoreCase))
                         {
                             if (!string.Equals(GetQueryValue(requestUri, "titleid"), "12345678", StringComparison.OrdinalIgnoreCase))
                             {
