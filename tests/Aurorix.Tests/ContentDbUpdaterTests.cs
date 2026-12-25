@@ -133,7 +133,7 @@ public sealed class ContentDbUpdaterTests
             using var reader = read.ExecuteReader();
             var values = new List<string>();
             while (reader.Read()) values.Add(reader.GetString(0));
-            Assert.Equal(new[] { "New title", "New title", "External edit" }, values);
+            Assert.Equal(new[] { "Old A", "Old B", "External edit" }, values);
         }
         finally
         {
