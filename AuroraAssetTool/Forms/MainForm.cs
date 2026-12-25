@@ -1844,7 +1844,9 @@ public sealed partial class MainForm : Form
                 _slideCounterLabel.Text = "Search cancelled";
                 return;
             }
-            _onlineStatusLabel.Text = $"Search failed: {ex.Message} (XboxUnity may be down right now - try again later)";
+            _onlineStatusLabel.Text = ex is OperationCanceledException
+                ? "XboxUnity cover search timed out after 60 seconds. Check your connection and try again."
+                : $"Search failed: {ex.Message}";
             _slideCounterLabel.Text = "Search failed";
         }
     }
