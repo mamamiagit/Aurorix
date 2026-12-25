@@ -98,55 +98,19 @@ public static class ContentDbUpdater
         string? titleName, string? description, string? publisher, string? developer, string? releaseDate,
         double? metadataLiveRating = null, int? metadataLiveRaters = null)
     {
-        long titleId = HexTitleIdToDecimal(hexTitleId);
         var previewChanges = PreviewChanges(databasePath, hexTitleId, titleName, description, publisher, developer, releaseDate,
             metadataLiveRating, metadataLiveRaters);
         if (previewChanges.Count == 0)
             return 0;
 
         BackupDatabase(databasePath);
-        int totalUpdated = 0;
-
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
         using var transaction = connection.BeginTransaction();
-        ValidatePreviewChanges(connection, transaction, previewChanges);
 
-        foreach (string table in TablesWithMetadata)
-        {
-            if (!TableExists(connection, table)) continue;
-            using var cmd = connection.CreateCommand();
-            cmd.Transaction = transaction;
-
-            var setClauses = new List<string>();
-            void AddSet(string column, object? value)
-            {
-                if (value is null || value is string text && string.IsNullOrWhiteSpace(text)) return;
-                setClauses.Add($"{column} = @{column}");
-                cmd.Parameters.AddWithValue($"@{column}", value);
-            }
-
-            AddSet("TitleName", titleName);
-            AddSet("Description", description);
-            AddSet("Publisher", publisher);
-            AddSet("Developer", developer);
-            AddSet("ReleaseDate", releaseDate);
-            var columns = GetTableColumns(connection, table);
-            if (columns.Contains("LiveRating") && metadataLiveRating is not null)
-                AddSet("LiveRating", metadataLiveRating.Value);
-            if (columns.Contains("LiveRaters") && metadataLiveRaters is not null)
-                AddSet("LiveRaters", metadataLiveRaters.Value);
-
-            if (setClauses.Count == 0) continue;
-
-            cmd.CommandText = $"UPDATE \"{table}\" SET {string.Join(", ", setClauses)} WHERE TitleId = @titleId";
-            cmd.Parameters.AddWithValue("@titleId", titleId);
-
-            totalUpdated += cmd.ExecuteNonQuery();
-        }
-
+        int updatedRows = ApplyPreviewChanges(connection, transaction, previewChanges);
         transaction.Commit();
-        return totalUpdated;
+        return updatedRows;
     }
 
     // ---------------- Batch (all games at once) ----------------
@@ -155,7 +119,12 @@ public static class ContentDbUpdater
     // one connection, and ApplyBatch writes everything in ONE transaction so a failure part-way
     // through leaves content.db exactly as it was.
 
-    private static void ValidatePreviewChanges(
+    /// <summary>
+    /// Applies only the cells represented by the preview. Each UPDATE includes the original
+    /// value in its WHERE clause, so a concurrent edit after preview creation is detected
+    /// atomically with the write rather than checked in a separate query.
+    /// </summary>
+    private static int ApplyPreviewChanges(
         SqliteConnection connection,
         SqliteTransaction transaction,
         IReadOnlyCollection<ContentDbFieldChange> changes)
@@ -165,6 +134,7 @@ public static class ContentDbUpdater
             "TitleName", "Description", "Publisher", "Developer", "ReleaseDate",
             "LiveRating", "LiveRaters"
         };
+        var updatedRows = new HashSet<(string Table, long RowId)>();
 
         foreach (var change in changes)
         {
@@ -172,23 +142,22 @@ public static class ContentDbUpdater
                 !TablesWithMetadata.Contains(table) || !allowedFields.Contains(change.Field))
                 throw new InvalidOperationException("The metadata preview contains an invalid row or field reference. Rebuild the preview before applying changes.");
 
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
             string quotedTable = $"\"{table.Replace("\"", "\"\"")}\"";
             string quotedField = $"\"{change.Field.Replace("\"", "\"\"")}\"";
-            command.CommandText = $"SELECT {quotedField} FROM {quotedTable} WHERE rowid = @rowId";
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"UPDATE {quotedTable} SET {quotedField} = @newValue WHERE rowid = @rowId AND {quotedField} IS @oldValue";
+            command.Parameters.AddWithValue("@newValue", change.NewValue ?? (object)DBNull.Value);
             command.Parameters.AddWithValue("@rowId", rowId);
+            command.Parameters.AddWithValue("@oldValue", change.OldValue ?? (object)DBNull.Value);
 
-            using var reader = command.ExecuteReader();
-            if (!reader.Read())
-                throw new InvalidOperationException($"The metadata preview is stale: row {rowId} in '{table}' no longer exists. Rebuild the preview.");
+            if (command.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException($"The metadata preview is stale: '{change.Field}' in row {rowId} of '{table}' changed after the preview was created. No metadata changes were committed. Rebuild the preview.");
 
-            string? currentValue = reader.IsDBNull(0)
-                ? null
-                : Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
-            if (!string.Equals(currentValue, change.OldValue, StringComparison.Ordinal))
-                throw new InvalidOperationException($"The metadata preview is stale: '{change.Field}' in row {rowId} of '{table}' changed after the preview was created. Rebuild the preview before applying changes.");
+            updatedRows.Add((table, rowId));
         }
+
+        return updatedRows.Count;
     }
 
     private static bool TableExists(SqliteConnection connection, string table)
@@ -326,57 +295,21 @@ public static class ContentDbUpdater
         var batchItems = items.ToList();
         if (batchItems.Count == 0)
             return 0;
-        var previewBatch = PreviewBatch(databasePath, batchItems);
-        if (previewBatch.Count == 0)
+
+        var previewChanges = PreviewBatch(databasePath, batchItems)
+            .SelectMany(item => item.Changes)
+            .ToList();
+        if (previewChanges.Count == 0)
             return 0;
 
         BackupDatabase(databasePath);
-        int totalUpdated = 0;
-
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
-        var tables = TablesWithMetadata.Where(t => TableExists(connection, t)).ToList();
         using var transaction = connection.BeginTransaction();
-        ValidatePreviewChanges(connection, transaction, previewBatch.SelectMany(item => item.Changes).ToList());
 
-        foreach (var item in batchItems)
-        {
-            long titleId = HexTitleIdToDecimal(item.HexTitleId);
-
-            foreach (string table in tables)
-            {
-                using var cmd = connection.CreateCommand();
-                cmd.Transaction = transaction;
-
-                var setClauses = new List<string>();
-                void AddSet(string column, object? value)
-                {
-                    if (value is null || value is string text && string.IsNullOrWhiteSpace(text)) return;
-                    setClauses.Add($"{column} = @{column}");
-                    cmd.Parameters.AddWithValue($"@{column}", value);
-                }
-
-                AddSet("TitleName", item.Metadata.TitleName);
-                AddSet("Description", item.Metadata.Description);
-                AddSet("Publisher", item.Metadata.Publisher);
-                AddSet("Developer", item.Metadata.Developer);
-                AddSet("ReleaseDate", item.Metadata.ReleaseDate);
-                var columns = GetTableColumns(connection, table);
-                if (columns.Contains("LiveRating") && item.Metadata.LiveRating is not null)
-                    AddSet("LiveRating", item.Metadata.LiveRating.Value);
-                if (columns.Contains("LiveRaters") && item.Metadata.LiveRaters is not null)
-                    AddSet("LiveRaters", item.Metadata.LiveRaters.Value);
-
-                if (setClauses.Count == 0) continue;
-
-                cmd.CommandText = $"UPDATE \"{table}\" SET {string.Join(", ", setClauses)} WHERE TitleId = @titleId";
-                cmd.Parameters.AddWithValue("@titleId", titleId);
-                totalUpdated += cmd.ExecuteNonQuery();
-            }
-        }
-
+        int updatedRows = ApplyPreviewChanges(connection, transaction, previewChanges);
         transaction.Commit();
-        return totalUpdated;
+        return updatedRows;
     }
 
     /// <summary>Saves a full copy of the database next to it (content.backup-yyyyMMdd-HHmmss.db)
