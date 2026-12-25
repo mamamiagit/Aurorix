@@ -99,8 +99,9 @@ public static class ContentDbUpdater
         double? metadataLiveRating = null, int? metadataLiveRaters = null)
     {
         long titleId = HexTitleIdToDecimal(hexTitleId);
-        if (PreviewChanges(databasePath, hexTitleId, titleName, description, publisher, developer, releaseDate,
-            metadataLiveRating, metadataLiveRaters).Count == 0)
+        var previewChanges = PreviewChanges(databasePath, hexTitleId, titleName, description, publisher, developer, releaseDate,
+            metadataLiveRating, metadataLiveRaters);
+        if (previewChanges.Count == 0)
             return 0;
 
         BackupDatabase(databasePath);
@@ -109,6 +110,7 @@ public static class ContentDbUpdater
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
         using var transaction = connection.BeginTransaction();
+        ValidatePreviewChanges(connection, transaction, previewChanges);
 
         foreach (string table in TablesWithMetadata)
         {
@@ -152,6 +154,42 @@ public static class ContentDbUpdater
     // rows, only non-empty incoming values, never blank a field) - they just do many games on
     // one connection, and ApplyBatch writes everything in ONE transaction so a failure part-way
     // through leaves content.db exactly as it was.
+
+    private static void ValidatePreviewChanges(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        IReadOnlyCollection<ContentDbFieldChange> changes)
+    {
+        var allowedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "TitleName", "Description", "Publisher", "Developer", "ReleaseDate",
+            "LiveRating", "LiveRaters"
+        };
+
+        foreach (var change in changes)
+        {
+            if (change.Table is not string table || change.RowId is not long rowId ||
+                !TablesWithMetadata.Contains(table) || !allowedFields.Contains(change.Field))
+                throw new InvalidOperationException("The metadata preview contains an invalid row or field reference. Rebuild the preview before applying changes.");
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            string quotedTable = $"\"{table.Replace("\"", "\"\"")}\"";
+            string quotedField = $"\"{change.Field.Replace("\"", "\"\"")}\"";
+            command.CommandText = $"SELECT {quotedField} FROM {quotedTable} WHERE rowid = @rowId";
+            command.Parameters.AddWithValue("@rowId", rowId);
+
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+                throw new InvalidOperationException($"The metadata preview is stale: row {rowId} in '{table}' no longer exists. Rebuild the preview.");
+
+            string? currentValue = reader.IsDBNull(0)
+                ? null
+                : Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
+            if (!string.Equals(currentValue, change.OldValue, StringComparison.Ordinal))
+                throw new InvalidOperationException($"The metadata preview is stale: '{change.Field}' in row {rowId} of '{table}' changed after the preview was created. Rebuild the preview before applying changes.");
+        }
+    }
 
     private static bool TableExists(SqliteConnection connection, string table)
     {
@@ -286,7 +324,10 @@ public static class ContentDbUpdater
     public static int ApplyBatch(string databasePath, IEnumerable<ContentDbBatchItem> items)
     {
         var batchItems = items.ToList();
-        if (batchItems.Count == 0 || PreviewBatch(databasePath, batchItems).Count == 0)
+        if (batchItems.Count == 0)
+            return 0;
+        var previewBatch = PreviewBatch(databasePath, batchItems);
+        if (previewBatch.Count == 0)
             return 0;
 
         BackupDatabase(databasePath);
@@ -296,6 +337,7 @@ public static class ContentDbUpdater
         connection.Open();
         var tables = TablesWithMetadata.Where(t => TableExists(connection, t)).ToList();
         using var transaction = connection.BeginTransaction();
+        ValidatePreviewChanges(connection, transaction, previewBatch.SelectMany(item => item.Changes).ToList());
 
         foreach (var item in batchItems)
         {
