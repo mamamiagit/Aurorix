@@ -986,4 +986,29 @@ mod tests {
         assert!(parse_title_id("4D5307E").is_err());
         assert!(parse_title_id("not-a-hex").is_err());
     }
+    #[test]
+    fn reports_without_rowid_tables_as_unsupported() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE CompositeKey (
+                        FirstKey TEXT NOT NULL,
+                        SecondKey TEXT NOT NULL,
+                        Value TEXT,
+                        PRIMARY KEY (FirstKey, SecondKey)
+                    ) WITHOUT ROWID;
+                    INSERT INTO CompositeKey VALUES ('A', 'B', 'Value');",
+                )
+                .unwrap();
+        }
+
+        let database = ContentDatabase::open(&path).unwrap();
+        let error = database.page("CompositeKey", 10, 0).unwrap_err();
+        assert!(error.to_string().contains("WITHOUT ROWID"));
+        drop(database);
+        let _ = std::fs::remove_file(path);
+    }
+
 }
