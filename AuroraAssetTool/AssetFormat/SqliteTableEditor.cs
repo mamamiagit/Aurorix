@@ -38,6 +38,15 @@ public sealed class SqliteTableEditor : IDisposable
     /// <summary>Loads a table's rows into a DataTable. First column is a hidden "rowid".</summary>
     public DataTable LoadTable(string tableName)
     {
+        using (var schemaCommand = _connection.CreateCommand())
+        {
+            schemaCommand.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = @name";
+            schemaCommand.Parameters.AddWithValue("@name", tableName);
+            string? tableSql = schemaCommand.ExecuteScalar() as string;
+            if (tableSql?.Contains("WITHOUT ROWID", StringComparison.OrdinalIgnoreCase) == true)
+                throw new NotSupportedException($"Table '{tableName}' uses WITHOUT ROWID. The current editor requires rowid-based tables and cannot safely edit this table.");
+        }
+
         var table = new DataTable(tableName);
 
         using var cmd = _connection.CreateCommand();
