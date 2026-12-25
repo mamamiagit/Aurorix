@@ -160,6 +160,13 @@ impl AuroraApp {
         app
     }
 
+    fn persist_game_data_path(path: &Path) -> Result<(), String> {
+        let Some(settings_file) = game_data_ui::default_settings_file() else {
+            return Ok(());
+        };
+        game_data_ui::save_game_data_path(&settings_file, path)
+    }
+
     fn set_game_data_path(&mut self, path: PathBuf) {
         match inspect_game_data_folder(&path) {
             Ok(folder) => {
@@ -175,16 +182,13 @@ impl AuroraApp {
                     }
                 };
                 if !cfg!(test) {
-                    if let Some(settings_file) = game_data_ui::default_settings_file() {
-                        let save_result =
-                            game_data_ui::save_game_data_path(&settings_file, &path);
-                        if let Err(error) = save_result {
-                            self.game_data_status = format!(
-                                "{} Settings were not saved: {error}",
-                                self.game_data_status
-                            );
-                        }
+                    if let Err(error) = Self::persist_game_data_path(&path) {
+                        self.game_data_status = format!(
+                            "{} Settings were not saved: {error}",
+                            self.game_data_status
+                        );
                     }
+                    self.start_game_data_name_resolution();
                 }
             }
             Err(error) => {
