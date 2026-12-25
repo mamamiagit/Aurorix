@@ -905,6 +905,33 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+    [Fact]
+    public void SynopsisCacheValidation_RejectsOversizedDecompressedWorksheetXml()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"og-xbox-oversized-xml-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            CreateValidWorkbook(path);
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
+            {
+                archive.GetEntry("xl/worksheets/sheet1.xml")!.Delete();
+                var entry = archive.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Optimal);
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                writer.Write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+                string padding = new(' ', 1024 * 1024);
+                for (int i = 0; i < 33; i++)
+                    writer.Write(padding);
+                writer.Write("</sheetData></worksheet>");
+            }
+
+            Assert.False(ValidateSynopsisWorkbook(path));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     private static bool ValidateSynopsisWorkbook(string path)
     {
         var method = typeof(OriginalXboxMetadataClient).GetMethod(
