@@ -136,7 +136,7 @@ mod tests {
             let result = decode_image_bytes(&bytes);
             assert!(
                 matches!(
-                    result,
+                    &result,
                     Err(AssetError::ImageDimensionsTooLarge { .. })
                         | Err(AssetError::ImagePixelCountTooLarge { .. })
                 ),
