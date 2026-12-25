@@ -1178,7 +1178,6 @@ mod online_poll_tests {
     }
 }
 
-
 #[cfg(test)]
 mod online_cancellation_tests {
     use super::{run_online_operation, OnlineResult};
@@ -1208,7 +1207,11 @@ mod online_cancellation_tests {
 
         let result = run_online_operation(&cancelled, || {
             cancelled.store(true, Ordering::Release);
-            Ok(OnlineResult::IgdbScreenshots(Vec::new(), String::new(), String::new()))
+            Ok(OnlineResult::IgdbScreenshots(
+                Vec::new(),
+                String::new(),
+                String::new(),
+            ))
         });
 
         assert!(
