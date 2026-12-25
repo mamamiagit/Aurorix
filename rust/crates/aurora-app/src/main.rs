@@ -6,7 +6,7 @@ use aurora_core::{
 };
 use eframe::egui;
 mod game_data_ui;
-use game_data_ui::{GameDataFolderState, inspect_game_data_folder};
+use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -176,9 +176,13 @@ impl AuroraApp {
                 };
                 if !cfg!(test) {
                     if let Some(settings_file) = game_data_ui::default_settings_file() {
-                        if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path) {
-                            self.game_data_status =
-                                format!("{} Settings were not saved: {error}", self.game_data_status);
+                        if let Err(error) =
+                            game_data_ui::save_game_data_path(&settings_file, &path)
+                        {
+                            self.game_data_status = format!(
+                                "{} Settings were not saved: {error}",
+                                self.game_data_status
+                            );
                         }
                     }
                 }
@@ -787,7 +791,10 @@ impl eframe::App for AuroraApp {
             });
             ui.label(&self.game_data_status);
             if !self.game_data_entries.is_empty() {
-                ui.label(format!("{} unique Title ID(s) discovered.", self.game_data_entries.len()));
+                ui.label(format!(
+                    "{} unique Title ID(s) discovered.",
+                    self.game_data_entries.len()
+                ));
             }
         });
 
@@ -1274,7 +1281,10 @@ mod game_data_app_tests {
     };
 
     fn test_directory() -> PathBuf {
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!(
             "aurorix-gamedata-app-{}-{unique}",
             std::process::id()
