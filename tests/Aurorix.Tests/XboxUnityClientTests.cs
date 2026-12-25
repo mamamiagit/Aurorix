@@ -125,6 +125,28 @@ public sealed class XboxUnityClientTests
         }
     }
 
+    [Fact]
+    public async Task GetCoversAsync_RejectsMalformedProviderJson()
+    {
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/"),
+            new StaticResponseHandler("["));
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() =>
+            client.GetCoversAsync("4D5307E6"));
+    }
+
+    private sealed class StaticResponseHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body)
+            });
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public Uri? RequestUri { get; private set; }
