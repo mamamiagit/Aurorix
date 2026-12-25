@@ -579,8 +579,7 @@ mod tests {
 
         // Generate the payload lazily. AssetFile still exercises the full boundary read,
         // without storing a second 512 MiB fixture in the test source.
-        let input = Cursor::new(header)
-            .chain(std::io::repeat(0).take(MAX_IMAGE_DATA_LEN as u64));
+        let input = Cursor::new(header).chain(std::io::repeat(0).take(MAX_IMAGE_DATA_LEN as u64));
         let file = AssetFile::read(input).expect("maximum-sized image data is valid");
 
         assert_eq!(file.image_data().len(), MAX_IMAGE_DATA_LEN);
