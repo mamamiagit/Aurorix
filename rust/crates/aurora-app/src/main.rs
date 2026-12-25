@@ -8,8 +8,9 @@ use eframe::egui;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver},
+        Arc,
     },
     thread,
     time::{SystemTime, UNIX_EPOCH},
@@ -36,6 +37,45 @@ enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
+}
+
+/// Runs one provider operation with cooperative cancellation. A blocking HTTP call cannot be
+/// interrupted once it starts, so a cancellation request discards its result when it returns.
+fn run_online_operation<F>(
+    cancelled: &AtomicBool,
+    operation: F,
+) -> std::result::Result<OnlineResult, String>
+where
+    F: FnOnce() -> std::result::Result<OnlineResult, String>,
+{
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Online request cancelled before it started.".into());
+    }
+
+    let result = operation();
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Online request cancelled. The active network operation has finished.".into());
+    }
+    result
+}
+
+fn spawn_online_worker<F>(
+    operation: F,
+) -> (
+    Receiver<std::result::Result<OnlineResult, String>>,
+    Arc<AtomicBool>,
+)
+where
+    F: FnOnce() -> std::result::Result<OnlineResult, String> + Send + 'static,
+{
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = Arc::clone(&cancelled);
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let result = run_online_operation(&worker_cancelled, operation);
+        let _ = sender.send(result);
+    });
+    (receiver, cancelled)
 }
 
 #[derive(Default)]
@@ -69,6 +109,7 @@ struct AuroraApp {
     igdb_selected: usize,
     compression: ImageCompression,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
+    online_cancel: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -92,6 +133,14 @@ enum AppTab {
     #[default]
     Assets,
     Database,
+}
+
+impl Drop for AuroraApp {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.online_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
 }
 
 impl AuroraApp {
@@ -288,26 +337,34 @@ impl AuroraApp {
         }
     }
 
+    fn cancel_current_online_request(&mut self) {
+        if let Some(cancel) = self.online_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.online_rx = None;
+    }
+
     fn start_online_lookup(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
         self.clear_metadata_preview();
         self.game_info = None;
         let id = self.title_id.trim().to_owned();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = X360DbClient::new()
+        let (rx, cancel) = spawn_online_worker(move || {
+            X360DbClient::new()
                 .and_then(|client| client.get_game_info(&id))
                 .map(|info| OnlineResult::Info(Box::new(info), id.clone()))
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Searching x360db...".into();
     }
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -318,9 +375,8 @@ impl AuroraApp {
         let id = self.title_id.trim().to_owned();
         let destination_slot = kind.asset_slot();
         let asset_generation = self.asset_generation;
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = X360DbClient::new()
+        let (rx, cancel) = spawn_online_worker(move || {
+            X360DbClient::new()
                 .and_then(|client| client.download_artwork(&id, kind))
                 .map(|bytes| {
                     OnlineResult::Artwork(
@@ -331,14 +387,15 @@ impl AuroraApp {
                         None,
                     )
                 })
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Downloading artwork...".into();
     }
 
     fn start_igdb_search(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -350,19 +407,19 @@ impl AuroraApp {
         let client_secret = self.igdb_client_secret.clone();
         let game_name = self.igdb_game_name.trim().to_owned();
         let title_id = self.title_id.trim().to_owned();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = IgdbClient::new(client_id, client_secret)
+        let (rx, cancel) = spawn_online_worker(move || {
+            IgdbClient::new(client_id, client_secret)
                 .and_then(|mut client| client.search_screenshots(&game_name, 10))
                 .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone()))
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Searching IGDB for Xbox 360 screenshots...".into();
     }
 
     fn start_igdb_download(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -389,9 +446,8 @@ impl AuroraApp {
         let client_secret = self.igdb_client_secret.clone();
         let destination_slot = self.selected_slot;
         let asset_generation = self.asset_generation;
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = IgdbClient::new(client_id, client_secret)
+        let (rx, cancel) = spawn_online_worker(move || {
+            IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
                 .map(|bytes| {
                     OnlineResult::Artwork(
@@ -402,14 +458,15 @@ impl AuroraApp {
                         Some(game_name),
                     )
                 })
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Downloading IGDB screenshot...".into();
     }
 
     fn start_xboxunity_icon_download(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -419,15 +476,14 @@ impl AuroraApp {
         }
         let id = self.title_id.trim().to_owned();
         let asset_generation = self.asset_generation;
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = XboxUnityClient::new()
+        let (rx, cancel) = spawn_online_worker(move || {
+            XboxUnityClient::new()
                 .and_then(|client| client.download_icon(&id))
                 .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None))
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
+                .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Downloading icon from XboxUnity...".into();
     }
 
@@ -436,9 +492,21 @@ impl AuroraApp {
             Some(rx) => rx.try_recv(),
             None => return,
         };
+        let cancellation_requested = self
+            .online_cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Acquire));
+        if cancellation_requested && !matches!(&received, Err(mpsc::TryRecvError::Empty)) {
+            self.online_rx = None;
+            self.online_cancel = None;
+            self.online_status =
+                "Online request cancelled. The active network operation has finished.".into();
+            return;
+        }
         match received {
             Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
                 self.online_rx = None;
+                self.online_cancel = None;
                 if !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
                     self.online_status = "The Title ID changed while the lookup was running. The result was discarded.".into();
                     return;
@@ -459,9 +527,11 @@ impl AuroraApp {
                     self.online_status = "No matching game found in x360db.".into();
                 }
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
                 self.online_rx = None;
+                self.online_cancel = None;
                 if !request_game_name.eq_ignore_ascii_case(self.igdb_game_name.trim())
                     || !request_title_id.eq_ignore_ascii_case(self.title_id.trim())
                 {
@@ -478,6 +548,7 @@ impl AuroraApp {
                     format!("Found {} IGDB screenshot(s).", self.igdb_screenshots.len())
                 };
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Ok(Ok(OnlineResult::Artwork(
                 bytes,
@@ -487,6 +558,7 @@ impl AuroraApp {
                 request_game_name,
             ))) => {
                 self.online_rx = None;
+                self.online_cancel = None;
                 if !artwork_result_is_current(
                     asset_generation,
                     self.asset_generation,
@@ -534,10 +606,12 @@ impl AuroraApp {
             Ok(Err(error)) => {
                 self.online_status = error;
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.online_status = "Online request stopped unexpectedly.".into();
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Empty) => {
                 // eframe may sleep while idle. Keep polling until the worker sends its result
@@ -773,6 +847,14 @@ impl AuroraApp {
                 {
                     self.start_igdb_download();
                 }
+            }
+            if self.online_rx.is_some() && ui.button("Request cancellation").clicked() {
+                if let Some(cancel) = &self.online_cancel {
+                    cancel.store(true, Ordering::Release);
+                }
+                self.online_status =
+                    "Cancellation requested. Waiting for the active network operation to finish."
+                        .into();
             }
             ui.label(&self.online_status);
         });
@@ -1124,6 +1206,65 @@ mod online_poll_tests {
             .repaint_delay;
 
         assert!(repaint_delay <= Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod online_cancellation_tests {
+    use super::{run_online_operation, OnlineResult};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn cancellation_before_start_skips_the_network_operation() {
+        let cancelled = AtomicBool::new(true);
+        let called = std::cell::Cell::new(false);
+
+        let result = run_online_operation(&cancelled, || {
+            called.set(true);
+            Ok(OnlineResult::IgdbScreenshots(
+                Vec::new(),
+                String::new(),
+                String::new(),
+            ))
+        });
+
+        assert!(matches!(result, Err(error) if error.contains("cancelled before it started")));
+        assert!(!called.get());
+    }
+
+    #[test]
+    fn cancellation_during_operation_discards_its_result() {
+        let cancelled = AtomicBool::new(false);
+
+        let result = run_online_operation(&cancelled, || {
+            cancelled.store(true, Ordering::Release);
+            Ok(OnlineResult::IgdbScreenshots(
+                Vec::new(),
+                String::new(),
+                String::new(),
+            ))
+        });
+
+        assert!(
+            matches!(result, Err(error) if error.contains("active network operation has finished"))
+        );
+    }
+
+    #[test]
+    fn uncancelled_operation_returns_its_result() {
+        let cancelled = AtomicBool::new(false);
+
+        let result = run_online_operation(&cancelled, || {
+            Ok(OnlineResult::IgdbScreenshots(
+                vec!["shot".into()],
+                "Game".into(),
+                "12345678".into(),
+            ))
+        });
+
+        assert!(
+            matches!(result, Ok(OnlineResult::IgdbScreenshots(ids, _, _)) if ids == vec!["shot"])
+        );
     }
 }
 
