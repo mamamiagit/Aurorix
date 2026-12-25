@@ -266,7 +266,7 @@ impl X360DbClient {
                 continue;
             };
             if let Ok(json) = serde_json::from_slice::<Value>(&bytes) {
-                if json.is_object() {
+                if is_valid_x360db_metadata(&json) {
                     return Ok(Some(json));
                 }
             }
@@ -287,6 +287,41 @@ impl X360DbClient {
         }
         Ok(None)
     }
+}
+
+
+fn is_valid_x360db_metadata(json: &Value) -> bool {
+    if !json.is_object() {
+        return false;
+    }
+
+    let valid_nested_text = |key: &str| {
+        json.get(key).is_none_or(|value| {
+            value.is_null()
+                || (value.is_object()
+                    && value.get("full").is_none_or(|full| full.is_null() || full.is_string()))
+        })
+    };
+    let valid_text = |key: &str| {
+        json.get(key)
+            .is_none_or(|value| value.is_null() || value.is_string())
+    };
+
+    valid_nested_text("title")
+        && valid_nested_text("description")
+        && valid_text("developer")
+        && valid_text("publisher")
+        && valid_text("release_date")
+        && json
+            .get("genre")
+            .is_none_or(|value| value.is_null() || value.as_array().is_some_and(|items| items.iter().all(Value::is_string)))
+        && json.get("artwork").is_none_or(|value| {
+            value.is_null()
+                || (value.is_object()
+                    && ["background", "banner", "boxart", "icon"]
+                        .iter()
+                        .all(|key| value.get(key).is_none_or(|url| url.is_null() || url.is_string())))
+        })
 }
 
 fn normalize_title_id(value: &str) -> Result<String> {
@@ -650,6 +685,26 @@ mod tests {
             .expect("fallback game metadata");
 
         assert_eq!(info.title.as_deref(), Some("Fallback game"));
+        primary_worker.join().expect("primary server thread");
+        fallback_worker.join().expect("fallback server thread");
+    }
+
+
+    #[test]
+    fn x360db_uses_fallback_when_primary_metadata_has_invalid_field_shapes() {
+        let (primary, primary_worker) =
+            serve_json_response(r#"{"title":"not-an-object"}"#, None);
+        let (fallback, fallback_worker) =
+            serve_json_response(r#"{"title":{"full":"Schema fallback"}}"#, None);
+        let client = X360DbClient::with_bases(primary, fallback, Duration::from_secs(2))
+            .expect("create test client");
+
+        let info = client
+            .get_game_info("4D5307E6")
+            .expect("lookup game")
+            .expect("fallback metadata");
+
+        assert_eq!(info.title.as_deref(), Some("Schema fallback"));
         primary_worker.join().expect("primary server thread");
         fallback_worker.join().expect("fallback server thread");
     }
