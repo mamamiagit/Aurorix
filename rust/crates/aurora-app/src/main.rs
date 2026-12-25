@@ -15,7 +15,7 @@ use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallA
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
     collections::{BTreeMap, VecDeque},
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
