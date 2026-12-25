@@ -139,6 +139,24 @@ jobs:
           }
           $lines | Set-Content -Encoding ascii SHA256SUMS.txt
 
+      - name: Smoke test framework-dependent release package
+        shell: pwsh
+        env:
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/package-framework/Aurorix.exe
+        run: |
+          Expand-Archive -LiteralPath Aurorix-win-x64.zip -DestinationPath package-framework -Force
+          if (!(Test-Path $env:AURORIX_UI_TEST_EXE)) { throw "Framework-dependent executable was not found in the ZIP." }
+          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --no-build --no-restore --logger "trx;LogFileName=framework-package-ui-tests.trx" --results-directory TestResults/package-framework
+
+      - name: Smoke test self-contained release package
+        shell: pwsh
+        env:
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/package-self-contained/Aurorix.exe
+        run: |
+          Expand-Archive -LiteralPath Aurorix-win-x64-self-contained.zip -DestinationPath package-self-contained -Force
+          if (!(Test-Path $env:AURORIX_UI_TEST_EXE)) { throw "Self-contained executable was not found in the ZIP." }
+          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --no-build --no-restore --logger "trx;LogFileName=self-contained-package-ui-tests.trx" --results-directory TestResults/package-self-contained
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Aurorix-win-x64-release
