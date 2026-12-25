@@ -102,6 +102,29 @@ public sealed class XboxUnityClientTests
         }
     }
 
+    [Fact]
+    public async Task GetCoversAsync_ReportsProviderTimeout()
+    {
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/"),
+            new TimeoutHandler(),
+            TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GetCoversAsync("4D5307E6"));
+    }
+
+    private sealed class TimeoutHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The timeout handler should never return a response.");
+        }
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public Uri? RequestUri { get; private set; }
