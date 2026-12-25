@@ -83,8 +83,7 @@ inside Aurorix. `dotnet restore` needs network access to pull the packages down 
 Note: the hand-rolled BC3 encoder selects RGB565 color endpoints along a principal axis estimated
 from RGB covariance, then assigns each texel to the nearest BC3 palette entry. It does not perform
 an exhaustive iterative best-fit search, so image quality can still differ from other encoders.
-The six-image test kit provides desktop reference outputs, but actual console rendering remains
-unverified until issue #28's hardware checklist is completed.
+The six-image test kit was also validated on physical Xbox 360 hardware. All six samples passed on an Xbox 360 Slim Trinity running Aurora 0.7b r1655 and dashboard 2.0.17559.0, using Aurorix Build #879 (commit `a54674a3b2397a1525fa61f89b18de77e55ec996`). BC3 compression was enabled and Auto-Resize Cover Art was disabled. No color shifts, visible compression artifacts, transparency defects, or load failures were observed. See `docs/HARDWARE_VALIDATION_BC3.md` for the recorded results.
 
 ## Texture descriptor: corrupted cover art, and the pitch field
 
