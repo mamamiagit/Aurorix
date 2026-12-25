@@ -9,6 +9,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Aurora asset parsing and writing | Complete | Complete | Maintain shared-format regression fixtures and malformed-file tests. |
 | BC3 encode/decode and Xbox 360 endian/pitch handling | Complete | Partial | Keep cross-implementation fixtures and validate Rust-generated output on physical Xbox 360 hardware. The recorded six-image hardware test used the C# production build. |
 | Single-file asset editing | Complete | Complete | Verify save-copy behavior and source preservation. |
+| Asset save and save-copy safeguards | Complete | Partial | Rust rejects source-overwrite, symlink and read-only destinations; stages and syncs output, atomically replaces the destination, and preserves an existing destination as a unique byte-exact backup. Failure-path tests cover interrupted writes and permission errors. |
 | Image import validation and conversion | Complete | Partial | Rust validates the C# 128 MiB encoded-size, 8192-pixel side, and 32 MiB pixel-count limits before full decode; supports PNG/JPEG/BMP/GIF/WebP; adds centered 900×600 transparent-canvas cover resize and BC3/ARGB selection. CI and cross-implementation pixel fixtures remain. |
 | GameData discovery and title resolution | Complete | Partial | #169 adds folder browsing, two-layout drive discovery, validation, path persistence, and offline scanning. #170 adds bounded background lookup, x360db → MobCat → XboxUnity fallback, Unknown Title fallback, and deterministic sorting. Multi-install artwork operations are tracked by #171, with UI automation still outstanding. |
 | Multi-folder artwork updates | Complete | Partial | #171 adds target selection and summary, per-install outcomes, all-target staging, recovery copies, destination conflict checks, cooperative cancellation, and rollback. Full desktop UI automation remains in #185. |
@@ -24,6 +25,15 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
 | Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
+
+## Asset save and copy safeguards (#174)
+
+- C# reference: `AuroraAssetTool/AssetFormat/AssetFile.cs` `Save(string path)` (around lines 501-516) writes to a unique temporary file beside the target and then replaces the destination. `AuroraAssetTool/Forms/MainForm.cs` `SaveImagesToFolders` (around lines 1179-1195) preflights every matching destination before copying changed slots into each destination's own asset file.
+- Rust Save copy now routes through `atomic_save_asset_copy` in `rust/crates/aurora-app/src/main.rs`. It writes to a uniquely-created sibling temp file, flushes and syncs it, blocks attempts to overwrite the loaded source, rejects symlinks, non-regular and read-only destinations, and checks that the target did not change during staging.
+- When overwriting an existing destination, Rust saves a unique `.bak` recovery copy and byte-verifies it before atomic replacement. The backup remains after a successful replacement. New files do not create unnecessary backups.
+- Tests cover source preservation, byte-exact destination backup, new-file copy behavior, interrupted writer cleanup, source-overwrite rejection, read-only files, and read-only destination folders on Unix.
+- Intentional difference: Rust keeps an extra recovery copy for an overwritten Save copy destination. C#'s single-file save uses atomic temp-and-replace but does not retain an old-destination backup. Rust's backup is additive and does not change the original source asset.
+- Remaining verification: CI on the stacked feature branch and review of filesystem behavior across Windows, Linux, and macOS.
 
 ## Image import validation and conversion (#173)
 
