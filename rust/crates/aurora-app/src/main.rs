@@ -135,6 +135,14 @@ enum AppTab {
     Database,
 }
 
+impl Drop for AuroraApp {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.online_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
 impl AuroraApp {
     fn clear_metadata_preview(&mut self) {
         self.metadata_preview.clear();
