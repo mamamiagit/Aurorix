@@ -788,8 +788,9 @@ mod tests {
             plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
                 .unwrap();
         install(root.path(), "4D5307E6_00000002");
-        let report = apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
-            .unwrap_err();
+        let report =
+            apply_multi_install_artwork(&plan, &source_asset(), &AtomicBool::new(false))
+                .unwrap_err();
 
         assert!(report.contains("install list changed"));
     }
