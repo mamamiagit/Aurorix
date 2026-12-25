@@ -23,10 +23,17 @@ pub struct GameDataFolder {
 /// Empty and non-empty-but-unrecognized folders are distinct states.
 pub fn inspect_game_data_folder(path: impl AsRef<Path>) -> Result<GameDataFolder, String> {
     let path = path.as_ref();
-    let metadata = fs::metadata(path)
-        .map_err(|error| format!("GameData folder is missing or inaccessible ({}): {error}", path.display()))?;
+    let metadata = fs::metadata(path).map_err(|error| {
+        format!(
+            "GameData folder is missing or inaccessible ({}): {error}",
+            path.display()
+        )
+    })?;
     if !metadata.is_dir() {
-        return Err(format!("The selected GameData path is not a folder: {}", path.display()));
+        return Err(format!(
+            "The selected GameData path is not a folder: {}",
+            path.display()
+        ));
     }
 
     let mut has_entries = false;
@@ -47,18 +54,12 @@ pub fn inspect_game_data_folder(path: impl AsRef<Path>) -> Result<GameDataFolder
         GameDataFolderState::Ready
     };
 
-    Ok(GameDataFolder {
-        entries,
-        state,
-    })
+    Ok(GameDataFolder { entries, state })
 }
 
 /// Searches drive/mount roots using the same two Aurora layouts as the C# app.
 pub fn discover_game_data_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
-    const RELATIVE_PATHS: [&str; 2] = [
-        "Apps/Aurora/Data/GameData",
-        "Aurora/Data/GameData",
-    ];
+    const RELATIVE_PATHS: [&str; 2] = ["Apps/Aurora/Data/GameData", "Aurora/Data/GameData"];
 
     for root in roots {
         for relative in RELATIVE_PATHS {
@@ -97,7 +98,11 @@ pub fn system_search_roots() -> Vec<PathBuf> {
                 return;
             }
             if let Ok(children) = fs::read_dir(parent) {
-                for child in children.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
+                for child in children
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir())
+                {
                     roots.push(child.clone());
                     add_directory_and_children(roots, &child, depth - 1);
                 }
@@ -135,7 +140,11 @@ pub fn default_settings_file() -> Option<PathBuf> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let root = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from).map(|home| home.join(".config")));
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|home| home.join(".config"))
+        });
 
     root.map(|directory| directory.join("Aurorix").join("game-data-path.txt"))
 }
@@ -152,13 +161,20 @@ pub fn load_last_valid_game_data_path(settings_file: &Path) -> Option<PathBuf> {
 /// Writes a validated directory path atomically. Invalid paths are never persisted.
 pub fn save_game_data_path(settings_file: &Path, path: &Path) -> Result<(), String> {
     if !path.is_dir() {
-        return Err(format!("Refusing to save an invalid GameData path: {}", path.display()));
+        return Err(format!(
+            "Refusing to save an invalid GameData path: {}",
+            path.display()
+        ));
     }
     let parent = settings_file
         .parent()
         .ok_or_else(|| "The GameData settings path has no parent directory.".to_string())?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("Cannot create settings directory {}: {error}", parent.display()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "Cannot create settings directory {}: {error}",
+            parent.display()
+        )
+    })?;
 
     let temporary = settings_file.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temporary, path.to_string_lossy().as_bytes())
@@ -178,7 +194,10 @@ mod tests {
 
     impl TestDirectory {
         fn new() -> Self {
-            let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
             let path = std::env::temp_dir().join(format!(
                 "aurorix-gamedata-ui-{}-{unique}",
                 std::process::id()
@@ -202,11 +221,15 @@ mod tests {
     fn rejects_missing_paths_and_regular_files() {
         let temp = TestDirectory::new();
         let missing = temp.path().join("missing");
-        assert!(inspect_game_data_folder(&missing).unwrap_err().contains("missing or inaccessible"));
+        assert!(inspect_game_data_folder(&missing)
+            .unwrap_err()
+            .contains("missing or inaccessible"));
 
         let file = temp.path().join("not-a-folder");
         fs::write(&file, b"data").unwrap();
-        assert!(inspect_game_data_folder(&file).unwrap_err().contains("not a folder"));
+        assert!(inspect_game_data_folder(&file)
+            .unwrap_err()
+            .contains("not a folder"));
     }
 
     #[test]
@@ -254,7 +277,10 @@ mod tests {
         let usb = temp.path().join("usb");
         fs::create_dir_all(usb.join("Aurora/Data/GameData")).unwrap();
 
-        assert_eq!(discover_game_data_in_roots(&[usb.clone()]), Some(usb.join("Aurora/Data/GameData")));
+        assert_eq!(
+            discover_game_data_in_roots(&[usb.clone()]),
+            Some(usb.join("Aurora/Data/GameData"))
+        );
         assert_eq!(discover_game_data_in_roots(&[]), None);
     }
 
@@ -266,7 +292,10 @@ mod tests {
         fs::create_dir(&game_data).unwrap();
 
         save_game_data_path(&settings, &game_data).unwrap();
-        assert_eq!(load_last_valid_game_data_path(&settings), Some(game_data.clone()));
+        assert_eq!(
+            load_last_valid_game_data_path(&settings),
+            Some(game_data.clone())
+        );
 
         let invalid = temp.path().join("missing");
         assert!(save_game_data_path(&settings, &invalid).is_err());
@@ -277,7 +306,11 @@ mod tests {
     fn ignores_a_persisted_path_that_was_removed() {
         let temp = TestDirectory::new();
         let settings = temp.path().join("game-data-path.txt");
-        fs::write(&settings, temp.path().join("removed").to_string_lossy().as_bytes()).unwrap();
+        fs::write(
+            &settings,
+            temp.path().join("removed").to_string_lossy().as_bytes(),
+        )
+        .unwrap();
         assert_eq!(load_last_valid_game_data_path(&settings), None);
     }
 }
