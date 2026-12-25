@@ -29,7 +29,7 @@ public sealed class XboxUnityClient : IDisposable
     private const string ProductionArchiveBaseUrl =
         "https://archive.org/download/xboxunity-covers-fulldump_202311/xboxunity-covers-fulldump/";
     private static readonly Regex ArchiveDirectoryLink = new(
-        "<a\\s+href=\\"(?<id>[^\\"/]+)/\\">(?<label>[^<]+)/</a>",
+        """<a\s+href="(?<id>[^"/]+)/">(?<label>[^<]+)/</a>""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly Uri _baseUri;
