@@ -70,6 +70,17 @@ public sealed class ContentDbBatchTests : IDisposable
     private static ContentDbMetadata HaloMeta() => new("Halo 3", "The finale.", "Microsoft Game Studios", "Bungie", "2007-09-25");
     private static ContentDbMetadata ForzaMeta() => new("Forza Motorsport 3", "", "Microsoft Game Studios", null, null);
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("1")]
+    [InlineData("123456789")]
+    [InlineData("GGGGGGGG")]
+    public void HexTitleIdToDecimal_RejectsMalformedTitleIds(string? titleId)
+    {
+        Assert.Throws<ArgumentException>(() => ContentDbUpdater.HexTitleIdToDecimal(titleId!));
+    }
+
     [Fact]
     public void GetAllTitleIdsHex_ListsEachGameOnce_AndSkipsZeroAndNull()
     {
