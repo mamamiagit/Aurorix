@@ -55,6 +55,45 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task FreshSqliteCache_IsReusedWithoutAProviderRequest()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-fresh-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = cachePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT);";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                throw new InvalidOperationException("A fresh cache must not contact the provider."));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(
+                client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db");
+
+            Assert.Equal(cachePath, result);
+            Assert.Equal(0, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredSqliteCache_IsUsedWhenProviderReturnsServerError()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
