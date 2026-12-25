@@ -9,12 +9,13 @@ use aurora_core::{
     AssetFile, Compression,
 };
 use eframe::egui;
-mod game_data_artwork;
 mod game_data_ui;
+mod game_data_artwork;
 use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallArtworkReport};
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
     collections::{BTreeMap, VecDeque},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -254,9 +255,7 @@ impl AuroraApp {
                                 .get_game_info(id, &cancelled)
                                 .map(|info| info.and_then(|game| game.title_name))
                                 .map_err(|error| error.to_string()),
-                            None => {
-                                Err("Original Xbox/MobCat client could not be initialized".into())
-                            }
+                            None => Err("Original Xbox/MobCat client could not be initialized".into()),
                         },
                         |id| match &xboxunity {
                             Some(client) => client
@@ -404,16 +403,11 @@ impl AuroraApp {
     }
 
     fn poll_multi_install_artwork(&mut self) {
-        let received =
-            self.game_data_artwork_rx
-                .as_ref()
-                .and_then(|receiver| match receiver.try_recv() {
-                    Ok(result) => Some(result),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(
-                        "The multi-install artwork worker stopped unexpectedly.".into(),
-                    )),
-                });
+        let received = self.game_data_artwork_rx.as_ref().and_then(|receiver| match receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("The multi-install artwork worker stopped unexpectedly.".into())),
+        });
         if let Some(result) = received {
             self.game_data_artwork_rx = None;
             self.game_data_artwork_cancel = None;
@@ -421,34 +415,17 @@ impl AuroraApp {
                 Ok(report) => {
                     let applied = report.applied_count();
                     let total = report.results.len();
-                    let rolled_back = report
-                        .results
-                        .iter()
-                        .filter(|item| {
-                            item.state == game_data_artwork::InstallUpdateState::RolledBack
-                        })
-                        .count();
-                    let rollback_failed = report
-                        .results
-                        .iter()
-                        .filter(|item| {
-                            item.state == game_data_artwork::InstallUpdateState::RollbackFailed
-                        })
-                        .count();
+                    let rolled_back = report.results.iter().filter(|item| item.state == game_data_artwork::InstallUpdateState::RolledBack).count();
+                    let rollback_failed = report.results.iter().filter(|item| item.state == game_data_artwork::InstallUpdateState::RollbackFailed).count();
                     self.game_data_artwork_status = if report.succeeded() {
-                        format!(
-                            "Applied artwork to all {total} installs for {}.",
-                            report.title_id
-                        )
+                        format!("Applied artwork to all {total} installs for {}.", report.title_id)
                     } else {
                         format!("Applied to {applied}/{total} installs. Rolled back: {rolled_back}. Rollback failures: {rollback_failed}. Cancellation: {}.", report.cancelled)
                     };
                     self.game_data_artwork_last_report = Some(report);
                 }
                 Err(error) => {
-                    self.game_data_artwork_status = format!(
-                        "Artwork update was not started or could not be completed: {error}"
-                    );
+                    self.game_data_artwork_status = format!("Artwork update was not started or could not be completed: {error}");
                     self.game_data_artwork_last_report = None;
                 }
             }
@@ -461,13 +438,11 @@ impl AuroraApp {
             return;
         };
         let Some(kind) = artwork_kind_for_slot(self.selected_slot) else {
-            self.game_data_artwork_status =
-                "The selected slot cannot be applied to GameData.".into();
+            self.game_data_artwork_status = "The selected slot cannot be applied to GameData.".into();
             return;
         };
         if self.asset.is_none() {
-            self.game_data_artwork_status =
-                "Open an asset file with an image in the selected slot first.".into();
+            self.game_data_artwork_status = "Open an asset file with an image in the selected slot first.".into();
             return;
         }
         match game_data_artwork::plan_multi_install_artwork(
@@ -479,8 +454,7 @@ impl AuroraApp {
             Ok(plan) => {
                 self.game_data_artwork_pending = Some(plan);
                 self.game_data_artwork_last_report = None;
-                self.game_data_artwork_status =
-                    "Review the target installs before applying.".into();
+                self.game_data_artwork_status = "Review the target installs before applying.".into();
             }
             Err(error) => self.game_data_artwork_status = error,
         }
@@ -498,14 +472,16 @@ impl AuroraApp {
         let worker_cancelled = Arc::clone(&cancelled);
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            let result =
-                game_data_artwork::apply_multi_install_artwork(&plan, &source, &worker_cancelled);
+            let result = game_data_artwork::apply_multi_install_artwork(
+                &plan,
+                &source,
+                &worker_cancelled,
+            );
             let _ = sender.send(result);
         });
         self.game_data_artwork_rx = Some(receiver);
         self.game_data_artwork_cancel = Some(cancelled);
-        self.game_data_artwork_status =
-            "Applying artwork to every matching install. You can request cancellation.".into();
+        self.game_data_artwork_status = "Applying artwork to every matching install. You can request cancellation.".into();
         self.game_data_artwork_last_report = None;
     }
 
@@ -552,8 +528,7 @@ impl AuroraApp {
             });
         if dismiss {
             self.game_data_artwork_pending = None;
-            self.game_data_artwork_status =
-                "Artwork update cancelled. No files were changed.".into();
+            self.game_data_artwork_status = "Artwork update cancelled. No files were changed.".into();
         } else if apply {
             self.start_multi_install_artwork();
         }
@@ -642,43 +617,21 @@ impl AuroraApp {
         else {
             return;
         };
-        if self
-            .asset_path
-            .as_deref()
-            .is_some_and(|source| same_existing_file(source, &path))
-        {
-            self.status =
-                "Saving over the original asset is disabled. Choose a different destination."
-                    .into();
-            return;
-        }
-        let (temp, mut file) = match create_temp_asset_file(&path) {
-            Ok(created) => created,
-            Err(error) => {
-                self.status = format!("Save failed: {error}");
-                return;
+        match atomic_save_asset_copy(self.asset_path.as_deref(), &path, |file| {
+            asset.write(file).map_err(|error| error.to_string())
+        }) {
+            Ok(backup) => {
+                self.asset_dirty = false;
+                self.status = match backup {
+                    Some(backup) => format!(
+                        "Saved {}. Previous destination retained at {}.",
+                        path.display(),
+                        backup.display()
+                    ),
+                    None => format!("Saved {}", path.display()),
+                };
             }
-        };
-        let result = asset
-            .write(&mut file)
-            .and_then(|()| file.sync_all().map_err(aurora_core::AssetError::from));
-        drop(file);
-
-        match result {
-            Ok(()) => match replace_file(&temp, &path) {
-                Ok(()) => {
-                    self.asset_dirty = false;
-                    self.status = format!("Saved {}", path.display());
-                }
-                Err(error) => {
-                    let _ = std::fs::remove_file(&temp);
-                    self.status = format!("Save failed: {error}");
-                }
-            },
-            Err(error) => {
-                let _ = std::fs::remove_file(&temp);
-                self.status = format!("Save failed: {error}");
-            }
+            Err(error) => self.status = format!("Save failed: {error}"),
         }
     }
 
@@ -712,12 +665,7 @@ impl AuroraApp {
                 self.asset_dirty = true;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
                 self.status = if was_resized {
-                    format!(
-                        "Resized and encoded cover to {}x{} in slot {}.",
-                        image.width(),
-                        image.height(),
-                        self.selected_slot
-                    )
+                    format!("Resized and encoded cover to {}x{} in slot {}.", image.width(), image.height(), self.selected_slot)
                 } else {
                     format!(
                         "Encoded {}x{} image into slot {}",
@@ -1692,6 +1640,186 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::rename(source, destination)
 }
 
+/// Creates a unique backup file next to the destination. The file is reserved with
+/// create_new so an earlier recovery point is never overwritten.
+fn create_temp_backup_file(destination: &Path) -> io::Result<(PathBuf, std::fs::File)> {
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    for _ in 0..100 {
+        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let backup_path = parent.join(format!(
+            ".aurorix-backup-{}-{sequence}.bak",
+            std::process::id()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup_path)
+        {
+            Ok(file) => return Ok((backup_path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique asset backup file",
+    ))
+}
+
+fn files_are_identical(left: &Path, right: &Path) -> io::Result<bool> {
+    let left_file = std::fs::File::open(left)?;
+    let right_file = std::fs::File::open(right)?;
+    if left_file.metadata()?.len() != right_file.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut left_reader = io::BufReader::new(left_file);
+    let mut right_reader = io::BufReader::new(right_file);
+    let mut left_buffer = [0u8; 64 * 1024];
+    let mut right_buffer = [0u8; 64 * 1024];
+    loop {
+        let left_count = left_reader.read(&mut left_buffer)?;
+        let right_count = right_reader.read(&mut right_buffer)?;
+        if left_count != right_count || left_buffer[..left_count] != right_buffer[..right_count] {
+            return Ok(false);
+        }
+        if left_count == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+/// Writes an asset copy without touching the loaded source. Existing destinations are
+/// backed up before the atomic replacement, and destination changes during staging abort
+/// the write. The writer callback makes interrupted-write behavior testable.
+fn atomic_save_asset_copy<F>(
+    source: Option<&Path>,
+    destination: &Path,
+    writer: F,
+) -> std::result::Result<Option<PathBuf>, String>
+where
+    F: FnOnce(&mut std::fs::File) -> std::result::Result<(), String>,
+{
+    if source.is_some_and(|source| same_existing_file(source, destination)) {
+        return Err("saving over the original asset is disabled".into());
+    }
+
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(format!(
+            "destination folder does not exist or is not a directory: {}",
+            parent.display()
+        ));
+    }
+
+    let initial_metadata = match std::fs::symlink_metadata(destination) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err("refusing to replace a symbolic link destination".into());
+            }
+            if !metadata.is_file() {
+                return Err("destination exists but is not a regular file".into());
+            }
+            if metadata.permissions().readonly() {
+                return Err("destination is read-only".into());
+            }
+            Some(metadata)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("cannot inspect destination: {error}")),
+    };
+
+    let (temp_path, mut temp_file) = create_temp_asset_file(destination)
+        .map_err(|error| format!("cannot create temporary asset file: {error}"))?;
+    let write_result = writer(&mut temp_file)
+        .and_then(|()| temp_file.flush().map_err(|error| error.to_string()))
+        .and_then(|()| temp_file.sync_all().map_err(|error| error.to_string()));
+    drop(temp_file);
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(format!(
+            "could not finish writing the temporary asset: {error}"
+        ));
+    }
+
+    let backup_path = if initial_metadata.is_some() {
+        let (backup_path, mut backup_file) = match create_temp_backup_file(destination) {
+            Ok(created) => created,
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(format!("cannot create destination recovery copy: {error}"));
+            }
+        };
+        let backup_result = (|| -> io::Result<()> {
+            let mut original = std::fs::File::open(destination)?;
+            io::copy(&mut original, &mut backup_file)?;
+            backup_file.flush()?;
+            backup_file.sync_all()
+        })();
+        drop(backup_file);
+        if let Err(error) = backup_result {
+            let _ = std::fs::remove_file(&backup_path);
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(format!("cannot back up the existing destination: {error}"));
+        }
+        Some(backup_path)
+    } else {
+        None
+    };
+
+    let unchanged = match &backup_path {
+        Some(backup) => match files_are_identical(destination, backup) {
+            Ok(equal) => equal,
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(format!(
+                    "cannot verify the destination against its recovery copy {}: {error}",
+                    backup.display()
+                ));
+            }
+        },
+        None => std::fs::symlink_metadata(destination)
+            .map(|_| false)
+            .or_else(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    Ok(true)
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| format!("cannot recheck destination: {error}"))?,
+    };
+    if !unchanged {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(match &backup_path {
+            Some(backup) => format!(
+                "destination changed while the copy was staged. Recovery copy retained at {}",
+                backup.display()
+            ),
+            None => "destination appeared while the copy was staged. No files were changed.".into(),
+        });
+    }
+
+    match replace_file(&temp_path, destination) {
+        Ok(()) => Ok(backup_path),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp_path);
+            Err(match &backup_path {
+                Some(backup) => format!(
+                    "atomic replacement failed: {error}. Recovery copy retained at {}",
+                    backup.display()
+                ),
+                None => format!("atomic replacement failed: {error}"),
+            })
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Aurora Asset Tool",
@@ -2156,5 +2284,166 @@ mod tests {
         );
         assert!(!source.exists(), "source should be moved");
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
+    }
+}
+
+#[cfg(test)]
+mod save_copy_safety_tests {
+    use super::atomic_save_asset_copy;
+    use std::{
+        io::Write,
+        path::{Path, PathBuf},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir()
+                .join(format!("aurorix-save-copy-{}-{nonce}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn overwriting_a_destination_keeps_a_unique_byte_exact_backup_and_preserves_source() {
+        let root = TestDirectory::new();
+        let source = root.path().join("source.asset");
+        let destination = root.path().join("destination.asset");
+        std::fs::write(&source, b"source asset bytes").unwrap();
+        std::fs::write(&destination, b"old destination bytes").unwrap();
+
+        let backup = atomic_save_asset_copy(Some(&source), &destination, |file| {
+            file.write_all(b"new asset bytes")
+                .map_err(|error| error.to_string())
+        })
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(std::fs::read(&source).unwrap(), b"source asset bytes");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new asset bytes");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"old destination bytes");
+        assert!(backup
+            .extension()
+            .is_some_and(|extension| extension == "bak"));
+    }
+
+    #[test]
+    fn creates_a_new_destination_without_creating_an_unneeded_backup() {
+        let root = TestDirectory::new();
+        let destination = root.path().join("new.asset");
+
+        let backup = atomic_save_asset_copy(None, &destination, |file| {
+            file.write_all(b"new file")
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+
+        assert!(backup.is_none());
+        assert_eq!(std::fs::read(destination).unwrap(), b"new file");
+    }
+
+    #[test]
+    fn interrupted_temporary_write_leaves_existing_destination_unchanged() {
+        let root = TestDirectory::new();
+        let destination = root.path().join("destination.asset");
+        std::fs::write(&destination, b"original").unwrap();
+
+        let result = atomic_save_asset_copy(None, &destination, |file| {
+            file.write_all(b"partial")
+                .map_err(|error| error.to_string())?;
+            Err("simulated interrupted write".into())
+        });
+
+        assert!(result.unwrap_err().contains("interrupted write"));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"original");
+        let entries = std::fs::read_dir(root.path()).unwrap().count();
+        assert_eq!(entries, 1, "failed temporary files must be removed");
+    }
+
+    #[test]
+    fn refuses_to_overwrite_the_loaded_source() {
+        let root = TestDirectory::new();
+        let source = root.path().join("source.asset");
+        std::fs::write(&source, b"keep original").unwrap();
+
+        let error = atomic_save_asset_copy(Some(&source), &source, |file| {
+            file.write_all(b"replacement")
+                .map_err(|error| error.to_string())
+        })
+        .unwrap_err();
+
+        assert!(error.contains("original asset"));
+        assert_eq!(std::fs::read(source).unwrap(), b"keep original");
+    }
+
+    #[test]
+    fn refuses_to_overwrite_a_read_only_destination() {
+        let root = TestDirectory::new();
+        let destination = root.path().join("readonly.asset");
+        std::fs::write(&destination, b"keep read-only file").unwrap();
+        let mut permissions = std::fs::metadata(&destination).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&destination, permissions).unwrap();
+
+        let result = atomic_save_asset_copy(None, &destination, |file| {
+            file.write_all(b"new").map_err(|error| error.to_string())
+        });
+
+        let mut permissions = std::fs::metadata(&destination).unwrap().permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&destination, permissions).unwrap();
+
+        assert!(result.unwrap_err().contains("read-only"));
+        assert_eq!(std::fs::read(destination).unwrap(), b"keep read-only file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_destination_folder_prevents_temp_creation_without_touching_source() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = TestDirectory::new();
+        let destination_directory = root.path().join("readonly");
+        std::fs::create_dir(&destination_directory).unwrap();
+        let source = root.path().join("source.asset");
+        std::fs::write(&source, b"source remains").unwrap();
+        std::fs::set_permissions(
+            &destination_directory,
+            std::fs::Permissions::from_mode(0o555),
+        )
+        .unwrap();
+
+        let destination = destination_directory.join("copy.asset");
+        let result = atomic_save_asset_copy(Some(&source), &destination, |file| {
+            file.write_all(b"new copy")
+                .map_err(|error| error.to_string())
+        });
+
+        std::fs::set_permissions(
+            &destination_directory,
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(source).unwrap(), b"source remains");
+        assert!(!destination.exists());
     }
 }
