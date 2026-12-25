@@ -2428,7 +2428,8 @@ mod save_copy_safety_tests {
 
         let destination = destination_directory.join("copy.asset");
         let result = atomic_save_asset_copy(Some(&source), &destination, |file| {
-            file.write_all(b"new copy").map_err(|error| error.to_string())
+            file.write_all(b"new copy")
+                .map_err(|error| error.to_string())
         });
 
         std::fs::set_permissions(
