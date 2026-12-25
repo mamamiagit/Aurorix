@@ -344,6 +344,7 @@ impl AuroraApp {
         });
         self.online_rx = Some(rx);
         self.online_cancel = Some(cancel);
+        self.online_cancel = Some(cancel);
         self.online_status = "Searching x360db...".into();
     }
 
@@ -373,6 +374,7 @@ impl AuroraApp {
                 .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Downloading artwork...".into();
     }
 
@@ -395,6 +397,7 @@ impl AuroraApp {
                 .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Searching IGDB for Xbox 360 screenshots...".into();
     }
 
@@ -440,6 +443,7 @@ impl AuroraApp {
                 .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Downloading IGDB screenshot...".into();
     }
 
@@ -460,6 +464,7 @@ impl AuroraApp {
                 .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
         self.online_status = "Downloading icon from XboxUnity...".into();
     }
 
@@ -471,6 +476,7 @@ impl AuroraApp {
         match received {
             Ok(Ok(OnlineResult::Info(info, request_title_id))) => {
                 self.online_rx = None;
+                self.online_cancel = None;
                 self.online_cancel = None;
                 if !request_title_id.eq_ignore_ascii_case(self.title_id.trim()) {
                     self.online_status = "The Title ID changed while the lookup was running. The result was discarded.".into();
@@ -492,9 +498,11 @@ impl AuroraApp {
                     self.online_status = "No matching game found in x360db.".into();
                 }
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
                 self.online_rx = None;
+                self.online_cancel = None;
                 if !request_game_name.eq_ignore_ascii_case(self.igdb_game_name.trim())
                     || !request_title_id.eq_ignore_ascii_case(self.title_id.trim())
                 {
@@ -511,6 +519,7 @@ impl AuroraApp {
                     format!("Found {} IGDB screenshot(s).", self.igdb_screenshots.len())
                 };
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Ok(Ok(OnlineResult::Artwork(
                 bytes,
@@ -520,6 +529,7 @@ impl AuroraApp {
                 request_game_name,
             ))) => {
                 self.online_rx = None;
+                self.online_cancel = None;
                 if !artwork_result_is_current(
                     asset_generation,
                     self.asset_generation,
@@ -567,10 +577,12 @@ impl AuroraApp {
             Ok(Err(error)) => {
                 self.online_status = error;
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.online_status = "Online request stopped unexpectedly.".into();
                 self.online_rx = None;
+                self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Empty) => {
                 // eframe may sleep while idle. Keep polling until the worker sends its result
