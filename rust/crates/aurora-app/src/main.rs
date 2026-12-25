@@ -492,11 +492,11 @@ impl AuroraApp {
             Some(rx) => rx.try_recv(),
             None => return,
         };
-        if self
+        let cancellation_requested = self
             .online_cancel
             .as_ref()
-            .is_some_and(|cancel| cancel.load(Ordering::Acquire))
-        {
+            .is_some_and(|cancel| cancel.load(Ordering::Acquire));
+        if cancellation_requested && !matches!(&received, Err(mpsc::TryRecvError::Empty)) {
             self.online_rx = None;
             self.online_cancel = None;
             self.online_status =
