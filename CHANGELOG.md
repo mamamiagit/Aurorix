@@ -3,6 +3,13 @@
 Aurorix is in **beta**. Releases stay within the 0.9.x version series until the first
 stable release, 1.0.0. Y = features and bug fixes, Z = tiny tweaks.
 
+## 0.9.2
+- Harden online artwork requests and downloads. Validate provider inputs and prevent downloads from overwriting damaged local assets.
+- Improve asset parsing reliability with partial-read handling and stricter BC3 dimension and buffer-length validation.
+- Validate Title IDs before database updates to prevent invalid identifiers from reaching SQLite operations.
+- Add deterministic Windows UI automation coverage for Online Assets and artwork import workflows.
+- Update NuGet test and SQLite dependencies, along with GitHub Actions used for checkout, .NET setup, and artifact handling.
+
 ## 0.9.1
 - Move the Windows application, tests, and CI to .NET 10 LTS. Update Microsoft.Data.Sqlite to
   10.0.16 and SkiaSharp to the maintained 4.x release line. Bound Original Xbox metadata
