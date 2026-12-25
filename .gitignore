@@ -1,30 +1,67 @@
-# Build output
+# .NET build output
 [Bb]in/
 [Oo]bj/
 [Pp]ublish/
 artifacts/
+TestResults/
+**/TestResults/
+coverage/
+.coverage/
+*.coverage
+*.coveragexml
+*.trx
 
-# IDE / editor
+# IDEs and editors
 .vs/
 .vscode/
 .idea/
+.fleet/
 *.user
 *.suo
 *.userprefs
+*.sln.docstates
+*.swp
+*.swo
+*~
 
 # NuGet
 *.nupkg
+*.snupkg
 packages/
+.nuget/
 
-# Local settings / secrets (the app keeps its own settings in %AppData%, but just in case)
+# Local settings and secrets
+# The app stores settings under the user's AppData folder.
 settings.json
 *.local.json
 .env
+.env.*
+!.env.example
+
+# Logs, temporary files, and crash dumps
+*.log
+*.tmp
+*.temp
+*.dmp
+*.stackdump
+
+# Local databases and backups
+# Do not commit real Xbox/Aurora data or local database copies.
+*.asset
+content.db
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.bak
+*.backup
+*.backup-*
+*.db.backup-*
 
 # OS junk
 Thumbs.db
+Desktop.ini
 .DS_Store
-
-# Test data - never commit real Xbox/Aurora files
-*.asset
-content.db
