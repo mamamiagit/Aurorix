@@ -143,6 +143,34 @@ impl AssetFile {
         })
     }
 
+    /// Creates a valid empty Aurora asset file with all 25 slots unpopulated.
+    pub fn empty() -> Self {
+        let mut header = [0u8; ASSET_HEADER_SIZE];
+        header[0..4].copy_from_slice(&MAGIC.to_be_bytes());
+        header[4..8].copy_from_slice(&1u32.to_be_bytes());
+        let slots = (0..ASSET_SLOT_COUNT)
+            .map(|index| AssetSlot {
+                raw: [0u8; ENTRY_SIZE],
+                index,
+                has_image: false,
+                image_data_index: 0,
+                image_data_length: 0,
+                texture: TextureDescriptor {
+                    endian: 0,
+                    format: 0,
+                    width: 0,
+                    height: 0,
+                    pitch: 0,
+                },
+            })
+            .collect();
+        Self {
+            header,
+            slots,
+            image_data: Vec::new(),
+        }
+    }
+
     pub fn slots(&self) -> &[AssetSlot] {
         &self.slots
     }
@@ -281,6 +309,32 @@ impl AssetFile {
             .checked_add(slot.image_data_length as usize)
             .ok_or(AssetError::InvalidImageRange { slot: index })?;
         Ok(Some(&self.image_data[start..end]))
+    }
+
+    /// Copies one populated slot from another asset without decoding or recompressing it.
+    /// The destination's other slots and unknown header fields are preserved.
+    pub fn copy_image_from(&mut self, source: &AssetFile, index: usize) -> Result<()> {
+        let source_slot = source
+            .slots
+            .get(index)
+            .ok_or(AssetError::InvalidSlot(index))?;
+        if !source_slot.has_image {
+            return Ok(());
+        }
+        let data = source
+            .image_bytes(index)?
+            .ok_or(AssetError::InvalidSlot(index))?
+            .to_vec();
+        let header_bytes: [u8; 52] = source_slot.raw[12..64]
+            .try_into()
+            .expect("fixed texture header");
+        self.replace_texture(
+            index,
+            EncodedTexture {
+                header: TextureHeader::from_bytes(header_bytes),
+                data,
+            },
+        )
     }
 
     /// Replaces the encoded bytes for one slot. Texture encoding is deliberately separate.
