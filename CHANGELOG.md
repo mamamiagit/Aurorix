@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.3
+- Fix XboxUnity cover downloads when the provider returns malformed single-slash HTTP redirects. Normalize the redirect safely and follow image-host redirects.
+- Restore cover artwork display in the main interface and game sidebar. Add live Windows coverage that downloads and decodes real XboxUnity cover images.
+- Improve scanned-game discovery by resolving Xbox 360 and Original Xbox titles, retaining Title IDs, and sorting names alphabetically.
+- Improve offline scan behavior and provider fallback reliability.
+- Publish Windows builds as a single self-contained `Aurorix.exe`, without extra files to extract.
+
+
 Aurorix is in **beta**. Releases stay within the 0.9.x version series until the first
 stable release, 1.0.0. Y = features and bug fixes, Z = tiny tweaks.
 
