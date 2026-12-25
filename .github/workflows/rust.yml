@@ -62,10 +62,12 @@ jobs:
         working-directory: rust
         run: cargo generate-lockfile
       - name: Commit generated lockfile on staging branch
-        if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'ci/commit-rust-lockfile'
+        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/ci/commit-rust-lockfile'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin ci/commit-rust-lockfile
+          git reset --hard origin/ci/commit-rust-lockfile
           git add rust/Cargo.lock
           git commit -m "build: commit generated Cargo.lock"
           git push
