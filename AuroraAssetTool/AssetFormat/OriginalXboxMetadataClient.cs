@@ -22,14 +22,7 @@ public sealed record OriginalXboxGameInfo(
 /// </summary>
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
-    private const string MobCatUrl = "https://www.mobcat.zip/XboxIDs/titleIDs.db";
-    private const string MobCatFallbackUrl =
-        "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
-    private const int MaxMetadataDownloadBytes = HttpContentReader.MaxOriginalXboxMetadataBytes;
-    private const long MaxWorkbookExpandedBytes = 256L * 1024 * 1024;
-    private const long MaxWorkbookXmlEntryBytes = 64L * 1024 * 1024;
-    private const long MaxWorkbookXmlCharacters = 64L * 1024 * 1024;
-    private const int MaxWorkbookEntries = 4096;
+    private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
@@ -87,7 +80,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (id.Length != 8 || !id.All(Uri.IsHexDigit))
             throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetMobCatDatabaseAsync(cancellationToken);
+        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
         MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
         if (string.IsNullOrWhiteSpace(title?.Name)) return null;
 
@@ -97,24 +90,6 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
         return new OriginalXboxGameInfo(id, gameName, metadata.Description,
             metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
-    }
-
-    private async Task<string> GetMobCatDatabaseAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await GetCachedFileAsync(
-                "MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
-            ex is InvalidDataException or HttpRequestException or TimeoutException)
-        {
-            // The website is the primary source, but it has intermittently returned HTML
-            // instead of the database. The upstream GitHub repository keeps a valid SQLite
-            // snapshot that can be used when the hosted download is unavailable.
-            return await GetCachedFileAsync(
-                "MobCatsOGXboxTitleIDs-v2.db", MobCatFallbackUrl, cancellationToken);
-        }
     }
 
     private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
@@ -157,24 +132,20 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 {
                     try
                     {
-                        using var downloadTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        if (_http.Timeout != Timeout.InfiniteTimeSpan)
-                            downloadTimeout.CancelAfter(_http.Timeout);
+                        // HttpClient.Timeout stops at response headers when using
+                        // ResponseHeadersRead. Apply the same timeout to the body copy too.
+                        using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        attemptTimeout.CancelAfter(_http.Timeout);
+                        CancellationToken attemptToken = attemptTimeout.Token;
 
-                        using var response = await _http.GetAsync(
-                            url, HttpCompletionOption.ResponseHeadersRead, downloadTimeout.Token);
+                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
                         response.EnsureSuccessStatusCode();
-                        await using (var output = new FileStream(
-                            temp, FileMode.Create, FileAccess.Write, FileShare.None,
-                            bufferSize: 81920, FileOptions.Asynchronous))
-                        {
-                            await HttpContentReader.CopyLimitedAsync(
-                                response.Content, output, MaxMetadataDownloadBytes, downloadTimeout.Token);
-                        }
+                        await using (var output = File.Create(temp))
+                            await response.Content.CopyToAsync(output, attemptToken);
 
                         bool isValidDownload = true;
                         if (validateSqlite)
-                            isValidDownload = await IsValidSqliteDatabaseAsync(temp, cancellationToken);
+                            isValidDownload = await IsValidSqliteDatabaseAsync(temp, attemptToken);
                         else if (validateWorkbook)
                             isValidDownload = IsValidSynopsisWorkbook(temp);
 
@@ -239,7 +210,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     $"Original Xbox metadata provider '{new Uri(url).Host}' failed while downloading '{fileName}': {ex.Message}",
                     ex, ex.StatusCode);
             }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new TimeoutException(
                     $"Timed out downloading '{fileName}' from Original Xbox metadata provider '{new Uri(url).Host}'.", ex);
@@ -261,7 +232,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (cancellationToken.IsCancellationRequested)
             return false;
 
-        if (exception is TaskCanceledException)
+        if (exception is OperationCanceledException)
             return true;
 
         if (exception is HttpRequestException requestException)
@@ -472,45 +443,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         _workbookFingerprintVersion = -1;
     }
 
-    private static void ValidateArchiveLimits(ZipArchive archive)
-    {
-        if (archive.Entries.Count > MaxWorkbookEntries)
-            throw new InvalidDataException("The synopsis workbook contains too many ZIP entries.");
-
-        long expandedBytes = 0;
-        foreach (ZipArchiveEntry entry in archive.Entries)
-        {
-            if (entry.Length < 0 || entry.Length > MaxWorkbookExpandedBytes - expandedBytes)
-                throw new InvalidDataException("The synopsis workbook expands beyond the safety limit.");
-            expandedBytes += entry.Length;
-
-            if (entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) &&
-                entry.Length > MaxWorkbookXmlEntryBytes)
-                throw new InvalidDataException("A synopsis workbook XML part exceeds the safety limit.");
-        }
-    }
-
-    private static XDocument LoadBoundedXml(ZipArchiveEntry entry)
-    {
-        if (entry.Length > MaxWorkbookXmlEntryBytes)
-            throw new InvalidDataException("A synopsis workbook XML part exceeds the safety limit.");
-
-        using var stream = entry.Open();
-        using var reader = XmlReader.Create(stream, new XmlReaderSettings
-        {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            MaxCharactersInDocument = MaxWorkbookXmlCharacters
-        });
-        return XDocument.Load(reader);
-    }
-
     private static bool IsValidSynopsisWorkbook(string path)
     {
         try
         {
             using var archive = ZipFile.OpenRead(path);
-            ValidateArchiveLimits(archive);
             var contentTypesEntry = archive.GetEntry("[Content_Types].xml");
             var workbookEntry = archive.GetEntry("xl/workbook.xml");
             var relationshipsEntry = archive.GetEntry("xl/_rels/workbook.xml.rels");
@@ -520,9 +457,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             XDocument contentTypes;
             XDocument workbook;
             XDocument relationships;
-            contentTypes = LoadBoundedXml(contentTypesEntry);
-            workbook = LoadBoundedXml(workbookEntry);
-            relationships = LoadBoundedXml(relationshipsEntry);
+            using (var stream = contentTypesEntry.Open()) contentTypes = XDocument.Load(stream);
+            using (var stream = workbookEntry.Open()) workbook = XDocument.Load(stream);
+            using (var stream = relationshipsEntry.Open()) relationships = XDocument.Load(stream);
 
             if (contentTypes.Root?.Name.LocalName != "Types" ||
                 workbook.Root?.Name.LocalName != "workbook" ||
@@ -586,7 +523,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             // orphaned parts. Validate all of them so a malformed extra part cannot break lookup.
             foreach (var worksheetEntry in worksheetEntries)
             {
-                var worksheet = LoadBoundedXml(worksheetEntry);
+                using var stream = worksheetEntry.Open();
+                var worksheet = XDocument.Load(stream);
                 if (worksheet.Root?.Name != spreadsheet + "worksheet" ||
                     worksheet.Root.Element(spreadsheet + "sheetData") is null)
                     return false;
@@ -595,7 +533,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             var sharedStringsEntry = archive.GetEntry("xl/sharedStrings.xml");
             if (sharedStringsEntry is not null)
             {
-                var sharedStrings = LoadBoundedXml(sharedStringsEntry);
+                using var stream = sharedStringsEntry.Open();
+                var sharedStrings = XDocument.Load(stream);
                 if (sharedStrings.Root?.Name != spreadsheet + "sst")
                     return false;
             }
@@ -728,7 +667,6 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private static Dictionary<string, SynopsisFields> BuildSynopsisIndex(string workbookPath)
     {
         using var archive = ZipFile.OpenRead(workbookPath);
-        ValidateArchiveLimits(archive);
         var shared = ReadSharedStrings(archive);
         var index = new Dictionary<string, SynopsisFields>(StringComparer.Ordinal);
 
@@ -738,7 +676,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                      && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
             .OrderBy(e => e.FullName, StringComparer.OrdinalIgnoreCase))
         {
-            var document = LoadBoundedXml(sheetEntry);
+            using var stream = sheetEntry.Open();
+            var document = XDocument.Load(stream);
             XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
             var rows = document.Descendants(ns + "row").Select(row =>
                 row.Elements(ns + "c").ToDictionary(c => ColumnIndex((string?)c.Attribute("r") ?? ""),
@@ -809,8 +748,9 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     {
         var entry = archive.GetEntry("xl/sharedStrings.xml");
         if (entry is null) return new List<string>();
+        using var stream = entry.Open();
         XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-        return LoadBoundedXml(entry).Descendants(ns + "si")
+        return XDocument.Load(stream).Descendants(ns + "si")
             .Select(si => string.Concat(si.Descendants(ns + "t").Select(t => t.Value))).ToList();
     }
 

@@ -22,8 +22,10 @@ should take over.
 - `AssetFormat/Bc3Codec.cs` — hand-written BC3 (DXT5) encoder/decoder, no external dependency.
 - `AssetFormat/ImageIO.cs` — loads image files (including WebP/GIF, via SkiaSharp) into a
   Bitmap for use everywhere else in the app.
-- `AssetFormat/XboxUnityClient.cs` — talks to XboxUnity.net's free, no-signup cover/icon/title
-  lookup endpoints (see "Online Assets" and "Game browser" below).
+- `AssetFormat/XboxUnityClient.cs`, `X360DbClient.cs`, and `IgdbClient.cs` — retrieve covers,
+  icons, backgrounds, banners, screenshots, and supplemental game metadata from their providers.
+- `AssetFormat/OriginalXboxMetadataClient.cs` — downloads, validates, and caches the MobCat
+  Title ID database and XBMC4Gamers synopsis workbook.
 - `Forms/SplashForm.cs` — startup screen: checks internet connectivity against a few
   high-uptime endpoints (not just one, so a single blocked/slow domain doesn't cause a false
   "offline" reading) and shows a short welcome before the main window opens. Has a Retry button
@@ -36,9 +38,9 @@ should take over.
     whichever preview you want, then Replace applies to that one).
   - **Screenshots** — same, for `SS{TitleId}.asset`, with a dropdown to pick which of the 20
     screenshot slots you're viewing/replacing.
-  - **Online Assets** — search XboxUnity.net for cover art by Title ID and browse results as a
-    large slideshow (Prev/Next through full-size covers, not small thumbnails), then click
-    "Use this cover" to save your pick. Also has a button to fetch + save just the icon.
+  - **Online Assets** — search XboxUnity for covers and icons, retrieve backgrounds/banners
+    and supplemental metadata from x360db, and search IGDB for screenshots. The tab also previews
+    metadata changes before writing them to content.db.
 
 ## Format, in short
 
@@ -62,21 +64,27 @@ should take over.
 
 ## Building
 
-```
-dotnet restore
-dotnet build -c Release
+Run these commands from the repository root:
+
+```powershell
+dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
+dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release
+dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release
+dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
+dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release
 ```
 
 BC3 (DXT5) compression is hand-implemented in `AssetFormat/Bc3Codec.cs`, so there's no external
-dependency for that. The one real NuGet dependency is **SkiaSharp**, used only for decoding
-WebP/GIF (formats Windows' built-in image support can't read) - it's a long-established,
-widely-used library, picked specifically to avoid a repeat of the earlier API-drift issue.
-`dotnet restore` needs network access to pull it down the first time.
+dependency for that. The main NuGet dependencies are **Microsoft.Data.Sqlite** for SQLite access and **SkiaSharp**
+for image decoding, including WebP and GIF. The Windows native SkiaSharp assets are included
+through the matching package. BC3 compression and Xbox 360 asset serialization are implemented
+inside Aurorix. `dotnet restore` needs network access to pull the packages down the first time.
 
-Note: the hand-rolled BC3 encoder uses a simple min/max-luminance endpoint selection rather than
-an exhaustive best-fit search, so compressed cover art will look correct but not quite as sharp
-as what a production-grade encoder (like the one in Aurora Asset Editor itself) would produce.
-A higher-quality endpoint search is a possible future improvement.
+Note: the hand-rolled BC3 encoder selects RGB565 color endpoints along a principal axis estimated
+from RGB covariance, then assigns each texel to the nearest BC3 palette entry. It does not perform
+an exhaustive iterative best-fit search, so image quality can still differ from other encoders.
+The six-image test kit provides desktop reference outputs, but actual console rendering remains
+unverified until issue #28's hardware checklist is completed.
 
 ## Texture descriptor: corrupted cover art, and the pitch field
 

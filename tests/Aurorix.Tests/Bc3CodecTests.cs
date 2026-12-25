@@ -119,6 +119,31 @@ public sealed class Bc3CodecTests
             Bc3Codec.Encode(rgba, width, 4, out _, out _, stride));
     }
 
+
+    [Fact]
+    public void Decode_RejectsNonPositiveDimensions()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Bc3Codec.Decode(Array.Empty<byte>(), 4, 0));
+    }
+
+    [Fact]
+    public void EncodeAndDecode_RejectDimensionsBeyondAssetFormatLimit()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(Array.Empty<byte>(), 8193, 1, out _, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Bc3Codec.Decode(Array.Empty<byte>(), 1, 8193));
+    }
+
+    [Fact]
+    public void EncodeAndDecode_RejectPaddedStrideBeyondAssetFormatLimit()
+    {
+        byte[] rgba = new byte[4 * 4 * 4];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Encode(rgba, 4, 4, out _, out _, strideTexels: 8196));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Bc3Codec.Decode(new byte[8196 / 4 * 4 / 4 * 16], 4, 4, strideTexels: 8196));
+    }
+
     private static byte[] CreateSolidImage(int width, int height, byte red, byte green, byte blue, byte alpha)
     {
         byte[] pixels = new byte[width * height * 4];
