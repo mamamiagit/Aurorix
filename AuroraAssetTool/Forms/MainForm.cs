@@ -2038,7 +2038,7 @@ public sealed partial class MainForm : Form
         _useThisCoverButton.Enabled = false;
         try
         {
-            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
+            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "large");
             using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
