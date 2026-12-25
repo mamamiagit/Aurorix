@@ -93,7 +93,11 @@ public sealed class AssetFilePersistenceTests : IDisposable
             AssetFile.LoadOrCreate(_assetPath, out wasDamaged));
 
         Assert.False(wasDamaged);
-        Assert.Equal(header, File.ReadAllBytes(_assetPath));
+        using var verifyStream = File.OpenRead(_assetPath);
+        byte[] actualHeader = new byte[2048];
+        verifyStream.ReadExactly(actualHeader);
+        Assert.Equal(header, actualHeader);
+        Assert.Equal(2048L, verifyStream.Length);
     }
 
     [Fact]
@@ -107,13 +111,48 @@ public sealed class AssetFilePersistenceTests : IDisposable
         header[7] = 0x01;
         BinaryPrimitives.WriteUInt32BigEndian(
             header.AsSpan(8, 4), (uint)AssetFile.MaxImageDataLength + 1);
-        File.WriteAllBytes(_assetPath, header);
+        using (var stream = new FileStream(_assetPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            // Create a sparse file with a physically oversized payload. The reader must reject
+            // the header before trying to allocate or read that payload.
+            stream.SetLength(2048L + AssetFile.MaxImageDataLength + 1);
+            stream.Write(header);
+        }
 
         bool wasDamaged = true;
         Assert.Throws<NotSupportedException>(() => AssetFile.LoadOrCreate(_assetPath, out wasDamaged));
 
         Assert.False(wasDamaged);
-        Assert.Equal(header, File.ReadAllBytes(_assetPath));
+        using var verifyStream = File.OpenRead(_assetPath);
+        byte[] actualHeader = new byte[2048];
+        verifyStream.ReadExactly(actualHeader);
+        Assert.Equal(header, actualHeader);
+        Assert.Equal(2048L + AssetFile.MaxImageDataLength + 1, verifyStream.Length);
+    }
+
+    [Fact]
+    public void Load_AcceptsImageDataExactlyAtTheMaximumLength()
+    {
+        byte[] header = new byte[2048];
+        header[0] = 0x52;
+        header[1] = 0x58;
+        header[2] = 0x45;
+        header[3] = 0x41;
+        header[7] = 0x01;
+        BinaryPrimitives.WriteUInt32BigEndian(
+            header.AsSpan(8, 4), (uint)AssetFile.MaxImageDataLength);
+
+        // SetLength creates a sparse file, avoiding a 512 MiB test fixture on disk.
+        using (var stream = new FileStream(_assetPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            stream.SetLength(2048L + AssetFile.MaxImageDataLength);
+            stream.Position = 0;
+            stream.Write(header);
+        }
+
+        var loaded = AssetFile.Load(_assetPath);
+
+        Assert.False(loaded.HadDamage);
     }
 
     [Fact]

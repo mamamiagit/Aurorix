@@ -11,6 +11,7 @@ public sealed class AssetFile
 {
     private const uint Magic = 0x52584541; // 'RXEA'
     private const int HeaderSize = 2048;
+    /// <summary>Maximum total encoded image-data size supported by the Aurora asset format (512 MiB).</summary>
     public const int MaxImageDataLength = 512 * 1024 * 1024;
     private const int PackEntryCount = 25;
     private const int PackArrayOffset = 0x14;
