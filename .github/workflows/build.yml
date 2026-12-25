@@ -98,48 +98,6 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
-      # Run the XboxUnity image path against the live provider on this focused PR.
-      - name: XboxUnity live cover image smoke test
-        if: github.event_name != 'pull_request' || github.head_ref == 'fix/xboxunity-cover-search-timeout'
-        shell: pwsh
-        run: |
-          $maxAttempts = 3
-          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-            Write-Host "XboxUnity live image test attempt $attempt of $maxAttempts"
-            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore -- --xboxunity-cover-smoke
-            if ($LASTEXITCODE -eq 0) {
-              exit 0
-            }
-            if ($attempt -lt $maxAttempts) {
-              $delaySeconds = 10 * $attempt
-              Write-Warning "XboxUnity live image test failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
-              Start-Sleep -Seconds $delaySeconds
-            }
-          }
-          throw "XboxUnity live cover image test failed after $maxAttempts attempts."
-
-      # Deterministic fixture-backed unit and UI tests remain required for pull requests.
-      - name: Run integration smoke tests
-        if: github.event_name != 'pull_request'
-        shell: pwsh
-        run: |
-          $maxAttempts = 3
-          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-            Write-Host "Integration smoke-test attempt $attempt of $maxAttempts"
-            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore
-            if ($LASTEXITCODE -eq 0) {
-              exit 0
-            }
-
-            if ($attempt -lt $maxAttempts) {
-              $delaySeconds = 10 * $attempt
-              Write-Warning "Integration smoke tests failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
-              Start-Sleep -Seconds $delaySeconds
-            }
-          }
-
-          throw "Integration smoke tests failed after $maxAttempts attempts."
-
       - name: Publish single-file Windows release
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
 
@@ -162,6 +120,61 @@ jobs:
           name: Aurorix-win-x64-single-file
           path: Aurorix-win-x64.exe
           if-no-files-found: error
+
+  # Live third-party provider checks are visible but do not gate the application build
+  # or release artifact. Provider outages must not prevent a valid executable from being produced.
+  live-integration:
+    if: github.event_name != 'pull_request' || github.head_ref == 'fix/xboxunity-cover-search-timeout'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore integration smoke-test project
+        run: dotnet restore Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj
+
+      - name: Build integration smoke-test project
+        run: dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-restore
+
+      - name: XboxUnity live cover image smoke test
+        if: github.event_name != 'pull_request' || github.head_ref == 'fix/xboxunity-cover-search-timeout'
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            Write-Host "XboxUnity live image test attempt $attempt of $maxAttempts"
+            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore -- --xboxunity-cover-smoke
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -lt $maxAttempts) {
+              $delaySeconds = 10 * $attempt
+              Write-Warning "XboxUnity live image test failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+          throw "XboxUnity live cover image test failed after $maxAttempts attempts."
+
+      - name: Original Xbox live metadata integration smoke tests
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            Write-Host "Original Xbox integration smoke-test attempt $attempt of $maxAttempts"
+            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -lt $maxAttempts) {
+              $delaySeconds = 10 * $attempt
+              Write-Warning "Original Xbox integration smoke tests failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+          throw "Original Xbox integration smoke tests failed after $maxAttempts attempts."
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '' && github.ref == 'refs/heads/main')
