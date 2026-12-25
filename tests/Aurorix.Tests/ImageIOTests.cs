@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
 using AuroraAssetTool.AssetFormat;
@@ -20,26 +21,32 @@ public sealed class ImageIOTests
     }
 
     [Theory]
-    [InlineData(8193, 1)]
-    [InlineData(1, 8193)]
-    public void LoadBitmapFromBytes_RejectsDimensionsBeyondAssetFormatLimit(int width, int height)
+    [InlineData(8193, 1, "unsupported dimensions")]
+    [InlineData(8192, 4097, "pixel safety limit")]
+    public void LoadBitmapFromBytes_RejectsForgedDimensionsBeforeDecoding(
+        int width, int height, string expectedMessage)
     {
-        byte[] imageBytes = CreatePng(width, height);
+        // The PNG remains tiny. Only its IHDR dimensions are changed, simulating a compressed
+        // image whose header claims an enormous decoded bitmap.
+        byte[] imageBytes = CreatePngWithDeclaredDimensions(width, height);
 
-        Assert.Throws<InvalidDataException>(() => ImageIO.LoadBitmap(imageBytes));
+        var exception = Assert.Throws<InvalidDataException>(() => ImageIO.LoadBitmap(imageBytes));
+
+        Assert.Contains(expectedMessage, exception.Message.ToLowerInvariant());
     }
 
     [Theory]
     [InlineData(8193, 1)]
-    [InlineData(1, 8193)]
-    public void LoadBitmapFromPath_RejectsDimensionsBeforeFullDecode(int width, int height)
+    [InlineData(8192, 4097)]
+    public void LoadBitmapFromPath_RejectsForgedDimensionsBeforeFullDecode(int width, int height)
     {
         string path = Path.Combine(Path.GetTempPath(), $"aurorix-image-{Guid.NewGuid():N}.png");
         try
         {
-            File.WriteAllBytes(path, CreatePng(width, height));
+            File.WriteAllBytes(path, CreatePngWithDeclaredDimensions(width, height));
 
-            Assert.Throws<InvalidDataException>(() => ImageIO.LoadBitmap(path));
+            var exception = Assert.Throws<InvalidDataException>(() => ImageIO.LoadBitmap(path));
+            Assert.Contains("image", exception.Message.ToLowerInvariant());
         }
         finally
         {
@@ -48,33 +55,48 @@ public sealed class ImageIOTests
     }
 
     [Fact]
-    public void ValidateDimensions_RejectsExcessivePixelCounts()
+    public void LoadBitmapFromBytes_RejectsMalformedImageData()
     {
-        var method = typeof(ImageIO).GetMethod(
-            "ValidateDimensions",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        Assert.NotNull(method);
-
-        var invocation = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
-            method!.Invoke(null, new object[] { 8192, 4097, "test image" }));
-
-        Assert.IsType<InvalidDataException>(invocation.InnerException);
-        Assert.Contains("pixel safety limit", invocation.InnerException!.Message.ToLowerInvariant());
+        Assert.Throws<InvalidDataException>(() => ImageIO.LoadBitmap(new byte[] { 0x89, 0x50, 0x4E, 0x47 }));
     }
 
     [Fact]
-    public void ValidateEncodedSize_RejectsFilesOverTheByteLimit()
+    public void LoadBitmapFromPath_RejectsOversizedEncodedFileBeforeReading()
     {
-        var method = typeof(ImageIO).GetMethod(
-            "ValidateEncodedSize",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        Assert.NotNull(method);
+        string path = Path.Combine(Path.GetTempPath(), $"aurorix-image-{Guid.NewGuid():N}.png");
+        try
+        {
+            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                stream.SetLength(128L * 1024 * 1024 + 1);
 
-        var invocation = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
-            method!.Invoke(null, new object[] { 128L * 1024 * 1024 + 1, "test image" }));
+            var exception = Assert.Throws<InvalidDataException>(() => ImageIO.LoadBitmap(path));
+            Assert.Contains("byte safety limit", exception.Message.ToLowerInvariant());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
 
-        Assert.IsType<InvalidDataException>(invocation.InnerException);
-        Assert.Contains("byte safety limit", invocation.InnerException!.Message.ToLowerInvariant());
+    private static byte[] CreatePngWithDeclaredDimensions(int width, int height)
+    {
+        byte[] png = CreatePng(1, 1);
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(16, 4), (uint)width);
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(20, 4), (uint)height);
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(29, 4), ComputePngCrc(png.AsSpan(12, 17)));
+        return png;
+    }
+
+    private static uint ComputePngCrc(ReadOnlySpan<byte> data)
+    {
+        uint crc = 0xFFFFFFFF;
+        foreach (byte value in data)
+        {
+            crc ^= value;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+        }
+        return ~crc;
     }
 
     private static byte[] CreatePng(int width, int height)
