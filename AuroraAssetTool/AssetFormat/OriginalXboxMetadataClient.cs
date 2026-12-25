@@ -705,6 +705,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     private static Dictionary<string, SynopsisFields> BuildSynopsisIndex(string workbookPath)
     {
         using var archive = ZipFile.OpenRead(workbookPath);
+        if (archive.Entries.Count > XmlEntryBudget.MaxEntries)
+            throw new InvalidDataException("Synopsis workbook contains too many ZIP entries.");
         var xmlBudget = new XmlEntryBudget();
         var shared = ReadSharedStrings(archive, xmlBudget);
         var index = new Dictionary<string, SynopsisFields>(StringComparer.Ordinal);
