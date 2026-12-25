@@ -382,7 +382,7 @@ mod tests {
             Some(first.join("Apps/Aurora/Data/GameData"))
         );
         assert_eq!(
-            discover_game_data_in_roots(&[second.clone()]),
+            discover_game_data_in_roots(std::slice::from_ref(&second)),
             Some(second.join("Aurora/Data/GameData"))
         );
     }
@@ -394,7 +394,7 @@ mod tests {
         fs::create_dir_all(usb.join("Aurora/Data/GameData")).unwrap();
 
         assert_eq!(
-            discover_game_data_in_roots(&[usb.clone()]),
+            discover_game_data_in_roots(std::slice::from_ref(&usb)),
             Some(usb.join("Aurora/Data/GameData"))
         );
         assert_eq!(discover_game_data_in_roots(&[]), None);
