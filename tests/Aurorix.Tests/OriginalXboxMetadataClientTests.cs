@@ -400,6 +400,33 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task FreshWorkbookCache_IsReusedWithoutAProviderRequest()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-fresh-workbook-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "XboxWorldwideGameInfo.xlsx");
+        try
+        {
+            CreateValidWorkbook(cachePath);
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                throw new InvalidOperationException("A fresh cache must not contact the provider."));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(
+                client, "XboxWorldwideGameInfo.xlsx", "https://metadata.invalid/workbook.xlsx");
+
+            Assert.Equal(cachePath, result);
+            Assert.Equal(0, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredWorkbookCache_IsUsedWhenProviderReturnsServerError()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
