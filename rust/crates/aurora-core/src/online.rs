@@ -1,7 +1,37 @@
 use crate::{AssetError, Result};
 use reqwest::blocking::Client;
 use serde_json::Value;
-use std::time::Duration;
+use std::{io::Read, time::Duration};
+
+const MAX_METADATA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_ARTWORK_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+
+fn read_limited<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(max_bytes.min(64 * 1024));
+    reader
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| AssetError::Online(error.to_string()))?;
+    if bytes.len() > max_bytes {
+        return Err(AssetError::Online(format!(
+            "response exceeded the {max_bytes}-byte size limit"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn response_bytes(response: reqwest::blocking::Response, max_bytes: usize) -> Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(AssetError::Online(format!(
+            "response exceeded the {max_bytes}-byte size limit"
+        )));
+    }
+    read_limited(response, max_bytes)
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct GameInfo {
@@ -55,8 +85,54 @@ impl ArtworkKind {
     }
 }
 
+fn secure_marketplace_url(value: &str) -> Result<reqwest::Url> {
+    let mut url = reqwest::Url::parse(value).map_err(|e| AssetError::Online(e.to_string()))?;
+    let is_xbox_cdn = url
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("download.xbox.com"));
+    if !is_xbox_cdn || !url.username().is_empty() || url.password().is_some() {
+        return Err(AssetError::Online(
+            "artwork URLs must use the Xbox CDN host without user-info".into(),
+        ));
+    }
+
+    match url.scheme() {
+        "http" => {
+            // Only the provider's documented plaintext default port is eligible for upgrade.
+            if url.port().is_some_and(|port| port != 80) {
+                return Err(AssetError::Online(
+                    "legacy Xbox artwork URLs must not specify a custom port".into(),
+                ));
+            }
+            url.set_scheme("https").map_err(|_| {
+                AssetError::Online("could not upgrade Xbox artwork URL to HTTPS".into())
+            })?;
+            url.set_port(None).map_err(|_| {
+                AssetError::Online("could not remove the HTTP port from Xbox artwork URL".into())
+            })?;
+        }
+        "https" => {
+            if url.port().is_some_and(|port| port != 443) {
+                return Err(AssetError::Online(
+                    "Xbox artwork URLs must use the default HTTPS port".into(),
+                ));
+            }
+        }
+        _ => {
+            return Err(AssetError::Online(
+                "artwork URLs must use HTTPS and the Xbox CDN host".into(),
+            ));
+        }
+    }
+
+    Ok(url)
+}
+
 pub struct X360DbClient {
     http: Client,
+    // Marketplace URLs originate in external metadata. This client never follows redirects,
+    // preventing a trusted Xbox CDN URL from redirecting requests to arbitrary hosts.
+    marketplace_http: Client,
 }
 
 impl Default for X360DbClient {
@@ -72,7 +148,16 @@ impl X360DbClient {
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
             .map_err(|e| AssetError::Online(e.to_string()))?;
-        Ok(Self { http })
+        let marketplace_http = Client::builder()
+            .timeout(Duration::from_secs(15))
+            .user_agent("AuroraAssetTool-Rust/0.1")
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| AssetError::Online(e.to_string()))?;
+        Ok(Self {
+            http,
+            marketplace_http,
+        })
     }
 
     pub fn get_game_info(&self, title_id: &str) -> Result<Option<GameInfo>> {
@@ -147,15 +232,11 @@ impl X360DbClient {
         let Some(url) = kind.marketplace_url(&info) else {
             return Ok(None);
         };
-        let parsed = reqwest::Url::parse(url).map_err(|e| AssetError::Online(e.to_string()))?;
-        if !matches!(parsed.scheme(), "https" | "http") {
-            return Err(AssetError::Online("unsupported artwork URL scheme".into()));
-        }
-        match self.http.get(parsed).send() {
-            Ok(response) if response.status().is_success() => response
-                .bytes()
-                .map(|b| Some(b.to_vec()))
-                .map_err(|e| AssetError::Online(e.to_string())),
+        let parsed = secure_marketplace_url(url)?;
+        match self.marketplace_http.get(parsed).send() {
+            Ok(response) if response.status().is_success() => {
+                response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some)
+            }
             Ok(_) => Ok(None),
             Err(_) => Ok(None),
         }
@@ -168,10 +249,11 @@ impl X360DbClient {
         ] {
             match self.http.get(format!("{base}/{path}")).send() {
                 Ok(response) if response.status().is_success() => {
-                    return response
-                        .text()
-                        .map(Some)
-                        .map_err(|e| AssetError::Online(e.to_string()))
+                    let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+                    let text = String::from_utf8(bytes).map_err(|error| {
+                        AssetError::Online(format!("metadata was not UTF-8: {error}"))
+                    })?;
+                    return Ok(Some(text));
                 }
                 Ok(_) | Err(_) => {}
             }
@@ -186,10 +268,7 @@ impl X360DbClient {
         ] {
             match self.http.get(format!("{base}/{path}")).send() {
                 Ok(response) if response.status().is_success() => {
-                    return response
-                        .bytes()
-                        .map(|b| Some(b.to_vec()))
-                        .map_err(|e| AssetError::Online(e.to_string()))
+                    return response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some);
                 }
                 Ok(_) | Err(_) => {}
             }
@@ -199,7 +278,12 @@ impl X360DbClient {
 }
 
 fn normalize_title_id(value: &str) -> Result<String> {
-    let id = value.trim().trim_start_matches("0x").to_ascii_uppercase();
+    let trimmed = value.trim();
+    let without_prefix = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    let id = without_prefix.to_ascii_uppercase();
     if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AssetError::Online(
             "Title ID must contain exactly eight hexadecimal characters".into(),
@@ -208,7 +292,25 @@ fn normalize_title_id(value: &str) -> Result<String> {
     Ok(id)
 }
 
+fn exact_title_name(items: &[Value], title_id: &str) -> Option<String> {
+    items
+        .iter()
+        .find(|item| {
+            item.get("TitleID")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.eq_ignore_ascii_case(title_id))
+        })
+        .and_then(|item| item.get("Name").and_then(Value::as_str))
+        .map(str::to_owned)
+}
+
 /// XboxUnity's public artwork endpoints. These endpoints are community-operated and may be unavailable.
+const XBOXUNITY_RESOURCES_BASE: &str = "https://xboxunity.net/Resources/Lib";
+
+fn xboxunity_resource_url(resource: &str) -> String {
+    format!("{XBOXUNITY_RESOURCES_BASE}/{resource}")
+}
+
 pub struct XboxUnityClient {
     http: Client,
 }
@@ -226,12 +328,11 @@ impl XboxUnityClient {
     /// Downloads the public 64x64 PNG icon for a Title ID, if the service has one.
     pub fn download_icon(&self, title_id: &str) -> Result<Option<Vec<u8>>> {
         let id = normalize_title_id(title_id)?;
-        let url = format!("http://xboxunity.net/Resources/Lib/Icon.php?tid={id}");
+        let url = xboxunity_resource_url(&format!("Icon.php?tid={id}"));
         match self.http.get(url).send() {
-            Ok(response) if response.status().is_success() => response
-                .bytes()
-                .map(|bytes| Some(bytes.to_vec()))
-                .map_err(|e| AssetError::Online(e.to_string())),
+            Ok(response) if response.status().is_success() => {
+                response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some)
+            }
             Ok(_) => Ok(None),
             Err(error) => Err(AssetError::Online(format!(
                 "XboxUnity request failed: {error}"
@@ -242,7 +343,9 @@ impl XboxUnityClient {
     /// Resolves the display name for a Title ID, preferring an exact ID match.
     pub fn lookup_title_name(&self, title_id: &str) -> Result<Option<String>> {
         let id = normalize_title_id(title_id)?;
-        let url = format!("http://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0");
+        let url = xboxunity_resource_url(&format!(
+            "TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0"
+        ));
         let response = self
             .http
             .get(url)
@@ -251,29 +354,66 @@ impl XboxUnityClient {
         if !response.status().is_success() {
             return Ok(None);
         }
-        let json: Value = response
-            .json()
+        let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+        let json: Value = serde_json::from_slice(&bytes)
             .map_err(|e| AssetError::Online(format!("invalid XboxUnity JSON: {e}")))?;
         let Some(items) = json.get("Items").and_then(Value::as_array) else {
             return Ok(None);
         };
-        let mut first = None;
-        for item in items {
-            let name = item.get("Name").and_then(Value::as_str).map(str::to_owned);
-            first.get_or_insert(name.clone().unwrap_or_default());
-            if item
-                .get("TitleID")
-                .and_then(Value::as_str)
-                .is_some_and(|value| value.eq_ignore_ascii_case(&id))
-            {
-                return Ok(name);
-            }
-        }
-        Ok(first.filter(|value| !value.is_empty()))
+        Ok(exact_title_name(items, &id))
     }
 }
 
 /// IGDB screenshot search. Requires a Twitch application Client ID and Client Secret.
+fn build_twitch_token_request(
+    client: &Client,
+    client_id: &str,
+    client_secret: &str,
+) -> Result<reqwest::blocking::Request> {
+    client
+        .post("https://id.twitch.tv/oauth2/token")
+        .form(&[
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("grant_type", "client_credentials"),
+        ])
+        .build()
+        .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))
+}
+
+fn normalize_igdb_search_name(game_name: &str) -> String {
+    let without_controls = game_name
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    without_controls
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn build_igdb_search_query(game_name: &str, max_results: usize) -> Result<String> {
+    let normalized = normalize_igdb_search_name(game_name);
+    if normalized.is_empty() {
+        return Err(AssetError::Online("IGDB game name cannot be empty".into()));
+    }
+    if !(1..=500).contains(&max_results) {
+        return Err(AssetError::Online(
+            "IGDB screenshot result limits must be between 1 and 500".into(),
+        ));
+    }
+    let escaped = normalized.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!(
+        "search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit {max_results};"
+    ))
+}
+
 pub struct IgdbClient {
     http: Client,
     client_id: String,
@@ -291,6 +431,7 @@ impl IgdbClient {
             ));
         }
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
@@ -309,15 +450,10 @@ impl IgdbClient {
                 return Ok(token.clone());
             }
         }
+        let request = build_twitch_token_request(&self.http, &self.client_id, &self.client_secret)?;
         let response = self
             .http
-            .post("https://id.twitch.tv/oauth2/token")
-            .query(&[
-                ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.as_str()),
-                ("grant_type", "client_credentials"),
-            ])
-            .send()
+            .execute(request)
             .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
@@ -325,8 +461,8 @@ impl IgdbClient {
                 response.status()
             )));
         }
-        let json: Value = response
-            .json()
+        let bytes = response_bytes(response, MAX_TOKEN_RESPONSE_BYTES)?;
+        let json: Value = serde_json::from_slice(&bytes)
             .map_err(|e| AssetError::Online(format!("invalid Twitch token response: {e}")))?;
         let token = json
             .get("access_token")
@@ -353,9 +489,9 @@ impl IgdbClient {
         game_name: &str,
         max_results: usize,
     ) -> Result<Vec<String>> {
+        let normalized_name = normalize_igdb_search_name(game_name);
+        let body = build_igdb_search_query(&normalized_name, max_results)?;
         let token = self.access_token()?;
-        let escaped = game_name.replace('\\', "\\\\").replace('"', "\\\"");
-        let body = format!("search \"{escaped}\"; fields name, screenshots.image_id; where platforms = (12); limit 10;");
         let response = self
             .http
             .post("https://api.igdb.com/v4/games")
@@ -371,12 +507,12 @@ impl IgdbClient {
                 response.status()
             )));
         }
-        let json: Value = response
-            .json()
+        let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+        let json: Value = serde_json::from_slice(&bytes)
             .map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
         Ok(Self::extract_exact_game_screenshots(
             &json,
-            game_name,
+            &normalized_name,
             max_results,
         ))
     }
@@ -411,7 +547,7 @@ impl IgdbClient {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             })
-            .take(max_results.max(1))
+            .take(max_results)
             .collect()
     }
 
@@ -436,10 +572,7 @@ impl IgdbClient {
                 response.status()
             )));
         }
-        response
-            .bytes()
-            .map(|bytes| bytes.to_vec())
-            .map_err(|e| AssetError::Online(e.to_string()))
+        response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES)
     }
 }
 
@@ -448,9 +581,113 @@ mod tests {
     use super::*;
 
     #[test]
+    fn twitch_client_secret_is_sent_in_the_post_body_not_the_url() {
+        let request = build_twitch_token_request(&Client::new(), "client-id", "client-secret")
+            .expect("build Twitch token request");
+
+        assert!(request.url().query().is_none());
+        let body = request
+            .body()
+            .and_then(reqwest::blocking::Body::as_bytes)
+            .expect("form body");
+        let body = std::str::from_utf8(body).expect("UTF-8 form body");
+        assert!(body.contains("client_id=client-id"));
+        assert!(body.contains("client_secret=client-secret"));
+        assert!(body.contains("grant_type=client_credentials"));
+    }
+
+    #[test]
+    fn igdb_query_escapes_quotes_and_removes_control_characters() {
+        let query = build_igdb_search_query("Halo\n\"2\"\\ Deluxe", 5).expect("valid query");
+
+        assert!(query.starts_with(r#"search "Halo \"2\"\\ Deluxe";"#));
+        assert!(!query.contains('\n'));
+    }
+
+    #[test]
+    fn igdb_query_uses_the_requested_result_limit_and_rejects_invalid_inputs() {
+        assert!(build_igdb_search_query("Halo 2", 3)
+            .unwrap()
+            .ends_with("limit 3;"));
+        assert!(build_igdb_search_query("", 10).is_err());
+        assert!(build_igdb_search_query("Halo 2", 0).is_err());
+        assert!(build_igdb_search_query("Halo 2", 501).is_err());
+    }
+
+    #[test]
+    fn igdb_screenshot_extraction_returns_no_results_for_zero_limit() {
+        let response = serde_json::json!([
+            {"name":"Halo 2","screenshots":[{"image_id":"halo2_a"}]}
+        ]);
+        assert!(IgdbClient::extract_exact_game_screenshots(&response, "Halo 2", 0).is_empty());
+    }
+
+    #[test]
+    fn legacy_xbox_marketplace_urls_are_upgraded_to_https() {
+        let url = secure_marketplace_url("http://download.xbox.com/content/boxart.jpg")
+            .expect("known Xbox host should be upgraded");
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("download.xbox.com"));
+    }
+
+    #[test]
+    fn legacy_xbox_marketplace_urls_drop_the_plaintext_port_when_upgraded() {
+        let url = secure_marketplace_url("http://download.xbox.com:80/content/boxart.jpg")
+            .expect("known Xbox host should be upgraded");
+        assert_eq!(url.scheme(), "https");
+        assert!(url.port().is_none());
+    }
+
+    #[test]
+    fn insecure_non_marketplace_artwork_urls_are_rejected() {
+        assert!(secure_marketplace_url("http://example.com/artwork.jpg").is_err());
+        assert!(secure_marketplace_url("https://example.com/artwork.jpg").is_err());
+        assert!(secure_marketplace_url("https://download.xbox.com:8443/artwork.jpg").is_err());
+        assert!(secure_marketplace_url("https://user@download.xbox.com/artwork.jpg").is_err());
+        assert!(secure_marketplace_url("http://download.xbox.com:8080/artwork.jpg").is_err());
+    }
+
+    #[test]
+    fn xboxunity_title_lookup_rejects_near_matches_without_an_exact_title_id() {
+        let items = vec![
+            serde_json::json!({"TitleID":"53450813","Name":"Different game"}),
+            serde_json::json!({"TitleID":"53450812","Name":"SONIC UNLEASHED"}),
+        ];
+
+        assert_eq!(
+            exact_title_name(&items, "53450812"),
+            Some("SONIC UNLEASHED".into())
+        );
+        assert_eq!(exact_title_name(&items[..1], "53450812"), None);
+    }
+
+    #[test]
+    fn xboxunity_resource_urls_use_https() {
+        let url = reqwest::Url::parse(&xboxunity_resource_url("Icon.php?tid=4D5307E6"))
+            .expect("valid XboxUnity URL");
+
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("xboxunity.net"));
+    }
+
+    #[test]
+    fn response_reader_accepts_payload_at_limit() {
+        let bytes = vec![0x5a; 8];
+        assert_eq!(read_limited(bytes.as_slice(), 8).unwrap(), bytes);
+    }
+
+    #[test]
+    fn response_reader_rejects_payload_over_limit() {
+        let bytes = vec![0x5a; 9];
+        let error = read_limited(bytes.as_slice(), 8).unwrap_err();
+        assert!(error.to_string().contains("size limit"));
+    }
+
+    #[test]
     fn title_ids_are_normalized_and_validated() {
         assert_eq!(normalize_title_id("4d5307e6").unwrap(), "4D5307E6");
         assert_eq!(normalize_title_id("0x4D5307E6").unwrap(), "4D5307E6");
+        assert_eq!(normalize_title_id("0X4D5307E6").unwrap(), "4D5307E6");
         assert!(normalize_title_id("4D5307E").is_err());
         assert!(normalize_title_id("GG5307E6").is_err());
     }

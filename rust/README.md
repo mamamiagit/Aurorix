@@ -29,8 +29,10 @@ This is the parallel Rust implementation. The C# application remains the establi
 
 - The database editor does not yet provide schema changes, row insertion, or row deletion.
 - The online providers depend on third-party services and may be unavailable.
-- The XboxUnity icon endpoint currently uses its public HTTP endpoint.
+- Original Xbox metadata lookup and the MobCat/Excel metadata merge workflow are not implemented in the Rust version.
 - Full UI parity with the C# version, including all artwork tabs, batch downloads, folder scanning, and every provider workflow, is not complete.
+- CI compiles and tests the Rust core on Windows, Linux, and macOS, but there is not yet automated desktop UI interaction coverage for the egui application.
+- A Cargo.lock is generated as a CI artifact but is not yet committed. Commit it before release so all platforms use the same resolved dependency versions.
 
 Do not use this beta build to overwrite a working GameData folder. Keep backups of original asset files and content.db.
 

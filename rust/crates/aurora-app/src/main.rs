@@ -1,5 +1,6 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
+    image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     AssetFile, Compression,
 };
@@ -186,7 +187,7 @@ impl AuroraApp {
         else {
             return;
         };
-        let image = match image::open(&path) {
+        let image = match decode_image_path(&path) {
             Ok(image) => image.to_rgba8(),
             Err(error) => {
                 self.status = format!("Image import failed: {error}");
@@ -447,7 +448,7 @@ impl AuroraApp {
                     return;
                 }
                 match bytes {
-                    Some(bytes) => match image::load_from_memory(&bytes) {
+                    Some(bytes) => match decode_image_bytes(&bytes) {
                         Ok(image) => {
                             if let Some(asset) = &mut self.asset {
                                 match asset.replace_image(
@@ -963,6 +964,8 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
         fn MoveFileExW(existing_name: *const u16, new_name: *const u16, flags: u32) -> i32;
     }
 
+    // SAFETY: both pointers refer to live, NUL-terminated UTF-16 buffers for the duration of
+    // the call. MoveFileExW does not retain either pointer after it returns.
     let succeeded = unsafe {
         MoveFileExW(
             source_wide.as_ptr(),
