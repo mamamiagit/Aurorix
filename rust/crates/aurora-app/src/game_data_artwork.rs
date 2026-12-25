@@ -507,8 +507,7 @@ pub fn apply_multi_install_artwork(
                 backup.flush()?;
                 backup.sync_all()
             })();
-            if let Err(error) = backup_result
-            {
+            if let Err(error) = backup_result {
                 let _ = fs::remove_file(&backup_path);
                 let _ = fs::remove_file(&staged_path);
                 cleanup_staged(&staged);
