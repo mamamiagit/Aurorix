@@ -313,6 +313,54 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task ExpiredSqliteCache_IsNotReplacedByInvalidDownload()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = cachePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var connection = new SqliteConnection(builder.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE TitleIDs (TitleId TEXT PRIMARY KEY, Full_Name TEXT);";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            byte[] original = await File.ReadAllBytesAsync(cachePath);
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>upstream error</html>")
+                }));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(
+                client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db");
+
+            Assert.Equal(cachePath, result);
+            Assert.Equal(original, await File.ReadAllBytesAsync(cachePath));
+            Assert.True(await ValidateSqliteCacheAsync(result));
+            Assert.Equal(2, handler.RequestCount);
+            Assert.False(File.Exists(cachePath + ".download"));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task ExpiredWorkbookCache_IsUsedWhenProviderReturnsServerError()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-cache-{Guid.NewGuid():N}");
