@@ -154,7 +154,6 @@ jobs:
           throw "XboxUnity live cover image test failed after $maxAttempts attempts."
 
       - name: Original Xbox live metadata integration smoke tests
-        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $maxAttempts = 3
