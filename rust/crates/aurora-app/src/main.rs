@@ -329,7 +329,15 @@ impl AuroraApp {
         }
     }
 
+    fn cancel_current_online_request(&mut self) {
+        if let Some(cancel) = self.online_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.online_rx = None;
+    }
+
     fn start_online_lookup(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -348,6 +356,7 @@ impl AuroraApp {
     }
 
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -378,6 +387,7 @@ impl AuroraApp {
     }
 
     fn start_igdb_search(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -401,6 +411,7 @@ impl AuroraApp {
     }
 
     fn start_igdb_download(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
@@ -447,6 +458,7 @@ impl AuroraApp {
     }
 
     fn start_xboxunity_icon_download(&mut self) {
+        self.cancel_current_online_request();
         if self.block_if_online_request_running() {
             return;
         }
