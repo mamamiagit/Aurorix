@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use image::{imageops::FilterType, DynamicImage, ImageReader, Rgb, RgbImage, Rgba, RgbaImage};
+use image::{imageops::FilterType, DynamicImage, ImageReader, Rgba, RgbaImage};
 
 use crate::{AssetError, Result};
 
@@ -124,7 +124,7 @@ fn validate_dimensions(width: u32, height: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{ImageFormat, RgbaImage};
+    use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn png_bytes(width: u32, height: u32) -> Vec<u8> {
