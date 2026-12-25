@@ -1,5 +1,4 @@
 using System.Net.Http;
-using System.Text;
 using System.Text.Json;
 
 namespace AuroraAssetTool.AssetFormat;
@@ -37,7 +36,8 @@ public sealed class X360DbClient : IDisposable
     public X360DbClient(
         Uri? primaryBaseUri = null,
         Uri? fallbackBaseUri = null,
-        HttpMessageHandler? handler = null)
+        HttpMessageHandler? handler = null,
+        TimeSpan? timeout = null)
     {
         _primaryBase = (primaryBaseUri?.ToString() ?? ProductionPrimaryBase).TrimEnd('/');
         _fallbackBase = (fallbackBaseUri?.ToString() ?? ProductionFallbackBase).TrimEnd('/');
@@ -47,7 +47,7 @@ public sealed class X360DbClient : IDisposable
             ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
             : new HttpClientHandler { AllowAutoRedirect = false }))
         {
-            Timeout = TimeSpan.FromSeconds(15),
+            Timeout = timeout ?? TimeSpan.FromSeconds(15),
         };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
@@ -58,10 +58,9 @@ public sealed class X360DbClient : IDisposable
     {
         titleId = NormalizeTitleId(titleId);
         string path = $"titles/{titleId}/info.json";
-        string? json = await GetTextWithFallbackAsync(path);
-        if (json is null) return null;
+        using var doc = await GetJsonWithFallbackAsync(path);
+        if (doc is null) return null;
 
-        using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
         string? titleFull = root.TryGetProperty("title", out var titleEl) && titleEl.TryGetProperty("full", out var fullEl)
@@ -188,7 +187,7 @@ public sealed class X360DbClient : IDisposable
         }
     }
 
-    private async Task<string?> GetTextWithFallbackAsync(string relativePath)
+    private async Task<JsonDocument?> GetJsonWithFallbackAsync(string relativePath)
     {
         foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
         {
@@ -197,16 +196,20 @@ public sealed class X360DbClient : IDisposable
                 string url = $"{baseUrl}/{relativePath}";
                 using var timeout = new CancellationTokenSource(_http.Timeout);
                 using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                if (response.IsSuccessStatusCode)
-                {
-                    byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-                        response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
-                    return Encoding.UTF8.GetString(bytes);
-                }
+                if (!response.IsSuccessStatusCode)
+                    continue;
+
+                byte[] bytes = await HttpContentReader.ReadLimitedAsync(
+                    response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+                var document = JsonDocument.Parse(bytes);
+                if (document.RootElement.ValueKind == JsonValueKind.Object)
+                    return document;
+
+                document.Dispose();
             }
             catch
             {
-                // try the next base URL
+                // Invalid JSON, oversized content, timeouts, and transport errors all try the fallback host.
             }
         }
         return null;
