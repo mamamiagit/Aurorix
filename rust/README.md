@@ -41,7 +41,7 @@ See [`docs/RUST_FEATURE_PARITY.md`](../docs/RUST_FEATURE_PARITY.md) for the trac
 
 - The database editor does not yet provide schema changes, row insertion, or row deletion.
 - The online providers depend on third-party services and may be unavailable.
-- Original Xbox metadata lookup and the MobCat/Excel metadata merge workflow are not implemented in the Rust version.
+- Original Xbox metadata lookup (MobCat and the synopsis workbook) exists in the core library but is not yet connected to the UI or the `content.db` merge workflow.
 - Full UI parity with the C# version, including all artwork tabs, batch downloads, folder scanning, and every provider workflow, is not complete.
 - CI compiles and tests the Rust core on Windows, Linux, and macOS, but there is not yet automated desktop UI interaction coverage for the egui application.
 - `Cargo.lock` is committed at `rust/Cargo.lock`, and Rust CI uses `--locked` so all platforms build against the same resolved dependency versions.

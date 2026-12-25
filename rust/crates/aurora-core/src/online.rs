@@ -332,7 +332,7 @@ fn is_valid_x360db_metadata(json: &Value) -> bool {
         })
 }
 
-fn normalize_title_id(value: &str) -> Result<String> {
+pub(crate) fn normalize_title_id(value: &str) -> Result<String> {
     let trimmed = value.trim();
     let without_prefix = trimmed
         .strip_prefix("0x")
