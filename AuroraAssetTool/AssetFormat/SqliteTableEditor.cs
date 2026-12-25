@@ -38,14 +38,33 @@ public sealed class SqliteTableEditor : IDisposable
     /// <summary>Loads a table's rows into a DataTable. First column is a hidden "rowid".</summary>
     public DataTable LoadTable(string tableName)
     {
+        // PRAGMA table_list exposes SQLite's parsed WITHOUT ROWID flag (wr). Inspecting
+        // the CREATE TABLE SQL text with Contains() is unsafe because comments or string
+        // literals can contain the same words without changing the table's storage mode.
+        bool tableFound = false;
+        bool withoutRowId = false;
         using (var schemaCommand = _connection.CreateCommand())
         {
-            schemaCommand.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = @name";
-            schemaCommand.Parameters.AddWithValue("@name", tableName);
-            string? tableSql = schemaCommand.ExecuteScalar() as string;
-            if (tableSql?.Contains("WITHOUT ROWID", StringComparison.OrdinalIgnoreCase) == true)
-                throw new NotSupportedException($"Table '{tableName}' uses WITHOUT ROWID. The current editor requires rowid-based tables and cannot safely edit this table.");
+            schemaCommand.CommandText = "PRAGMA table_list";
+            using var schemaReader = schemaCommand.ExecuteReader();
+            while (schemaReader.Read())
+            {
+                // PRAGMA table_list columns: schema, name, type, ncol, wr, strict.
+                if (!string.Equals(schemaReader.GetString(0), "main", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(schemaReader.GetString(1), tableName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                tableFound = true;
+                withoutRowId = schemaReader.GetInt64(4) != 0;
+                break;
+            }
         }
+
+        if (!tableFound)
+            throw new InvalidOperationException($"Table '{tableName}' no longer exists in the database.");
+
+        if (withoutRowId)
+            throw new NotSupportedException($"Table '{tableName}' uses WITHOUT ROWID. The current editor cannot safely edit this table because it only supports rowid-based updates.");
 
         var table = new DataTable(tableName);
 

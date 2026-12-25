@@ -115,6 +115,68 @@ public sealed class SqliteTableEditorTests : IDisposable
         Assert.Equal("Original publisher", reader.GetString(1));
     }
     [Fact]
+    public void LoadTable_UsesRowidForTableWithoutDeclaredPrimaryKey()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE NoDeclaredKey (
+                    Value TEXT,
+                    Notes TEXT
+                );
+                INSERT INTO NoDeclaredKey VALUES ('First', 'Keep');
+                INSERT INTO NoDeclaredKey VALUES ('Second', 'Also keep');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using var editor = new SqliteTableEditor(_databasePath);
+        var table = editor.LoadTable("NoDeclaredKey");
+
+        Assert.Equal(2, table.Rows.Count);
+        Assert.True(table.Columns["rowid"]!.ReadOnly);
+        table.Rows[1]["Value"] = "Updated";
+
+        Assert.Equal(1, editor.SaveChanges(table));
+        Assert.NotNull(editor.LastBackupPath);
+        Assert.True(File.Exists(editor.LastBackupPath));
+        _backupFiles.Add(editor.LastBackupPath!);
+
+        using var verify = Open();
+        using var read = verify.CreateCommand();
+        read.CommandText = "SELECT Value, Notes FROM NoDeclaredKey ORDER BY rowid";
+        using var reader = read.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("First", reader.GetString(0));
+        Assert.Equal("Keep", reader.GetString(1));
+        Assert.True(reader.Read());
+        Assert.Equal("Updated", reader.GetString(0));
+        Assert.Equal("Also keep", reader.GetString(1));
+    }
+
+    [Fact]
+    public void LoadTable_DoesNotMisidentifyCommentTextAsWithoutRowid()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                -- WITHOUT ROWID is mentioned here, but this is a normal rowid table.
+                CREATE TABLE CommentedSchema (Value TEXT);
+                INSERT INTO CommentedSchema VALUES ('Readable');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using var editor = new SqliteTableEditor(_databasePath);
+        var table = editor.LoadTable("CommentedSchema");
+
+        Assert.Single(table.Rows);
+        Assert.Equal("Readable", table.Rows[0]["Value"]);
+    }
+
+    [Fact]
     public void LoadTable_ReportsWithoutRowidTablesAsUnsupported()
     {
         using (var connection = Open())
