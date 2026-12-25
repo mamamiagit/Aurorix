@@ -73,14 +73,8 @@ jobs:
       - name: Restore
         run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
 
-      - name: Restore integration smoke-test project
-        run: dotnet restore Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj
-
       - name: Build
         run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
-
-      - name: Build integration smoke-test project
-        run: dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-restore
 
       - name: Test
         run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
@@ -124,7 +118,6 @@ jobs:
   # Live third-party provider checks are visible but do not gate the application build
   # or release artifact. Provider outages must not prevent a valid executable from being produced.
   live-integration:
-    if: github.event_name != 'pull_request' || github.head_ref == 'fix/xboxunity-cover-search-timeout'
     needs: build
     # Keep provider availability visible without making it a release-blocking check.
     continue-on-error: true
@@ -145,7 +138,6 @@ jobs:
         run: dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-restore
 
       - name: XboxUnity live cover image smoke test
-        if: github.event_name != 'pull_request' || github.head_ref == 'fix/xboxunity-cover-search-timeout'
         shell: pwsh
         run: |
           $maxAttempts = 3
