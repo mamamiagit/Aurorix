@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace AuroraAssetTool.AssetFormat;
 
 /// <summary>
@@ -11,8 +13,8 @@ public sealed class AssetPackEntry
 
     public AssetType Type { get; set; }
 
-    /// <summary>Original 52-byte texture header for an empty slot, preserved on round-trip.</summary>
-    public byte[]? PreservedEmptyTextureHeader { get; set; }
+    /// <summary>Original 64-byte slot record, retained so unmodeled Aurora fields survive round-trips.</summary>
+    internal byte[]? PreservedRawEntry { get; set; }
 
     public bool HasImage { get; set; }
     public uint ImageDataIndex { get; set; }
@@ -40,58 +42,48 @@ public sealed class AssetPackEntry
     public static AssetPackEntry Read(BinaryReader reader, AssetType type, long entryOffset)
     {
         reader.BaseStream.Position = entryOffset;
+        byte[] rawEntry = reader.ReadBytes(EntrySize);
+        if (rawEntry.Length != EntrySize)
+            throw new EndOfStreamException($"Asset entry at offset {entryOffset} is truncated.");
 
-        uint imageDataIndex = reader.ReadUInt32BE();
-        uint imageDataLength = reader.ReadUInt32BE();
-        reader.ReadUInt32BE(); // extendedInfo - ignored on read
+        using var entryStream = new MemoryStream(rawEntry, writable: false);
+        using var entryReader = new BinaryReader(entryStream);
 
-        // textureHeader (52 bytes) starting at entryOffset + 0x0C
-        long textureHeaderStart = reader.BaseStream.Position;
-        reader.ReadUInt32BE(); // common (always 3)
-        uint referenceCount = reader.ReadUInt32BE();
-        reader.ReadUInt32BE(); // fence
-        reader.ReadUInt32BE(); // readFence
-        reader.ReadUInt32BE(); // identifier
-        reader.ReadUInt32BE(); // baseFlush
-        reader.ReadUInt32BE(); // mipFlush
+        uint imageDataIndex = entryReader.ReadUInt32BE();
+        uint imageDataLength = entryReader.ReadUInt32BE();
+        entryReader.ReadUInt32BE(); // extendedInfo is retained in PreservedRawEntry
 
-        // GPUTextureFetch: constant0..constant5 (24 bytes)
-        uint constant0 = reader.ReadUInt32BE();
-        uint constant1 = reader.ReadUInt32BE();
-        uint constant2 = reader.ReadUInt32BE();
-        reader.ReadUInt32BE(); // constant3 (filtering/swizzle) - not needed for basic replace
-        reader.ReadUInt32BE(); // constant4
-        reader.ReadUInt32BE(); // constant5
+        entryReader.ReadUInt32BE(); // common (always 3)
+        uint referenceCount = entryReader.ReadUInt32BE();
+        entryReader.ReadUInt32BE(); // fence
+        entryReader.ReadUInt32BE(); // readFence
+        entryReader.ReadUInt32BE(); // identifier
+        entryReader.ReadUInt32BE(); // baseFlush
+        entryReader.ReadUInt32BE(); // mipFlush
+
+        uint constant0 = entryReader.ReadUInt32BE();
+        uint constant1 = entryReader.ReadUInt32BE();
+        uint constant2 = entryReader.ReadUInt32BE();
+        entryReader.ReadUInt32BE(); // constant3 (filtering/swizzle)
+        entryReader.ReadUInt32BE(); // constant4
+        entryReader.ReadUInt32BE(); // constant5
 
         var endian = (TextureEndian)((constant1 & 0x000000C0) >> 6);
         var format = (TextureFormat)(constant1 & 0x0000003F);
         bool stacked = (constant1 & 0x00000400) != 0;
-
-        // Pitch (row stride, in 32-texel units) - bits 22-30 of constant0, confirmed against
-        // Xenia's xe_gpu_texture_fetch_t struct. This MUST be read from the file rather than
-        // guessed/recomputed from Width: any file not written by this exact tool (Aurora Asset
-        // Editor's own output included) may round pitch up slightly differently than we would,
-        // and since pitch is what actually determines where each row starts in the stored
-        // block data, using our own guess instead of the real declared value produces exactly
-        // the diagonal shearing/streaking seen - even for files this tool never touched.
         uint pitch = (constant0 >> 22) & 0x1FF;
 
         int width = 0, height = 0;
         if (!stacked)
         {
-            // GPUTextureSize2D is the only layout this tool produces/expects for 2D images
             height = (int)((constant2 & 0x03FFE000) >> 13) + 1;
             width = (int)(constant2 & 0x00001FFF) + 1;
         }
 
-        reader.BaseStream.Position = textureHeaderStart;
-        byte[] originalTextureHeader = reader.ReadBytes(52);
-        reader.BaseStream.Position = textureHeaderStart + 52;
-
         return new AssetPackEntry
         {
             Type = type,
-            PreservedEmptyTextureHeader = referenceCount == 0 ? originalTextureHeader : null,
+            PreservedRawEntry = rawEntry,
             HasImage = referenceCount != 0,
             ImageDataIndex = imageDataIndex,
             ImageDataLength = imageDataLength,
@@ -116,17 +108,20 @@ public sealed class AssetPackEntry
     /// </summary>
     public void Write(BinaryWriter writer, long entryOffset)
     {
-        writer.BaseStream.Position = entryOffset;
-
-        writer.WriteUInt32BE(ImageDataIndex);
-        writer.WriteUInt32BE(ImageDataLength);
-        writer.WriteUInt32BE(0u); // extendedInfo - 0 is fine when creating a file
-
-        if (!HasImage && PreservedEmptyTextureHeader is { Length: 52 } originalHeader)
+        if (PreservedRawEntry is { Length: EntrySize } originalEntry)
         {
-            writer.Write(originalHeader);
+            byte[] rawEntry = (byte[])originalEntry.Clone();
+            BinaryPrimitives.WriteUInt32BigEndian(rawEntry.AsSpan(0, 4), ImageDataIndex);
+            BinaryPrimitives.WriteUInt32BigEndian(rawEntry.AsSpan(4, 4), ImageDataLength);
+            writer.BaseStream.Position = entryOffset;
+            writer.Write(rawEntry);
             return;
         }
+
+        writer.BaseStream.Position = entryOffset;
+        writer.WriteUInt32BE(ImageDataIndex);
+        writer.WriteUInt32BE(ImageDataLength);
+        writer.WriteUInt32BE(0u); // extendedInfo - 0 for newly created entries
 
         writer.WriteUInt32BE(3u); // common
         writer.WriteUInt32BE(HasImage ? 1u : 0u); // referenceCount
