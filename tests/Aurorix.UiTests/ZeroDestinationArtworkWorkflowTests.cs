@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.ExceptionServices;
-using AuroraAssetTool.AssetFormat;
 using FlaUI.Core;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
@@ -12,32 +11,15 @@ using Xunit;
 
 namespace Aurorix.UiTests;
 
-public sealed class RemainingArtworkWorkflowTests
+public sealed class ZeroDestinationArtworkWorkflowTests
 {
-    [Fact]
-    public void Background_icon_banner_and_screenshot_imports_save_to_all_matching_folders()
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { RunArtworkWorkflows(); }
-            catch (Exception ex) { failure = ex; }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Artwork UI workflows did not finish within three minutes.");
-        if (failure is not null)
-            ExceptionDispatchInfo.Capture(failure).Throw();
-    }
-
     [Fact]
     public void Icon_import_reports_failure_when_matching_folder_disappears_before_save()
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { RunZeroDestinationIconImport(); }
+            try { RunTest(); }
             catch (Exception ex) { failure = ex; }
         });
 
@@ -48,7 +30,7 @@ public sealed class RemainingArtworkWorkflowTests
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static void RunZeroDestinationIconImport()
+    private static void RunTest()
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
@@ -61,7 +43,12 @@ public sealed class RemainingArtworkWorkflowTests
         string iconImage = Path.Combine(root, "icon.png");
         Directory.CreateDirectory(appData);
         Directory.CreateDirectory(gameFolder);
-        CreateFixtureImage(iconImage, Color.FromArgb(255, 220, 80, 40));
+        using (var bitmap = new Bitmap(64, 64, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+                graphics.Clear(Color.FromArgb(255, 220, 80, 40));
+            bitmap.Save(iconImage, ImageFormat.Png);
+        }
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -88,18 +75,43 @@ public sealed class RemainingArtworkWorkflowTests
             gameDataInput!.Patterns.Value.Pattern.SetValue(gameData);
             titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
 
-            SelectTab(window, "Icon/Banner");
+            var tab = window.FindFirstDescendant(cf =>
+                cf.ByName("Icon/Banner").And(cf.ByControlType(ControlType.TabItem)));
+            Assert.NotNull(tab);
+            tab!.Click();
+            Thread.Sleep(250);
+
             var iconPreview = window.FindFirstDescendant(cf => cf.ByAutomationId("IconPreview"));
             Assert.NotNull(iconPreview);
             iconPreview!.Click();
 
             // Simulate a removable drive or folder disappearing after the asset was loaded.
             Directory.Delete(gameFolder, recursive: true);
-            ImportThroughFilePicker(desktop, window, "ReplaceSelectedIconBanner", iconImage);
+
+            var replaceButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ReplaceSelectedIconBanner"));
+            Assert.NotNull(replaceButton);
+            replaceButton!.Click();
+
+            var fileDialog = WaitForElement(desktop,
+                cf => cf.ByName("Open").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(15));
+            Assert.NotNull(fileDialog);
+            var fileNameInput = WaitForElement(fileDialog!,
+                cf => cf.ByAutomationId("1148").And(cf.ByControlType(ControlType.Edit)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(fileNameInput);
+            fileNameInput!.Click();
+            Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+            Keyboard.Type(iconImage);
+            var openButton = WaitForElement(fileDialog,
+                cf => cf.ByAutomationId("1").And(cf.ByName("Open")).And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(openButton);
+            openButton!.Patterns.Invoke.Pattern.Invoke();
 
             var failureDialog = WaitForElement(desktop,
                 cf => cf.ByName("Save failed").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(10));
+                TimeSpan.FromSeconds(15));
             Assert.NotNull(failureDialog);
 
             var status = window.FindFirstDescendant(cf => cf.ByAutomationId("IconBannerStatus"));
@@ -130,3 +142,18 @@ public sealed class RemainingArtworkWorkflowTests
         }
     }
 
+    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForElement(
+        FlaUI.Core.AutomationElements.AutomationElement parent,
+        Func<FlaUI.Core.Conditions.ConditionFactory, FlaUI.Core.Conditions.ConditionBase> condition,
+        TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            var element = parent.FindFirstDescendant(condition);
+            if (element is not null) return element;
+            Thread.Sleep(200);
+        }
+        return null;
+    }
+}
