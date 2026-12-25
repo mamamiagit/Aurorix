@@ -150,6 +150,7 @@ The xUnit tests cover asset/database behavior and metadata update logic. The int
 
 - [Changelog](CHANGELOG.md)
 - [Developer notes](docs/DEVELOPER_NOTES.md): asset format details, implementation notes, provider behavior, and known limitations.
+- [Rust feature parity checklist](docs/RUST_FEATURE_PARITY.md): tracked C# versus Rust implementation status, required verification, and the release-readiness gate.
 - [Aurora asset format reference](https://github.com/jrobiche/xbox360-aurora-developer-documentation)
 
 ## Contributing
