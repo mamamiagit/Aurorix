@@ -87,6 +87,20 @@ public sealed class XboxUnityClientTests
         Assert.Equal("https://fixture.test/image/cover.png", handler.RequestUris[1].AbsoluteUri);
     }
 
+
+    [Fact]
+    public async Task DownloadCoverAsync_RepairsXboxUnityMalformedHttpRedirectAndUpgradesToHttps()
+    {
+        var handler = new MalformedHttpRedirectHandler();
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/Resources/Lib/"), handler);
+
+        byte[] bytes = await client.DownloadCoverAsync("5777", "large");
+
+        Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
+        Assert.Equal(2, handler.RequestUris.Count);
+        Assert.Equal("https://assets.fixture.test/image/cover.png", handler.RequestUris[1].AbsoluteUri);
+    }
+
     [Fact]
     public async Task DownloadCoverAsync_RejectsRedirectsToUntrustedHosts()
     {
@@ -166,6 +180,30 @@ public sealed class XboxUnityClientTests
             {
                 var redirect = new HttpResponseMessage(HttpStatusCode.Found);
                 redirect.Headers.Location = new Uri("/image/cover.png", UriKind.Relative);
+                return Task.FromResult(redirect);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(new byte[] { 1, 2, 3 })
+            });
+        }
+    }
+
+
+    private sealed class MalformedHttpRedirectHandler : HttpMessageHandler
+    {
+        public List<Uri> RequestUris { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestUris.Add(request.RequestUri!);
+            if (RequestUris.Count == 1)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("http:/assets.fixture.test/image/cover.png", UriKind.Relative);
                 return Task.FromResult(redirect);
             }
 
