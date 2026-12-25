@@ -1,0 +1,151 @@
+using Microsoft.Data.Sqlite;
+using AuroraAssetTool.AssetFormat;
+using Xunit;
+
+namespace AuroraAssetTool.Tests;
+
+public sealed class SqliteTableEditorTests : IDisposable
+{
+    private readonly string _databasePath =
+        Path.Combine(Path.GetTempPath(), $"aurorix-sqlite-editor-{Guid.NewGuid():N}.db");
+    private readonly List<string> _backupFiles = new();
+
+    public void Dispose()
+    {
+        foreach (string path in _backupFiles.Append(_databasePath))
+        {
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch
+            {
+                // Best-effort cleanup for temporary test files.
+            }
+        }
+    }
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection($"Data Source={_databasePath};Pooling=False");
+        connection.Open();
+        return connection;
+    }
+
+    [Fact]
+    public void SaveChanges_QuotesTableAndColumnIdentifiers_AndOnlyWritesEditedCells()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE "Game""Library" (
+                    Id INTEGER PRIMARY KEY,
+                    "Display""Name" TEXT,
+                    Publisher TEXT
+                );
+                INSERT INTO "Game""Library" ("Display""Name", Publisher)
+                VALUES ('Old title', 'Original publisher');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using (var editor = new SqliteTableEditor(_databasePath))
+        {
+            var table = editor.LoadTable("Game\"Library");
+            table.Rows[0]["Display\"Name"] = "New title";
+
+            Assert.Equal(1, editor.SaveChanges(table));
+            Assert.NotNull(editor.LastBackupPath);
+            Assert.True(File.Exists(editor.LastBackupPath));
+            _backupFiles.Add(editor.LastBackupPath!);
+        }
+
+        using var verify = Open();
+        using var read = verify.CreateCommand();
+        read.CommandText = """SELECT "Display""Name", Publisher FROM "Game""Library" """;
+        using var reader = read.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("New title", reader.GetString(0));
+        Assert.Equal("Original publisher", reader.GetString(1));
+    }
+
+    [Fact]
+    public void SaveChanges_RejectsAChangedCellThatWasModifiedExternally()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE Games (
+                    Id INTEGER PRIMARY KEY,
+                    TitleName TEXT,
+                    Publisher TEXT
+                );
+                INSERT INTO Games (TitleName, Publisher)
+                VALUES ('Original title', 'Original publisher');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using var editor = new SqliteTableEditor(_databasePath);
+        var table = editor.LoadTable("Games");
+        table.Rows[0]["TitleName"] = "My title";
+
+        using (var external = Open())
+        {
+            using var command = external.CreateCommand();
+            command.CommandText = "UPDATE Games SET TitleName = 'External title' WHERE Id = 1";
+            command.ExecuteNonQuery();
+        }
+
+        var error = Assert.Throws<InvalidOperationException>(() => editor.SaveChanges(table));
+        Assert.Contains("changed after it was loaded", error.Message);
+        Assert.NotNull(editor.LastBackupPath);
+        Assert.True(File.Exists(editor.LastBackupPath));
+        _backupFiles.Add(editor.LastBackupPath!);
+
+        using var verify = Open();
+        using var read = verify.CreateCommand();
+        read.CommandText = "SELECT TitleName, Publisher FROM Games WHERE Id = 1";
+        using var reader = read.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("External title", reader.GetString(0));
+        Assert.Equal("Original publisher", reader.GetString(1));
+    }
+    [Fact]
+    public void SaveChanges_TreatsNullAndEmptyStringAsDifferentValues()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES (NULL);";
+            command.ExecuteNonQuery();
+        }
+
+        using (var editor = new SqliteTableEditor(_databasePath))
+        {
+            var table = editor.LoadTable("ValuesTable");
+            table.Rows[0]["Value"] = string.Empty;
+            Assert.Equal(1, editor.SaveChanges(table));
+            Assert.NotNull(editor.LastBackupPath);
+            _backupFiles.Add(editor.LastBackupPath!);
+
+            var reloaded = editor.LoadTable("ValuesTable");
+            Assert.Equal(string.Empty, reloaded.Rows[0]["Value"]);
+            reloaded.Rows[0]["Value"] = DBNull.Value;
+            Assert.Equal(1, editor.SaveChanges(reloaded));
+            Assert.NotNull(editor.LastBackupPath);
+            _backupFiles.Add(editor.LastBackupPath!);
+        }
+
+        using var verify = Open();
+        using var read = verify.CreateCommand();
+        read.CommandText = "SELECT Value FROM ValuesTable";
+        using var reader = read.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.True(reader.IsDBNull(0));
+    }
+
+}

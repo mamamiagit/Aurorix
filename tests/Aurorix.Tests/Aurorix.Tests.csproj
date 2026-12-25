@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\AuroraAssetTool\AuroraAssetTool.csproj" />
+  </ItemGroup>
+
+  <!-- These tests target APIs that exist only on main, not the older C# app on rust-rewrite.
+       Keep them out of this branch's test build until the corresponding features are ported. -->
+  <ItemGroup>
+    <Compile Remove="ContentDbBatchTests.cs" />
+    <Compile Remove="OriginalXboxMetadataClientTests.cs" />
+  </ItemGroup>
+
+</Project>

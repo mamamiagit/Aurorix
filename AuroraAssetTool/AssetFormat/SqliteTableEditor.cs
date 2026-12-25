@@ -12,12 +12,30 @@ namespace AuroraAssetTool.AssetFormat;
 public sealed class SqliteTableEditor : IDisposable
 {
     private readonly SqliteConnection _connection;
+    private readonly string _databasePath;
     private DataTable? _originalSnapshot;
 
     public SqliteTableEditor(string databasePath)
     {
-        _connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadWriteCreate;Pooling=False;");
+        _databasePath = Path.GetFullPath(databasePath);
+        _connection = new SqliteConnection($"Data Source={_databasePath};Mode=ReadWriteCreate;Pooling=False;");
         _connection.Open();
+    }
+
+    /// <summary>Creates a consistent SQLite backup before editing the database.</summary>
+    public string CreateBackup()
+    {
+        string directory = Path.GetDirectoryName(_databasePath)!;
+        string name = Path.GetFileNameWithoutExtension(_databasePath);
+        string backupPath = Path.Combine(
+            directory,
+            $"{name}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.{Guid.NewGuid():N}.bak");
+
+        using var destination = new SqliteConnection(
+            $"Data Source={backupPath};Mode=ReadWriteCreate;Pooling=False;");
+        destination.Open();
+        _connection.BackupDatabase(destination);
+        return backupPath;
     }
 
     public List<string> GetTableNames()
@@ -37,18 +55,30 @@ public sealed class SqliteTableEditor : IDisposable
         var table = new DataTable(tableName);
 
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = $"SELECT rowid AS rowid, * FROM \"{tableName}\"";
+        cmd.CommandText = $"SELECT rowid AS rowid, * FROM {QuoteIdentifier(tableName)}";
         using var reader = cmd.ExecuteReader();
 
         for (int i = 0; i < reader.FieldCount; i++)
-            table.Columns.Add(reader.GetName(i), typeof(string));
+        {
+            Type fieldType = reader.GetFieldType(i);
+            table.Columns.Add(reader.GetName(i), fieldType);
+        }
 
         while (reader.Read())
         {
             var row = table.NewRow();
             for (int i = 0; i < reader.FieldCount; i++)
-                row[i] = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i).ToString();
+                row[i] = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i);
             table.Rows.Add(row);
+        }
+
+        // Keep the internal row key and binary/unknown values visible but non-editable.
+        // Stringifying every SQLite value silently changed numeric storage classes to TEXT.
+        table.Columns["rowid"]!.ReadOnly = true;
+        foreach (DataColumn column in table.Columns)
+        {
+            if (column.DataType == typeof(byte[]) || column.DataType == typeof(object))
+                column.ReadOnly = true;
         }
 
         _originalSnapshot = table.Copy();
@@ -86,20 +116,27 @@ public sealed class SqliteTableEditor : IDisposable
             if (!long.TryParse(rowIdText, out long rowId)) continue;
 
             var changedColumns = dataColumnNames
-                .Where(name => !Equals(row[name]?.ToString(), original[name]?.ToString()))
+                .Where(name => !Equals(row[name], original[name]))
                 .ToList();
             if (changedColumns.Count == 0) continue;
 
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
-            string setClause = string.Join(", ", changedColumns.Select((name, i) => $"\"{name}\" = @p{i}"));
-            cmd.CommandText = $"UPDATE \"{current.TableName}\" SET {setClause} WHERE rowid = @rowid";
+            string setClause = string.Join(", ", changedColumns.Select((name, i) => $"{QuoteIdentifier(name)} = @p{i}"));
+            string concurrencyClause = string.Join(" AND ", changedColumns.Select((name, i) => $"{QuoteIdentifier(name)} IS @original{i}"));
+            cmd.CommandText = $"UPDATE {QuoteIdentifier(current.TableName)} SET {setClause} WHERE rowid = @rowid AND {concurrencyClause}";
 
             for (int i = 0; i < changedColumns.Count; i++)
-                cmd.Parameters.AddWithValue($"@p{i}", row[changedColumns[i]]);
+            {
+                string name = changedColumns[i];
+                cmd.Parameters.AddWithValue($"@p{i}", row[name]);
+                cmd.Parameters.AddWithValue($"@original{i}", original[name]);
+            }
             cmd.Parameters.AddWithValue("@rowid", rowId);
 
-            cmd.ExecuteNonQuery();
+            if (cmd.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException(
+                    $"Row {rowId} in table '{current.TableName}' changed after it was loaded. Reload the table before saving.");
             updated++;
         }
 
@@ -107,6 +144,9 @@ public sealed class SqliteTableEditor : IDisposable
         _originalSnapshot = current.Copy();
         return updated;
     }
+
+    private static string QuoteIdentifier(string identifier) =>
+        "\"" + identifier.Replace("\"", "\"\"") + "\"";
 
     public void Dispose() => _connection.Dispose();
 }

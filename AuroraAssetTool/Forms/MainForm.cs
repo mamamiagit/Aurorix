@@ -1,4 +1,5 @@
 using System.Data;
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -10,6 +11,7 @@ namespace AuroraAssetTool.Forms;
 public sealed class MainForm : Form
 {
     // Shared across all tabs
+    private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly TextBox _gameDataPathBox = new();
     private readonly TextBox _titleIdBox = new();
     private readonly ComboBox _gameSelector = new();
@@ -72,7 +74,10 @@ public sealed class MainForm : Form
     private readonly Label _igdbStatusLabel = new();
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
+    private readonly SemaphoreSlim _sidebarThumbnailThrottle = new(4, 4);
     private int _currentCoverIndex = -1;
+    private int _coverSearchGeneration;
+    private string? _searchTitleId;
 
     // Top-level menu / tab tracking
     private readonly ThemedTabControl _tabs = new();
@@ -370,6 +375,7 @@ public sealed class MainForm : Form
     /// </summary>
     private sealed class ThemedTabControl : TabControl
     {
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool DarkMode { get; set; }
 
         public ThemedTabControl()
@@ -702,6 +708,7 @@ public sealed class MainForm : Form
     /// <summary>Fetches cover + icon for every detected game from XboxUnity, throttled to avoid hammering it.</summary>
     private async Task BatchDownloadAllArtworkAsync()
     {
+        CancellationToken cancellationToken = _lifetimeCts.Token;
         string gameData = _gameDataPathBox.Text.Trim();
         if (string.IsNullOrEmpty(gameData) || !Directory.Exists(gameData))
         {
@@ -709,12 +716,27 @@ public sealed class MainForm : Form
             return;
         }
 
-        var titleIds = Directory.GetDirectories(gameData)
-            .Select(Path.GetFileName)
-            .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-            .Select(name => name![..8])
-            .Distinct()
-            .ToList();
+        List<string> titleIds;
+        try
+        {
+            titleIds = await Task.Run(() => Directory.GetDirectories(gameData)
+                .Select(Path.GetFileName)
+                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+                .Select(name => name![..8])
+                .Distinct()
+                .ToList(), cancellationToken);
+            if (IsDisposed || Disposing) return;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                _toolsStatusLabel.Text = $"Batch scan failed: {ex.Message}";
+            return;
+        }
 
         if (titleIds.Count == 0)
         {
@@ -728,81 +750,237 @@ public sealed class MainForm : Form
         if (confirm != DialogResult.Yes) return;
 
         _batchDownloadButton.Enabled = false;
-        int succeeded = 0, failed = 0, completed = 0;
+        int succeeded = 0, partial = 0, failed = 0, completed = 0;
+        var errors = new ConcurrentQueue<string>();
+        bool autoResize = _autoResizeCoverArt;
+        bool useCompression = _useCompression;
         using var throttle = new SemaphoreSlim(3);
 
         var tasks = titleIds.Select(async titleId =>
         {
-            await throttle.WaitAsync();
+            await throttle.WaitAsync(cancellationToken);
             try
             {
-                bool ok = await DownloadArtworkForTitleAsync(gameData, titleId);
-                if (ok) Interlocked.Increment(ref succeeded); else Interlocked.Increment(ref failed);
+                BatchArtworkResult result = await DownloadArtworkForTitleAsync(
+                    gameData, titleId, autoResize, useCompression, cancellationToken);
+
+                if (result.CoverSaved && result.IconSaved)
+                    Interlocked.Increment(ref succeeded);
+                else if (result.CoverSaved || result.IconSaved)
+                    Interlocked.Increment(ref partial);
+                else
+                    Interlocked.Increment(ref failed);
+
+                if (!string.IsNullOrWhiteSpace(result.Error))
+                    errors.Enqueue($"{titleId}: {result.Error}");
             }
             finally
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (IsHandleCreated)
-                    BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text = $"Batch downloading... {done}/{titleIds.Count}"));
+                if (!IsDisposed && !Disposing && IsHandleCreated)
+                {
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)(() =>
+                            _toolsStatusLabel.Text = $"Batch downloading... {done}/{titleIds.Count}"));
+                    }
+                    catch (InvalidOperationException) { /* the window closed during the batch */ }
+                }
             }
         });
 
-        await Task.WhenAll(tasks);
-
-        _toolsStatusLabel.Text = $"Batch download complete: {succeeded} succeeded, {failed} failed/not found.";
-        _batchDownloadButton.Enabled = true;
-    }
-
-    /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
-    /// every GameData folder matching that Title ID (a Title ID can appear more than once).
-    /// Returns true if at least the cover succeeded.</summary>
-    private async Task<bool> DownloadArtworkForTitleAsync(string gameData, string titleId)
-    {
-        var folders = Directory.GetDirectories(gameData, $"{titleId}_*").ToList();
-        if (folders.Count == 0) return false;
-        string primaryFolder = folders[0];
-
-        bool coverOk = false;
         try
         {
-            var covers = await _xboxUnity.GetCoversAsync(titleId);
-            if (covers.Count > 0)
+            await Task.WhenAll(tasks);
+            if (!IsDisposed && !Disposing)
             {
-                var best = covers.OrderByDescending(c => c.Official).ThenByDescending(c => c.Rating).First();
-                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large");
-                using var ms = new MemoryStream(coverBytes);
-                using var bitmap = new Bitmap(ms);
-                Bitmap final = _autoResizeCoverArt ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight) : bitmap;
+                _toolsStatusLabel.Text = $"Batch complete: {succeeded} complete, {partial} partial, {failed} failed.";
+                string errorSummary = string.Join(" | ", errors.Take(3));
+                if (!string.IsNullOrWhiteSpace(errorSummary))
+                    _toolsStatusLabel.Text += " " + errorSummary;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!IsDisposed && !Disposing)
+                _toolsStatusLabel.Text = "Batch download cancelled.";
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                _toolsStatusLabel.Text = $"Batch download stopped after an unexpected error: {ex.Message}";
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing)
+                _batchDownloadButton.Enabled = true;
+        }
+    }
+
+    /// <summary>
+    /// Downloads cover art and an icon for one Title ID into every matching GameData folder.
+    /// File reads, decoding, encoding, and network continuations run away from the UI thread.
+    /// </summary>
+    private async Task<BatchArtworkResult> DownloadArtworkForTitleAsync(
+        string gameData, string titleId, bool autoResize, bool useCompression,
+        CancellationToken cancellationToken)
+    {
+        List<string> folders;
+        try
+        {
+            folders = await Task.Run(
+                () => Directory.GetDirectories(gameData, $"{titleId}_*").ToList(),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new BatchArtworkResult(false, false, $"Folder scan failed: {ex.Message}");
+        }
+
+        if (folders.Count == 0)
+            return new BatchArtworkResult(false, false, "No matching game folders were found.");
+
+        string primaryFolder = folders[0];
+
+        // Validate existing destinations before downloading. Do not create empty asset files
+        // until the corresponding download has succeeded.
+        try
+        {
+            await Task.Run(() =>
+            {
+                foreach (string folder in folders)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string coverPath = Path.Combine(folder, $"GC{titleId}.asset");
+                    string iconPath = Path.Combine(folder, $"GL{titleId}.asset");
+                    if (File.Exists(coverPath)) _ = AssetFile.Load(coverPath);
+                    if (File.Exists(iconPath)) _ = AssetFile.Load(iconPath);
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new BatchArtworkResult(false, false, $"Existing asset validation failed: {ex.Message}");
+        }
+
+        bool coverOk = false;
+        bool iconOk = false;
+        var itemErrors = new List<string>();
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var covers = await _xboxUnity.GetCoversAsync(titleId).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (covers.Count == 0)
+            {
+                itemErrors.Add("No XboxUnity cover was returned.");
+            }
+            else
+            {
+                var best = covers.OrderByDescending(c => c.Official)
+                    .ThenByDescending(c => c.Rating)
+                    .First();
+                byte[] coverBytes = await _xboxUnity.DownloadCoverAsync(best.CoverId, "large")
+                    .ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                using var bitmap = ImageIO.LoadBitmap(coverBytes);
+                Bitmap final = autoResize
+                    ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
+                    : bitmap;
                 try
                 {
-                    var gcFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GC{titleId}.asset"));
-                    gcFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
-                    foreach (var folder in folders)
-                        gcFile.Save(Path.Combine(folder, $"GC{titleId}.asset"));
+                    var gcFile = AssetFile.LoadOrCreatePreservingExisting(
+                        Path.Combine(primaryFolder, $"GC{titleId}.asset"));
+                    gcFile.ReplaceImage(AssetType.Boxart, final, useCompression);
+
+                    // Prepare every destination in memory before the first write so read/copy
+                    // failures do not leave only some duplicate game folders updated.
+                    var pendingTargets = new List<(string Path, AssetFile Asset)>();
+                    foreach (string folder in folders)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        string path = Path.Combine(folder, $"GC{titleId}.asset");
+                        var target = AssetFile.LoadOrCreatePreservingExisting(path);
+                        target.CopyImageFrom(gcFile, AssetType.Boxart);
+                        pendingTargets.Add((path, target));
+                    }
+
+                    foreach (var pending in pendingTargets)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        pending.Asset.Save(pending.Path);
+                    }
                     coverOk = true;
                 }
                 finally
                 {
-                    if (!ReferenceEquals(final, bitmap)) final.Dispose();
+                    if (!ReferenceEquals(final, bitmap))
+                        final.Dispose();
                 }
             }
         }
-        catch { /* leave coverOk = false */ }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            itemErrors.Add($"Cover download/save failed: {ex.Message}");
+        }
 
         try
         {
-            byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId);
-            using var ms = new MemoryStream(iconBytes);
-            using var bitmap = new Bitmap(ms);
-            var glFile = AssetFile.LoadOrCreate(Path.Combine(primaryFolder, $"GL{titleId}.asset"));
-            glFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
-            foreach (var folder in folders)
-                glFile.Save(Path.Combine(folder, $"GL{titleId}.asset"));
-        }
-        catch { /* icon is best-effort */ }
+            cancellationToken.ThrowIfCancellationRequested();
+            byte[] iconBytes = await _xboxUnity.DownloadIconAsync(titleId).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
-        return coverOk;
+            using var bitmap = ImageIO.LoadBitmap(iconBytes);
+            var glFile = AssetFile.LoadOrCreatePreservingExisting(
+                Path.Combine(primaryFolder, $"GL{titleId}.asset"));
+            glFile.ReplaceImage(AssetType.Icon, bitmap, useCompression);
+
+            var pendingTargets = new List<(string Path, AssetFile Asset)>();
+            foreach (string folder in folders)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string path = Path.Combine(folder, $"GL{titleId}.asset");
+                var target = AssetFile.LoadOrCreatePreservingExisting(path);
+                target.CopyImageFrom(glFile, AssetType.Icon);
+                pendingTargets.Add((path, target));
+            }
+
+            foreach (var pending in pendingTargets)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                pending.Asset.Save(pending.Path);
+            }
+            iconOk = true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            itemErrors.Add($"Icon download/save failed: {ex.Message}");
+        }
+
+        return new BatchArtworkResult(
+            coverOk,
+            iconOk,
+            itemErrors.Count == 0 ? null : string.Join("; ", itemErrors));
     }
 
     /// <summary>Display item for the Games dropdown - shows the resolved name, carries the Title ID.</summary>
@@ -827,17 +1005,25 @@ public sealed class MainForm : Form
         List<string> titleIds;
         try
         {
-            titleIds = Directory.GetDirectories(gameData)
+            titleIds = await Task.Run(() => Directory.GetDirectories(gameData)
                 .Select(Path.GetFileName)
                 .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
                 .Select(name => name![..8])
                 .Distinct()
-                .ToList();
+                .ToList(), _lifetimeCts.Token);
+            if (IsDisposed || Disposing) return;
+        }
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
+        {
+            return;
         }
         catch (Exception ex)
         {
-            _gameScanStatusLabel.Text = $"Scan failed: {ex.Message}";
-            _scanGamesButton.Enabled = true;
+            if (!IsDisposed && !Disposing)
+            {
+                _gameScanStatusLabel.Text = $"Scan failed: {ex.Message}";
+                _scanGamesButton.Enabled = true;
+            }
             return;
         }
 
@@ -860,7 +1046,7 @@ public sealed class MainForm : Form
             try
             {
                 string? name = null;
-                try { name = await _xboxUnity.LookupTitleNameAsync(titleId); }
+                try { name = await _xboxUnity.LookupTitleNameAsync(titleId).ConfigureAwait(false); }
                 catch { /* fall back to Title ID below */ }
 
                 entries[index] = new GameEntry(titleId,
@@ -870,20 +1056,40 @@ public sealed class MainForm : Form
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (IsHandleCreated)
-                    BeginInvoke((MethodInvoker)(() => _gameScanStatusLabel.Text = $"Looking up names... {done}/{titleIds.Count}"));
+                if (!IsDisposed && !Disposing && IsHandleCreated)
+                {
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)(() =>
+                            _gameScanStatusLabel.Text = $"Looking up names... {done}/{titleIds.Count}"));
+                    }
+                    catch (InvalidOperationException) { /* the window closed during the scan */ }
+                }
             }
         });
 
-        await Task.WhenAll(lookups);
+        try
+        {
+            await Task.WhenAll(lookups);
+            if (IsDisposed || Disposing) return;
 
-        var sorted = entries.OrderBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
-        _gameSelector.Items.Clear();
-        foreach (var entry in sorted)
-            _gameSelector.Items.Add(entry);
+            var sorted = entries.OrderBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+            _gameSelector.Items.Clear();
+            foreach (var entry in sorted)
+                _gameSelector.Items.Add(entry);
 
-        _gameScanStatusLabel.Text = $"{sorted.Count} game(s) loaded - pick one to set the Title ID above.";
-        _scanGamesButton.Enabled = true;
+            _gameScanStatusLabel.Text = $"{sorted.Count} game(s) loaded - pick one to set the Title ID above.";
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                _gameScanStatusLabel.Text = $"Game lookup failed: {ex.Message}";
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing)
+                _scanGamesButton.Enabled = true;
+        }
     }
 
     private static bool IsHex8(string s) => s.Length == 8 && s.All(Uri.IsHexDigit);
@@ -906,7 +1112,7 @@ public sealed class MainForm : Form
             error = "Set a valid GameData folder first.";
             return new List<string>();
         }
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             error = "Title ID must be 8 hex characters (e.g. 4B4D0800).";
             return new List<string>();
@@ -933,12 +1139,26 @@ public sealed class MainForm : Form
     /// to be loaded from. Returns how many folders were actually written to, so callers can
     /// reflect that in their status label.
     /// </summary>
-    private int SaveToAllGameFolders(AssetFile assetFile, string fileName)
+    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes)
     {
         var folders = FindAllGameFolders(out _);
+        var pendingTargets = new List<(string Path, AssetFile Asset)>();
+
+        // Read and prepare every destination before writing any of them. This avoids a
+        // predictable partial update when a later duplicate folder is damaged or unreadable.
         foreach (var folder in folders)
-            assetFile.Save(Path.Combine(folder, fileName));
-        return folders.Count;
+        {
+            string path = Path.Combine(folder, fileName);
+            var target = AssetFile.LoadOrCreatePreservingExisting(path);
+            foreach (AssetType type in changedTypes)
+                target.CopyImageFrom(assetFile, type);
+            pendingTargets.Add((path, target));
+        }
+
+        foreach (var pending in pendingTargets)
+            pending.Asset.Save(pending.Path);
+
+        return pendingTargets.Count;
     }
 
     // ---------------- Drag-and-drop support ----------------
@@ -961,6 +1181,8 @@ public sealed class MainForm : Form
                 onFileDropped(files[0]);
         };
     }
+
+    private sealed record BatchArtworkResult(bool CoverSaved, bool IconSaved, string? Error);
 
     // ---------------- Boxart/Cover tab (local file load/replace, auto-saves) ----------------
 
@@ -1011,7 +1233,7 @@ public sealed class MainForm : Form
         {
             _loadedCoverFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedCoverPath = assetPath;
-            _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
+            SetPreviewImage(_coverPreview, _loadedCoverFile.GetImage(AssetType.Boxart));
             _coverStatusLabel.Text = damaged ? DamagedFileNote : _coverPreview.Image is null ? "No boxart set yet." : "Loaded.";
         }
         catch (Exception ex)
@@ -1049,9 +1271,9 @@ public sealed class MainForm : Form
             {
                 if (!ReferenceEquals(final, loaded)) final.Dispose();
             }
-            _coverPreview.Image = _loadedCoverFile.GetImage(AssetType.Boxart);
+            SetPreviewImage(_coverPreview, _loadedCoverFile.GetImage(AssetType.Boxart));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
             _coverStatusLabel.Text = savedCount > 1
                 ? $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}) to {savedCount} matching folders."
@@ -1112,7 +1334,7 @@ public sealed class MainForm : Form
         {
             _loadedBackgroundFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedBackgroundPath = assetPath;
-            _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
+            SetPreviewImage(_backgroundPreview, _loadedBackgroundFile.GetImage(AssetType.Background));
             _backgroundStatusLabel.Text = damaged ? DamagedFileNote : _backgroundPreview.Image is null ? "No background set yet." : "Loaded.";
         }
         catch (Exception ex)
@@ -1140,9 +1362,9 @@ public sealed class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedBackgroundFile.ReplaceImage(AssetType.Background, newImage, _useCompression);
-            _backgroundPreview.Image = _loadedBackgroundFile.GetImage(AssetType.Background);
+            SetPreviewImage(_backgroundPreview, _loadedBackgroundFile.GetImage(AssetType.Background));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
             _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1225,8 +1447,8 @@ public sealed class MainForm : Form
         {
             _loadedIconBannerFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedIconBannerPath = assetPath;
-            _iconPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Icon);
-            _bannerPreview.Image = _loadedIconBannerFile.GetImage(AssetType.Banner);
+            SetPreviewImage(_iconPreview, _loadedIconBannerFile.GetImage(AssetType.Icon));
+            SetPreviewImage(_bannerPreview, _loadedIconBannerFile.GetImage(AssetType.Banner));
             SelectIconOrBanner(AssetType.Icon);
             _iconBannerStatusLabel.Text = damaged ? DamagedFileNote : "Loaded.";
         }
@@ -1259,9 +1481,9 @@ public sealed class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
-            preview.Image = _loadedIconBannerFile.GetImage(type);
+            SetPreviewImage(preview, _loadedIconBannerFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
             _iconBannerStatusLabel.Text = savedCount > 1 ? $"{slotName} saved to {savedCount} matching folders." : $"{slotName} saved.";
         }
@@ -1351,7 +1573,7 @@ public sealed class MainForm : Form
     {
         if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0) return;
         var type = ScreenshotTypeForIndex(_screenshotSelector.SelectedIndex);
-        _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
+        SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
         _screenshotStatusLabel.Text = _screenshotPreview.Image is null ? "Empty slot." : "Loaded.";
     }
 
@@ -1377,9 +1599,9 @@ public sealed class MainForm : Form
         {
             using var newImage = ImageIO.LoadBitmap(path);
             _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
-            _screenshotPreview.Image = _loadedScreenshotsFile.GetImage(type);
+            SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
             _screenshotStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
         }
         catch (Exception ex)
@@ -1535,17 +1757,20 @@ public sealed class MainForm : Form
     private async Task SearchCoversAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
+        int searchGeneration = ++_coverSearchGeneration;
         _searchResults = new List<CoverInfo>();
+        _searchTitleId = titleId;
         _currentCoverIndex = -1;
+        var previousSlideImage = _slidePreview.Image;
         _slidePreview.Image = null;
-        _coverSidebar.Controls.Clear();
-        _sidebarThumbnails.Clear();
+        previousSlideImage?.Dispose();
+        ClearSidebarThumbnails();
         _slideCounterLabel.Text = "Searching...";
         _slideCaptionLabel.Text = "";
         _slidePrevButton.Enabled = false;
@@ -1556,6 +1781,13 @@ public sealed class MainForm : Form
         try
         {
             var covers = await _xboxUnity.GetCoversAsync(titleId);
+            if (IsDisposed || Disposing || searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             if (covers.Count == 0)
             {
                 _onlineStatusLabel.Text = "No covers found for this Title ID.";
@@ -1570,6 +1802,13 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            if (IsDisposed || Disposing || searchGeneration != _coverSearchGeneration) return;
+            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _slideCounterLabel.Text = "Search cancelled";
+                return;
+            }
             _onlineStatusLabel.Text = $"Search failed: {ex.Message} (XboxUnity may be down right now - try again later)";
             _slideCounterLabel.Text = "Search failed";
         }
@@ -1587,6 +1826,8 @@ public sealed class MainForm : Form
 
             var thumb = new PictureBox
             {
+                Name = $"CoverThumbnail_{index + 1}",
+                AccessibleName = $"Cover thumbnail {index + 1}",
                 Width = 100,
                 Height = 130,
                 SizeMode = PictureBoxSizeMode.Zoom,
@@ -1596,6 +1837,7 @@ public sealed class MainForm : Form
                 BackColor = Color.WhiteSmoke,
             };
             var tip = new ToolTip();
+            thumb.Disposed += (_, _) => tip.Dispose();
             tip.SetToolTip(thumb, (cover.Official ? "Official" : $"by {cover.Username}") + $" - rating {cover.Rating}/5");
             thumb.Click += async (_, _) => await ShowSlide(index);
 
@@ -1606,25 +1848,58 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
+    private void ClearSidebarThumbnails()
+    {
+        foreach (PictureBox thumbnail in _sidebarThumbnails)
+        {
+            Image? image = thumbnail.Image;
+            thumbnail.Image = null;
+            image?.Dispose();
+            thumbnail.Dispose();
+        }
+
+        _sidebarThumbnails.Clear();
+        _coverSidebar.Controls.Clear();
+    }
+
     private async Task LoadSidebarThumbnailAsync(PictureBox box, string coverId)
     {
+        if (IsDisposed || Disposing || box.IsDisposed) return;
+
+        bool entered = false;
         try
         {
+            await _sidebarThumbnailThrottle.WaitAsync();
+            entered = true;
+            if (IsDisposed || Disposing || box.IsDisposed) return;
+
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(coverId, "small");
-            using var ms = new MemoryStream(bytes);
-            var img = Image.FromStream(ms);
-            if (box.IsDisposed) return;
-            box.Image = img;
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
+            if (box.IsDisposed || IsDisposed || Disposing)
+            {
+                image.Dispose();
+                return;
+            }
+            var previous = box.Image;
+            box.Image = image;
+            previous?.Dispose();
         }
         catch
         {
             // leave the thumbnail blank on failure; it's still clickable
+        }
+        finally
+        {
+            if (entered)
+                _sidebarThumbnailThrottle.Release();
         }
     }
 
     private async Task ShowSlide(int index)
     {
         if (index < 0 || index >= _searchResults.Count) return;
+        int searchGeneration = _coverSearchGeneration;
         _currentCoverIndex = index;
 
         // Highlight the matching sidebar thumbnail and make sure it's scrolled into view -
@@ -1640,47 +1915,79 @@ public sealed class MainForm : Form
         _slidePrevButton.Enabled = index > 0;
         _slideNextButton.Enabled = index < _searchResults.Count - 1;
         _useThisCoverButton.Enabled = false;
+        var previousSlideImage = _slidePreview.Image;
         _slidePreview.Image = null;
+        previousSlideImage?.Dispose();
 
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            _slidePreview.Image = Image.FromStream(ms);
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
+            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed || Disposing)
+            {
+                image.Dispose();
+                return;
+            }
+            _slidePreview.Image = image;
             _useThisCoverButton.Enabled = true;
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
+            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed && !Disposing)
+                _onlineStatusLabel.Text = $"Failed to load this cover: {ex.Message}";
         }
     }
 
     private async Task UseCurrentSlideAsync()
     {
         if (_currentCoverIndex < 0 || _currentCoverIndex >= _searchResults.Count) return;
+        if (string.IsNullOrWhiteSpace(_searchTitleId) ||
+            !_titleIdBox.Text.Trim().Equals(_searchTitleId, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "The selected game changed after this cover search. Search covers again for the current Title ID before saving.",
+                "Title ID changed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
+        // Capture the search generation, Title ID, selected cover and destination before the
+        // network request. Never apply a result to a different game if the UI changes meanwhile.
+        int searchGeneration = _coverSearchGeneration;
+        int selectedIndex = _currentCoverIndex;
+        string titleId = _searchTitleId;
         string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (folder is null)
+        {
+            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         var confirm = MessageBox.Show(this,
             "Use this cover and overwrite the existing GC asset for this Title ID?",
             "Confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (confirm != DialogResult.Yes) return;
 
-        var cover = _searchResults[_currentCoverIndex];
+        var cover = _searchResults[selectedIndex];
         _onlineStatusLabel.Text = "Saving cover...";
+        _useThisCoverButton.Enabled = false;
         try
         {
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover.CoverId, "large");
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            if (IsDisposed || Disposing) return;
+            if (searchGeneration != _coverSearchGeneration ||
+                selectedIndex != _currentCoverIndex ||
+                !titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The selected game or cover changed during the download. Nothing was saved.";
+                return;
+            }
+
+            using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
 
-            string titleId = _titleIdBox.Text.Trim();
             string primaryAssetPath = Path.Combine(folder, $"GC{titleId}.asset");
-            var assetFile = AssetFile.LoadOrCreate(primaryAssetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(primaryAssetPath);
             try
             {
                 assetFile.ReplaceImage(AssetType.Boxart, final, _useCompression);
@@ -1689,13 +1996,13 @@ public sealed class MainForm : Form
             {
                 if (!ReferenceEquals(final, bitmap)) final.Dispose();
             }
-            int savedCount = SaveToAllGameFolders(assetFile, $"GC{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(assetFile, $"GC{titleId}.asset", AssetType.Boxart);
 
             // keep the Boxart/Cover tab in sync if it has this same file loaded
             if (_loadedCoverPath == primaryAssetPath)
             {
                 _loadedCoverFile = assetFile;
-                _coverPreview.Image = assetFile.GetImage(AssetType.Boxart);
+                SetPreviewImage(_coverPreview, assetFile.GetImage(AssetType.Boxart));
                 _coverStatusLabel.Text = "Updated from Online Assets.";
             }
 
@@ -1705,12 +2012,26 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to save cover: {ex.Message}";
+            if (!IsDisposed && !Disposing)
+                _onlineStatusLabel.Text = $"Failed to save cover: {ex.Message}";
+        }
+        finally
+        {
+            if (!IsDisposed &&
+                searchGeneration == _coverSearchGeneration &&
+                selectedIndex == _currentCoverIndex &&
+                titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _useThisCoverButton.Enabled = _slidePreview.Image is not null;
+            }
         }
     }
 
     /// <summary>Builds the IGDB client from current settings on first use, or reuses the
     /// existing one (rebuilt automatically if the credentials dialog just changed them).</summary>
+    private bool IsCurrentTitleId(string titleId) =>
+        titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+
     private IgdbClient GetIgdbClient() => _igdb ??= new IgdbClient(_settings.IgdbClientId, _settings.IgdbClientSecret);
 
     /// <summary>
@@ -1760,6 +2081,12 @@ public sealed class MainForm : Form
         string titleId = _titleIdBox.Text.Trim();
         _igdbStatusLabel.Text = "Resolving game name...";
         string? gameName = await ResolveGameNameAsync(titleId);
+        if (IsDisposed || Disposing) return;
+        if (!IsCurrentTitleId(titleId))
+        {
+            _igdbStatusLabel.Text = "The Title ID changed while resolving the game name. Nothing was saved.";
+            return;
+        }
         if (gameName is null)
         {
             _igdbStatusLabel.Text = "Couldn't resolve a game name for this Title ID - " +
@@ -1771,6 +2098,12 @@ public sealed class MainForm : Form
         try
         {
             var screenshots = await igdb.SearchScreenshotsAsync(gameName);
+            if (IsDisposed || Disposing) return;
+            if (!IsCurrentTitleId(titleId))
+            {
+                _igdbStatusLabel.Text = "The Title ID changed during the screenshot search. Nothing was saved.";
+                return;
+            }
             if (screenshots.Count == 0)
             {
                 _igdbStatusLabel.Text = $"No Xbox 360 screenshots found on IGDB for \"{gameName}\".";
@@ -1779,26 +2112,32 @@ public sealed class MainForm : Form
 
             string fileName = $"SS{titleId}.asset";
             string assetPath = Path.Combine(folder, fileName);
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
 
             int saved = 0;
             for (int i = 0; i < screenshots.Count && i < 20; i++)
             {
                 byte[] bytes = await igdb.DownloadImageAsync(screenshots[i].ImageId);
-                using var ms = new MemoryStream(bytes);
-                using var bitmap = new Bitmap(ms);
+                if (IsDisposed || Disposing) return;
+                if (!IsCurrentTitleId(titleId))
+                {
+                    _igdbStatusLabel.Text = "The Title ID changed during the screenshot download. Nothing was saved.";
+                    return;
+                }
+                using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
                 assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
                 saved++;
             }
 
-            int savedFolders = SaveToAllGameFolders(assetFile, fileName);
+            int savedFolders = SaveToAllGameFolders(assetFile, fileName, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
             _igdbStatusLabel.Text = savedFolders > 1
                 ? $"Saved {saved} screenshot(s) to {savedFolders} matching folders (Title ID {titleId})."
                 : $"Saved {saved} screenshot(s) to {assetPath}";
         }
         catch (Exception ex)
         {
-            _igdbStatusLabel.Text = $"Failed to fetch screenshots from IGDB: {ex.Message}";
+            if (!IsDisposed && !Disposing)
+                _igdbStatusLabel.Text = $"Failed to fetch screenshots from IGDB: {ex.Message}";
         }
     }
 
@@ -1812,15 +2151,20 @@ public sealed class MainForm : Form
         try
         {
             byte[] bytes = await _xboxUnity.DownloadIconAsync(titleId);
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            if (IsDisposed || Disposing) return;
+            if (!IsCurrentTitleId(titleId))
+            {
+                _onlineStatusLabel.Text = "The Title ID changed during the icon download. Nothing was saved.";
+                return;
+            }
+            using var bitmap = ImageIO.LoadBitmap(bytes);
 
             // GL{TitleId}.asset holds both Icon and Banner - load existing so we don't
             // clobber a banner that's already there.
             string assetPath = Path.Combine(folder, $"GL{titleId}.asset");
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
             assetFile.ReplaceImage(AssetType.Icon, bitmap, _useCompression);
-            int savedCount = SaveToAllGameFolders(assetFile, $"GL{titleId}.asset");
+            int savedCount = SaveToAllGameFolders(assetFile, $"GL{titleId}.asset", AssetType.Icon);
 
             _onlineStatusLabel.Text = savedCount > 1
                 ? $"Icon saved to {savedCount} matching folders (Title ID {titleId})."
@@ -1828,7 +2172,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Failed to fetch/save icon: {ex.Message}";
+            if (!IsDisposed && !Disposing)
+                _onlineStatusLabel.Text = $"Failed to fetch/save icon: {ex.Message}";
         }
     }
 
@@ -1844,14 +2189,19 @@ public sealed class MainForm : Form
         try
         {
             byte[]? bytes = await _x360Db.DownloadArtworkAsync(titleId, x360DbType);
+            if (IsDisposed || Disposing) return;
+            if (!IsCurrentTitleId(titleId))
+            {
+                _x360DbStatusLabel.Text = "The Title ID changed during the artwork download. Nothing was saved.";
+                return;
+            }
             if (bytes is null)
             {
                 _x360DbStatusLabel.Text = $"x360db has no {x360DbType} for Title ID {titleId} (or this title isn't in its database).";
                 return;
             }
 
-            using var ms = new MemoryStream(bytes);
-            using var bitmap = new Bitmap(ms);
+            using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = assetType == AssetType.Boxart && _autoResizeCoverArt
                 ? ImageIO.ResizeToFit(bitmap, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
                 : bitmap;
@@ -1859,7 +2209,7 @@ public sealed class MainForm : Form
             string fileName = $"{filePrefix}{titleId}.asset";
             string assetPath = Path.Combine(folder, fileName);
             // GL holds both Icon and Banner - load existing so fetching one doesn't clobber the other.
-            var assetFile = AssetFile.LoadOrCreate(assetPath);
+            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
             try
             {
                 assetFile.ReplaceImage(assetType, final, _useCompression);
@@ -1868,7 +2218,7 @@ public sealed class MainForm : Form
             {
                 if (!ReferenceEquals(final, bitmap)) final.Dispose();
             }
-            int savedCount = SaveToAllGameFolders(assetFile, fileName);
+            int savedCount = SaveToAllGameFolders(assetFile, fileName, assetType);
 
             _x360DbStatusLabel.Text = savedCount > 1
                 ? $"{x360DbType} saved to {savedCount} matching folders (Title ID {titleId})."
@@ -1876,7 +2226,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch {x360DbType} from x360db: {ex.Message}";
+            if (!IsDisposed && !Disposing)
+                _x360DbStatusLabel.Text = $"Failed to fetch {x360DbType} from x360db: {ex.Message}";
         }
     }
 
@@ -1886,7 +2237,7 @@ public sealed class MainForm : Form
     private async Task PreviewX360DbMetadataAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -1896,6 +2247,12 @@ public sealed class MainForm : Form
         try
         {
             var info = await _x360Db.GetGameInfoAsync(titleId);
+            if (IsDisposed || Disposing) return;
+            if (!IsCurrentTitleId(titleId))
+            {
+                _x360DbStatusLabel.Text = "The Title ID changed during metadata lookup. The old result was discarded.";
+                return;
+            }
             if (info is null)
             {
                 _x360DbStatusLabel.Text = $"Title ID {titleId} isn't in x360db's database.";
@@ -1927,7 +2284,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
+            if (!IsDisposed && !Disposing)
+                _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
         }
     }
 
@@ -1942,7 +2300,7 @@ public sealed class MainForm : Form
     private async Task ApplyX360DbMetadataToContentDbAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -1956,10 +2314,17 @@ public sealed class MainForm : Form
         try
         {
             info = await _x360Db.GetGameInfoAsync(titleId);
+            if (IsDisposed || Disposing) return;
+            if (!IsCurrentTitleId(titleId))
+            {
+                _x360DbStatusLabel.Text = "The Title ID changed during metadata lookup. Nothing was applied.";
+                return;
+            }
         }
         catch (Exception ex)
         {
-            _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
+            if (!IsDisposed && !Disposing)
+                _x360DbStatusLabel.Text = $"Failed to fetch metadata from x360db: {ex.Message}";
             return;
         }
 
@@ -2263,8 +2628,19 @@ public sealed class MainForm : Form
 
         try
         {
+            string backupPath = _dbEditor.CreateBackup();
             int updated = _dbEditor.SaveChanges(_dbCurrentTable);
-            _dbStatusLabel.Text = updated == 0 ? "No changes to save." : $"Saved {updated} changed row(s) to content.db.";
+            if (updated == 0)
+            {
+                try { File.Delete(backupPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                _dbStatusLabel.Text = "No changes to save.";
+            }
+            else
+            {
+                _dbStatusLabel.Text = $"Saved {updated} changed row(s) to content.db. Backup: {backupPath}";
+            }
         }
         catch (Exception ex)
         {
@@ -2272,22 +2648,37 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>Replaces a preview image and releases the previous decoded bitmap.</summary>
+    private static void SetPreviewImage(PictureBox preview, Image? image)
+    {
+        Image? previous = preview.Image;
+        preview.Image = image;
+        if (!ReferenceEquals(previous, image))
+            previous?.Dispose();
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            if (!_lifetimeCts.IsCancellationRequested)
+                _lifetimeCts.Cancel();
+            SetPreviewImage(_coverPreview, null);
+            SetPreviewImage(_backgroundPreview, null);
+            SetPreviewImage(_iconPreview, null);
+            SetPreviewImage(_bannerPreview, null);
+            SetPreviewImage(_screenshotPreview, null);
+            SetPreviewImage(_slidePreview, null);
+            ClearSidebarThumbnails();
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _igdb?.Dispose();
             _dbEditor?.Dispose();
+            _lifetimeCts.Dispose();
         }
         base.Dispose(disposing);
     }
 
-    /// <summary>SetWindowTheme(hwnd, "", "") turns off Windows visual-style theming for a
-    /// specific control without affecting anything else - used on the TabControl so its
-    /// BackColor actually governs the header strip instead of being silently overridden by the
-    /// current OS theme.</summary>
     private static class NativeMethods
     {
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]

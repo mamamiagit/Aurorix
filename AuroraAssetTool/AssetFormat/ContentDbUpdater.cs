@@ -2,7 +2,9 @@ using Microsoft.Data.Sqlite;
 
 namespace AuroraAssetTool.AssetFormat;
 
-public sealed record ContentDbFieldChange(string Field, string? OldValue, string? NewValue);
+public sealed record ContentDbFieldChange(
+    string Field, string? OldValue, string? NewValue,
+    string? Table = null, int? RowIndex = null, long? RowId = null);
 
 /// <summary>
 /// Targeted updater for Aurora's content.db - specifically for filling in game metadata
@@ -20,7 +22,13 @@ public static class ContentDbUpdater
 
     /// <summary>Converts an 8-character hex Title ID (e.g. "4D5307E6") to the decimal value
     /// content.db actually stores in its TitleId column.</summary>
-    public static long HexTitleIdToDecimal(string hexTitleId) => Convert.ToUInt32(hexTitleId, 16);
+    public static long HexTitleIdToDecimal(string hexTitleId)
+    {
+        if (hexTitleId is null || hexTitleId.Length != 8 || !hexTitleId.All(Uri.IsHexDigit))
+            throw new ArgumentException("Title ID must be exactly 8 hexadecimal characters.", nameof(hexTitleId));
+
+        return Convert.ToUInt32(hexTitleId, 16);
+    }
 
     /// <summary>
     /// Compares proposed metadata against what's currently in content.db for this Title ID and
@@ -39,28 +47,35 @@ public static class ContentDbUpdater
 
         foreach (string table in TablesWithMetadata)
         {
+            if (!TableExists(connection, table)) continue;
+
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = $"SELECT TitleName, Description, Publisher, Developer, ReleaseDate FROM \"{table}\" WHERE TitleId = @titleId LIMIT 1";
+            cmd.CommandText = $"SELECT rowid, TitleName, Description, Publisher, Developer, ReleaseDate FROM \"{table}\" WHERE TitleId = @titleId ORDER BY rowid";
             cmd.Parameters.AddWithValue("@titleId", titleId);
             using var reader = cmd.ExecuteReader();
-            if (!reader.Read()) continue;
-
-            AddIfChanged(changes, "TitleName", reader.IsDBNull(0) ? null : reader.GetString(0), titleName);
-            AddIfChanged(changes, "Description", reader.IsDBNull(1) ? null : reader.GetString(1), description);
-            AddIfChanged(changes, "Publisher", reader.IsDBNull(2) ? null : reader.GetString(2), publisher);
-            AddIfChanged(changes, "Developer", reader.IsDBNull(3) ? null : reader.GetString(3), developer);
-            AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(4) ? null : reader.GetString(4), releaseDate);
-            break; // ContentItems and DvdCache should already agree with each other where both exist
+            int rowIndex = 0;
+            while (reader.Read())
+            {
+                rowIndex++;
+                long rowId = reader.GetInt64(0);
+                AddIfChanged(changes, "TitleName", reader.IsDBNull(1) ? null : reader.GetString(1), titleName, table, rowIndex, rowId);
+                AddIfChanged(changes, "Description", reader.IsDBNull(2) ? null : reader.GetString(2), description, table, rowIndex, rowId);
+                AddIfChanged(changes, "Publisher", reader.IsDBNull(3) ? null : reader.GetString(3), publisher, table, rowIndex, rowId);
+                AddIfChanged(changes, "Developer", reader.IsDBNull(4) ? null : reader.GetString(4), developer, table, rowIndex, rowId);
+                AddIfChanged(changes, "ReleaseDate", reader.IsDBNull(5) ? null : reader.GetString(5), releaseDate, table, rowIndex, rowId);
+            }
         }
 
         return changes;
     }
 
-    private static void AddIfChanged(List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue)
+    private static void AddIfChanged(
+        List<ContentDbFieldChange> changes, string field, string? oldValue, string? newValue,
+        string table, int rowIndex, long rowId)
     {
         if (string.IsNullOrWhiteSpace(newValue)) return; // never propose blanking a field
         if (string.Equals(oldValue?.Trim(), newValue.Trim(), StringComparison.Ordinal)) return;
-        changes.Add(new ContentDbFieldChange(field, oldValue, newValue));
+        changes.Add(new ContentDbFieldChange(field, oldValue, newValue, table, rowIndex, rowId));
     }
 
     /// <summary>
@@ -71,13 +86,19 @@ public static class ContentDbUpdater
         string? titleName, string? description, string? publisher, string? developer, string? releaseDate)
     {
         long titleId = HexTitleIdToDecimal(hexTitleId);
+        if (PreviewChanges(databasePath, hexTitleId, titleName, description, publisher, developer, releaseDate).Count == 0)
+            return 0;
+
+        // Preserve a consistent recovery copy before changing the user's library database.
+        BackupDatabase(databasePath);
         int totalUpdated = 0;
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
+        var existingTables = TablesWithMetadata.Where(table => TableExists(connection, table)).ToList();
         using var transaction = connection.BeginTransaction();
 
-        foreach (string table in TablesWithMetadata)
+        foreach (string table in existingTables)
         {
             using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
@@ -107,4 +128,32 @@ public static class ContentDbUpdater
         transaction.Commit();
         return totalUpdated;
     }
+    private static bool TableExists(SqliteConnection connection, string table)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name LIMIT 1";
+        cmd.Parameters.AddWithValue("@name", table);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+
+    /// <summary>Creates a consistent SQLite backup next to the database before an edit.</summary>
+    public static string BackupDatabase(string databasePath)
+    {
+        string fullPath = Path.GetFullPath(databasePath);
+        string directory = Path.GetDirectoryName(fullPath)!;
+        string baseName = Path.GetFileNameWithoutExtension(fullPath);
+        string backupPath = Path.Combine(
+            directory,
+            $"{baseName}.backup-{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}.db");
+
+        using var source = new SqliteConnection($"Data Source={fullPath};Pooling=False");
+        using var destination = new SqliteConnection($"Data Source={backupPath};Pooling=False");
+        source.Open();
+        destination.Open();
+        source.BackupDatabase(destination);
+        return backupPath;
+    }
+
+
 }

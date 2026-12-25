@@ -3,12 +3,13 @@ namespace AuroraAssetTool.AssetFormat;
 /// <summary>
 /// A minimal, self-contained BC3 (DXT5) encoder/decoder. Written from scratch so this project
 /// has zero external NuGet dependencies for image compression - no third-party API to drift
-/// out from under us. Not the highest-quality encoder in the world (it uses a simple
-/// min/max-luminance approach rather than exhaustive search), but it produces valid,
-/// spec-compliant BC3 data that any BC3 decoder (including the Xbox 360's GPU) can read.
+/// out from under us. Its encoder uses principal-axis endpoint selection with nearest-palette
+/// assignment rather than exhaustive search. It produces valid, spec-compliant BC3 data that
+/// any BC3 decoder (including the Xbox 360's GPU) can read.
 /// </summary>
 public static class Bc3Codec
 {
+    private const int MaxDimension = 8192;
     /// <summary>
     /// Compresses RGBA8 pixel data (top-left origin, row-major, 4 bytes/pixel) into BC3.
     /// Width/height are padded up to a multiple of 4 internally (BC3 works in 4x4 blocks);
@@ -20,8 +21,23 @@ public static class Bc3Codec
     /// </summary>
     public static byte[] Encode(byte[] rgba, int width, int height, out int paddedWidth, out int paddedHeight, int? strideTexels = null)
     {
-        paddedWidth = strideTexels ?? ((width + 3) / 4 * 4);
-        paddedHeight = (height + 3) / 4 * 4;
+        ArgumentNullException.ThrowIfNull(rgba);
+        (paddedWidth, paddedHeight) = ValidateDimensions(width, height, strideTexels);
+
+        int expectedRgbaLength;
+        try
+        {
+            expectedRgbaLength = checked(width * height * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Image dimensions are too large.");
+        }
+
+        if (rgba.Length != expectedRgbaLength)
+            throw new ArgumentException(
+                $"Expected {expectedRgbaLength} RGBA bytes for a {width}x{height} image, but received {rgba.Length}.",
+                nameof(rgba));
 
         byte[] padded = PadToBlockSize(rgba, width, height, paddedWidth, paddedHeight);
 
@@ -54,12 +70,28 @@ public static class Bc3Codec
     /// </summary>
     public static byte[] Decode(byte[] bc3Data, int width, int height, int? strideTexels = null)
     {
-        int paddedWidth = strideTexels ?? ((width + 3) / 4 * 4);
-        int paddedHeight = (height + 3) / 4 * 4;
+        ArgumentNullException.ThrowIfNull(bc3Data);
+        (int paddedWidth, int paddedHeight) = ValidateDimensions(width, height, strideTexels);
         int blocksX = paddedWidth / 4;
         int blocksY = paddedHeight / 4;
+        int requiredLength;
+        int paddedRgbaLength;
+        try
+        {
+            requiredLength = checked(blocksX * blocksY * 16);
+            paddedRgbaLength = checked(paddedWidth * paddedHeight * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Image dimensions are too large.");
+        }
 
-        byte[] padded = new byte[paddedWidth * paddedHeight * 4];
+        if (bc3Data.Length < requiredLength)
+            throw new ArgumentException(
+                $"Expected at least {requiredLength} BC3 bytes, but received {bc3Data.Length}.",
+                nameof(bc3Data));
+
+        byte[] padded = new byte[paddedRgbaLength];
         var block = new (byte r, byte g, byte b, byte a)[16];
 
         for (int by = 0; by < blocksY; by++)
@@ -81,6 +113,53 @@ public static class Bc3Codec
         for (int y = 0; y < height; y++)
             Buffer.BlockCopy(padded, (y * paddedWidth) * 4, result, (y * width) * 4, width * 4);
         return result;
+    }
+
+    private static (int PaddedWidth, int PaddedHeight) ValidateDimensions(
+        int width,
+        int height,
+        int? strideTexels)
+    {
+        if (width <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Image width must be positive.");
+        if (height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(height), "Image height must be positive.");
+        if (width > MaxDimension)
+            throw new ArgumentOutOfRangeException(nameof(width), $"Image width cannot exceed {MaxDimension} pixels.");
+        if (height > MaxDimension)
+            throw new ArgumentOutOfRangeException(nameof(height), $"Image height cannot exceed {MaxDimension} pixels.");
+
+        int minimumStride;
+        int paddedHeight;
+        try
+        {
+            minimumStride = checked((width + 3) / 4 * 4);
+            paddedHeight = checked((height + 3) / 4 * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Image dimensions are too large.");
+        }
+
+        int paddedWidth = strideTexels ?? minimumStride;
+        if (paddedWidth > MaxDimension || paddedHeight > MaxDimension)
+            throw new ArgumentOutOfRangeException(
+                nameof(strideTexels), $"Padded image dimensions cannot exceed {MaxDimension} pixels.");
+        if (paddedWidth < minimumStride || paddedWidth % 4 != 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(strideTexels),
+                $"Stride must be a multiple of four and at least {minimumStride} texels.");
+
+        try
+        {
+            _ = checked(paddedWidth * paddedHeight * 4);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(strideTexels), "Padded image dimensions are too large.");
+        }
+
+        return (paddedWidth, paddedHeight);
     }
 
     // --- block helpers ---
@@ -174,8 +253,22 @@ public static class Bc3Codec
         Span<byte> palette = stackalloc byte[8];
         palette[0] = a0;
         palette[1] = a1;
-        for (int i = 1; i <= 6; i++)
-            palette[1 + i] = (byte)(((7 - i) * a0 + i * a1) / 7);
+
+        if (a0 > a1)
+        {
+            // Eight-alpha mode: six interpolated values between the endpoints.
+            for (int i = 1; i <= 6; i++)
+                palette[1 + i] = (byte)(((7 - i) * a0 + i * a1) / 7);
+        }
+        else
+        {
+            // Six-alpha mode: four interpolated values plus explicit 0 and 255 entries.
+            for (int i = 1; i <= 4; i++)
+                palette[1 + i] = (byte)(((5 - i) * a0 + i * a1) / 5);
+
+            palette[6] = 0;
+            palette[7] = 255;
+        }
 
         ulong indices = 0;
         for (int i = 0; i < 6; i++)
@@ -206,15 +299,91 @@ public static class Bc3Codec
 
     private static void EncodeColorBlock((byte r, byte g, byte b, byte a)[] block, byte[] output, int offset)
     {
-        // Simple min/max-luminance endpoint selection (not exhaustive-search quality,
-        // but correct and fast).
-        int maxLum = -1, minLum = int.MaxValue;
-        (byte r, byte g, byte b) cMax = (0, 0, 0), cMin = (255, 255, 255);
+        // Select endpoints along the block's principal color axis. Luminance-only
+        // extrema can miss the dominant color variation when RGB channels move in
+        // different directions (for example, a yellow-green gradient).
+        double meanR = 0, meanG = 0, meanB = 0;
         foreach (var p in block)
         {
-            int lum = p.r * 299 + p.g * 587 + p.b * 114;
-            if (lum > maxLum) { maxLum = lum; cMax = (p.r, p.g, p.b); }
-            if (lum < minLum) { minLum = lum; cMin = (p.r, p.g, p.b); }
+            meanR += p.r;
+            meanG += p.g;
+            meanB += p.b;
+        }
+
+        meanR /= 16;
+        meanG /= 16;
+        meanB /= 16;
+
+        double rr = 0, rg = 0, rb = 0, gg = 0, gb = 0, bb = 0;
+        foreach (var p in block)
+        {
+            double r = p.r - meanR;
+            double g = p.g - meanG;
+            double b = p.b - meanB;
+            rr += r * r;
+            rg += r * g;
+            rb += r * b;
+            gg += g * g;
+            gb += g * b;
+            bb += b * b;
+        }
+
+        // A single seed can be orthogonal to the true principal axis even when
+        // its channel has the largest individual variance. Try all three basis
+        // vectors and keep the converged direction with the largest Rayleigh quotient.
+        double axisR = 1, axisG = 0, axisB = 0;
+        double bestEigenvalue = double.NegativeInfinity;
+        for (int seed = 0; seed < 3; seed++)
+        {
+            double candidateR = seed == 0 ? 1 : 0;
+            double candidateG = seed == 1 ? 1 : 0;
+            double candidateB = seed == 2 ? 1 : 0;
+
+            for (int iteration = 0; iteration < 12; iteration++)
+            {
+                double nextR = rr * candidateR + rg * candidateG + rb * candidateB;
+                double nextG = rg * candidateR + gg * candidateG + gb * candidateB;
+                double nextB = rb * candidateR + gb * candidateG + bb * candidateB;
+                double length = Math.Sqrt(nextR * nextR + nextG * nextG + nextB * nextB);
+                if (length < 1e-12)
+                    break;
+
+                candidateR = nextR / length;
+                candidateG = nextG / length;
+                candidateB = nextB / length;
+            }
+
+            double eigenvalue =
+                candidateR * (rr * candidateR + rg * candidateG + rb * candidateB) +
+                candidateG * (rg * candidateR + gg * candidateG + gb * candidateB) +
+                candidateB * (rb * candidateR + gb * candidateG + bb * candidateB);
+            if (eigenvalue > bestEigenvalue)
+            {
+                bestEigenvalue = eigenvalue;
+                axisR = candidateR;
+                axisG = candidateG;
+                axisB = candidateB;
+            }
+        }
+
+        double minProjection = double.PositiveInfinity;
+        double maxProjection = double.NegativeInfinity;
+        (byte r, byte g, byte b) cMin = (0, 0, 0), cMax = (0, 0, 0);
+        foreach (var p in block)
+        {
+            double projection = (p.r - meanR) * axisR
+                + (p.g - meanG) * axisG
+                + (p.b - meanB) * axisB;
+            if (projection < minProjection)
+            {
+                minProjection = projection;
+                cMin = (p.r, p.g, p.b);
+            }
+            if (projection > maxProjection)
+            {
+                maxProjection = projection;
+                cMax = (p.r, p.g, p.b);
+            }
         }
 
         ushort c0 = ToRgb565(cMax.r, cMax.g, cMax.b);

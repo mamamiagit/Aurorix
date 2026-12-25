@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\AuroraAssetTool\AuroraAssetTool.csproj" />
+    <Compile Include="..\Aurorix.Tests\BigEndianIOTests.cs" Link="BigEndianIOTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AssetFilePersistenceTests.cs" Link="AssetFilePersistenceTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AssetFilePreservationTests.cs" Link="AssetFilePreservationTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AssetFileSharedDataTests.cs" Link="AssetFileSharedDataTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AssetFileTextureValidationTests.cs" Link="AssetFileTextureValidationTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AssetFileConcurrentSaveTests.cs" Link="AssetFileConcurrentSaveTests.cs" />
+    <Compile Include="..\Aurorix.Tests\Bc3AlphaDecodeTests.cs" Link="Bc3AlphaDecodeTests.cs" />
+    <Compile Include="..\Aurorix.Tests\ContentDbUpdaterTests.cs" Link="ContentDbUpdaterTests.cs" />
+    <Compile Include="..\Aurorix.Tests\Bc3CodecTests.cs" Link="Bc3CodecTests.cs" />
+    <Compile Include="..\Aurorix.Tests\Bc3ColorQualityTests.cs" Link="Bc3ColorQualityTests.cs" />
+    <Compile Include="..\Aurorix.Tests\ImageIOTests.cs" Link="ImageIOTests.cs" />
+    <Compile Include="..\Aurorix.Tests\AppSettingsTests.cs" Link="AppSettingsTests.cs" />
+    <Compile Include="SqliteTableEditorTests.cs" />
+    <Compile Include="SqliteTableEditorTypeTests.cs" />
+    <Compile Include="ContentDbTitleIdTests.cs" />
+    <Compile Include="MainFormImageLifetimeTests.cs" />
+    <Compile Include="MainFormTitleIdValidationTests.cs" />
+    <Compile Include="..\Aurorix.Tests\X360DbClientTests.cs" Link="X360DbClientTests.cs" />
+    <Compile Include="..\Aurorix.Tests\XboxUnityClientTests.cs" Link="XboxUnityClientTests.cs" />
+    <Compile Include="..\Aurorix.Tests\IgdbClientTests.cs" Link="IgdbClientTests.cs" />
+    <Compile Include="..\Aurorix.Tests\HttpContentReaderTests.cs" Link="HttpContentReaderTests.cs" />
+  </ItemGroup>
+
+</Project>
