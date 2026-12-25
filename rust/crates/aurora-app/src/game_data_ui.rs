@@ -15,7 +15,6 @@ pub enum GameDataFolderState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameDataFolder {
-    pub path: PathBuf,
     pub entries: Vec<GameDataEntry>,
     pub state: GameDataFolderState,
 }
@@ -49,7 +48,6 @@ pub fn inspect_game_data_folder(path: impl AsRef<Path>) -> Result<GameDataFolder
     };
 
     Ok(GameDataFolder {
-        path: path.to_path_buf(),
         entries,
         state,
     })
@@ -78,7 +76,7 @@ pub fn system_search_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         return ('A'..='Z')
-            .map(|letter| PathBuf::from(format!("{letter}:\\\\")))
+            .map(|letter| PathBuf::from(format!("{letter}:\\")))
             .collect();
     }
 
@@ -94,15 +92,26 @@ pub fn system_search_roots() -> Vec<PathBuf> {
 
     #[cfg(unix)]
     {
+        fn add_directory_and_children(roots: &mut Vec<PathBuf>, parent: &Path, depth: usize) {
+            if depth == 0 || !parent.is_dir() {
+                return;
+            }
+            if let Ok(children) = fs::read_dir(parent) {
+                for child in children.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
+                    roots.push(child.clone());
+                    add_directory_and_children(roots, &child, depth - 1);
+                }
+            }
+        }
+
         let mut roots = Vec::new();
         for parent in mount_parents {
             if !parent.is_dir() {
                 continue;
             }
             roots.push(parent.clone());
-            if let Ok(children) = fs::read_dir(parent) {
-                roots.extend(children.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()));
-            }
+            // Linux removable volumes commonly mount at /media/<user>/<label>.
+            add_directory_and_children(&mut roots, &parent, 2);
         }
         roots
     }
