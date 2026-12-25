@@ -1678,7 +1678,7 @@ mod online_cancellation_tests {
         let cancelled = AtomicBool::new(true);
         let called = std::cell::Cell::new(false);
 
-        let result = run_online_operation(&cancelled, || {
+        let result = run_online_operation(&cancelled, |_| {
             called.set(true);
             Ok(OnlineResult::IgdbScreenshots(
                 Vec::new(),
