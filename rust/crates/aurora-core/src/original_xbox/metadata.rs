@@ -160,11 +160,12 @@ pub fn merge_metadata(
         }
     }
 
-    let date = first_available(
+    let release_date = normalize_release_date(
         original.and_then(|info| info.release_date.as_deref()),
-        fallback.and_then(|info| info.release_date.as_deref()),
-    );
-    let release_date = normalize_release_date(date.as_deref());
+    )
+    .or_else(|| {
+        normalize_release_date(fallback.and_then(|info| info.release_date.as_deref()))
+    });
 
     Ok(GameMetadata {
         title_name: first_available(
@@ -292,6 +293,15 @@ mod tests {
             Some("2002-03-26")
         );
         assert!(normalize_release_date(Some("31/02/2002")).is_none());
+    }
+
+    #[test]
+    fn invalid_original_release_date_falls_back_to_valid_x360db_date() {
+        let mut original = original();
+        original.release_date = Some("31/02/2002".into());
+        let merged = merge_metadata("5345080B", Some(&original), Some(&fallback())).unwrap();
+
+        assert_eq!(merged.release_date.as_deref(), Some("2001-11-15"));
     }
 
     #[test]
