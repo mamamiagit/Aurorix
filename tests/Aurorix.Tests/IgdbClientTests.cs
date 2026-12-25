@@ -144,7 +144,7 @@ public sealed class IgdbClientTests
             return JsonResponse("[");
         }));
 
-        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() =>
+        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
             client.SearchScreenshotsAsync("Halo 2"));
     }
 
