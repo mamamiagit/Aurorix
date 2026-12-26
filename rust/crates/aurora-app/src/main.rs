@@ -22,32 +22,14 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{SystemTime, UNIX_EPOCH},
 };
-
-static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-/// Creates a new backup filename for each database write instead of overwriting one
-/// fixed .bak file and silently discarding the previous recovery point.
-fn unique_database_backup_path(path: &Path) -> PathBuf {
-    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let sequence = BACKUP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(format!(
-        "{file_name}.backup-{}-{timestamp}-{sequence}.bak",
-        std::process::id()
-    ))
-}
 
 enum OnlineResult {
     Info(Box<Option<GameInfo>>, GameMetadata, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
     MetadataBatch(Vec<MetadataBatchItem>, MetadataBatchLookupSummary),
-    MetadataBatchApplied(Vec<MetadataBatchApplyResult>, PathBuf),
+    MetadataBatchApplied(Vec<MetadataBatchApplyResult>, Option<PathBuf>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -149,6 +131,7 @@ struct AuroraApp {
     table_offset: u64,
     table_page: Option<aurora_core::database::DatabasePage>,
     original_table_page: Option<aurora_core::database::DatabasePage>,
+    database_restore_pending: Option<PathBuf>,
     db_status: String,
     title_id: String,
     metadata: GameMetadata,
@@ -1051,11 +1034,8 @@ impl AuroraApp {
             "Creating a consistent backup and applying reviewed title previews...".into();
         let (rx, cancel) = spawn_online_worker(move |cancelled| {
             let mut database = ContentDatabase::open(&path).map_err(|error| error.to_string())?;
-            let backup_path = unique_database_backup_path(&path);
-            database.backup_to(&backup_path).map_err(|error| {
-                format!("Could not back up content.db. No changes were applied: {error}")
-            })?;
             let results = database.apply_preview_batch(&previews, cancelled);
+            let backup_path = database.last_recovery_backup_path().map(Path::to_path_buf);
             Ok(OnlineResult::MetadataBatchApplied(results, backup_path))
         });
         self.online_rx = Some(rx);
@@ -1265,6 +1245,9 @@ impl AuroraApp {
                     .iter()
                     .filter(|result| result.state == MetadataBatchApplyState::Cancelled)
                     .count();
+                let backup_failed = results
+                    .iter()
+                    .any(|result| result.message.contains("recovery backup failed"));
                 self.metadata_batch_results = results;
                 self.metadata_batch_preview.retain(|preview| {
                     self.metadata_batch_results.iter().any(|result| {
@@ -1276,9 +1259,15 @@ impl AuroraApp {
                             )
                     })
                 });
+                let backup_status = match backup_path {
+                    Some(path) => format!(" Recovery backup: {}.", path.display()),
+                    None if backup_failed => {
+                        " Recovery backup failed, so no database writes were attempted.".into()
+                    }
+                    None => " No recovery backup was needed.".into(),
+                };
                 self.metadata_batch_status = format!(
-                    "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled. Backup: {}.",
-                    backup_path.display()
+                    "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled.{backup_status}"
                 );
                 self.refresh_database_page();
             }
@@ -1848,6 +1837,17 @@ impl AuroraApp {
                 if ui.button("Open content.db").clicked() {
                     if let Some(path) = rfd::FileDialog::new().add_filter("SQLite database", &["db", "sqlite", "sqlite3"]).pick_file() { self.open_database(path); }
                 }
+                if ui
+                    .add_enabled(
+                        self.database.is_some() && !self.table_has_unsaved_edits(),
+                        egui::Button::new("Restore from backup..."),
+                    )
+                    .clicked()
+                {
+                    self.database_restore_pending = rfd::FileDialog::new()
+                        .add_filter("SQLite backup", &["db", "sqlite", "sqlite3", "bak"])
+                        .pick_file();
+                }
                 if !self.table_names.is_empty() {
                     let previous = self.selected_table.clone();
                     egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
@@ -1929,25 +1929,30 @@ impl AuroraApp {
                 self.db_status = "Unsaved table edits were discarded. The page was reloaded from the database.".into();
             }
             if save_table_clicked {
-                if let (Some(original), Some(current), Some(path)) = (
-                    self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
+                if let (Some(original), Some(current)) = (
+                    self.original_table_page.clone(),
+                    self.table_page.clone(),
                 ) {
-                    let backup_path = unique_database_backup_path(&path);
-                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
-                    match backup_result {
-                        Ok(()) => {
-                            let save_result = self.database.as_mut().expect("database is open")
-                                .save_changes(&self.selected_table, &original, &current);
-                            match save_result {
-                                Ok(count) => {
-                                    self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
-                                    self.original_table_page = self.table_page.clone();
-                                    self.refresh_database_page();
-                                }
-                                Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
-                            }
+                    let save_result = self.database.as_mut().expect("database is open")
+                        .save_changes(&self.selected_table, &original, &current);
+                    match save_result {
+                        Ok(count) => {
+                            let backup_status = self.database.as_ref()
+                                .and_then(ContentDatabase::last_recovery_backup_path)
+                                .map_or_else(String::new, |path| format!(" Recovery backup: {}.", path.display()));
+                            self.db_status = format!("Saved {count} changed row(s).{backup_status}");
+                            self.original_table_page = self.table_page.clone();
+                            self.refresh_database_page();
                         }
-                        Err(error) => self.db_status = format!("Backup failed. No changes were saved: {error}"),
+                        Err(error) => {
+                            let backup_status = self.database.as_ref()
+                                .and_then(ContentDatabase::last_recovery_backup_path)
+                                .map_or_else(
+                                    || " No recovery backup was created.".to_owned(),
+                                    |path| format!(" Recovery backup retained at {}.", path.display()),
+                                );
+                            self.db_status = format!("Save failed.{backup_status} {error}");
+                        }
                     }
                 }
             }
@@ -1991,28 +1996,116 @@ impl AuroraApp {
                 }
             }
             if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
-                if let Some(path) = self.database_path.clone() {
-                    let backup_path = unique_database_backup_path(&path);
-                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
-                    match backup_result {
-                        Ok(()) => {
-                            let update_result = self.database.as_mut().expect("database is open")
-                                .apply_preview_changes(&self.title_id, &self.metadata_preview);
-                            match update_result {
-                                Ok(count) => {
-                                    self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
-                                    self.metadata_preview.clear();
-                                    self.refresh_database_page();
-                                }
-                                Err(error) => self.db_status = format!("Database update failed. Backup remains at {}. {error}", backup_path.display()),
-                            }
-                        }
-                        Err(error) => self.db_status = format!("Backup failed. No database changes were made: {error}"),
+                let update_result = self.database.as_mut().expect("database is open")
+                    .apply_preview_changes(&self.title_id, &self.metadata_preview);
+                match update_result {
+                    Ok(count) => {
+                        let backup_status = self.database.as_ref()
+                            .and_then(ContentDatabase::last_recovery_backup_path)
+                            .map_or_else(String::new, |path| format!(" Recovery backup: {}.", path.display()));
+                        self.db_status = format!("Updated {count} row(s).{backup_status}");
+                        self.metadata_preview.clear();
+                        self.refresh_database_page();
+                    }
+                    Err(error) => {
+                        let backup_status = self.database.as_ref()
+                            .and_then(ContentDatabase::last_recovery_backup_path)
+                            .map_or_else(
+                                || " No recovery backup was created.".to_owned(),
+                                |path| format!(" Recovery backup retained at {}.", path.display()),
+                            );
+                        self.db_status = format!("Database update failed.{backup_status} {error}");
                     }
                 }
             }
             self.metadata_batch_ui(ui);
         });
+
+        if let Some(backup_path) = self.database_restore_pending.clone() {
+            let mut open = true;
+            let mut restore = false;
+            let mut cancel = false;
+            egui::Window::new("Confirm database restore")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(_ctx, |ui| {
+                    ui.label("Restoring will replace the currently open content.db with the selected backup.");
+                    ui.label(format!("Backup: {}", backup_path.display()));
+                    ui.label("Aurorix will first create a verified recovery backup of the current database. This operation should only proceed when the current editor page has no unsaved changes.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui.button("Restore database").clicked() {
+                            restore = true;
+                        }
+                    });
+                });
+            if cancel || !open {
+                self.database_restore_pending = None;
+            } else if restore {
+                self.database_restore_pending = None;
+                self.restore_database_backup(&backup_path);
+            }
+        }
+    }
+
+    fn restore_database_backup(&mut self, backup_path: &Path) {
+        if self.table_has_unsaved_edits() {
+            self.db_status =
+                "Restore cancelled. Save or discard the current table edits first.".into();
+            return;
+        }
+        let result = self
+            .database
+            .as_mut()
+            .ok_or_else(|| "No database is open.".to_owned())
+            .and_then(|database| {
+                database
+                    .restore_from_backup(backup_path)
+                    .map_err(|error| error.to_string())
+            });
+        match result {
+            Ok(rollback_path) => {
+                let table_names = self
+                    .database
+                    .as_ref()
+                    .map(ContentDatabase::table_names)
+                    .unwrap_or_else(|| {
+                        Err(aurora_core::AssetError::Database(
+                            "No database is open.".into(),
+                        ))
+                    });
+                match table_names {
+                    Ok(names) => {
+                        self.table_names = names;
+                        if !self.table_names.contains(&self.selected_table) {
+                            self.selected_table =
+                                self.table_names.first().cloned().unwrap_or_default();
+                        }
+                        self.table_offset = 0;
+                        self.refresh_database_page();
+                        self.db_status = format!(
+                            "Database restored and verified. Previous database retained at {}.",
+                            rollback_path.display()
+                        );
+                    }
+                    Err(error) => {
+                        self.db_status = format!(
+                            "Database restored, but table refresh failed. Recovery copy: {}. {error}",
+                            rollback_path.display()
+                        );
+                    }
+                }
+                self.metadata_preview.clear();
+                self.metadata_batch_preview.clear();
+                self.metadata_batch_results.clear();
+            }
+            Err(error) => {
+                self.db_status = format!("Database restore failed: {error}");
+            }
+        }
     }
 }
 
@@ -2308,35 +2401,6 @@ mod save_copy_path_tests {
         assert!(!same_existing_file(&source, &destination));
 
         fs::remove_dir_all(directory).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod database_backup_path_tests {
-    use super::unique_database_backup_path;
-
-    #[test]
-    fn each_database_write_gets_a_new_backup_path() {
-        let root = std::env::temp_dir().join(format!(
-            "aurorix-database-backup-path-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let database = root.join("content.db");
-
-        let first = unique_database_backup_path(&database);
-        std::fs::write(&first, b"previous recovery point").unwrap();
-        let second = unique_database_backup_path(&database);
-
-        assert_ne!(first, second);
-        assert_eq!(std::fs::read(&first).unwrap(), b"previous recovery point");
-        assert!(!second.exists());
-
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

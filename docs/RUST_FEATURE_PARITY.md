@@ -17,7 +17,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Metadata preview and batch apply | Complete | Partial | #179 adds exact-preview single-title transactional apply. #180 adds all-Title-ID enumeration, Original Xbox/x360db batch lookup, selectable fields, per-title before/after previews, backup and per-title stale-conflict results. Rust commits each title separately to report partial outcomes; C# uses one transaction for the entire batch. |
 | Metadata preview and batch apply | Complete | Partial | Match preview semantics, batch behavior, conflict detection, and backup guarantees. |
 | SQLite table browsing and editing | Complete | Partial | Rust preserves SQLite storage classes, edits only changed cells by rowid, checks optimistic concurrency, supports rowid tables with composite/no primary keys, rejects WITHOUT ROWID, and detects schema changes before writes. #181 adds regression fixtures; UI automation remains #185. |
-| Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
+| Database backup and recovery | Complete | Partial | #182 adds collision-safe exclusive backups, quick_check verification, active-WAL snapshots, automatic recovery copies before table and metadata writes, one pre-batch snapshot, read-only backup validation, restore with a retained pre-restore rollback copy, and source immutability checks. CI and failure-path UI automation remain. |
 | Persistent application settings | Complete | Partial | Persist preferences safely and protect credentials with platform-appropriate secure storage. |
 | Unsaved-change protection | Complete | Partial | Cover asset, database, and application close/navigation transitions. |
 | Error reporting and cancellation | Complete | Partial | Match actionable errors, bounded retries, cancellation, and accurate UI status. |
@@ -131,6 +131,25 @@ Rust implementation in `rust/crates/aurora-core/src/database.rs`:
 Focused tests cover composite-key rowid tables, tables without declared primary keys, comment text containing `WITHOUT ROWID`, actual WITHOUT ROWID rejection, schema changes after load, storage-class preservation, invalid numeric edits, BLOB non-editability, and stale concurrent edits.
 
 Remaining verification: CI on Linux, Windows and macOS, then desktop interaction and failure-path automation through #185.
+
+## SQLite backup, WAL and restore parity (#182)
+
+C# production references on `main`:
+- `AuroraAssetTool/AssetFormat/ContentDbUpdater.cs` `BackupDatabase` opens separate source and destination SQLite connections and calls `BackupDatabase`, producing a uniquely named copy.
+- `AuroraAssetTool/AssetFormat/SqliteTableEditor.cs` invokes the backup before changed cells are written. Metadata single-title and batch flows also create a backup before applying changes.
+- `tests/Aurorix.Tests/ContentDbBatchTests.cs` includes identical-copy validation for database backups.
+
+Rust implementation in `rust/crates/aurora-core/src/database.rs`:
+- `ContentDatabase::backup_to` uses SQLite's online backup API. It creates the output with exclusive create semantics, refuses to overwrite an existing backup, validates the completed copy with `PRAGMA quick_check`, and removes incomplete output files when a backup fails.
+- `backup_to` reads through SQLite's connection rather than copying the main database file, so committed WAL contents are included in the backup snapshot.
+- `create_recovery_backup` produces unique recovery filenames beside the source database. `save_changes`, `apply_preview_changes`, and direct metadata writes create and verify a recovery copy before opening their write transaction. A metadata batch creates one shared pre-batch snapshot before the first title is applied, so the snapshot can restore the database to its exact pre-batch state. The UI reports the retained recovery path after successful and failed writes.
+- `restore_from_backup` rejects source/destination aliases, validates the source backup read-only, creates a verified rollback snapshot of the current database, restores through the SQLite backup API using a temporary database, verifies the restored connection, and returns the retained rollback path.
+- If restore fails, the method attempts to restore the pre-restore snapshot. It reports whether rollback succeeded and preserves the recovery file in either case. The backup source is never opened read/write.
+- The database UI now provides a restore action. It requires confirmation, blocks restore while the current editor page has unsaved changes, and reports the retained rollback path after a successful restore.
+
+Focused tests cover active-WAL backup inclusion while the WAL connection remains open, destination collisions without overwriting existing files, failed backup creation without source changes, corrupt-backup rejection, same-file restore rejection, restoring an older backup while retaining the previous live database, backup-source immutability, and post-restore integrity checks.
+
+Remaining verification: CI on Linux, Windows and macOS. UI automation of confirmation, cancellation, corrupt backup reporting, and successful restore remains in #185.
 
 ## Release readiness gate
 

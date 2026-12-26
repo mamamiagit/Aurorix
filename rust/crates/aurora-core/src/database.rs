@@ -7,9 +7,15 @@ use rusqlite::{
 };
 use std::{
     collections::{BTreeSet, HashSet},
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    fs::{self, OpenOptions},
+    io,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+static DATABASE_COPY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn {
@@ -146,28 +152,128 @@ pub struct MetadataBatchApplyResult {
 
 pub struct ContentDatabase {
     connection: Connection,
+    path: PathBuf,
+    last_recovery_backup: Option<PathBuf>,
 }
 
 impl ContentDatabase {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         // Opening a missing content.db must fail instead of silently creating an empty database
         // at the selected path.
+        let path = path.as_ref();
+        let canonical_path = fs::canonicalize(path).map_err(|error| {
+            AssetError::Database(format!(
+                "could not resolve database path {}: {error}",
+                path.display()
+            ))
+        })?;
         let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(db_error)?;
         connection
             .busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            path: canonical_path,
+            last_recovery_backup: None,
+        })
     }
 
     /// Creates a consistent SQLite backup, including committed WAL contents.
+    ///
+    /// The destination is created exclusively. Existing backup files are never overwritten.
+    /// A failed backup is removed, and a completed backup must pass PRAGMA quick_check.
     pub fn backup_to(&self, path: impl AsRef<Path>) -> Result<()> {
-        let mut destination = Connection::open(path).map_err(db_error)?;
-        let backup =
-            rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
-        backup
-            .run_to_completion(8, std::time::Duration::from_millis(100), None)
-            .map_err(db_error)
+        let path = path.as_ref();
+        if same_path(path, &self.path)? {
+            return Err(AssetError::Database(
+                "backup destination must not be the open source database".into(),
+            ));
+        }
+        backup_connection_to_path(&self.connection, path)
+    }
+
+    /// Creates a unique, verified recovery copy beside the currently open database.
+    pub fn create_recovery_backup(&mut self) -> Result<PathBuf> {
+        self.last_recovery_backup = None;
+        let path = unique_database_copy_path(&self.path, "backup")?;
+        self.backup_to(&path)?;
+        self.last_recovery_backup = Some(path.clone());
+        Ok(path)
+    }
+
+    pub fn last_recovery_backup_path(&self) -> Option<&Path> {
+        self.last_recovery_backup.as_deref()
+    }
+
+    /// Restores a validated backup into the open database using SQLite's online backup API.
+    /// A verified rollback snapshot of the current database is retained before replacement.
+    /// The source backup is read-only and is never modified.
+    pub fn restore_from_backup(&mut self, backup_path: impl AsRef<Path>) -> Result<PathBuf> {
+        let backup_path = backup_path.as_ref();
+        if same_path(backup_path, &self.path)? {
+            return Err(AssetError::Database(
+                "restore source must be a separate backup file".into(),
+            ));
+        }
+        validate_database_file(backup_path)?;
+
+        let rollback_path = self.create_recovery_backup()?;
+        let restored_temp = unique_database_copy_path(&self.path, "restore")?;
+        let restore_result = (|| -> Result<()> {
+            {
+                let source =
+                    Connection::open_with_flags(backup_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(db_error)?;
+                source
+                    .busy_timeout(std::time::Duration::from_secs(5))
+                    .map_err(db_error)?;
+                backup_connection_to_path(&source, &restored_temp)?;
+            }
+            validate_database_file(&restored_temp)?;
+            {
+                let source =
+                    Connection::open_with_flags(&restored_temp, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(db_error)?;
+                {
+                    let backup = rusqlite::backup::Backup::new(&source, &mut self.connection)
+                        .map_err(db_error)?;
+                    backup
+                        .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                        .map_err(db_error)?;
+                }
+            }
+            validate_connection(&self.connection)
+        })();
+
+        let _ = fs::remove_file(&restored_temp);
+        if let Err(restore_error) = restore_result {
+            let rollback_result = (|| -> Result<()> {
+                let rollback =
+                    Connection::open_with_flags(&rollback_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(db_error)?;
+                {
+                    let backup = rusqlite::backup::Backup::new(&rollback, &mut self.connection)
+                        .map_err(db_error)?;
+                    backup
+                        .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                        .map_err(db_error)?;
+                }
+                validate_connection(&self.connection)
+            })();
+            return match rollback_result {
+                Ok(()) => Err(AssetError::Database(format!(
+                    "restore failed and the original database was recovered. Recovery copy retained at {}. Restore error: {restore_error}",
+                    rollback_path.display()
+                ))),
+                Err(rollback_error) => Err(AssetError::Database(format!(
+                    "restore failed and rollback also failed. Do not use the database until it is recovered. Original database recovery copy: {}. Restore error: {restore_error}. Rollback error: {rollback_error}",
+                    rollback_path.display()
+                ))),
+            };
+        }
+
+        Ok(rollback_path)
     }
 
     pub fn table_names(&self) -> Result<Vec<String>> {
@@ -296,7 +402,27 @@ impl ContentDatabase {
         original: &DatabasePage,
         current: &DatabasePage,
     ) -> Result<usize> {
+        self.last_recovery_backup = None;
         validate_identifier(table)?;
+        if table_uses_without_rowid(&self.connection, table)? {
+            return Err(AssetError::Database(format!(
+                "table '{table}' uses WITHOUT ROWID; the current editor requires rowid-based tables and cannot safely edit it"
+            )));
+        }
+        let live_columns = self.columns(table)?;
+        let schema_matches = live_columns.len() == original.columns.len()
+            && live_columns
+                .iter()
+                .zip(&original.columns)
+                .zip(&original.column_types)
+                .all(|((column, name), data_type)| {
+                    column.name == *name && column.data_type == *data_type
+                });
+        if !schema_matches {
+            return Err(AssetError::Database(format!(
+                "the schema of table '{table}' changed after it was loaded; reload the table before saving"
+            )));
+        }
         if table_uses_without_rowid(&self.connection, table)? {
             return Err(AssetError::Database(format!(
                 "table '{table}' uses WITHOUT ROWID; the current editor requires rowid-based tables and cannot safely edit it"
@@ -357,6 +483,24 @@ impl ContentDatabase {
                 "table snapshot does not match the loaded table".into(),
             ));
         }
+        let mut has_changes = false;
+        for row_index in 0..current.rows.len() {
+            for column_index in 0..current.columns.len() {
+                if original.rows[row_index][column_index] != current.rows[row_index][column_index] {
+                    if original.blob_cells[row_index][column_index] {
+                        return Err(AssetError::Database(format!(
+                            "binary column '{}' cannot be edited in the table grid",
+                            current.columns[column_index]
+                        )));
+                    }
+                    has_changes = true;
+                }
+            }
+        }
+        if !has_changes {
+            return Ok(0);
+        }
+        self.create_recovery_backup()?;
         let tx = self.connection.transaction().map_err(db_error)?;
         let mut updated = 0usize;
         for (row_index, row_id) in current.row_ids.iter().enumerate() {
@@ -630,7 +774,10 @@ impl ContentDatabase {
         previews: &[MetadataBatchPreview],
         cancelled: &AtomicBool,
     ) -> Vec<MetadataBatchApplyResult> {
+        self.last_recovery_backup = None;
         let mut results = Vec::with_capacity(previews.len());
+        let mut backup_created = false;
+        let mut backup_error = None;
         for preview in previews {
             if cancelled.load(Ordering::Acquire) {
                 results.push(MetadataBatchApplyResult {
@@ -650,7 +797,45 @@ impl ContentDatabase {
                 });
                 continue;
             }
-            match self.apply_preview_changes(&preview.title_id, &preview.changes) {
+            if let Some(error) = &backup_error {
+                results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::Failed,
+                    updated_rows: 0,
+                    message: format!(
+                        "Batch was not applied because its recovery backup failed: {error}"
+                    ),
+                });
+                continue;
+            }
+            if !backup_created {
+                match self.create_recovery_backup() {
+                    Ok(_) => backup_created = true,
+                    Err(error) => {
+                        let message = error.to_string();
+                        backup_error = Some(message.clone());
+                        results.push(MetadataBatchApplyResult {
+                            title_id: preview.title_id.clone(),
+                            state: MetadataBatchApplyState::Failed,
+                            updated_rows: 0,
+                            message: format!("Batch was not applied because its recovery backup failed: {message}"),
+                        });
+                        continue;
+                    }
+                }
+            }
+            if cancelled.load(Ordering::Acquire) {
+                results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::Cancelled,
+                    updated_rows: 0,
+                    message:
+                        "Cancelled after the recovery snapshot and before this title was applied."
+                            .into(),
+                });
+                continue;
+            }
+            match self.apply_preview_changes_internal(&preview.title_id, &preview.changes, false) {
                 Ok(updated_rows) => results.push(MetadataBatchApplyResult {
                     title_id: preview.title_id.clone(),
                     state: MetadataBatchApplyState::Applied,
@@ -675,6 +860,18 @@ impl ContentDatabase {
         title_id_hex: &str,
         changes: &[MetadataChange],
     ) -> Result<usize> {
+        self.apply_preview_changes_internal(title_id_hex, changes, true)
+    }
+
+    fn apply_preview_changes_internal(
+        &mut self,
+        title_id_hex: &str,
+        changes: &[MetadataChange],
+        create_backup: bool,
+    ) -> Result<usize> {
+        if create_backup {
+            self.last_recovery_backup = None;
+        }
         let title_id = parse_title_id(title_id_hex)?;
         if changes.is_empty() {
             return Ok(0);
@@ -736,6 +933,17 @@ impl ContentDatabase {
                     "LiveRaters must be a non-negative integer".into(),
                 ));
             }
+            if change.field == "LiveRaters"
+                && change
+                    .new_value
+                    .parse::<i64>()
+                    .ok()
+                    .is_none_or(|value| value < 0)
+            {
+                return Err(AssetError::Database(
+                    "LiveRaters must be a non-negative integer".into(),
+                ));
+            }
             if !seen.insert((change.table.as_str(), change.row_id, change.field.as_str())) {
                 return Err(AssetError::Database(
                     "metadata preview contains duplicate field updates".into(),
@@ -743,6 +951,9 @@ impl ContentDatabase {
             }
         }
 
+        if create_backup {
+            self.create_recovery_backup()?;
+        }
         let tx = self.connection.transaction().map_err(db_error)?;
         let mut updated_rows = std::collections::HashSet::new();
         for change in changes {
@@ -793,7 +1004,9 @@ impl ContentDatabase {
     }
 
     pub fn apply_metadata(&mut self, title_id_hex: &str, metadata: &GameMetadata) -> Result<usize> {
+        self.last_recovery_backup = None;
         let title_id = parse_title_id(title_id_hex)?;
+        self.create_recovery_backup()?;
         let tx = self.connection.transaction().map_err(db_error)?;
         let mut updated = 0usize;
         for table in ["ContentItems", "DvdCache"] {
@@ -833,6 +1046,7 @@ impl ContentDatabase {
                 "Developer",
                 "ReleaseDate",
                 "LiveRating",
+                "LiveRaters",
                 "LiveRaters",
             ] {
                 if !table_columns.contains(field) {
@@ -1005,6 +1219,146 @@ fn parse_title_id(value: &str) -> Result<i64> {
     let parsed = u32::from_str_radix(value, 16).map_err(|e| AssetError::Database(e.to_string()))?;
     Ok(i64::from(parsed))
 }
+fn unique_database_copy_path(database_path: &Path, purpose: &str) -> Result<PathBuf> {
+    let parent = database_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = database_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    for _ in 0..100 {
+        let sequence = DATABASE_COPY_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!(
+            "{file_name}.{purpose}-{}-{timestamp}-{sequence}.sqlite",
+            std::process::id()
+        ));
+        if !path.exists() {
+            return Ok(path);
+        }
+    }
+    Err(AssetError::Database(
+        "could not allocate a unique SQLite recovery filename".into(),
+    ))
+}
+
+fn same_path(left: &Path, right: &Path) -> Result<bool> {
+    let left_absolute = if left.exists() {
+        fs::canonicalize(left).map_err(|error| AssetError::Database(error.to_string()))?
+    } else {
+        absolute_path(left)?
+    };
+    let right_absolute =
+        fs::canonicalize(right).map_err(|error| AssetError::Database(error.to_string()))?;
+    Ok(left_absolute == right_absolute)
+}
+
+fn absolute_path(path: &Path) -> Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| AssetError::Database(error.to_string()))?
+            .join(path)
+    };
+    let parent = absolute.parent().unwrap_or_else(|| Path::new("."));
+    let canonical_parent = fs::canonicalize(parent).map_err(|error| {
+        AssetError::Database(format!(
+            "could not resolve backup folder {}: {error}",
+            parent.display()
+        ))
+    })?;
+    Ok(canonical_parent.join(absolute.file_name().unwrap_or_default()))
+}
+
+fn backup_connection_to_path(source: &Connection, destination_path: &Path) -> Result<()> {
+    let parent = destination_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(AssetError::Database(format!(
+            "backup folder does not exist: {}",
+            parent.display()
+        )));
+    }
+    let mut reservation = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination_path)
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                AssetError::Database(format!(
+                    "backup destination already exists and was not overwritten: {}",
+                    destination_path.display()
+                ))
+            } else {
+                AssetError::Database(format!(
+                    "could not create backup {}: {error}",
+                    destination_path.display()
+                ))
+            }
+        })?;
+    let reservation_result = reservation.flush().and_then(|()| reservation.sync_all());
+    drop(reservation);
+    if let Err(error) = reservation_result {
+        let _ = fs::remove_file(destination_path);
+        return Err(AssetError::Database(format!(
+            "could not reserve backup destination {}: {error}",
+            destination_path.display()
+        )));
+    }
+
+    let backup_result = (|| -> Result<()> {
+        let mut destination = Connection::open(destination_path).map_err(db_error)?;
+        destination
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(db_error)?;
+        {
+            let backup =
+                rusqlite::backup::Backup::new(source, &mut destination).map_err(db_error)?;
+            backup
+                .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                .map_err(db_error)?;
+        }
+        validate_connection(&destination)
+    })();
+    if backup_result.is_err() {
+        let _ = fs::remove_file(destination_path);
+    }
+    backup_result
+}
+
+fn validate_database_file(path: &Path) -> Result<()> {
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|error| {
+            AssetError::Database(format!("could not open backup {}: {error}", path.display()))
+        })?;
+    validate_connection(&connection).map_err(|error| {
+        AssetError::Database(format!(
+            "backup {} failed SQLite integrity validation: {error}",
+            path.display()
+        ))
+    })
+}
+
+fn validate_connection(connection: &Connection) -> Result<()> {
+    let result: String = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(db_error)?;
+    if !result.eq_ignore_ascii_case("ok") {
+        return Err(AssetError::Database(format!(
+            "SQLite quick_check reported: {result}"
+        )));
+    }
+    Ok(())
+}
+
 fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool> {
     let mut statement = connection.prepare("PRAGMA table_list").map_err(db_error)?;
     let rows = statement
@@ -1058,6 +1412,179 @@ mod tests {
             "aurora-content-db-{}-{fixture_id}.sqlite",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn backup_includes_committed_wal_contents_without_checkpointing_source() {
+        let path = fixture_path();
+        let backup = path.with_extension("wal-backup.sqlite");
+        let wal_connection = Connection::open(&path).unwrap();
+        let mode: String = wal_connection
+            .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        wal_connection
+            .execute_batch(
+                "CREATE TABLE WalValues (Id INTEGER PRIMARY KEY, Value TEXT);
+                INSERT INTO WalValues VALUES (1, 'committed in WAL');",
+            )
+            .unwrap();
+        let wal_file = path.with_extension("sqlite-wal");
+        assert!(wal_file.exists(), "the test must keep an active WAL file");
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            database.backup_to(&backup).unwrap();
+        }
+        drop(wal_connection);
+        {
+            let connection =
+                Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let value: String = connection
+                .query_row("SELECT Value FROM WalValues WHERE Id=1", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(value, "committed in WAL");
+            validate_connection(&connection).unwrap();
+        }
+        let _ = fs::remove_file(&backup);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn backup_refuses_existing_destinations_without_overwriting_them() {
+        let path = fixture_path();
+        let backup = path.with_extension("existing-backup.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES ('source');").unwrap();
+        }
+        fs::write(&backup, b"do not overwrite this backup").unwrap();
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let error = database.backup_to(&backup).unwrap_err();
+            assert!(error.to_string().contains("already exists"));
+        }
+        assert_eq!(fs::read(&backup).unwrap(), b"do not overwrite this backup");
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(backup);
+    }
+
+    #[test]
+    fn failed_backup_creation_leaves_source_unchanged_and_no_partial_file() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES ('source');").unwrap();
+        }
+        let missing_folder = path.with_extension("missing-folder").join("backup.sqlite");
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            assert!(database.backup_to(&missing_folder).is_err());
+            let value: String = database
+                .connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(value, "source");
+        }
+        assert!(!missing_folder.exists());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn restore_rejects_corrupted_backup_without_changing_source_database() {
+        let path = fixture_path();
+        let corrupt = path.with_extension("corrupt.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES ('keep');").unwrap();
+        }
+        fs::write(&corrupt, b"not a SQLite database").unwrap();
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let error = database.restore_from_backup(&corrupt).unwrap_err();
+            assert!(
+                error.to_string().contains("quick_check")
+                    || error.to_string().contains("open backup")
+                    || error.to_string().contains("file is not a database")
+            );
+            let value: String = database
+                .connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(value, "keep");
+        }
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(corrupt);
+    }
+
+    #[test]
+    fn restore_rejects_the_database_as_its_own_source() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch("CREATE TABLE ValuesTable (Value TEXT);")
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let error = database.restore_from_backup(&path).unwrap_err();
+            assert!(error.to_string().contains("separate backup"));
+        }
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn restore_recovers_previous_data_and_keeps_backup_source_immutable() {
+        let path = fixture_path();
+        let backup = path.with_extension("restore-source.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ValuesTable (Value TEXT);
+                    INSERT INTO ValuesTable VALUES ('original state');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            database.backup_to(&backup).unwrap();
+        }
+        let backup_before = fs::read(&backup).unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute("UPDATE ValuesTable SET Value='later state'", [])
+                .unwrap();
+        }
+        let rollback_path;
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            rollback_path = database.restore_from_backup(&backup).unwrap();
+            assert!(rollback_path.exists());
+            let restored: String = database
+                .connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(restored, "original state");
+            validate_connection(&database.connection).unwrap();
+
+            let rollback_connection =
+                Connection::open_with_flags(&rollback_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .unwrap();
+            let previous: String = rollback_connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(previous, "later state");
+        }
+        assert_eq!(fs::read(&backup).unwrap(), backup_before);
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(backup);
+        let _ = fs::remove_file(rollback_path);
     }
 
     #[test]
@@ -1978,6 +2505,214 @@ mod tests {
                 .is_err());
         }
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn table_save_creates_a_verified_recovery_copy_before_writing() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleName TEXT);
+                     INSERT INTO ContentItems VALUES ('Before');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let original = database.page("ContentItems", 10, 0).unwrap();
+        let mut edited = original.clone();
+        edited.rows[0][0] = Some("After".into());
+        assert_eq!(
+            database
+                .save_changes("ContentItems", &original, &edited)
+                .unwrap(),
+            1
+        );
+        let backup = database
+            .last_recovery_backup_path()
+            .expect("table save retains its recovery backup path")
+            .to_path_buf();
+        let backup_connection =
+            Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let before: String = backup_connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        let after: String = database
+            .connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(before, "Before");
+        assert_eq!(after, "After");
+        drop(backup_connection);
+        drop(database);
+        let _ = fs::remove_file(backup);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn metadata_apply_creates_a_verified_recovery_copy_before_writing() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let metadata = GameMetadata {
+            title_name: Some("After".into()),
+            ..GameMetadata::default()
+        };
+        let preview = database.preview_metadata("53450001", &metadata).unwrap();
+        assert_eq!(
+            database
+                .apply_preview_changes("53450001", &preview)
+                .unwrap(),
+            1
+        );
+        let backup = database
+            .last_recovery_backup_path()
+            .expect("metadata apply retains its recovery backup path")
+            .to_path_buf();
+        let backup_connection =
+            Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let before: String = backup_connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        let after: String = database
+            .connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(before, "Before");
+        assert_eq!(after, "After");
+        drop(backup_connection);
+        drop(database);
+        let _ = fs::remove_file(backup);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_metadata_apply_uses_one_pre_batch_recovery_copy() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before One');
+                     INSERT INTO ContentItems VALUES (1397030914, 'Before Two');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let first = database
+            .preview_metadata(
+                "53450001",
+                &GameMetadata {
+                    title_name: Some("After One".into()),
+                    ..GameMetadata::default()
+                },
+            )
+            .unwrap();
+        let second = database
+            .preview_metadata(
+                "53450002",
+                &GameMetadata {
+                    title_name: Some("After Two".into()),
+                    ..GameMetadata::default()
+                },
+            )
+            .unwrap();
+        let previews = vec![
+            MetadataBatchPreview {
+                title_id: "53450001".into(),
+                current_title_name: Some("Before One".into()),
+                source: "test".into(),
+                changes: first,
+            },
+            MetadataBatchPreview {
+                title_id: "53450002".into(),
+                current_title_name: Some("Before Two".into()),
+                source: "test".into(),
+                changes: second,
+            },
+        ];
+        let results = database.apply_preview_batch(&previews, &AtomicBool::new(false));
+        assert!(results
+            .iter()
+            .all(|result| result.state == MetadataBatchApplyState::Applied));
+        let backup = database
+            .last_recovery_backup_path()
+            .expect("batch apply retains its pre-batch recovery backup path")
+            .to_path_buf();
+        let backup_connection =
+            Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut statement = backup_connection
+            .prepare("SELECT TitleName FROM ContentItems ORDER BY TitleId")
+            .unwrap();
+        let before: Vec<String> = statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(before, vec!["Before One", "Before Two"]);
+        drop(statement);
+        drop(backup_connection);
+        drop(database);
+        let _ = fs::remove_file(backup);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn metadata_batch_does_not_write_when_recovery_backup_fails() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let changes = database
+            .preview_metadata(
+                "53450001",
+                &GameMetadata {
+                    title_name: Some("After".into()),
+                    ..GameMetadata::default()
+                },
+            )
+            .unwrap();
+        database.path = path
+            .parent()
+            .unwrap()
+            .join("missing-recovery-directory")
+            .join("content.db");
+        let results = database.apply_preview_batch(
+            &[MetadataBatchPreview {
+                title_id: "53450001".into(),
+                current_title_name: Some("Before".into()),
+                source: "test".into(),
+                changes,
+            }],
+            &AtomicBool::new(false),
+        );
+        assert_eq!(results[0].state, MetadataBatchApplyState::Failed);
+        assert!(results[0].message.contains("recovery backup failed"));
+        assert!(database.last_recovery_backup_path().is_none());
+        let current: String = database
+            .connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(current, "Before");
+        drop(database);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
