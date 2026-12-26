@@ -869,26 +869,27 @@ impl AuroraApp {
     }
 
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let asset = match std::fs::File::open(&path)
+            .map_err(aurora_core::AssetError::from)
+            .and_then(AssetFile::read)
+        {
+            Ok(asset) => asset,
+            Err(error) => {
+                self.status = format!("Could not open asset: {error}");
+                return;
+            }
+        };
         if !self.resolve_pending_changes(ctx, "opening another asset") {
             self.status = "Opening another asset was cancelled. Your changes were kept.".into();
             return;
         }
 
-        match std::fs::File::open(&path)
-            .map_err(aurora_core::AssetError::from)
-            .and_then(AssetFile::read)
-        {
-            Ok(asset) => {
-                self.asset = Some(asset);
-                self.asset_path =
-                    Some(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
-                self.asset_dirty = false;
-                self.asset_generation = self.asset_generation.wrapping_add(1);
-                self.status = format!("Loaded {}", path.display());
-                self.refresh_preview(ctx);
-            }
-            Err(error) => self.status = format!("Could not open asset: {error}"),
-        }
+        self.asset = Some(asset);
+        self.asset_path = Some(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
+        self.asset_dirty = false;
+        self.asset_generation = self.asset_generation.wrapping_add(1);
+        self.status = format!("Loaded {}", path.display());
+        self.refresh_preview(ctx);
     }
 
     fn save_asset_copy(&mut self) -> bool {
@@ -993,25 +994,37 @@ impl AuroraApp {
     }
 
     fn open_database(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let database = match ContentDatabase::open(&path) {
+            Ok(database) => database,
+            Err(error) => {
+                self.db_status = format!("Could not open database: {error}");
+                return;
+            }
+        };
+        let tables = match database.table_names() {
+            Ok(tables) => tables,
+            Err(error) => {
+                self.db_status = format!("Could not list tables: {error}");
+                return;
+            }
+        };
         if !self.resolve_pending_changes(ctx, "opening another database") {
             self.db_status = "Opening another database was cancelled. Your changes were kept.".into();
             return;
         }
-        match ContentDatabase::open(&path) {
-            Ok(database) => match database.table_names() {
-                Ok(tables) => {
-                    self.clear_metadata_preview();
-                    self.selected_table = tables.first().cloned().unwrap_or_default();
-                    self.table_names = tables;
-                    self.database = Some(database);
-                    self.database_path = Some(path.clone());
-                    self.db_status = format!("Opened {}", path.display());
-                    self.refresh_database_page();
-                }
-                Err(error) => self.db_status = format!("Could not list tables: {error}"),
-            },
-            Err(error) => self.db_status = format!("Could not open database: {error}"),
-        }
+
+        self.clear_metadata_preview();
+        self.metadata_batch_preview.clear();
+        self.metadata_batch_results.clear();
+        self.selected_table = tables.first().cloned().unwrap_or_default();
+        self.table_names = tables;
+        self.database = Some(database);
+        self.database_path = Some(path.clone());
+        self.table_offset = 0;
+        self.original_table_page = None;
+        self.table_page = None;
+        self.db_status = format!("Opened {}", path.display());
+        self.refresh_database_page();
     }
 
     fn refresh_database_page(&mut self) {
