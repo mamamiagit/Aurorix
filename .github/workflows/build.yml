@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish single-file Windows release
-        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
 
       - name: Verify and stage the standalone executable
         shell: pwsh
