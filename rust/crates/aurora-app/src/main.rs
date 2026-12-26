@@ -2196,13 +2196,12 @@ impl AuroraApp {
                     egui::Button::new("Look up metadata for every title in content.db"),
                 )
                 .clicked()
-            {
-                if self.resolve_pending_changes(
+                && self.resolve_pending_changes(
                     ui.ctx(),
                     "starting another batch metadata lookup",
-                ) {
-                    self.start_metadata_batch_lookup();
-                }
+                )
+            {
+                self.start_metadata_batch_lookup();
             }
             if self.online_rx.is_some()
                 && self.metadata_batch_busy
