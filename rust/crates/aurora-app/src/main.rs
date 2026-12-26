@@ -3589,8 +3589,8 @@ mod pending_change_state_tests {
             ..GameMetadata::default()
         };
         app.metadata_dirty = true;
-        app.metadata_batch_preview.push(
-            aurora_core::database::MetadataBatchPreview {
+        app.metadata_batch_preview
+            .push(aurora_core::database::MetadataBatchPreview {
                 title_id: "53450001".into(),
                 current_title_name: Some("Old".into()),
                 source: "test".into(),
@@ -3602,18 +3602,14 @@ mod pending_change_state_tests {
                     old_value: Some("Old".into()),
                     new_value: "New".into(),
                 }],
-            },
-        );
+            });
         app.ui_test_unsaved_decisions = [
             UnsavedChangeDecision::Discard,
             UnsavedChangeDecision::Save,
         ]
         .into();
 
-        assert!(!app.resolve_pending_changes(
-            &egui::Context::default(),
-            "switching tabs"
-        ));
+        assert!(!app.resolve_pending_changes(&egui::Context::default(), "switching tabs"));
         assert!(!app.metadata_dirty);
         assert_eq!(app.metadata.title_name.as_deref(), Some("Saved title"));
         assert!(!app.metadata_batch_busy);
