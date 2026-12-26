@@ -1,5 +1,6 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
+    http_policy::CancellationFlag,
     image_input::{
         decode_image_bytes, decode_image_path, resize_cover_to_fit, AURORA_COVER_HEIGHT,
         AURORA_COVER_WIDTH,
@@ -58,18 +59,19 @@ struct GameDataTitleLookupResult {
 /// Runs one provider operation with cooperative cancellation. A blocking HTTP call cannot be
 /// interrupted once it starts, so a cancellation request discards its result when it returns.
 fn run_online_operation<F>(
-    cancelled: &AtomicBool,
+    cancelled: Arc<AtomicBool>,
     operation: F,
 ) -> std::result::Result<OnlineResult, String>
 where
-    F: FnOnce() -> std::result::Result<OnlineResult, String>,
+    F: FnOnce(&CancellationFlag) -> std::result::Result<OnlineResult, String>,
 {
-    if cancelled.load(Ordering::Acquire) {
+    let cancellation = CancellationFlag::from_shared(Arc::clone(&cancelled));
+    if cancellation.is_cancelled() {
         return Err("Online request cancelled before it started.".into());
     }
 
-    let result = operation();
-    if cancelled.load(Ordering::Acquire) {
+    let result = operation(&cancellation);
+    if cancellation.is_cancelled() {
         return Err("Online request cancelled. The active network operation has finished.".into());
     }
     result
@@ -82,13 +84,13 @@ fn spawn_online_worker<F>(
     Arc<AtomicBool>,
 )
 where
-    F: FnOnce() -> std::result::Result<OnlineResult, String> + Send + 'static,
+    F: FnOnce(&CancellationFlag) -> std::result::Result<OnlineResult, String> + Send + 'static,
 {
     let cancelled = Arc::new(AtomicBool::new(false));
     let worker_cancelled = Arc::clone(&cancelled);
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let result = run_online_operation(&worker_cancelled, operation);
+        let result = run_online_operation(worker_cancelled, operation);
         let _ = sender.send(result);
     });
     (receiver, cancelled)
@@ -800,9 +802,9 @@ impl AuroraApp {
         self.clear_metadata_preview();
         self.game_info = None;
         let id = self.title_id.trim().to_owned();
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
             X360DbClient::new()
-                .and_then(|client| client.get_game_info(&id))
+                .and_then(|client| client.get_game_info_with_cancel(&id, cancelled))
                 .map(|info| OnlineResult::Info(Box::new(info), id.clone()))
                 .map_err(|error| error.to_string())
         });
@@ -823,9 +825,9 @@ impl AuroraApp {
         let id = self.title_id.trim().to_owned();
         let destination_slot = kind.asset_slot();
         let asset_generation = self.asset_generation;
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
             X360DbClient::new()
-                .and_then(|client| client.download_artwork(&id, kind))
+                .and_then(|client| client.download_artwork_with_cancel(&id, kind, cancelled))
                 .map(|bytes| {
                     OnlineResult::Artwork(
                         bytes,
@@ -855,9 +857,11 @@ impl AuroraApp {
         let client_secret = self.igdb_client_secret.clone();
         let game_name = self.igdb_game_name.trim().to_owned();
         let title_id = self.title_id.trim().to_owned();
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
             IgdbClient::new(client_id, client_secret)
-                .and_then(|mut client| client.search_screenshots(&game_name, 10))
+                .and_then(|mut client| {
+                    client.search_screenshots_with_cancel(&game_name, 10, cancelled)
+                })
                 .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone()))
                 .map_err(|error| error.to_string())
         });
@@ -913,9 +917,15 @@ impl AuroraApp {
             return;
         };
         let asset_generation = self.asset_generation;
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
             IgdbClient::new(client_id, client_secret)
-                .and_then(|client| client.download_screenshot(&image_id))
+                .and_then(|client| {
+                    client.download_screenshot_with_size_and_cancel(
+                        &image_id,
+                        "screenshot_huge",
+                        cancelled,
+                    )
+                })
                 .map(|bytes| {
                     OnlineResult::Artwork(
                         Some(bytes),
@@ -943,9 +953,9 @@ impl AuroraApp {
         }
         let id = self.title_id.trim().to_owned();
         let asset_generation = self.asset_generation;
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
             XboxUnityClient::new()
-                .and_then(|client| client.download_icon(&id))
+                .and_then(|client| client.download_icon_with_cancel(&id, cancelled))
                 .map(|bytes| {
                     OnlineResult::Artwork(
                         bytes,
@@ -2110,14 +2120,14 @@ mod online_poll_tests {
 #[cfg(test)]
 mod online_cancellation_tests {
     use super::{run_online_operation, OnlineResult};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{atomic::AtomicBool, Arc};
 
     #[test]
     fn cancellation_before_start_skips_the_network_operation() {
-        let cancelled = AtomicBool::new(true);
+        let cancelled = Arc::new(AtomicBool::new(true));
         let called = std::cell::Cell::new(false);
 
-        let result = run_online_operation(&cancelled, || {
+        let result = run_online_operation(Arc::clone(&cancelled), |_| {
             called.set(true);
             Ok(OnlineResult::IgdbScreenshots(
                 Vec::new(),
@@ -2132,10 +2142,10 @@ mod online_cancellation_tests {
 
     #[test]
     fn cancellation_during_operation_discards_its_result() {
-        let cancelled = AtomicBool::new(false);
+        let cancelled = Arc::new(AtomicBool::new(false));
 
-        let result = run_online_operation(&cancelled, || {
-            cancelled.store(true, Ordering::Release);
+        let result = run_online_operation(Arc::clone(&cancelled), |token| {
+            token.cancel();
             Ok(OnlineResult::IgdbScreenshots(
                 Vec::new(),
                 String::new(),
@@ -2150,9 +2160,9 @@ mod online_cancellation_tests {
 
     #[test]
     fn uncancelled_operation_returns_its_result() {
-        let cancelled = AtomicBool::new(false);
+        let cancelled = Arc::new(AtomicBool::new(false));
 
-        let result = run_online_operation(&cancelled, || {
+        let result = run_online_operation(Arc::clone(&cancelled), |_| {
             Ok(OnlineResult::IgdbScreenshots(
                 vec!["shot".into()],
                 "Game".into(),

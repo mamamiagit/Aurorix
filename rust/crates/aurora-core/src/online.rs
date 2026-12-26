@@ -1,12 +1,15 @@
 use crate::{AssetError, Result};
 use reqwest::blocking::Client;
 use serde_json::Value;
-use std::{io::Read, time::Duration};
+#[cfg(test)]
+use std::io::Read;
+use std::time::Duration;
 
 const MAX_METADATA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_ARTWORK_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
+#[cfg(test)]
 fn read_limited<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(max_bytes.min(64 * 1024));
     reader
@@ -22,15 +25,7 @@ fn read_limited<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>> {
 }
 
 fn response_bytes(response: reqwest::blocking::Response, max_bytes: usize) -> Result<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(AssetError::Online(format!(
-            "response exceeded the {max_bytes}-byte size limit"
-        )));
-    }
-    read_limited(response, max_bytes)
+    crate::http_policy::read_response_limited(response, max_bytes)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -153,18 +148,16 @@ impl X360DbClient {
     }
 
     fn with_bases(primary: String, fallback: String, timeout: Duration) -> Result<Self> {
-        let http = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(timeout)
-            .user_agent("AuroraAssetTool-Rust/0.1")
-            .build()
-            .map_err(|e| AssetError::Online(e.to_string()))?;
-        let marketplace_http = Client::builder()
-            .timeout(timeout)
-            .user_agent("AuroraAssetTool-Rust/0.1")
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| AssetError::Online(e.to_string()))?;
+        let http = crate::http_policy::build_client(
+            timeout.min(Duration::from_secs(5)),
+            timeout,
+            "AuroraAssetTool-Rust/0.1",
+        )?;
+        let marketplace_http = crate::http_policy::build_client(
+            timeout.min(Duration::from_secs(5)),
+            timeout,
+            "AuroraAssetTool-Rust/0.1",
+        )?;
         Ok(Self {
             http,
             base_urls: [
@@ -176,9 +169,18 @@ impl X360DbClient {
     }
 
     pub fn get_game_info(&self, title_id: &str) -> Result<Option<GameInfo>> {
+        self.get_game_info_with_cancel(title_id, &crate::http_policy::CancellationFlag::new())
+    }
+
+    pub fn get_game_info_with_cancel(
+        &self,
+        title_id: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Option<GameInfo>> {
+        cancelled.check()?;
         let id = normalize_title_id(title_id)?;
         let path = format!("titles/{id}/info.json");
-        let Some(json) = self.get_json_fallback(&path)? else {
+        let Some(json) = self.get_json_fallback(&path, cancelled)? else {
             return Ok(None);
         };
         let title = json
@@ -238,31 +240,69 @@ impl X360DbClient {
     }
 
     pub fn download_artwork(&self, title_id: &str, kind: ArtworkKind) -> Result<Option<Vec<u8>>> {
+        self.download_artwork_with_cancel(
+            title_id,
+            kind,
+            &crate::http_policy::CancellationFlag::new(),
+        )
+    }
+
+    pub fn download_artwork_with_cancel(
+        &self,
+        title_id: &str,
+        kind: ArtworkKind,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Option<Vec<u8>>> {
+        cancelled.check()?;
         let id = normalize_title_id(title_id)?;
         let path = format!("titles/{id}/artwork/{}", kind.file_name());
-        if let Some(bytes) = self.get_bytes_fallback(&path)? {
+        if let Some(bytes) = self.get_bytes_fallback(&path, cancelled)? {
             return Ok(Some(bytes));
         }
-        let Some(info) = self.get_game_info(&id)? else {
+        let Some(info) = self.get_game_info_with_cancel(&id, cancelled)? else {
             return Ok(None);
         };
         let Some(url) = kind.marketplace_url(&info) else {
             return Ok(None);
         };
         let parsed = secure_marketplace_url(url)?;
-        match self.marketplace_http.get(parsed).send() {
+        let response = crate::http_policy::send_get_with_retry(
+            &self.marketplace_http,
+            &parsed,
+            crate::http_policy::RetryPolicy::default(),
+            cancelled,
+        );
+        match response {
             Ok(response) if response.status().is_success() => {
                 response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some)
             }
             Ok(_) => Ok(None),
+            Err(error) if cancelled.is_cancelled() => Err(error),
             Err(_) => Ok(None),
         }
     }
 
-    fn get_json_fallback(&self, path: &str) -> Result<Option<Value>> {
+    fn get_json_fallback(
+        &self,
+        path: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Option<Value>> {
         for base in &self.base_urls {
-            let Ok(response) = self.http.get(format!("{base}/{path}")).send() else {
-                continue;
+            cancelled.check()?;
+            let url = match reqwest::Url::parse(&format!("{base}/{path}")) {
+                Ok(url) => url,
+                Err(_) => continue,
+            };
+            let response = crate::http_policy::send_get_with_retry(
+                &self.http,
+                &url,
+                crate::http_policy::RetryPolicy::default(),
+                cancelled,
+            );
+            let response = match response {
+                Ok(response) => response,
+                Err(error) if cancelled.is_cancelled() => return Err(error),
+                Err(_) => continue,
             };
             if !response.status().is_success() {
                 continue;
@@ -279,15 +319,32 @@ impl X360DbClient {
         Ok(None)
     }
 
-    fn get_bytes_fallback(&self, path: &str) -> Result<Option<Vec<u8>>> {
+    fn get_bytes_fallback(
+        &self,
+        path: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Option<Vec<u8>>> {
         for base in &self.base_urls {
-            match self.http.get(format!("{base}/{path}")).send() {
+            cancelled.check()?;
+            let url = match reqwest::Url::parse(&format!("{base}/{path}")) {
+                Ok(url) => url,
+                Err(_) => continue,
+            };
+            let response = crate::http_policy::send_get_with_retry(
+                &self.http,
+                &url,
+                crate::http_policy::RetryPolicy::default(),
+                cancelled,
+            );
+            match response {
                 Ok(response) if response.status().is_success() => {
                     if let Ok(bytes) = response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES) {
                         return Ok(Some(bytes));
                     }
                 }
-                Ok(_) | Err(_) => {}
+                Ok(_) => {}
+                Err(error) if cancelled.is_cancelled() => return Err(error),
+                Err(_) => {}
             }
         }
         Ok(None)
@@ -364,11 +421,6 @@ fn exact_title_name(items: &[Value], title_id: &str) -> Option<String> {
         })
         .and_then(|item| item.get("Name").and_then(Value::as_str))
         .map(str::to_owned)
-}
-
-#[cfg(test)]
-fn xboxunity_resource_url(resource: &str) -> String {
-    format!("{XBOXUNITY_RESOURCES_BASE}{resource}")
 }
 
 /// XboxUnity's public artwork endpoints. The community service and archive are optional.
@@ -603,12 +655,11 @@ impl XboxUnityClient {
                 ));
             }
         }
-        let http = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(timeout)
-            .user_agent("AuroraAssetTool/1.0")
-            .build()
-            .map_err(|error| AssetError::Online(error.to_string()))?;
+        let http = crate::http_policy::build_client(
+            timeout.min(Duration::from_secs(5)),
+            timeout,
+            "AuroraAssetTool/1.0",
+        )?;
         Ok(Self {
             http,
             base_url,
@@ -616,15 +667,21 @@ impl XboxUnityClient {
         })
     }
 
-    fn send_get_following_redirects(
+    fn send_get_following_redirects_with_cancel(
         &self,
         initial: reqwest::Url,
+        cancelled: &crate::http_policy::CancellationFlag,
     ) -> Result<reqwest::blocking::Response> {
         let mut current = initial.clone();
         for redirects in 0..=XBOXUNITY_MAX_REDIRECTS {
-            let response = self.http.get(current.clone()).send().map_err(|error| {
-                AssetError::Online(format!("XboxUnity request failed: {error}"))
-            })?;
+            cancelled.check()?;
+            let response = crate::http_policy::send_get_with_retry(
+                &self.http,
+                &current,
+                crate::http_policy::RetryPolicy::default(),
+                cancelled,
+            )?;
+            cancelled.check()?;
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 return Ok(response);
             }
@@ -658,8 +715,12 @@ impl XboxUnityClient {
         Err(AssetError::Online("XboxUnity redirect loop".into()))
     }
 
-    fn download_bytes(&self, url: reqwest::Url) -> Result<Vec<u8>> {
-        let response = self.send_get_following_redirects(url.clone())?;
+    fn download_bytes_with_cancel(
+        &self,
+        url: reqwest::Url,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<u8>> {
+        let response = self.send_get_following_redirects_with_cancel(url.clone(), cancelled)?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "XboxUnity download returned {} for {url}",
@@ -690,10 +751,17 @@ impl XboxUnityClient {
                 "XboxUnity returned an empty image response for {url}"
             )));
         }
+        cancelled.check()?;
         Ok(bytes)
     }
 
-    fn download_cover_url(&self, cover: &CoverInfo, size: &str) -> Result<Vec<u8>> {
+    fn download_cover_url_with_cancel(
+        &self,
+        cover: &CoverInfo,
+        size: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<u8>> {
+        cancelled.check()?;
         if !matches!(size, "small" | "medium" | "large") {
             return Err(AssetError::Online(
                 "cover size must be small, medium, or large".into(),
@@ -708,7 +776,7 @@ impl XboxUnityClient {
                     "archive cover URL must use the configured Internet Archive host".into(),
                 ));
             }
-            return self.download_bytes(url);
+            return self.download_bytes_with_cancel(url, cancelled);
         }
         if !valid_cover_id(&cover.cover_id) {
             return Err(AssetError::Online(
@@ -722,17 +790,26 @@ impl XboxUnityClient {
         url.query_pairs_mut()
             .append_pair("size", size)
             .append_pair("cid", &cover.cover_id);
-        self.download_bytes(url)
+        self.download_bytes_with_cancel(url, cancelled)
     }
 
     /// Lists up to one hundred XboxUnity covers for an eight-character hexadecimal Title ID.
     pub fn get_covers(&self, title_id: &str) -> Result<Vec<CoverInfo>> {
+        self.get_covers_with_cancel(title_id, &crate::http_policy::CancellationFlag::new())
+    }
+
+    pub fn get_covers_with_cancel(
+        &self,
+        title_id: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<CoverInfo>> {
+        cancelled.check()?;
         let id = normalize_xboxunity_title_id(title_id)?;
         let mut url = self.base_url.join("CoverInfo.php").map_err(|error| {
             AssetError::Online(format!("invalid XboxUnity cover search URL: {error}"))
         })?;
         url.query_pairs_mut().append_pair("titleid", &id);
-        let response = self.send_get_following_redirects(url)?;
+        let response = self.send_get_following_redirects_with_cancel(url, cancelled)?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "XboxUnity cover search returned {}",
@@ -740,6 +817,7 @@ impl XboxUnityClient {
             )));
         }
         let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+        cancelled.check()?;
         let json: Value = serde_json::from_slice(&bytes).map_err(|error| {
             AssetError::Online(format!("invalid XboxUnity cover JSON: {error}"))
         })?;
@@ -748,6 +826,7 @@ impl XboxUnityClient {
         };
         let mut results = Vec::new();
         for value in covers {
+            cancelled.check()?;
             if results.len() >= XBOXUNITY_MAX_COVERS {
                 break;
             }
@@ -764,6 +843,15 @@ impl XboxUnityClient {
 
     /// Reads the Internet Archive directory and returns matching cover variants.
     pub fn get_archive_covers(&self, title_id: &str) -> Result<Vec<CoverInfo>> {
+        self.get_archive_covers_with_cancel(title_id, &crate::http_policy::CancellationFlag::new())
+    }
+
+    pub fn get_archive_covers_with_cancel(
+        &self,
+        title_id: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<CoverInfo>> {
+        cancelled.check()?;
         let id = normalize_xboxunity_title_id(title_id)?;
         let url = self
             .archive_base_url
@@ -771,7 +859,7 @@ impl XboxUnityClient {
             .map_err(|error| {
                 AssetError::Online(format!("invalid XboxUnity archive URL: {error}"))
             })?;
-        let response = self.send_get_following_redirects(url)?;
+        let response = self.send_get_following_redirects_with_cancel(url, cancelled)?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(Vec::new());
         }
@@ -782,9 +870,11 @@ impl XboxUnityClient {
             )));
         }
         let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
+        cancelled.check()?;
         let html = String::from_utf8_lossy(&bytes);
         let mut covers = Vec::new();
         for cover_id in parse_archive_cover_ids(&html) {
+            cancelled.check()?;
             let image_url = self
                 .archive_base_url
                 .join(&format!("{id}/{cover_id}/boxart.png"))
@@ -797,11 +887,33 @@ impl XboxUnityClient {
 
     /// Downloads a selected XboxUnity or Internet Archive cover image.
     pub fn download_cover(&self, cover: &CoverInfo, size: &str) -> Result<Vec<u8>> {
-        self.download_cover_url(cover, size)
+        self.download_cover_with_cancel(cover, size, &crate::http_policy::CancellationFlag::new())
+    }
+
+    pub fn download_cover_with_cancel(
+        &self,
+        cover: &CoverInfo,
+        size: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<u8>> {
+        self.download_cover_url_with_cancel(cover, size, cancelled)
     }
 
     /// Downloads an XboxUnity cover by its decimal cover ID.
     pub fn download_cover_by_id(&self, cover_id: &str, size: &str) -> Result<Vec<u8>> {
+        self.download_cover_by_id_with_cancel(
+            cover_id,
+            size,
+            &crate::http_policy::CancellationFlag::new(),
+        )
+    }
+
+    pub fn download_cover_by_id_with_cancel(
+        &self,
+        cover_id: &str,
+        size: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<u8>> {
         let cover = CoverInfo {
             cover_id: cover_id.into(),
             rating: 0,
@@ -812,18 +924,27 @@ impl XboxUnityClient {
             is_archive: false,
             image_url: None,
         };
-        self.download_cover_url(&cover, size)
+        self.download_cover_url_with_cancel(&cover, size, cancelled)
     }
 
     /// Downloads the public 64x64 PNG icon for a Title ID.
     pub fn download_icon(&self, title_id: &str) -> Result<Option<Vec<u8>>> {
+        self.download_icon_with_cancel(title_id, &crate::http_policy::CancellationFlag::new())
+    }
+
+    pub fn download_icon_with_cancel(
+        &self,
+        title_id: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Option<Vec<u8>>> {
+        cancelled.check()?;
         let id = normalize_xboxunity_title_id(title_id)?;
         let mut url = self
             .base_url
             .join("Icon.php")
             .map_err(|error| AssetError::Online(format!("invalid XboxUnity icon URL: {error}")))?;
         url.query_pairs_mut().append_pair("tid", &id);
-        match self.download_bytes(url) {
+        match self.download_bytes_with_cancel(url, cancelled) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(AssetError::Online(message)) if message.contains("returned 404") => Ok(None),
             Err(error) => Err(error),
@@ -832,6 +953,15 @@ impl XboxUnityClient {
 
     /// Resolves the display name for a Title ID, preferring an exact ID match.
     pub fn lookup_title_name(&self, title_id: &str) -> Result<Option<String>> {
+        self.lookup_title_name_with_cancel(title_id, &crate::http_policy::CancellationFlag::new())
+    }
+
+    pub fn lookup_title_name_with_cancel(
+        &self,
+        title_id: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Option<String>> {
+        cancelled.check()?;
         let id = normalize_xboxunity_title_id(title_id)?;
         let mut url = self
             .base_url
@@ -845,7 +975,7 @@ impl XboxUnityClient {
             .append_pair("direction", "0")
             .append_pair("category", "0")
             .append_pair("filter", "0");
-        let response = self.send_get_following_redirects(url)?;
+        let response = self.send_get_following_redirects_with_cancel(url, cancelled)?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "XboxUnity title lookup returned {}",
@@ -858,6 +988,7 @@ impl XboxUnityClient {
         let Some(items) = json.get("Items").and_then(Value::as_array) else {
             return Ok(None);
         };
+        cancelled.check()?;
         Ok(items
             .iter()
             .find(|item| {
@@ -866,8 +997,14 @@ impl XboxUnityClient {
             .and_then(|item| json_scalar(item, "Name")))
     }
 
-    fn probe_cover_image(&self, cover: &CoverInfo, size: &str) -> Result<()> {
-        let bytes = self.download_cover(cover, size)?;
+    fn probe_cover_image_with_cancel(
+        &self,
+        cover: &CoverInfo,
+        size: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<()> {
+        let bytes = self.download_cover_with_cancel(cover, size, cancelled)?;
+        cancelled.check()?;
         crate::image_input::decode_image_bytes(&bytes)
             .map(|_| ())
             .map_err(|error| {
@@ -878,14 +1015,26 @@ impl XboxUnityClient {
     /// Prefers a working XboxUnity cover. Uses the public archive dump when the provider or its
     /// image CDN fails, and moves the first verified archive image to the front of the results.
     pub fn get_covers_with_fallback(&self, title_id: &str) -> Result<(Vec<CoverInfo>, bool)> {
+        self.get_covers_with_fallback_with_cancel(
+            title_id,
+            &crate::http_policy::CancellationFlag::new(),
+        )
+    }
+
+    pub fn get_covers_with_fallback_with_cancel(
+        &self,
+        title_id: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<(Vec<CoverInfo>, bool)> {
+        cancelled.check()?;
         let id = normalize_xboxunity_title_id(title_id)?;
         let mut xbox_covers = Vec::new();
         let mut xbox_error = None;
-        match self.get_covers(&id) {
+        match self.get_covers_with_cancel(&id, cancelled) {
             Ok(covers) => {
                 xbox_covers = covers;
                 if let Some(first) = xbox_covers.first() {
-                    match self.probe_cover_image(first, "small") {
+                    match self.probe_cover_image_with_cancel(first, "small", cancelled) {
                         Ok(()) => return Ok((xbox_covers, false)),
                         Err(error) => xbox_error = Some(error),
                     }
@@ -894,7 +1043,8 @@ impl XboxUnityClient {
             Err(error) => xbox_error = Some(error),
         }
 
-        let mut archive_covers = match self.get_archive_covers(&id) {
+        cancelled.check()?;
+        let mut archive_covers = match self.get_archive_covers_with_cancel(&id, cancelled) {
             Ok(covers) => covers,
             Err(archive_error) => {
                 if let Some(xbox_error) = xbox_error {
@@ -916,7 +1066,8 @@ impl XboxUnityClient {
 
         let mut last_archive_error = None;
         for index in 0..archive_covers.len() {
-            match self.probe_cover_image(&archive_covers[index], "large") {
+            cancelled.check()?;
+            match self.probe_cover_image_with_cancel(&archive_covers[index], "large", cancelled) {
                 Ok(()) => {
                     if index > 0 {
                         let working = archive_covers.remove(index);
@@ -1053,12 +1204,11 @@ impl IgdbClient {
         if !image_base_url.path().ends_with('/') {
             image_base_url.set_path(&format!("{}/", image_base_url.path()));
         }
-        let http = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(timeout)
-            .user_agent("AuroraAssetTool-Rust/0.1")
-            .build()
-            .map_err(|error| AssetError::Online(error.to_string()))?;
+        let http = crate::http_policy::build_client(
+            Duration::from_secs(5),
+            timeout,
+            "AuroraAssetTool-Rust/0.1",
+        )?;
         Ok(Self {
             http,
             client_id,
@@ -1070,7 +1220,8 @@ impl IgdbClient {
         })
     }
 
-    fn access_token(&mut self) -> Result<String> {
+    fn access_token(&mut self, cancelled: &crate::http_policy::CancellationFlag) -> Result<String> {
+        cancelled.check()?;
         if let Some((token, expires)) = &self.token {
             if std::time::Instant::now() < *expires {
                 return Ok(token.clone());
@@ -1086,6 +1237,7 @@ impl IgdbClient {
             .http
             .execute(request)
             .map_err(|error| AssetError::Online(format!("Twitch token request failed: {error}")))?;
+        cancelled.check()?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "Twitch token request returned {}",
@@ -1121,9 +1273,24 @@ impl IgdbClient {
         game_name: &str,
         max_results: usize,
     ) -> Result<Vec<String>> {
+        self.search_screenshots_with_cancel(
+            game_name,
+            max_results,
+            &crate::http_policy::CancellationFlag::new(),
+        )
+    }
+
+    pub fn search_screenshots_with_cancel(
+        &mut self,
+        game_name: &str,
+        max_results: usize,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<String>> {
+        cancelled.check()?;
         let normalized_name = normalize_igdb_search_name(game_name);
         let body = build_igdb_search_query(&normalized_name, max_results)?;
-        let token = self.access_token()?;
+        let token = self.access_token(cancelled)?;
+        cancelled.check()?;
         let response = self
             .http
             .post(self.games_url.clone())
@@ -1133,6 +1300,7 @@ impl IgdbClient {
             .body(body)
             .send()
             .map_err(|error| AssetError::Online(format!("IGDB search failed: {error}")))?;
+        cancelled.check()?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "IGDB search returned {}",
@@ -1188,9 +1356,22 @@ impl IgdbClient {
         self.download_screenshot_with_size(image_id, "screenshot_huge")
     }
 
-    /// Downloads an IGDB image using the requested IGDB size key (for example
-    /// `screenshot_huge`, `screenshot_big`, or `screenshot_med`).
+    /// Downloads an IGDB image using the requested IGDB size key.
     pub fn download_screenshot_with_size(&self, image_id: &str, size: &str) -> Result<Vec<u8>> {
+        self.download_screenshot_with_size_and_cancel(
+            image_id,
+            size,
+            &crate::http_policy::CancellationFlag::new(),
+        )
+    }
+
+    pub fn download_screenshot_with_size_and_cancel(
+        &self,
+        image_id: &str,
+        size: &str,
+        cancelled: &crate::http_policy::CancellationFlag,
+    ) -> Result<Vec<u8>> {
+        cancelled.check()?;
         if !valid_igdb_image_component(image_id) {
             return Err(AssetError::Online("invalid IGDB image ID".into()));
         }
@@ -1201,10 +1382,13 @@ impl IgdbClient {
             .image_base_url
             .join(&format!("t_{size}/{image_id}.jpg"))
             .map_err(|error| AssetError::Online(format!("invalid IGDB image URL: {error}")))?;
-        let response =
-            self.http.get(url).send().map_err(|error| {
-                AssetError::Online(format!("IGDB image download failed: {error}"))
-            })?;
+        let response = crate::http_policy::send_get_with_retry(
+            &self.http,
+            &url,
+            crate::http_policy::RetryPolicy::default(),
+            cancelled,
+        )?;
+        cancelled.check()?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "IGDB image download returned {}",
@@ -1631,7 +1815,10 @@ mod tests {
 
     #[test]
     fn xboxunity_resource_urls_use_https() {
-        let url = reqwest::Url::parse(&xboxunity_resource_url("Icon.php?tid=4D5307E6"))
+        let client = XboxUnityClient::new().expect("valid XboxUnity client");
+        let url = client
+            .base_url
+            .join("Icon.php?tid=4D5307E6")
             .expect("valid XboxUnity URL");
 
         assert_eq!(url.scheme(), "https");
@@ -1680,6 +1867,39 @@ mod tests {
             vec!["halo2_a".to_owned(), "halo2_b".to_owned()]
         );
         assert!(IgdbClient::extract_exact_game_screenshots(&response, "Halo", 10).is_empty());
+    }
+
+    #[test]
+    fn xboxunity_cover_operations_stop_before_network_when_cancelled() {
+        let client = XboxUnityClient::with_bases(
+            "http://127.0.0.1:1/".into(),
+            "http://127.0.0.1:1/".into(),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let cancelled = crate::http_policy::CancellationFlag::new();
+        cancelled.cancel();
+
+        assert!(client
+            .get_covers_with_cancel("4D5307E6", &cancelled)
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled"));
+        assert!(client
+            .get_archive_covers_with_cancel("4D5307E6", &cancelled)
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled"));
+        assert!(client
+            .download_cover_by_id_with_cancel("123", "small", &cancelled)
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled"));
+        assert!(client
+            .get_covers_with_fallback_with_cancel("4D5307E6", &cancelled)
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled"));
     }
 
     #[test]

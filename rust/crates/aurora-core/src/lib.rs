@@ -6,6 +6,7 @@ mod bytes;
 pub mod database;
 mod error;
 pub mod game_data;
+pub mod http_policy;
 pub mod image_input;
 pub mod online;
 pub mod original_xbox;
