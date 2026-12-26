@@ -29,7 +29,7 @@ public sealed partial class MainForm
 
         var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var loadButton = new Button { Text = "Load Screenshots", AutoSize = true };
-        SetButtonIcon(loadButton, AurorixIcon.Folder);
+        SetCompactButtonIcon(loadButton, AurorixIcon.Folder);
         loadButton.Click += (_, _) => LoadScreenshotsAsset();
         loadRow.Controls.Add(loadButton);
         layout.Controls.Add(loadRow, 0, 0);
@@ -55,7 +55,7 @@ public sealed partial class MainForm
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var replaceButton = new Button { Name = "ReplaceSelectedScreenshot", Text = "Replace selected screenshot from file...", AutoSize = true };
-        SetButtonIcon(replaceButton, AurorixIcon.Import);
+        SetCompactButtonIcon(replaceButton, AurorixIcon.Import);
         replaceButton.Click += (_, _) => ReplaceScreenshotFromFile();
         buttonRow.Controls.Add(replaceButton);
 
