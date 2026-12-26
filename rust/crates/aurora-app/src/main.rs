@@ -192,7 +192,7 @@ impl AuroraApp {
     #[cfg(test)]
     fn record_ui_test_response(&mut self, key: &'static str, response: &egui::Response) {
         self.ui_test_rects.insert(key, response.rect);
-        self.ui_test_enabled.insert(key, response.enabled);
+        self.ui_test_enabled.insert(key, response.enabled());
     }
 
     fn new() -> Self {
