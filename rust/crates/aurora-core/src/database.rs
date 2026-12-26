@@ -1160,7 +1160,6 @@ fn normalize_batch_title_id(value: &str) -> Result<String> {
     let numeric = parse_title_id(value)?;
     Ok(format!("{numeric:08X}"))
 }
-
 fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
     match field {
         "TitleName" => m.title_name.clone(),
@@ -1385,7 +1384,6 @@ fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool
         "table '{table}' does not exist in the main database"
     )))
 }
-
 fn validate_identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.contains('\0') {
         return Err(AssetError::Database("invalid SQLite identifier".into()));
