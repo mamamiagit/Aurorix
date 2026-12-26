@@ -17,7 +17,7 @@ use std::{
         Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -156,14 +156,23 @@ fn is_retryable_error(error: &reqwest::Error) -> bool {
     error.is_timeout() || error.is_connect()
 }
 
+fn parse_retry_after(value: &str, maximum: Duration) -> Option<Duration> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds).min(maximum));
+    }
+    let retry_at = httpdate::parse_http_date(value).ok()?;
+    let delay = retry_at
+        .duration_since(SystemTime::now())
+        .unwrap_or(Duration::ZERO);
+    Some(delay.min(maximum))
+}
+
 fn retry_after(response: &Response, maximum: Duration) -> Option<Duration> {
     response
         .headers()
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs)
-        .map(|delay| delay.min(maximum))
+        .and_then(|value| parse_retry_after(value, maximum))
 }
 
 fn wait_for_retry(delay: Duration, cancelled: &CancellationFlag) -> Result<()> {
@@ -311,6 +320,20 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn retry_after_supports_delta_seconds_and_http_dates() {
+        let maximum = Duration::from_secs(2);
+        assert_eq!(parse_retry_after("10", maximum), Some(maximum));
+        assert_eq!(parse_retry_after("0", maximum), Some(Duration::ZERO));
+
+        let future = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(10));
+        assert_eq!(parse_retry_after(&future, maximum), Some(maximum));
+
+        let past = httpdate::fmt_http_date(SystemTime::now() - Duration::from_secs(10));
+        assert_eq!(parse_retry_after(&past, maximum), Some(Duration::ZERO));
+        assert_eq!(parse_retry_after("not-a-date", maximum), None);
     }
 
     #[test]
