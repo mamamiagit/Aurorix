@@ -601,8 +601,6 @@ impl ContentDatabase {
         Ok(ids.into_iter().map(|id| format!("{id:08X}")).collect())
     }
 
-
-
     pub fn preview_metadata(
         &self,
         title_id_hex: &str,
@@ -610,8 +608,6 @@ impl ContentDatabase {
     ) -> Result<Vec<MetadataChange>> {
         self.preview_metadata_selected(title_id_hex, metadata, MetadataFieldSelection::all())
     }
-
-
 
     pub fn preview_metadata_selected(
         &self,
@@ -904,7 +900,6 @@ impl ContentDatabase {
                     | "ReleaseDate"
                     | "LiveRating"
                     | "LiveRaters"
-                    | "LiveRaters"
             ) {
                 return Err(AssetError::Database(format!(
                     "metadata preview contains an unsupported field '{}'",
@@ -1166,7 +1161,6 @@ fn normalize_batch_title_id(value: &str) -> Result<String> {
     Ok(format!("{numeric:08X}"))
 }
 
-
 fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
     match field {
         "TitleName" => m.title_name.clone(),
@@ -1391,7 +1385,6 @@ fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool
         "table '{table}' does not exist in the main database"
     )))
 }
-
 
 fn validate_identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.contains('\0') {
@@ -2285,26 +2278,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     #[test]
     fn table_save_rejects_external_changes_to_other_columns_in_the_row() {
         let path = fixture_path();
@@ -2688,6 +2661,7 @@ mod tests {
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap();
         assert_eq!(before, vec!["Before One", "Before Two"]);
+        drop(statement);
         drop(backup_connection);
         drop(database);
         let _ = fs::remove_file(backup);
