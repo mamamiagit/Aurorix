@@ -14,13 +14,9 @@ internal interface IGameSelectorEntry
 /// Owner-drawn native WinForms game selector. Artwork is supplied from local Aurora GameData
 /// assets and owned by this control until replaced or disposed.
 /// </summary>
-internal sealed class GameSelectorComboBox : ComboBox
+internal sealed class GameSelectorComboBox : ThemedComboBox
 {
     private readonly Dictionary<string, Bitmap> _images = new(StringComparer.OrdinalIgnoreCase);
-
-    [System.ComponentModel.Browsable(false)]
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public bool DarkMode { get; set; }
 
     public GameSelectorComboBox()
     {
