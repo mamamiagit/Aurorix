@@ -993,11 +993,16 @@ impl AuroraApp {
             self.status = "There is no edited asset to save.".into();
             return false;
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Aurora asset", &["asset"])
-            .set_file_name("asset-copy.asset")
-            .save_file()
-        else {
+        #[cfg(test)]
+        let test_path = self.automation_save_copy_path.take();
+        #[cfg(not(test))]
+        let test_path: Option<PathBuf> = None;
+        let Some(path) = test_path.or_else(|| {
+            rfd::FileDialog::new()
+                .add_filter("Aurora asset", &["asset"])
+                .set_file_name("asset-copy.asset")
+                .save_file()
+        }) else {
             self.status = "Save cancelled. The asset edits were kept.".into();
             return false;
         };
@@ -1046,10 +1051,15 @@ impl AuroraApp {
     }
 
     fn import_image(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "gif", "webp"])
-            .pick_file()
-        else {
+        #[cfg(test)]
+        let test_path = self.automation_image_path.take();
+        #[cfg(not(test))]
+        let test_path: Option<PathBuf> = None;
+        let Some(path) = test_path.or_else(|| {
+            rfd::FileDialog::new()
+                .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "gif", "webp"])
+                .pick_file()
+        }) else {
             return;
         };
         let mut image = match decode_image_path(&path).map(|image| image.to_rgba8()) {
@@ -1855,26 +1865,41 @@ impl AuroraApp {
 
 impl AuroraApp {
     fn asset_ui(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        let automation_widgets = Arc::clone(&self.automation_widgets);
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Open .asset").clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Aurora asset", &["asset"])
-                        .pick_file()
-                    {
+                let open_asset = ui.button("Open .asset");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "asset-open", &open_asset);
+                if open_asset.clicked() {
+                    #[cfg(test)]
+                    let test_path = self.automation_asset_path.take();
+                    #[cfg(not(test))]
+                    let test_path: Option<PathBuf> = None;
+                    let path = test_path.or_else(|| {
+                        rfd::FileDialog::new()
+                            .add_filter("Aurora asset", &["asset"])
+                            .pick_file()
+                    });
+                    if let Some(path) = path {
                         self.open_asset(path, ctx);
                     }
                 }
-                if ui
-                    .add_enabled(self.asset.is_some(), egui::Button::new("Import image"))
-                    .clicked()
-                {
+                let import_image = ui.add_enabled(
+                    self.asset.is_some(),
+                    egui::Button::new("Import image"),
+                );
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "asset-import-image", &import_image);
+                if import_image.clicked() {
                     self.import_image(ctx);
                 }
-                if ui
-                    .add_enabled(self.asset.is_some(), egui::Button::new("Save copy"))
-                    .clicked()
-                {
+                let save_copy =
+                    ui.add_enabled(self.asset.is_some(), egui::Button::new("Save copy"));
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "asset-save-copy", &save_copy);
+                if save_copy.clicked() {
                     self.save_asset_copy();
                 }
             });
@@ -1912,19 +1937,29 @@ impl AuroraApp {
                     self.persist_settings();
                 }
             });
-            ui.collapsing("Preferences", |ui| {
+            let preferences = ui.collapsing("Preferences", |ui| {
                 let mut changed = false;
-                changed |= ui.checkbox(&mut self.settings.dark_mode, "Dark mode").changed();
-                changed |= ui
-                    .checkbox(
-                        &mut self.settings.auto_resize_cover_art,
-                        "Auto-resize cover art to 900x600",
-                    )
-                    .changed();
+                let dark_mode = ui.checkbox(&mut self.settings.dark_mode, "Dark mode");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "settings-dark-mode", &dark_mode);
+                changed |= dark_mode.changed();
+                let resize_cover = ui.checkbox(
+                    &mut self.settings.auto_resize_cover_art,
+                    "Auto-resize cover art to 900x600",
+                );
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "settings-auto-resize", &resize_cover);
+                changed |= resize_cover.changed();
                 if changed {
                     self.persist_settings();
                 }
             });
+            #[cfg(test)]
+            record_ui_widget(
+                &automation_widgets,
+                "settings-preferences-header",
+                &preferences.header_response,
+            );
             ui.label(&self.status);
             ui.separator();
             if let Some(preview) = &self.preview {
@@ -1984,21 +2019,37 @@ impl AuroraApp {
             });
             ui.horizontal(|ui| {
                 ui.label("Twitch Client ID");
-                if ui.text_edit_singleline(&mut self.igdb_client_id).changed() {
+                let client_id = ui.text_edit_singleline(&mut self.igdb_client_id);
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "igdb-client-id", &client_id);
+                if client_id.changed() {
                     self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
                     self.persist_settings();
                 }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Client Secret");
-                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true));
-                if ui.button("Save securely").clicked() {
+                let secret = ui.add(
+                    egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true),
+                );
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "igdb-client-secret", &secret);
+                let save_secret = ui.button("Save securely");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "igdb-save-secret", &save_secret);
+                if save_secret.clicked() {
                     self.save_igdb_credentials();
                 }
-                if ui.button("Remove saved secret").clicked() {
+                let remove_secret = ui.button("Remove saved secret");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "igdb-remove-secret", &remove_secret);
+                if remove_secret.clicked() {
                     self.clear_igdb_credentials();
                 }
-                if ui.button("Search IGDB").clicked() {
+                let search_igdb = ui.button("Search IGDB");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "igdb-search", &search_igdb);
+                if search_igdb.clicked() {
                     self.start_igdb_search();
                 }
             });
@@ -2199,13 +2250,24 @@ impl AuroraApp {
     }
 
     fn database_ui(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        let automation_widgets = Arc::clone(&self.automation_widgets);
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Open content.db").clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
-                        .pick_file()
-                    {
+                let open_database = ui.button("Open content.db");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "database-open", &open_database);
+                if open_database.clicked() {
+                    #[cfg(test)]
+                    let test_path = self.automation_database_path.take();
+                    #[cfg(not(test))]
+                    let test_path: Option<PathBuf> = None;
+                    let path = test_path.or_else(|| {
+                        rfd::FileDialog::new()
+                            .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
+                            .pick_file()
+                    });
+                    if let Some(path) = path {
                         self.open_database(path, ctx);
                     }
                 }
@@ -2282,8 +2344,12 @@ impl AuroraApp {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
                         for column in &page.columns { ui.strong(column); }
                         ui.end_row();
-                        for (row, blob_row) in page.rows.iter_mut().zip(&page.blob_cells) {
-                            for (value, is_blob) in row.iter_mut().zip(blob_row) {
+                        for (row_index, (row, blob_row)) in
+                            page.rows.iter_mut().zip(&page.blob_cells).enumerate()
+                        {
+                            for (column_index, (value, is_blob)) in
+                                row.iter_mut().zip(blob_row).enumerate()
+                            {
                                 if *is_blob {
                                     ui.label(value.as_deref().unwrap_or("BLOB"));
                                     continue;
@@ -2294,7 +2360,16 @@ impl AuroraApp {
                                         *value = if is_null { None } else { Some(String::new()) };
                                     }
                                     if let Some(text) = value {
-                                        ui.add_sized([100.0, 24.0], egui::TextEdit::singleline(text));
+                                        let response = ui.add_sized(
+                                            [100.0, 24.0],
+                                            egui::TextEdit::singleline(text),
+                                        );
+                                        #[cfg(test)]
+                                        record_ui_widget(
+                                            &automation_widgets,
+                                            &format!("database-cell-{row_index}-{column_index}"),
+                                            &response,
+                                        );
                                     } else {
                                         ui.label("SQL NULL");
                                     }
@@ -2322,8 +2397,14 @@ impl AuroraApp {
             let mut metadata_changed = false;
             ui.horizontal(|ui| {
                 ui.label("Title ID");
-                metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed();
-                if ui.button("Look up online metadata").clicked() { self.start_online_lookup(); }
+                let title_id = ui.text_edit_singleline(&mut self.title_id);
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "database-title-id", &title_id);
+                metadata_changed |= title_id.changed();
+                let lookup = ui.button("Look up online metadata");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "metadata-lookup", &lookup);
+                if lookup.clicked() { self.start_online_lookup(); }
             });
             if let Some(merged) = self.online_metadata.as_ref() {
                 ui.label(format!(
