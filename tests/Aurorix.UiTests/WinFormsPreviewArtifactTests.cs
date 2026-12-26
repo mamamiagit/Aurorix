@@ -96,6 +96,14 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("Dark Mode menu item was not found after theme change.");
             darkMode.Click();
 
+            // Return to the primary artwork tab so both game-selector captures show the
+            // actual main workspace rather than the Advanced database editor.
+            var artworkTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Boxart/Cover").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Boxart/Cover tab was not found.");
+            artworkTab.Click();
+            Thread.Sleep(250);
+
             var pathBox = window.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"))
                 ?? throw new InvalidOperationException("GameData path field was not found.");
             pathBox.Patterns.Value.Pattern.SetValue(gameData);
