@@ -34,7 +34,7 @@ public sealed partial class MainForm : Form
     // Top-level menu / tab tracking
     private readonly ThemedTabControl _tabs = new();
     private readonly ImageList _tabImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
-    private readonly ImageList _buttonImages = new() { ImageSize = new Size(24, 24), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
+    private readonly ImageList _buttonImages = new() { ImageSize = new Size(20, 20), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly List<Bitmap> _imageListBitmaps = new();
     private readonly List<Bitmap> _toolbarBitmaps = new();
@@ -257,7 +257,7 @@ public sealed partial class MainForm : Form
         button.ImageIndex = imageIndex;
         button.ImageAlign = ContentAlignment.MiddleLeft;
         button.TextImageRelation = TextImageRelation.ImageBeforeText;
-        button.Padding = new Padding(4, 0, 4, 0);
+        button.Padding = new Padding(3, 0, 3, 0);
     }
 
     private MenuStrip BuildMenuStrip()
