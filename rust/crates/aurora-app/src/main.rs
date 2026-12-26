@@ -457,7 +457,11 @@ impl AuroraApp {
             self.game_data_artwork_status = "Select a GameData title first.".into();
             return;
         };
-        let Some(kind) = artwork_kind_for_slot(self.selected_slot.asset_index()) else {
+        let Some(slot_index) = self.selected_slot.asset_index() else {
+            self.game_data_artwork_status = "The selected artwork slot is invalid.".into();
+            return;
+        };
+        let Some(kind) = artwork_kind_for_slot(slot_index) else {
             self.game_data_artwork_status =
                 "The selected slot cannot be applied to GameData.".into();
             return;
@@ -471,7 +475,7 @@ impl AuroraApp {
             Path::new(&self.game_data_path),
             &title_id,
             kind,
-            &[self.selected_slot.asset_index()],
+            &[slot_index],
         ) {
             Ok(plan) => {
                 self.game_data_artwork_pending = Some(plan);
@@ -584,20 +588,19 @@ impl AuroraApp {
 
     fn refresh_preview(&mut self, ctx: &egui::Context) {
         self.preview = None;
+        let Some(slot_index) = self.selected_slot.asset_index() else {
+            return;
+        };
         self.preview = self.asset.as_ref().and_then(|asset| {
             asset
-                .preview_image(self.selected_slot.asset_index())
+                .preview_image(slot_index)
                 .ok()
                 .flatten()
                 .map(|image| {
                     let size = [image.width() as usize, image.height() as usize];
                     let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
                     ctx.load_texture(
-                        format!(
-                            "asset-preview-{}-{}",
-                            self.asset_generation,
-                            self.selected_slot.asset_index()
-                        ),
+                        format!("asset-preview-{}-{slot_index}", self.asset_generation),
                         color,
                         egui::TextureOptions::LINEAR,
                     )
@@ -712,12 +715,12 @@ impl AuroraApp {
                 return;
             }
         };
+        let Some(slot_index) = self.selected_slot.asset_index() else {
+            self.status = "The selected artwork slot is invalid.".into();
+            return;
+        };
         let Some(asset) = &mut self.asset else { return };
-        match asset.replace_image(
-            self.selected_slot.asset_index(),
-            &image,
-            self.compression.texture_mode(),
-        ) {
+        match asset.replace_image(slot_index, &image, self.compression.texture_mode()) {
             Ok(()) => {
                 self.asset_dirty = true;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
@@ -896,9 +899,8 @@ impl AuroraApp {
         } else {
             self.asset.as_ref().and_then(|asset| {
                 ArtworkSlot::screenshots().find(|slot| {
-                    asset
-                        .slots()
-                        .get(slot.asset_index())
+                    slot.asset_index()
+                        .and_then(|index| asset.slots().get(index))
                         .is_some_and(|entry| !entry.has_image)
                 })
             })
@@ -908,7 +910,10 @@ impl AuroraApp {
                 "All screenshot slots are occupied. Select a screenshot slot to replace it.".into();
             return;
         };
-        let destination_slot = destination.asset_index();
+        let Some(destination_slot) = destination.asset_index() else {
+            self.online_status = "The selected screenshot slot is invalid.".into();
+            return;
+        };
         let asset_generation = self.asset_generation;
         let (rx, cancel) = spawn_online_worker(move || {
             IgdbClient::new(client_id, client_secret)
@@ -946,7 +951,7 @@ impl AuroraApp {
                 .map(|bytes| {
                     OnlineResult::Artwork(
                         bytes,
-                        ArtworkSlot::Icon.asset_index(),
+                        ArtworkSlot::Icon.asset_index().expect("Icon has a valid asset index"),
                         asset_generation,
                         id.clone(),
                         None,
