@@ -10,3 +10,6 @@ eframe = { version = "0.31", default-features = false, features = ["default_font
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 serde_json = "1"
+
+[dev-dependencies]
+egui_kittest = "0.31.1"
