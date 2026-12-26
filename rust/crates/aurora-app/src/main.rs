@@ -3707,11 +3707,8 @@ mod pending_change_state_tests {
                     new_value: "New".into(),
                 }],
             });
-        app.ui_test_unsaved_decisions = [
-            UnsavedChangeDecision::Discard,
-            UnsavedChangeDecision::Save,
-        ]
-        .into();
+        app.ui_test_unsaved_decisions =
+            [UnsavedChangeDecision::Discard, UnsavedChangeDecision::Save].into();
 
         assert!(!app.resolve_pending_changes(&egui::Context::default(), "switching tabs"));
         assert!(!app.metadata_dirty);
@@ -3722,5 +3719,4 @@ mod pending_change_state_tests {
             "Database path is unavailable. Reopen content.db."
         );
     }
-
 }
