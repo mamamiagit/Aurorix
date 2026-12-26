@@ -13,6 +13,8 @@ public sealed record OriginalXboxGameInfo(
     string TitleId, string? TitleName, string? Description, string? Publisher,
     string? Developer, string? ReleaseDate, string? Genre);
 
+public sealed record OriginalXboxTitleMatch(string TitleId, string Name);
+
 /// <summary>
 /// Combines MobCat's Title ID SQLite index with the XBMC4Gamers worldwide synopsis workbook.
 /// MobCat provides the reliable Title ID to English title mapping. The workbook adds descriptive
@@ -90,6 +92,197 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
         return new OriginalXboxGameInfo(id, gameName, metadata.Description,
             metadata.Publisher ?? title.Publisher, metadata.Developer, metadata.ReleaseDate, metadata.Genre);
+    }
+
+    /// <summary>
+    /// Returns distinct English title names indexed by an exact Original Xbox Title ID. MobCat
+    /// may contain regional/demo rows for the same ID, so cleaned regional variants are kept as
+    /// candidate aliases for strict IGDB matching instead of broad fuzzy title searches.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetTitleNamesAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
+    {
+        string id = NormalizeTitleId(titleId);
+        if (id.Length != 8 || !id.All(Uri.IsHexDigit))
+            throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
+
+        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        MobCatTitle? preferred = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
+        IReadOnlyList<string> aliases = await LookupEnglishNamesAsync(databasePath, id, cancellationToken);
+        if (string.IsNullOrWhiteSpace(preferred?.Name))
+            return aliases;
+
+        string primary = CleanDisplayName(preferred.Name);
+        return new[] { primary }
+            .Concat(aliases.Where(alias =>
+                !NormalizeGameName(alias).Equals(NormalizeGameName(primary), StringComparison.OrdinalIgnoreCase)))
+            .DistinctBy(NormalizeGameName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public async Task<string?> GetTitleNameAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
+    {
+        var names = await GetTitleNamesAsync(titleId, cancellationToken);
+        return names.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Finds Original Xbox Title IDs by an exact normalized game-name match. This is used only
+    /// after the selected Title ID fails the primary provider lookup. Multiple IDs are returned
+    /// so callers can ask for confirmation instead of guessing between regional/edition releases.
+    /// </summary>
+    public async Task<IReadOnlyList<OriginalXboxTitleMatch>> FindTitleIdsByNameAsync(
+        string gameName,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(gameName))
+            throw new ArgumentException("A game name is required.", nameof(gameName));
+
+        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        return await LookupTitleIdsByNameAsync(databasePath, gameName, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<OriginalXboxTitleMatch>> LookupTitleIdsByNameAsync(
+        string databasePath, string gameName, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+        await connection.OpenAsync(cancellationToken);
+
+        string? tableName = null;
+        await using (var tableCommand = connection.CreateCommand())
+        {
+            tableCommand.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name";
+            await using var tableReader = await tableCommand.ExecuteReaderAsync(cancellationToken);
+            while (await tableReader.ReadAsync(cancellationToken))
+            {
+                string candidate = tableReader.GetString(0);
+                if (NormalizeHeader(candidate) is "titleids" or "titleid")
+                {
+                    tableName = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (tableName is null)
+            throw new InvalidDataException("MobCat database has no TitleIDs table.");
+
+        var columns = new List<string>();
+        await using (var schema = connection.CreateCommand())
+        {
+            schema.CommandText = $"PRAGMA table_info({QuoteSqlIdentifier(tableName)})";
+            await using var reader = await schema.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                columns.Add(reader.GetString(1));
+        }
+
+        string? idColumn = columns.FirstOrDefault(column => NormalizeHeader(column) == "titleid");
+        string? nameColumn = columns.FirstOrDefault(column =>
+            NormalizeHeader(column) is "fullname" or "engname" or "englishname" or "gamename") ??
+            columns.FirstOrDefault(column => NormalizeHeader(column) == "titlename");
+        if (idColumn is null || nameColumn is null)
+            throw new InvalidDataException("MobCat database TitleIDs table has no TitleID and game-name columns.");
+
+        string targetName = NormalizeGameName(CleanDisplayName(gameName));
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            $"SELECT {QuoteSqlIdentifier(idColumn)}, {QuoteSqlIdentifier(nameColumn)} " +
+            $"FROM {QuoteSqlIdentifier(tableName)}";
+        await using var result = await command.ExecuteReaderAsync(cancellationToken);
+
+        var matches = new Dictionary<string, OriginalXboxTitleMatch>(StringComparer.OrdinalIgnoreCase);
+        while (await result.ReadAsync(cancellationToken))
+        {
+            if (result.IsDBNull(0) || result.IsDBNull(1))
+                continue;
+
+            string rawId = result.GetValue(0).ToString()?.Trim() ?? "";
+            if (rawId.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                rawId = rawId[2..];
+            rawId = rawId.Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+            if (rawId.Length != 8 || !rawId.All(Uri.IsHexDigit))
+                continue;
+
+            string name = CleanDisplayName(result.GetString(1));
+            if (name.Length == 0 || !NormalizeGameName(name).Equals(targetName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            matches.TryAdd(rawId, new OriginalXboxTitleMatch(rawId, name));
+        }
+
+        return matches.Values
+            .OrderBy(match => match.TitleId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static string QuoteSqlIdentifier(string value) =>
+        "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
+    private static async Task<IReadOnlyList<string>> LookupEnglishNamesAsync(
+        string databasePath, string titleId, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+        await connection.OpenAsync(cancellationToken);
+
+        string? tableName = null;
+        await using (var tableCommand = connection.CreateCommand())
+        {
+            tableCommand.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name";
+            await using var tableReader = await tableCommand.ExecuteReaderAsync(cancellationToken);
+            while (await tableReader.ReadAsync(cancellationToken))
+            {
+                string candidate = tableReader.GetString(0);
+                if (NormalizeHeader(candidate) is "titleids" or "titleid")
+                {
+                    tableName = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (tableName is null)
+            throw new InvalidDataException("MobCat database has no TitleIDs table.");
+
+        var columns = new List<string>();
+        await using (var schema = connection.CreateCommand())
+        {
+            schema.CommandText = $"PRAGMA table_info({QuoteSqlIdentifier(tableName)})";
+            await using var reader = await schema.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                columns.Add(reader.GetString(1));
+        }
+
+        string? idColumn = columns.FirstOrDefault(column => NormalizeHeader(column) == "titleid");
+        string? nameColumn = columns.FirstOrDefault(column =>
+            NormalizeHeader(column) is "fullname" or "engname" or "englishname" or "gamename") ??
+            columns.FirstOrDefault(column => NormalizeHeader(column) == "titlename");
+        if (idColumn is null || nameColumn is null)
+            throw new InvalidDataException("MobCat database TitleIDs table has no TitleID and game-name columns.");
+
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            $"SELECT {QuoteSqlIdentifier(nameColumn)} FROM {QuoteSqlIdentifier(tableName)} " +
+            $"WHERE REPLACE(REPLACE(UPPER({QuoteSqlIdentifier(idColumn)}), '0X', ''), ' ', '') = @id";
+        command.Parameters.AddWithValue("@id", titleId);
+        await using var result = await command.ExecuteReaderAsync(cancellationToken);
+
+        var names = new List<string>();
+        while (await result.ReadAsync(cancellationToken))
+        {
+            if (result.IsDBNull(0))
+                continue;
+            string cleaned = CleanDisplayName(result.GetString(0));
+            if (cleaned.Length > 0)
+                names.Add(cleaned);
+        }
+
+        return names
+            .DistinctBy(NormalizeGameName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(name => NormalizeGameName(name), StringComparer.Ordinal)
+            .ToArray();
     }
 
     private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)

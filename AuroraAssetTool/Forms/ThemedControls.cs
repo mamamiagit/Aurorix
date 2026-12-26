@@ -208,6 +208,8 @@ internal sealed class ThemedGroupBox : GroupBox
 
     public ThemedGroupBox()
     {
+        Padding = new Padding(10, Font.Height + 5, 10, 8);
+        Margin = new Padding(4, 6, 4, 6);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer, true);
     }

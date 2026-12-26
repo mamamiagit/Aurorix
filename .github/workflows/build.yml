@@ -169,6 +169,22 @@ jobs:
           }
           throw "Original Xbox integration smoke tests failed after $maxAttempts attempts."
 
+      - name: Xbox 360 and Original Xbox artwork provider smoke tests
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            Write-Host "Artwork provider smoke-test attempt $attempt of $maxAttempts"
+            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore -- --artwork-provider-smoke
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -lt $maxAttempts) {
+              $delaySeconds = 10 * $attempt
+              Write-Warning "Artwork provider smoke tests failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+          throw "Artwork provider smoke tests failed after $maxAttempts attempts."
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '' && github.ref == 'refs/heads/main')
     needs: build

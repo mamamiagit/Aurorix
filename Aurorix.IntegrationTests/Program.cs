@@ -26,6 +26,110 @@ if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
 }
 
 
+if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
+{
+    Console.WriteLine("Xbox 360 screenshot gallery and Original Xbox artwork smoke tests");
+
+    using (var x360 = new X360DbClient())
+    {
+        var xbox360Games = new[]
+        {
+            (Id: "545408A7", Name: "Grand Theft Auto V", MinimumGallery: 1),
+            (Id: "4D5307E6", Name: "Halo 3", MinimumGallery: 1),
+            (Id: "4D530910", Name: "Forza Motorsport 4", MinimumGallery: 1),
+        };
+
+        foreach (var game in xbox360Games)
+        {
+            X360DbGameInfo info = await x360.GetGameInfoAsync(game.Id)
+                ?? throw new InvalidOperationException($"x360db has no metadata for {game.Name} ({game.Id}).");
+            Require(!string.IsNullOrWhiteSpace(info.TitleFull), $"x360db did not return a title for {game.Id}.");
+
+            var gallery = info.Artwork?.Gallery ?? Array.Empty<string>();
+            Require(gallery.Count >= game.MinimumGallery,
+                $"x360db returned only {gallery.Count} screenshot URL(s) for {game.Name} ({game.Id}).");
+
+            int verified = 0;
+            foreach (string url in gallery.Take(3))
+            {
+                byte[] imageBytes = await x360.DownloadGalleryImageAsync(url);
+                using var image = ImageIO.LoadBitmap(imageBytes);
+                Require(image.Width > 0 && image.Height > 0,
+                    $"x360db gallery screenshot did not decode for {game.Name} ({game.Id}).");
+                verified++;
+            }
+
+            Console.WriteLine($"{info.TitleFull} ({game.Id}): {gallery.Count} gallery URL(s), {verified} verified image(s).");
+        }
+    }
+
+    using (var metadata = new OriginalXboxMetadataClient())
+    using (var artwork = new OriginalXboxArtworkClient())
+    {
+        var originalXboxGames = new[]
+        {
+            (Id: "4D530004", Name: "Halo", HasBackground: true, HasScreenshots: true),
+            (Id: "4D53000D", Name: "Fable", HasBackground: true, HasScreenshots: true),
+            (Id: "4D530003", Name: "Project Gotham", HasBackground: true, HasScreenshots: true),
+            (Id: "54540086", Name: "Grand Theft Auto", HasBackground: false, HasScreenshots: false),
+        };
+
+        foreach (var game in originalXboxGames)
+        {
+            IReadOnlyList<string> names = await metadata.GetTitleNamesAsync(game.Id);
+            Require(names.Any(name => name.Contains(game.Name, StringComparison.OrdinalIgnoreCase)),
+                $"MobCat did not resolve {game.Name} for Original Xbox Title ID {game.Id}. Names: {string.Join(" | ", names)}");
+
+            byte[]? iconBytes = await artwork.DownloadArtworkAsync(game.Id, AssetType.Icon);
+            Require(iconBytes is not null, $"MobCat has no Original Xbox icon for {game.Name} ({game.Id}).");
+            using (var icon = ImageIO.LoadBitmap(iconBytes!))
+                Require(icon.Width > 0 && icon.Height > 0, $"Original Xbox icon did not decode for {game.Name}.");
+
+            byte[]? backgroundBytes = await artwork.DownloadArtworkAsync(game.Id, AssetType.Background);
+            if (game.HasBackground)
+            {
+                Require(backgroundBytes is not null, $"MobCat has no Original Xbox background for {game.Name} ({game.Id}).");
+                using var background = ImageIO.LoadBitmap(backgroundBytes!);
+                Require(background.Width > 0 && background.Height > 0, $"Original Xbox background did not decode for {game.Name}.");
+            }
+            else if (backgroundBytes is not null)
+            {
+                using var background = ImageIO.LoadBitmap(backgroundBytes);
+                Require(background.Width > 0 && background.Height > 0, $"Original Xbox background did not decode for {game.Name}.");
+                Console.WriteLine($"{game.Name}: optional background is available and decoded.");
+            }
+            else
+            {
+                Console.WriteLine($"{game.Name}: no background asset is currently listed for this Title ID.");
+            }
+
+            OriginalXboxScreenshotBatch screenshots = await artwork.DownloadScreenshotsAsync(game.Id, 8);
+            if (game.HasScreenshots)
+            {
+                Require(screenshots.Images.Count > 0,
+                    $"MobCat returned no valid Original Xbox screenshots for {game.Name} ({game.Id}).");
+                Console.WriteLine($"{game.Name} ({game.Id}): {screenshots.Images.Count} screenshot(s), {screenshots.InvalidImages} invalid, {screenshots.FailedRequests} failed request(s).");
+            }
+            else if (screenshots.Images.Count > 0)
+            {
+                Console.WriteLine($"{game.Name}: {screenshots.Images.Count} optional screenshot(s) were found and decoded.");
+            }
+            else
+            {
+                Console.WriteLine($"{game.Name}: no in-game screenshot files are currently listed for this Title ID.");
+            }
+
+            byte[]? banner = await artwork.DownloadArtworkAsync(game.Id, AssetType.Banner);
+            Require(banner is null, "Original Xbox banner provider unexpectedly returned an unverified banner asset.");
+        }
+
+        Console.WriteLine("Original Xbox banner source: unavailable. No box art or embedded XBE image is substituted.");
+    }
+
+    Console.WriteLine("Artwork provider smoke tests passed.");
+    return;
+}
+
 static void Require(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);

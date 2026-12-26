@@ -272,6 +272,10 @@ public sealed partial class MainForm : Form
                     datePicker.Height = inputHeight;
                     datePicker.Margin = inputMargin;
                     break;
+                case GroupBox groupBox:
+                    groupBox.Margin = new Padding(4, 6, 4, 6);
+                    groupBox.Padding = new Padding(10, Font.Height + 5, 10, 8);
+                    break;
                 case Button button when !button.Name.StartsWith("CoverThumbnail_", StringComparison.Ordinal):
                     bool measuredAutoWidth = button.AutoSize;
                     int minimumWidth = button.MinimumSize.Width;

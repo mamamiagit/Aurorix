@@ -44,7 +44,12 @@ internal static class Program
             if (Uri.TryCreate(x360DbBaseUrl, UriKind.Absolute, out var x360DbBaseUri))
                 x360Db = new X360DbClient(x360DbBaseUri, x360DbBaseUri);
 
-            Application.Run(new MainForm(settings, xboxUnity, x360Db));
+            OriginalXboxArtworkClient? originalXboxArtwork = null;
+            string? originalArtworkBaseUrl = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_ORIGINAL_XBOX_ARTWORK_BASE_URL");
+            if (Uri.TryCreate(originalArtworkBaseUrl, UriKind.Absolute, out var originalArtworkBaseUri))
+                originalXboxArtwork = new OriginalXboxArtworkClient(originalArtworkBaseUri);
+
+            Application.Run(new MainForm(settings, xboxUnity, x360Db, originalXboxArtworkClient: originalXboxArtwork));
             return;
         }
 

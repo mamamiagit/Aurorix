@@ -1,4 +1,7 @@
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using AuroraAssetTool.AssetFormat;
 
@@ -26,8 +29,8 @@ public sealed class IgdbClientTests
             query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             return JsonResponse("""
                 [
-                  {"name":"Halo 2","screenshots":[{"image_id":"halo2_a"},{"image_id":"halo2_b"}]},
-                  {"name":"Halo 2 Multiplayer Map Pack","screenshots":[{"image_id":"map_pack"}]},
+                  {"name":"Halo 2","platforms":[{"id":12}],"screenshots":[{"image_id":"halo2_a"},{"image_id":"halo2_b"}]},
+                  {"name":"Halo 2 Multiplayer Map Pack","platforms":[{"id":12}],"screenshots":[{"image_id":"map_pack"}]},
                   {"name":"Halo 2","screenshots":[{"image_id":"alternate_edition"}]}
                 ]
                 """);
@@ -41,10 +44,117 @@ public sealed class IgdbClientTests
         Assert.Contains("client_secret=client-secret", tokenBody);
         Assert.Contains("grant_type=client_credentials", tokenBody);
         Assert.NotNull(query);
-        Assert.Contains("fields name, screenshots.image_id", query);
+        Assert.Contains("fields name, alternative_names.name, platforms.id, screenshots.image_id", query);
         Assert.Contains("where platforms = (12)", query);
         Assert.Contains("limit 2", query);
     }
+
+    [Fact]
+    public async Task SearchScreenshotsAsync_UsesOriginalXboxPlatformAndExactAlias()
+    {
+        string? query = null;
+        using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
+
+            query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return JsonResponse("""
+                [
+                  {"name":"Halo: Combat Evolved Anniversary","platforms":[{"id":12}],"alternative_names":[{"name":"Halo CE"}],"screenshots":[{"image_id":"wrong_platform"}]},
+                  {"name":"Halo: Combat Evolved","platforms":[{"id":11}],"alternative_names":[{"name":"Halo CE"}],"screenshots":[{"image_id":"halo_ce_screen","url":"//images.igdb.com/igdb/image/upload/t_thumb/halo_ce_screen.jpg","width":1280,"height":720}]}
+                ]
+                """);
+        }));
+
+        var results = await client.SearchScreenshotsAsync(
+            "Halo Combat Evolved", platformId: IgdbClient.OriginalXboxPlatformId,
+            candidateNames: new[] { "Halo CE" });
+
+        var result = Assert.Single(results);
+        Assert.Equal("halo_ce_screen", result.ImageId);
+        Assert.Equal(11, result.PlatformId);
+        Assert.Equal(1280, result.Width);
+        Assert.Equal(720, result.Height);
+        Assert.Contains("where platforms = (11)", query);
+    }
+
+    [Fact]
+    public async Task SearchScreenshotsAsync_RejectsExactNameOnWrongPlatform()
+    {
+        using var client = new IgdbClient("client-id", "client-secret", new StubHandler(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+                return JsonResponse("""{"access_token":"test-token","expires_in":3600}""");
+            return JsonResponse("""
+                [{"name":"Halo: Combat Evolved","platforms":[{"id":12}],"screenshots":[{"image_id":"wrong_platform"}]}]
+                """);
+        }));
+
+        var results = await client.SearchScreenshotsAsync(
+            "Halo: Combat Evolved", platformId: IgdbClient.OriginalXboxPlatformId);
+        Assert.Empty(results);
+    }
+
+    [Fact]
+    public async Task DownloadImageAsync_ValidatesDecodedImageBytes()
+    {
+        byte[] png = CreatePng();
+        using var client = new IgdbClient("", "", new StubHandler(request =>
+        {
+            Assert.Equal("images.igdb.com", request.RequestUri!.Host);
+            return ImageResponse(png, "image/png");
+        }));
+
+        byte[] bytes = await client.DownloadImageAsync("halo_ce_screen");
+        using var decoded = ImageIO.LoadBitmap(bytes);
+        Assert.Equal(4, decoded.Width);
+        Assert.Equal(3, decoded.Height);
+    }
+
+    [Fact]
+    public async Task DownloadImageAsync_RejectsHttp200Html()
+    {
+        using var client = new IgdbClient("", "", new StubHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html>not found</html>", Encoding.UTF8, "text/html")
+            }));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.DownloadImageAsync("halo_ce_screen"));
+    }
+
+    [Fact]
+    public async Task DownloadImageAsync_RejectsUntrustedRedirect()
+    {
+        using var client = new IgdbClient("", "", new StubHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Redirect);
+            response.Headers.Location = new Uri("https://example.com/evil.jpg");
+            return response;
+        }));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.DownloadImageAsync("halo_ce_screen"));
+    }
+
+    private static byte[] CreatePng()
+    {
+        using var bitmap = new Bitmap(4, 3, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+            graphics.Clear(Color.CornflowerBlue);
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, ImageFormat.Png);
+        return stream.ToArray();
+    }
+
+    private static HttpResponseMessage ImageResponse(byte[] bytes, string mediaType) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(bytes)
+            {
+                Headers = { ContentType = new MediaTypeHeaderValue(mediaType) }
+            }
+        };
 
     [Fact]
     public async Task SearchScreenshotsAsync_ReturnsNoResultsWithoutAnExactGameName()
@@ -56,7 +166,7 @@ public sealed class IgdbClientTests
 
             return JsonResponse("""
                 [
-                  {"name":"Halo 2 Multiplayer Map Pack","screenshots":[{"image_id":"map_pack"}]},
+                  {"name":"Halo 2 Multiplayer Map Pack","platforms":[{"id":12}],"screenshots":[{"image_id":"map_pack"}]},
                   {"name":"Halo 2 Anniversary","screenshots":[{"image_id":"anniversary"}]}
                 ]
                 """);
@@ -124,7 +234,7 @@ public sealed class IgdbClientTests
             }
 
             gameRequests++;
-            return JsonResponse("""[{"name":"Halo 2","screenshots":[]}]""");
+            return JsonResponse("""[{"name":"Halo 2","platforms":[{"id":12}],"screenshots":[]}]""");
         }));
 
         await client.SearchScreenshotsAsync("Halo 2");

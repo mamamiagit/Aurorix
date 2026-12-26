@@ -51,12 +51,20 @@ public sealed class MainFormTitleIdValidationTests
                 var useCoverButton = (Button)typeof(MainForm)
                     .GetField("_useThisCoverButton", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .GetValue(form)!;
+                var downloadAllArtworkButton = (Button)typeof(MainForm)
+                    .GetField("_downloadAllArtworkButton", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(form)!;
+
+                using var groupBox = new ThemedGroupBox();
+                Assert.Equal(new Padding(10, groupBox.Font.Height + 5, 10, 8), groupBox.Padding);
+                Assert.Equal(new Padding(4, 6, 4, 6), groupBox.Margin);
 
                 Assert.Equal(gameDataBox.Font, titleIdBox.Font);
                 Assert.Equal(gameDataBox.Height, titleIdBox.Height);
                 Assert.Equal(gameDataBox.Margin, titleIdBox.Margin);
                 Assert.Equal(HorizontalAlignment.Left, titleIdBox.TextAlign);
                 Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
+                Assert.Equal(AurorixThemeColors.Xbox360Green, downloadAllArtworkButton.FlatAppearance.BorderColor);
                 Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: false),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
 
@@ -66,6 +74,7 @@ public sealed class MainFormTitleIdValidationTests
                     .Invoke(form, null);
 
                 Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
+                Assert.Equal(AurorixThemeColors.Xbox360Green, downloadAllArtworkButton.FlatAppearance.BorderColor);
                 Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: true),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
             }

@@ -6,7 +6,8 @@ namespace AuroraAssetTool.AssetFormat;
 public sealed record OriginalXboxScreenshotBatch(
     IReadOnlyList<byte[]> Images,
     int MissingEntries,
-    int InvalidImages);
+    int InvalidImages,
+    int FailedRequests = 0);
 
 /// <summary>
 /// Downloads artwork published in MobCat's Original Xbox Title ID archive. This provider is
@@ -67,6 +68,7 @@ public sealed class OriginalXboxArtworkClient : IDisposable
         var images = new List<byte[]>();
         int missing = 0;
         int invalid = 0;
+        int failed = 0;
         int consecutiveMissing = 0;
 
         for (int index = 1; index <= maxScreenshots; index++)
@@ -93,9 +95,24 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                 invalid++;
                 consecutiveMissing = 0;
             }
+            catch (HttpRequestException)
+            {
+                failed++;
+                consecutiveMissing = 0;
+            }
+            catch (ArgumentException)
+            {
+                invalid++;
+                consecutiveMissing = 0;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                failed++;
+                consecutiveMissing = 0;
+            }
         }
 
-        return new OriginalXboxScreenshotBatch(images, missing, invalid);
+        return new OriginalXboxScreenshotBatch(images, missing, invalid, failed);
     }
 
     private async Task<byte[]?> DownloadImageAsync(string relativePath, CancellationToken cancellationToken)
@@ -130,7 +147,16 @@ public sealed class OriginalXboxArtworkClient : IDisposable
 
         byte[] bytes = await HttpContentReader.ReadLimitedAsync(
             response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
-        using var decoded = ImageIO.LoadBitmap(bytes);
+        try
+        {
+            using var decoded = ImageIO.LoadBitmap(bytes);
+            if (decoded.Width <= 0 || decoded.Height <= 0)
+                throw new InvalidDataException("The Original Xbox archive image has empty dimensions.");
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidDataException("The Original Xbox archive response did not decode to a valid image.", ex);
+        }
         return bytes;
     }
 

@@ -1,9 +1,15 @@
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 
 namespace AuroraAssetTool.AssetFormat;
 
-public sealed record X360DbArtwork(string? Background, string? Banner, string? Boxart, string? Icon);
+public sealed record X360DbArtwork(
+    string? Background,
+    string? Banner,
+    string? Boxart,
+    string? Icon,
+    IReadOnlyList<string>? Gallery = null);
 
 public sealed record X360DbGameInfo(
     string TitleId,
@@ -14,7 +20,8 @@ public sealed record X360DbGameInfo(
     string? ReleaseDate,
     string? UserRating,
     string? DescriptionFull,
-    X360DbArtwork? Artwork);
+    X360DbArtwork? Artwork,
+    string? TitleReduced = null);
 
 /// <summary>
 /// Talks to x360db (github.com/xenia-manager/x360db) - a free, no-signup, community-maintained
@@ -64,6 +71,7 @@ public sealed class X360DbClient : IDisposable
         var root = doc.RootElement;
 
         string? titleFull = GetNestedString(root, "title", "full");
+        string? titleReduced = GetNestedString(root, "title", "reduced");
 
         List<string>? genre = root.TryGetProperty("genre", out var genreEl) && genreEl.ValueKind == JsonValueKind.Array
             ? genreEl.EnumerateArray()
@@ -81,16 +89,31 @@ public sealed class X360DbClient : IDisposable
         string? descriptionFull = GetNestedString(root, "description", "full");
 
         X360DbArtwork? artwork = null;
-        if (root.TryGetProperty("artwork", out var artEl))
+        if (root.TryGetProperty("artwork", out var artEl) && artEl.ValueKind == JsonValueKind.Object)
         {
+            IReadOnlyList<string>? gallery = null;
+            if (artEl.TryGetProperty("gallery", out var galleryElement) &&
+                galleryElement.ValueKind == JsonValueKind.Array)
+            {
+                gallery = galleryElement.EnumerateArray()
+                    .Where(item => item.ValueKind == JsonValueKind.String)
+                    .Select(item => item.GetString())
+                    .Where(value => !string.IsNullOrWhiteSpace(value))
+                    .Cast<string>()
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(20)
+                    .ToArray();
+            }
+
             artwork = new X360DbArtwork(
                 GetString(artEl, "background"),
                 GetString(artEl, "banner"),
                 GetString(artEl, "boxart"),
-                GetString(artEl, "icon"));
+                GetString(artEl, "icon"),
+                gallery);
         }
 
-        return new X360DbGameInfo(titleId, titleFull, genre, developer, publisher, releaseDate, userRating, descriptionFull, artwork);
+        return new X360DbGameInfo(titleId, titleFull, genre, developer, publisher, releaseDate, userRating, descriptionFull, artwork, titleReduced);
     }
 
     private static string NormalizeTitleId(string titleId)
@@ -178,7 +201,7 @@ public sealed class X360DbClient : IDisposable
         string ext = type is "banner" or "icon" ? "png" : "jpg";
         string path = $"titles/{titleId.ToUpperInvariant()}/artwork/{type}.{ext}";
 
-        byte[]? bytes = await GetBytesWithFallbackAsync(path);
+        byte[]? bytes = await GetImageBytesWithFallbackAsync(path);
         if (bytes is not null) return bytes;
 
         // Last resort: the original Marketplace URL x360db recorded for this title, if any.
@@ -198,16 +221,107 @@ public sealed class X360DbClient : IDisposable
 
         try
         {
-            using var timeout = new CancellationTokenSource(_http.Timeout);
-            using var response = await _http.GetAsync(artworkUri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (!response.IsSuccessStatusCode) return null;
-            return await HttpContentReader.ReadLimitedAsync(
-                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+            return await DownloadMarketplaceImageAsync(artworkUri);
         }
-        catch
+        catch (HttpRequestException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Downloads one screenshot URL from the legacy Xbox Marketplace gallery. Only the known
+    /// Marketplace host is accepted, redirects are followed manually and remain on that host,
+    /// and HTTP success is not considered proof that the response is an image.
+    /// </summary>
+    public async Task<byte[]?> DownloadGalleryImageAsync(string imageUrl, CancellationToken cancellationToken = default)
+    {
+        if (!TryGetSafeMarketplaceUri(imageUrl, out Uri? safeUri))
+            throw new InvalidDataException("The Xbox Marketplace gallery returned an untrusted screenshot URL.");
+
+        return await DownloadMarketplaceImageAsync(safeUri!, cancellationToken);
+    }
+
+    private async Task<byte[]?> DownloadMarketplaceImageAsync(Uri uri, CancellationToken cancellationToken = default)
+    {
+        Uri current = uri;
+        for (int redirect = 0; redirect <= 3; redirect++)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(_http.Timeout);
+            using var response = await _http.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+
+            if ((int)response.StatusCode is >= 300 and < 400)
+            {
+                if (redirect == 3 || response.Headers.Location is null)
+                    throw new HttpRequestException("The Xbox Marketplace image redirected too many times or omitted its Location header.");
+
+                Uri next = response.Headers.Location.IsAbsoluteUri
+                    ? response.Headers.Location
+                    : new Uri(current, response.Headers.Location);
+                if (!string.Equals(next.Host, "download.xbox.com", StringComparison.OrdinalIgnoreCase) ||
+                    !next.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                    !next.IsDefaultPort || !string.IsNullOrEmpty(next.UserInfo))
+                    throw new InvalidDataException("The Xbox Marketplace image redirected outside the trusted image host.");
+                current = next;
+                continue;
+            }
+
+            if (response.StatusCode == HttpStatusCode.NotFound ||
+                response.StatusCode == HttpStatusCode.Gone)
+                return null;
+
+            response.EnsureSuccessStatusCode();
+            string? mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (!string.IsNullOrWhiteSpace(mediaType) &&
+                !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
+                !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"The Xbox Marketplace gallery returned '{mediaType}', not an image.");
+
+            byte[] bytes = await HttpContentReader.ReadLimitedAsync(
+                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+            using var decoded = ImageIO.LoadBitmap(bytes);
+            return bytes;
+        }
+
+        return null;
+    }
+
+    private async Task<byte[]?> GetImageBytesWithFallbackAsync(string relativePath)
+    {
+        Exception? lastError = null;
+        foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
+        {
+            try
+            {
+                string url = $"{baseUrl}/{relativePath}";
+                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                    continue;
+
+                response.EnsureSuccessStatusCode();
+                string? mediaType = response.Content.Headers.ContentType?.MediaType;
+                if (!string.IsNullOrWhiteSpace(mediaType) &&
+                    !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
+                    !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"x360db returned '{mediaType}' for artwork, not an image.");
+
+                byte[] bytes = await HttpContentReader.ReadLimitedAsync(
+                    response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                return bytes;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or ArgumentException)
+            {
+                lastError = ex;
+            }
+        }
+
+        if (lastError is not null)
+            throw new HttpRequestException($"x360db could not retrieve valid artwork '{relativePath}'.", lastError);
+
+        return null;
     }
 
     private async Task<JsonDocument?> GetJsonWithFallbackAsync(string relativePath)

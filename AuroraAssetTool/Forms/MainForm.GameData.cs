@@ -920,8 +920,7 @@ public sealed partial class MainForm
                 {
                     try
                     {
-                        var originalInfo = await _originalXbox.GetGameInfoAsync(entry.TitleId);
-                        name = originalInfo?.TitleName;
+                        name = await _originalXbox.GetTitleNameAsync(entry.TitleId);
                     }
                     catch { /* Continue to the final fallback. */ }
                 }

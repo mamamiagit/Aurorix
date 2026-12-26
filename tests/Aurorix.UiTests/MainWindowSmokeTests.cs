@@ -140,7 +140,7 @@ public sealed class MainWindowSmokeTests
             onlineAssetsTab!.Click();
             foreach (string automationId in new[]
             {
-                "SearchCovers", "GetX360DbBackground", "GetX360DbIcon", "GetX360DbBanner", "GetIgdbScreenshots"
+                "SearchCovers", "DownloadAllArtwork", "GetScreenshots"
             })
             {
                 var control = window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));

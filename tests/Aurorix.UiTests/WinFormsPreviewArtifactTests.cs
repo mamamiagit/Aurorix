@@ -103,14 +103,10 @@ public sealed class WinFormsPreviewArtifactTests
             {
                 window.FindFirstDescendant(cf => cf.ByAutomationId("SearchCovers")) ??
                     throw new InvalidOperationException("Search Covers source action was not found."),
-                window.FindFirstDescendant(cf => cf.ByAutomationId("GetX360DbBackground")) ??
-                    throw new InvalidOperationException("X360DB Background action was not found."),
-                window.FindFirstDescendant(cf => cf.ByAutomationId("GetX360DbIcon")) ??
-                    throw new InvalidOperationException("X360DB Icon action was not found."),
-                window.FindFirstDescendant(cf => cf.ByAutomationId("GetX360DbBanner")) ??
-                    throw new InvalidOperationException("X360DB Banner action was not found."),
-                window.FindFirstDescendant(cf => cf.ByAutomationId("GetIgdbScreenshots")) ??
-                    throw new InvalidOperationException("IGDB screenshot action was not found."),
+                window.FindFirstDescendant(cf => cf.ByAutomationId("DownloadAllArtwork")) ??
+                    throw new InvalidOperationException("Download All Artwork action was not found."),
+                window.FindFirstDescendant(cf => cf.ByAutomationId("GetScreenshots")) ??
+                    throw new InvalidOperationException("Get Screenshots action was not found."),
             };
             var sourceBounds = sourceButtons.Select(button => button.BoundingRectangle).ToArray();
             Assert.InRange(sourceBounds.Max(bounds => bounds.Top) - sourceBounds.Min(bounds => bounds.Top), 0, 3);
