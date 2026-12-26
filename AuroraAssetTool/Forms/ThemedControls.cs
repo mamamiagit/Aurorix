@@ -6,7 +6,11 @@ namespace AuroraAssetTool.Forms;
 /// <summary>Image preview surface with a theme-aware frame instead of the OS white 3D border.</summary>
 internal sealed class ThemedPreviewBox : PictureBox
 {
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool DarkMode { get; set; }
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool IsSelected { get; set; }
 
     public ThemedPreviewBox()
@@ -33,6 +37,8 @@ internal sealed class ThemedPreviewBox : PictureBox
 /// <summary>Bordered workspace panel whose frame follows the active application theme.</summary>
 internal sealed class ThemedBorderPanel : Panel
 {
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool DarkMode { get; set; }
 
     public ThemedBorderPanel()
@@ -57,6 +63,8 @@ internal sealed class ThemedBorderPanel : Panel
 /// <summary>GroupBox with a subdued theme-aware outline rather than the bright native frame.</summary>
 internal sealed class ThemedGroupBox : GroupBox
 {
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool DarkMode { get; set; }
 
     public ThemedGroupBox()
