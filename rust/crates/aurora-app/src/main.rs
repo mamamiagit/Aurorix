@@ -3068,3 +3068,65 @@ mod tests {
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
     }
 }
+
+
+#[cfg(test)]
+mod unsaved_change_decision_tests {
+    use super::{
+        decision_allows_transition, unsaved_change_decision, AuroraApp, UnsavedChangeDecision,
+    };
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    #[test]
+    fn message_dialog_yes_no_cancel_map_to_save_discard_cancel() {
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::Yes),
+            UnsavedChangeDecision::Save
+        );
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::No),
+            UnsavedChangeDecision::Discard
+        );
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::Cancel),
+            UnsavedChangeDecision::Cancel
+        );
+    }
+
+    #[test]
+    fn save_only_allows_transition_after_successful_save() {
+        assert!(decision_allows_transition(UnsavedChangeDecision::Save, true));
+        assert!(!decision_allows_transition(UnsavedChangeDecision::Save, false));
+    }
+
+    #[test]
+    fn discard_allows_transition_and_cancel_always_blocks_it() {
+        assert!(decision_allows_transition(UnsavedChangeDecision::Discard, true));
+        assert!(decision_allows_transition(UnsavedChangeDecision::Discard, false));
+        assert!(!decision_allows_transition(UnsavedChangeDecision::Cancel, true));
+        assert!(!decision_allows_transition(UnsavedChangeDecision::Cancel, false));
+    }
+
+    #[test]
+    fn active_batch_operation_is_cancelled_before_navigation_without_discarding_drafts() {
+        let mut app = AuroraApp::default();
+        let cancellation = Arc::new(AtomicBool::new(false));
+        app.metadata_batch_busy = true;
+        app.online_cancel = Some(Arc::clone(&cancellation));
+        app.metadata_dirty = true;
+        app.asset_dirty = true;
+
+        let allowed =
+            app.resolve_pending_changes(&egui::Context::default(), "switching tabs");
+
+        assert!(!allowed);
+        assert!(cancellation.load(Ordering::Acquire));
+        assert!(app.metadata_batch_busy);
+        assert!(app.metadata_dirty);
+        assert!(app.asset_dirty);
+        assert!(app.online_cancel.is_some());
+    }
+}
