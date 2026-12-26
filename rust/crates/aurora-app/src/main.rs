@@ -899,9 +899,8 @@ impl AuroraApp {
         } else {
             self.asset.as_ref().and_then(|asset| {
                 ArtworkSlot::screenshots().find(|slot| {
-                    asset
-                        .slots()
-                        .get(slot.asset_index()?)
+                    slot.asset_index()
+                        .and_then(|index| asset.slots().get(index))
                         .is_some_and(|entry| !entry.has_image)
                 })
             })
