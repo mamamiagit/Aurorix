@@ -206,19 +206,7 @@ impl ContentDatabase {
             )));
         }
         let quoted = quote_identifier(table);
-        let schema_sql: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                [table],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(db_error)?;
-        if schema_sql
-            .as_deref()
-            .is_some_and(|sql| sql.to_ascii_uppercase().contains("WITHOUT ROWID"))
-        {
+        if table_uses_without_rowid(&self.connection, table)? {
             return Err(AssetError::Database(format!(
                 "table '{table}' uses WITHOUT ROWID; the current editor requires rowid-based tables and cannot safely edit it"
             )));
@@ -309,6 +297,25 @@ impl ContentDatabase {
         current: &DatabasePage,
     ) -> Result<usize> {
         validate_identifier(table)?;
+        if table_uses_without_rowid(&self.connection, table)? {
+            return Err(AssetError::Database(format!(
+                "table '{table}' uses WITHOUT ROWID; the current editor requires rowid-based tables and cannot safely edit it"
+            )));
+        }
+        let live_columns = self.columns(table)?;
+        let schema_matches = live_columns.len() == original.columns.len()
+            && live_columns
+                .iter()
+                .zip(&original.columns)
+                .zip(&original.column_types)
+                .all(|((column, name), data_type)| {
+                    column.name == *name && column.data_type == *data_type
+                });
+        if !schema_matches {
+            return Err(AssetError::Database(format!(
+                "the schema of table '{table}' changed after it was loaded; reload the table before saving"
+            )));
+        }
         if original.columns != current.columns
             || original.column_types.len() != original.columns.len()
             || current.column_types.len() != current.columns.len()
@@ -998,6 +1005,32 @@ fn parse_title_id(value: &str) -> Result<i64> {
     let parsed = u32::from_str_radix(value, 16).map_err(|e| AssetError::Database(e.to_string()))?;
     Ok(i64::from(parsed))
 }
+fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool> {
+    let mut statement = connection.prepare("PRAGMA table_list").map_err(db_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(4)? != 0,
+            ))
+        })
+        .map_err(db_error)?;
+    for row in rows {
+        let (schema, name, kind, without_rowid) = row.map_err(db_error)?;
+        if schema.eq_ignore_ascii_case("main")
+            && kind.eq_ignore_ascii_case("table")
+            && name.eq_ignore_ascii_case(table)
+        {
+            return Ok(without_rowid);
+        }
+    }
+    Err(AssetError::Database(format!(
+        "table '{table}' does not exist in the main database"
+    )))
+}
+
 fn validate_identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.contains('\0') {
         return Err(AssetError::Database("invalid SQLite identifier".into()));
@@ -1176,7 +1209,7 @@ mod tests {
                 database
                     .apply_preview_changes("5345080B", &preview)
                     .unwrap(),
-                1
+                3
             );
             let row = database.page("ContentItems", 10, 0).unwrap().rows.remove(0);
             assert_eq!(row[1].as_deref(), Some("Halo: Combat Evolved"));
@@ -1562,6 +1595,145 @@ mod tests {
                 live_raters: false,
             };
             assert!(database.preview_metadata_batch(&[], none_selected).is_err());
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn editor_uses_rowid_for_tables_without_a_declared_primary_key() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE NoDeclaredKey (Value TEXT, Notes TEXT);
+                    INSERT INTO NoDeclaredKey VALUES ('First', 'Keep');
+                    INSERT INTO NoDeclaredKey VALUES ('Second', 'Also keep');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("NoDeclaredKey", 10, 0).unwrap();
+            assert_eq!(original.row_ids.len(), 2);
+            let mut edited = original.clone();
+            edited.rows[1][0] = Some("Updated".into());
+
+            assert_eq!(database.save_changes("NoDeclaredKey", &original, &edited).unwrap(), 1);
+            let page = database.page("NoDeclaredKey", 10, 0).unwrap();
+            assert_eq!(page.rows[0][0].as_deref(), Some("First"));
+            assert_eq!(page.rows[1][0].as_deref(), Some("Updated"));
+            assert_eq!(page.rows[1][1].as_deref(), Some("Also keep"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn editor_supports_composite_primary_keys_on_rowid_tables() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE CompositeKey (
+                        Region TEXT NOT NULL,
+                        GameId INTEGER NOT NULL,
+                        Title TEXT,
+                        PRIMARY KEY (Region, GameId)
+                    );
+                    INSERT INTO CompositeKey VALUES ('NA', 1, 'North America');
+                    INSERT INTO CompositeKey VALUES ('EU', 1, 'Europe');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("CompositeKey", 10, 0).unwrap();
+            assert_eq!(original.row_ids.len(), 2);
+            let mut edited = original.clone();
+            edited.rows[1][2] = Some("Europe updated".into());
+
+            assert_eq!(database.save_changes("CompositeKey", &original, &edited).unwrap(), 1);
+            let actual = database.page("CompositeKey", 10, 0).unwrap();
+            assert_eq!(actual.rows[0][2].as_deref(), Some("North America"));
+            assert_eq!(actual.rows[1][2].as_deref(), Some("Europe updated"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn editor_rejects_without_rowid_using_sqlite_schema_metadata() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE CompositeKey (
+                        Region TEXT NOT NULL,
+                        GameId INTEGER NOT NULL,
+                        Title TEXT,
+                        PRIMARY KEY (Region, GameId)
+                    ) WITHOUT ROWID;
+                    INSERT INTO CompositeKey VALUES ('NA', 1, 'North America');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let error = database.page("CompositeKey", 10, 0).unwrap_err();
+            assert!(error.to_string().contains("WITHOUT ROWID"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn editor_does_not_misread_without_rowid_in_comments_as_schema_metadata() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "-- WITHOUT ROWID is mentioned in a comment only.\nCREATE TABLE CommentedSchema (Id INTEGER PRIMARY KEY, Value TEXT);\nINSERT INTO CommentedSchema VALUES (1, 'Readable');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let page = database.page("CommentedSchema", 10, 0).unwrap();
+            assert_eq!(page.rows[0][1].as_deref(), Some("Readable"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn editor_rejects_schema_changes_after_the_table_was_loaded() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE SchemaChanges (Id INTEGER PRIMARY KEY, Title TEXT);
+                    INSERT INTO SchemaChanges VALUES (1, 'Original');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("SchemaChanges", 10, 0).unwrap();
+            let mut edited = original.clone();
+            edited.rows[0][1] = Some("Edited".into());
+            let external = Connection::open(&path).unwrap();
+            external.execute("ALTER TABLE SchemaChanges ADD COLUMN Publisher TEXT", []).unwrap();
+            drop(external);
+
+            let error = database
+                .save_changes("SchemaChanges", &original, &edited)
+                .unwrap_err();
+
+            assert!(error.to_string().contains("schema"));
+            assert!(error.to_string().contains("reload"));
+            let page = database.page("SchemaChanges", 10, 0).unwrap();
+            assert_eq!(page.rows[0][1].as_deref(), Some("Original"));
         }
         let _ = std::fs::remove_file(path);
     }
