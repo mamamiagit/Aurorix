@@ -22,7 +22,7 @@ internal sealed class GameSelectorComboBox : ComboBox
     {
         DrawMode = DrawMode.OwnerDrawFixed;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = 38;
+        ItemHeight = 34;
         DropDownHeight = 420;
         IntegralHeight = false;
         DrawItem += DrawGameItem;
