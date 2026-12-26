@@ -976,7 +976,7 @@ impl AuroraApp {
         }
 
         let metadata_decision = if self.metadata_dirty {
-            Some(Self::prompt_unsaved_change(
+            Some(self.prompt_unsaved_change(
                 "Unsaved metadata changes",
                 &format!(
                     "Apply the metadata draft to the currently open content.db before {context}? Choose No to discard it, or Cancel to stay here."
@@ -991,7 +991,7 @@ impl AuroraApp {
         }
 
         let batch_decision = if !self.metadata_batch_preview.is_empty() {
-            Some(Self::prompt_unsaved_change(
+            Some(self.prompt_unsaved_change(
                 "Unapplied batch metadata preview",
                 &format!(
                     "Apply the {} reviewed batch metadata title(s) before {context}? Choose No to discard the preview, or Cancel to stay here.",
@@ -1007,7 +1007,7 @@ impl AuroraApp {
         }
 
         let asset_decision = if self.asset_dirty {
-            Some(Self::prompt_unsaved_change(
+            Some(self.prompt_unsaved_change(
                 "Unsaved asset changes",
                 &format!(
                     "Save a copy of the edited asset before {context}? Choose No to discard the edits, or Cancel to stay here."
