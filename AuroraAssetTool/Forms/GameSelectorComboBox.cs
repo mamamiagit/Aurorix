@@ -22,7 +22,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     {
         DrawMode = DrawMode.OwnerDrawFixed;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = 28;
+        ItemHeight = 22;
         DropDownHeight = 460;
         DropDownWidth = 640;
         IntegralHeight = false;
@@ -75,7 +75,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         if (idSuffix.Length > 0 && title.EndsWith(idSuffix, StringComparison.OrdinalIgnoreCase))
             title = title[..^idSuffix.Length];
 
-        const int iconSlot = 26;
+        const int iconSlot = 20;
         const int idColumnWidth = 82;
         var imageBounds = new Rectangle(e.Bounds.Left + 4,
             e.Bounds.Top + (e.Bounds.Height - iconSlot) / 2, iconSlot, iconSlot);
