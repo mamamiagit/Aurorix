@@ -408,8 +408,8 @@ public sealed partial class MainForm : Form
                     combo.BackColor = inputBack;
                     combo.ForeColor = fore;
                     combo.FlatStyle = darkMode ? FlatStyle.Popup : FlatStyle.Standard;
-                    if (combo is GameSelectorComboBox gameSelector)
-                        gameSelector.DarkMode = darkMode;
+                    if (combo is ThemedComboBox themedCombo)
+                        themedCombo.DarkMode = darkMode;
                     ApplyNativeControlTheme(combo);
                     if (combo.DrawMode != DrawMode.OwnerDrawFixed)
                     {
