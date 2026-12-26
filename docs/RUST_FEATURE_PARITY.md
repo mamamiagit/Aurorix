@@ -9,11 +9,11 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Aurora asset parsing and writing | Complete | Complete | Maintain shared-format regression fixtures and malformed-file tests. |
 | BC3 encode/decode and Xbox 360 endian/pitch handling | Complete | Partial | Keep cross-implementation fixtures and validate Rust-generated output on physical Xbox 360 hardware. The recorded six-image hardware test used the C# production build. |
 | Single-file asset editing | Complete | Complete | Verify save-copy behavior and source preservation. |
-| GameData folder discovery and scanning | Complete | Missing | Implement folder selection, discovery, Title ID matching, duplicate install handling, and scan error reporting. |
+| GameData discovery and title resolution | Complete | Partial | #169 adds folder browsing, two-layout drive discovery, validation, path persistence, and offline scanning. #170 adds bounded background lookup, x360db → MobCat → XboxUnity fallback, Unknown Title fallback, and deterministic sorting. Multi-install artwork operations are tracked by #171, with UI automation still outstanding. |
 | Multi-folder artwork updates | Complete | Missing | Apply changes to every matching install with preflight and accurate partial-failure reporting. |
 | Cover, Background, Icon/Banner, Screenshots | Complete | Partial | Implement all workflows, slot selection, preview invalidation, and save behavior. |
 | Online artwork providers | Complete | Partial | Match provider coverage, redirect validation, response limits, cancellation, and fallback behavior. |
-| Original Xbox metadata | Complete | Partial | Core lookup, workbook validation/cache and exact-title matching are implemented (#178, see below). Metadata preview/merge into `content.db` and UI wiring remain (#179). |
+| Original Xbox metadata | Complete | Partial | #178 implements MobCat lookup, synopsis workbook acquisition/validation/cache, and exact-title matching. #179 still needs metadata preview/apply and the content.db merge workflow. |
 | Metadata preview and batch apply | Complete | Partial | Match preview semantics, batch behavior, conflict detection, and backup guarantees. |
 | SQLite table browsing and editing | Complete | Partial | Match type preservation, row targeting, optimistic concurrency, and unsupported-schema handling. |
 | Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
@@ -23,12 +23,6 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
 | Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
-
-## Release readiness gate
-
-Do not promote Rust to the production release path until all required user-facing workflows are complete or explicitly approved as intentional differences, core tests pass on every supported platform, desktop UI automation covers critical workflows, shared asset/database fixtures pass, release packaging and update behavior are verified, and the project owner approves the transition.
-
-The C# application remains the supported release while this checklist is incomplete.
 
 ## Original Xbox metadata ingestion (#178)
 
@@ -60,3 +54,9 @@ Limitations:
 - The real MobCat database was unreachable from the development environment, so its schema follows the C# reader and has not been exercised against the live file.
 - The workbook also has a `titleid` column. Neither implementation uses it.
 - `release_date` is returned as stored (for example `26 Mar 2002`); C# normalizes it when applying, which belongs to #179.
+
+## Release readiness gate
+
+Do not promote Rust to the production release path until all required user-facing workflows are complete or explicitly approved as intentional differences, core tests pass on every supported platform, desktop UI automation covers critical workflows, shared asset/database fixtures pass, release packaging and update behavior are verified, and the project owner approves the transition.
+
+The C# application remains the supported release while this checklist is incomplete.
