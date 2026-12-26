@@ -2506,8 +2506,7 @@ public sealed partial class MainForm : Form
 
         try
         {
-            string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
-            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, createBackup: false);
+            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, out string? backupPath);
             _x360DbStatusLabel.Text =
                 $"Updated {updated} row(s) in content.db. Backup: {Path.GetFileName(backupPath)}";
         }
@@ -2814,10 +2813,13 @@ public sealed partial class MainForm : Form
             }
 
             _toolsStatusLabel.Text = "Saving a backup of content.db...";
-            string backupPath = await Task.Run(() => ContentDbUpdater.BackupDatabase(dbPath));
-
-            _toolsStatusLabel.Text = "Writing changes...";
-            int rows = await Task.Run(() => ContentDbUpdater.ApplyPreviewBatch(dbPath, changes, createBackup: false));
+            var applyResult = await Task.Run(() =>
+            {
+                int updatedRows = ContentDbUpdater.ApplyPreviewBatch(dbPath, changes, out string? backupPath);
+                return (UpdatedRows: updatedRows, BackupPath: backupPath);
+            });
+            string? backupPath = applyResult.BackupPath;
+            int rows = applyResult.UpdatedRows;
 
             _toolsStatusLabel.Text = $"Updated {changes.Count} game(s) ({rows} row(s)) in content.db.";
             MessageBox.Show(this,
