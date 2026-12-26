@@ -106,6 +106,7 @@ public sealed partial class MainForm : Form
         {
             Name = "MainToolbar",
             Dock = DockStyle.Top,
+            Margin = Padding.Empty,
             GripStyle = ToolStripGripStyle.Hidden,
             LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow,
             ImageScalingSize = new Size(16, 16),
@@ -415,6 +416,7 @@ public sealed partial class MainForm : Form
                 case TextBox textBox:
                     textBox.BackColor = inputBack;
                     textBox.ForeColor = fore;
+                    textBox.BorderStyle = darkMode ? BorderStyle.FixedSingle : BorderStyle.Fixed3D;
                     ApplyNativeControlTheme(textBox);
                     break;
                 case Button button:
