@@ -63,3 +63,18 @@ Source: https://github.com/simple-icons/simple-icons/blob/develop/icons/github.s
 License: CC0 1.0 Universal
 
 The mark is used only as a link to the Aurorix repository. GitHub's name, logos, and related marks remain trademarks of GitHub, Inc. Aurorix is not affiliated with or endorsed by GitHub.
+
+ 
+## SkiaSharp
+
+Aurorix uses SkiaSharp 4.159.0 for vector rendering support in the WinForms icon system.
+
+Source: https://github.com/mono/SkiaSharp
+License: MIT
+
+## Microsoft.Data.Sqlite
+
+Aurorix uses Microsoft.Data.Sqlite 11.0.1 as its SQLite data provider.
+
+Source: https://github.com/dotnet/efcore
+License: MIT
