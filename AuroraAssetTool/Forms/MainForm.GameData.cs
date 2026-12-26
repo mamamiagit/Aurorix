@@ -11,7 +11,7 @@ public sealed partial class MainForm
 {
     private Control BuildSharedHeader()
     {
-        var container = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(12, 8, 12, 8) };
+        var container = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(12, 8, 12, 8), Margin = Padding.Empty };
 
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
 
