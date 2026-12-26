@@ -15,7 +15,6 @@ mod game_data_artwork;
 mod game_data_ui;
 use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallArtworkReport};
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
-
 use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
@@ -33,28 +32,6 @@ enum OnlineResult {
     IgdbScreenshots(Vec<String>, String, String),
     MetadataBatch(Vec<MetadataBatchItem>, MetadataBatchLookupSummary),
     MetadataBatchApplied(Vec<MetadataBatchApplyResult>, Option<PathBuf>),
-}
-
-#[derive(Clone, Debug, Default)]
-struct MetadataBatchLookupSummary {
-    total: usize,
-    original_found: usize,
-    xbox360_only: usize,
-    xbox360_supplemented: usize,
-    live_rated: usize,
-    original_errors: usize,
-    xbox360_errors: usize,
-    lookup_error_games: usize,
-    unresolved_error_games: usize,
-    not_found: usize,
-}
-
-#[derive(Default)]
-struct MetadataBatchLookupRecord {
-    original: Option<aurora_core::original_xbox::OriginalXboxGameInfo>,
-    xbox360: Option<GameInfo>,
-    original_error: bool,
-    xbox360_error: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,7 +77,6 @@ where
 
     let result = operation(cancelled);
     let keep_batch_report = matches!(&result, Ok(OnlineResult::MetadataBatchApplied(_, _)));
-    if cancelled.load(Ordering::Acquire) && !keep_batch_report {
     if cancelled.load(Ordering::Acquire) && !keep_batch_report {
         return Err("Online request cancelled. The active network operation has finished.".into());
     }
@@ -168,6 +144,7 @@ struct AuroraApp {
     metadata: GameMetadata,
     metadata_preview: Vec<aurora_core::database::MetadataChange>,
     metadata_dirty: bool,
+    metadata_original: GameMetadata,
     game_info: Option<GameInfo>,
     online_metadata: Option<GameMetadata>,
     online_status: String,
@@ -178,6 +155,8 @@ struct AuroraApp {
     metadata_batch_summary: Option<MetadataBatchLookupSummary>,
     metadata_batch_status: String,
     metadata_batch_busy: bool,
+    #[cfg(test)]
+    ui_test_unsaved_decisions: VecDeque<UnsavedChangeDecision>,
     igdb_client_id: String,
     igdb_client_secret: String,
     igdb_game_name: String,
@@ -296,48 +275,6 @@ impl AuroraApp {
         if let Some(path) = stored_game_data {
             app.set_game_data_path(path);
         } else if let Some(settings_file) = game_data_ui::default_settings_file() {
-        let credential_manager = CredentialManager::new(OsCredentialBackend);
-        if let Some(settings_path) = app.settings_path.as_deref() {
-            match AppSettings::load_with_legacy(
-                settings_path,
-                AppSettings::legacy_windows_path().as_deref(),
-                &credential_manager,
-            ) {
-                Ok((settings, secret, warning)) => {
-                    app.settings = settings;
-                    app.igdb_client_id = app.settings.igdb_client_id.clone();
-                    app.igdb_client_secret = secret.unwrap_or_default();
-                    app.compression = if app.settings.use_compression {
-                        ImageCompression::Bc3
-                    } else {
-                        ImageCompression::Argb
-                    };
-                    if let Some(warning) = warning {
-                        app.settings_status = format!("Preferences loaded. {warning}");
-                    }
-                }
-                Err(error) => {
-                    app.settings_status =
-                        format!("Preferences could not be loaded. Defaults are active: {error}");
-                }
-            }
-        } else {
-            app.settings_status =
-                "No per-user settings directory is available on this system.".into();
-            if let Ok(secret) = credential_manager.load_igdb_secret() {
-                app.igdb_client_secret = secret.unwrap_or_default();
-            }
-        }
-
-        let stored_game_data = app
-            .settings
-            .game_data_path
-            .as_deref()
-            .map(PathBuf::from)
-            .filter(|path| path.is_dir());
-        if let Some(path) = stored_game_data {
-            app.set_game_data_path(path);
-        } else if let Some(settings_file) = game_data_ui::default_settings_file() {
             if let Some(path) = game_data_ui::load_last_valid_game_data_path(&settings_file) {
                 app.set_game_data_path(path);
             }
@@ -397,12 +334,6 @@ impl AuroraApp {
             }
         }
     }
-
-
-
-
-
-
 
     fn cancel_game_data_name_lookup(&mut self) {
         if let Some(cancel) = self.game_data_lookup_cancel.take() {
@@ -467,7 +398,9 @@ impl AuroraApp {
                                 .get_game_info(id, &cancelled)
                                 .map(|info| info.and_then(|game| game.title_name))
                                 .map_err(|error| error.to_string()),
-                            None => Err("Original Xbox/MobCat client could not be initialized".into()),
+                            None => {
+                                Err("Original Xbox/MobCat client could not be initialized".into())
+                            }
                         },
                         |id| match &xboxunity {
                             Some(client) => client
@@ -574,8 +507,6 @@ impl AuroraApp {
                     }
                 };
                 if !cfg!(test) {
-                    self.settings.game_data_path = Some(path.display().to_string());
-                    self.persist_settings();
                     self.settings.game_data_path = Some(path.display().to_string());
                     self.persist_settings();
                     if let Some(settings_file) = game_data_ui::default_settings_file() {
@@ -814,7 +745,11 @@ impl AuroraApp {
         });
     }
 
-    fn prompt_unsaved_change(title: &str, description: &str) -> UnsavedChangeDecision {
+    fn prompt_unsaved_change(&mut self, title: &str, description: &str) -> UnsavedChangeDecision {
+        #[cfg(test)]
+        if let Some(decision) = self.ui_test_unsaved_decisions.pop_front() {
+            return decision;
+        }
         unsaved_change_decision(
             rfd::MessageDialog::new()
                 .set_title(title)
@@ -915,6 +850,7 @@ impl AuroraApp {
         if preview.is_empty() {
             self.metadata_preview.clear();
             self.metadata_dirty = false;
+            self.metadata_original = self.metadata.clone();
             self.db_status = "No database metadata changes were needed.".into();
             return true;
         }
@@ -964,6 +900,7 @@ impl AuroraApp {
             Ok(count) => {
                 self.metadata_preview.clear();
                 self.metadata_dirty = false;
+                self.metadata_original = self.metadata.clone();
                 self.refresh_database_page();
                 self.db_status = format!(
                     "Applied {count} metadata row update(s). Backup: {}.",
@@ -982,7 +919,7 @@ impl AuroraApp {
     }
 
     fn discard_metadata_edits(&mut self) {
-        self.metadata = GameMetadata::default();
+        self.metadata = self.metadata_original.clone();
         self.metadata_preview.clear();
         self.metadata_dirty = false;
         self.db_status = "Unsaved metadata edits were discarded.".into();
@@ -1038,7 +975,16 @@ impl AuroraApp {
 
     /// Gathers every decision before saving or discarding anything. This prevents a
     /// Cancel on the second prompt from silently discarding state accepted by the first.
+
     fn resolve_pending_changes(&mut self, ctx: &egui::Context, context: &str) -> bool {
+        if self.game_data_artwork_rx.is_some() {
+            if let Some(cancel) = &self.game_data_artwork_cancel {
+                cancel.store(true, Ordering::Release);
+            }
+            self.game_data_artwork_status =
+                "Cancellation requested. Wait for the multi-install operation to finish and roll back before navigating or closing.".into();
+            return false;
+        }
         if self.metadata_batch_busy {
             if let Some(cancel) = &self.online_cancel {
                 cancel.store(true, Ordering::Release);
@@ -1052,7 +998,7 @@ impl AuroraApp {
         }
 
         let database_decision = if self.table_has_unsaved_edits() {
-            Some(Self::prompt_unsaved_change(
+            Some(self.prompt_unsaved_change(
                 "Unsaved database changes",
                 &format!(
                     "Save database table edits before {context}? Choose No to discard them, or Cancel to stay here."
@@ -1173,6 +1119,9 @@ impl AuroraApp {
     fn cancel_background_work(&mut self) {
         self.cancel_current_online_request();
         self.cancel_game_data_name_lookup();
+        if let Some(cancel) = &self.game_data_artwork_cancel {
+            cancel.store(true, Ordering::Release);
+        }
     }
 
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
@@ -1280,10 +1229,6 @@ impl AuroraApp {
         if resized {
             image = resize_cover_to_fit(&image, 900, 600);
         }
-        let resized = self.selected_slot == 2 && self.settings.auto_resize_cover_art;
-        if resized {
-            image = resize_cover_to_fit(&image, 900, 600);
-        }
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
@@ -1295,13 +1240,6 @@ impl AuroraApp {
                         self.selected_slot
                     )
                 } else {
-                    format!(
-                        "Encoded {}x{} image into slot {}",
-                        image.width(),
-                        image.height(),
-                        self.selected_slot
-                    )
-                };
                     format!(
                         "Encoded {}x{} image into slot {}",
                         image.width(),
@@ -1342,6 +1280,7 @@ impl AuroraApp {
         self.metadata_batch_results.clear();
         self.metadata_dirty = false;
         self.metadata = GameMetadata::default();
+        self.metadata_original = GameMetadata::default();
         self.selected_table = tables.first().cloned().unwrap_or_default();
         self.table_names = tables;
         self.database = Some(database);
@@ -1609,10 +1548,6 @@ impl AuroraApp {
         self.online_cancel = Some(cancel);
     }
 
-
-
-
-
     fn start_metadata_batch_apply(&mut self) {
         if self.metadata_batch_preview.is_empty() {
             self.metadata_batch_status = "Create a batch preview before applying changes.".into();
@@ -1631,11 +1566,8 @@ impl AuroraApp {
             "Creating a consistent backup and applying reviewed title previews...".into();
         let (rx, cancel) = spawn_online_worker(move |cancelled| {
             let mut database = ContentDatabase::open(&path).map_err(|error| error.to_string())?;
-            let backup_path = unique_database_backup_path(&path);
-            database.backup_to(&backup_path).map_err(|error| {
-                format!("Could not back up content.db. No changes were applied: {error}")
-            })?;
             let results = database.apply_preview_batch(&previews, cancelled);
+            let backup_path = database.last_recovery_backup_path().map(Path::to_path_buf);
             Ok(OnlineResult::MetadataBatchApplied(results, backup_path))
         });
         self.online_rx = Some(rx);
@@ -1781,18 +1713,11 @@ impl AuroraApp {
             && !batch_apply_report
             && !matches!(&received, Err(mpsc::TryRecvError::Empty))
         {
-            matches!(&received, Ok(Ok(OnlineResult::MetadataBatchApplied(_, _))));
-        if cancellation_requested
-            && !batch_apply_report
-            && !matches!(&received, Err(mpsc::TryRecvError::Empty))
-        {
             self.online_rx = None;
             self.online_cancel = None;
             self.metadata_batch_busy = false;
-            self.metadata_batch_busy = false;
             self.online_status =
                 "Online request cancelled. The active network operation has finished.".into();
-            self.metadata_batch_status = self.online_status.clone();
             self.metadata_batch_status = self.online_status.clone();
             return;
         }
@@ -1811,27 +1736,13 @@ impl AuroraApp {
                 let title = merged.title_name.as_deref().unwrap_or(&request_title_id);
                 self.online_status = if merged.live_rating.is_some() {
                     format!("Found Original Xbox metadata for {title}, with x360db LiveRating.")
+                } else {
+                    format!("Found Original Xbox metadata for {title}. No valid x360db LiveRating was available.")
+                };
             }
             Ok(Ok(OnlineResult::MetadataBatch(items, summary))) => {
                 self.online_rx = None;
                 self.online_cancel = None;
-                self.metadata_batch_busy = false;
-                self.metadata_batch_items = items;
-                self.metadata_batch_preview.clear();
-                self.metadata_batch_results.clear();
-                self.metadata_batch_summary = Some(summary.clone());
-                self.metadata_batch_status = format!(
-                    "Lookup complete: {} titles scanned, {} Original Xbox matches, {} x360db-only matches, {} supplemented, {} with LiveRating, {} not found, {} unresolved with provider errors. Original Xbox errors: {}. x360db errors: {}.",
-                    summary.total,
-                    summary.original_found,
-                    summary.xbox360_only,
-                    summary.xbox360_supplemented,
-                    summary.live_rated,
-                    summary.not_found,
-                    summary.unresolved_error_games,
-                    summary.original_errors,
-                    summary.xbox360_errors
-                );
                 self.metadata_batch_busy = false;
                 self.metadata_batch_items = items;
                 self.metadata_batch_preview.clear();
@@ -1889,39 +1800,6 @@ impl AuroraApp {
                 };
                 self.metadata_batch_status = format!(
                     "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled.{backup_status}"
-                );
-                self.refresh_database_page();
-            }
-            Ok(Ok(OnlineResult::MetadataBatchApplied(results, backup_path))) => {
-                self.online_rx = None;
-                self.online_cancel = None;
-                self.metadata_batch_busy = false;
-                let applied = results
-                    .iter()
-                    .filter(|result| result.state == MetadataBatchApplyState::Applied)
-                    .count();
-                let failed = results
-                    .iter()
-                    .filter(|result| result.state == MetadataBatchApplyState::Failed)
-                    .count();
-                let cancelled = results
-                    .iter()
-                    .filter(|result| result.state == MetadataBatchApplyState::Cancelled)
-                    .count();
-                self.metadata_batch_results = results;
-                self.metadata_batch_preview.retain(|preview| {
-                    self.metadata_batch_results.iter().any(|result| {
-                        result.title_id.eq_ignore_ascii_case(&preview.title_id)
-                            && matches!(
-                                result.state,
-                                MetadataBatchApplyState::Failed
-                                    | MetadataBatchApplyState::Cancelled
-                            )
-                    })
-                });
-                self.metadata_batch_status = format!(
-                    "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled. Backup: {}.",
-                    backup_path.display()
                 );
                 self.refresh_database_page();
             }
@@ -2003,15 +1881,11 @@ impl AuroraApp {
                 self.online_status = error.clone();
                 self.metadata_batch_status = error;
                 self.metadata_batch_busy = false;
-                self.metadata_batch_status = error;
-                self.metadata_batch_busy = false;
                 self.online_rx = None;
                 self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.online_status = "Online request stopped unexpectedly.".into();
-                self.metadata_batch_status = self.online_status.clone();
-                self.metadata_batch_busy = false;
                 self.metadata_batch_status = self.online_status.clone();
                 self.metadata_batch_busy = false;
                 self.online_rx = None;
@@ -2199,7 +2073,6 @@ impl AuroraApp {
             ui.horizontal(|ui| {
                 ui.label("Encoding:");
                 let previous = self.compression;
-                let previous = self.compression;
                 ui.selectable_value(
                     &mut self.compression,
                     ImageCompression::Bc3,
@@ -2212,25 +2085,6 @@ impl AuroraApp {
                 );
                 if previous != self.compression {
                     self.settings.use_compression = self.compression == ImageCompression::Bc3;
-                    self.persist_settings();
-                }
-                if previous != self.compression {
-                    self.settings.use_compression = self.compression == ImageCompression::Bc3;
-                    self.persist_settings();
-                }
-            });
-            ui.collapsing("Preferences", |ui| {
-                let mut changed = false;
-                changed |= ui
-                    .checkbox(&mut self.settings.dark_mode, "Dark mode")
-                    .changed();
-                changed |= ui
-                    .checkbox(
-                        &mut self.settings.auto_resize_cover_art,
-                        "Auto-resize cover art to 900x600",
-                    )
-                    .changed();
-                if changed {
                     self.persist_settings();
                 }
             });
@@ -2312,9 +2166,6 @@ impl AuroraApp {
                     self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
                     self.persist_settings();
                 }
-                    self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
-                    self.persist_settings();
-                }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Client Secret");
@@ -2325,19 +2176,10 @@ impl AuroraApp {
                 if ui.button("Remove saved secret").clicked() {
                     self.clear_igdb_credentials();
                 }
-                if ui.button("Save securely").clicked() {
-                    self.save_igdb_credentials();
-                }
-                if ui.button("Remove saved secret").clicked() {
-                    self.clear_igdb_credentials();
-                }
                 if ui.button("Search IGDB").clicked() {
                     self.start_igdb_search();
                 }
             });
-            if !self.settings_status.is_empty() {
-                ui.label(&self.settings_status);
-            }
             if !self.settings_status.is_empty() {
                 ui.label(&self.settings_status);
             }
@@ -2398,14 +2240,15 @@ impl AuroraApp {
                     self.start_metadata_batch_lookup();
                 }
             }
-            if self.online_rx.is_some() && self.metadata_batch_busy {
-                if ui.button("Cancel batch operation").clicked() {
-                    if let Some(cancel) = &self.online_cancel {
-                        cancel.store(true, Ordering::Release);
-                    }
-                    self.metadata_batch_status =
-                        "Cancellation requested. Completed title updates will be retained and remaining titles will be skipped.".into();
+            if self.online_rx.is_some()
+                && self.metadata_batch_busy
+                && ui.button("Cancel batch operation").clicked()
+            {
+                if let Some(cancel) = &self.online_cancel {
+                    cancel.store(true, Ordering::Release);
                 }
+                self.metadata_batch_status =
+                    "Cancellation requested. Completed title updates will be retained and remaining titles will be skipped.".into();
             }
         });
         if !self.metadata_batch_status.is_empty() {
@@ -2695,7 +2538,9 @@ impl AuroraApp {
             let mut metadata_changed = false;
             ui.horizontal(|ui| {
                 ui.label("Title ID");
-                metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed();
+                if ui.text_edit_singleline(&mut self.title_id).changed() {
+                    self.metadata_preview.clear();
+                }
                 if ui.button("Look up online metadata").clicked() {
                     self.start_online_lookup();
                 }
@@ -2776,6 +2621,10 @@ impl AuroraApp {
                                 )
                             };
                             self.metadata_preview = changes;
+                            if self.metadata_preview.is_empty() {
+                                self.metadata_dirty = false;
+                                self.metadata_original = self.metadata.clone();
+                            }
                         }
                         Err(error) => {
                             self.metadata_preview.clear();
@@ -2800,6 +2649,8 @@ impl AuroraApp {
                             .map_or_else(String::new, |path| format!(" Recovery backup: {}.", path.display()));
                         self.db_status = format!("Updated {count} row(s).{backup_status}");
                         self.metadata_preview.clear();
+                        self.metadata_dirty = false;
+                        self.metadata_original = self.metadata.clone();
                         self.refresh_database_page();
                     }
                     Err(error) => {
@@ -2813,7 +2664,6 @@ impl AuroraApp {
                     }
                 }
             }
-            self.metadata_batch_ui(ui);
             self.metadata_batch_ui(ui);
         });
 
@@ -2899,65 +2749,14 @@ impl AuroraApp {
                 self.metadata_preview.clear();
                 self.metadata_batch_preview.clear();
                 self.metadata_batch_results.clear();
+                self.metadata_dirty = false;
+                self.metadata = GameMetadata::default();
+                self.metadata_original = GameMetadata::default();
             }
             Err(error) => {
                 self.db_status = format!("Database restore failed: {error}");
             }
         }
-    }
-
-
-}
-
-fn resize_cover_to_fit(
-    source: &image::RgbaImage,
-    target_width: u32,
-    target_height: u32,
-) -> image::RgbaImage {
-    let scale = (target_width as f64 / source.width() as f64)
-        .min(target_height as f64 / source.height() as f64);
-    let width = ((source.width() as f64 * scale).round() as u32).max(1);
-    let height = ((source.height() as f64 * scale).round() as u32).max(1);
-    let resized = image::imageops::resize(
-        source,
-        width,
-        height,
-        image::imageops::FilterType::CatmullRom,
-    );
-    let mut canvas = image::RgbaImage::new(target_width, target_height);
-    let x = i64::from((target_width - width) / 2);
-    let y = i64::from((target_height - height) / 2);
-    image::imageops::overlay(&mut canvas, &resized, x, y);
-    canvas
-}
-
-#[cfg(test)]
-mod cover_resize_tests {
-    use super::resize_cover_to_fit;
-    use image::{Rgba, RgbaImage};
-
-    #[test]
-    fn cover_resize_preserves_aspect_and_centers_on_transparent_canvas() {
-        let source = RgbaImage::from_pixel(1000, 1000, Rgba([20, 40, 60, 255]));
-
-        let output = resize_cover_to_fit(&source, 900, 600);
-
-        assert_eq!((output.width(), output.height()), (900, 600));
-        assert_eq!(*output.get_pixel(149, 300), Rgba([0, 0, 0, 0]));
-        assert_eq!(*output.get_pixel(150, 300), Rgba([20, 40, 60, 255]));
-        assert_eq!(*output.get_pixel(749, 300), Rgba([20, 40, 60, 255]));
-        assert_eq!(*output.get_pixel(750, 300), Rgba([0, 0, 0, 0]));
-    }
-
-    #[test]
-    fn cover_resize_can_upscale_a_small_source_like_the_csharp_implementation() {
-        let source = RgbaImage::from_pixel(100, 50, Rgba([80, 90, 100, 255]));
-
-        let output = resize_cover_to_fit(&source, 900, 600);
-
-        assert_eq!((output.width(), output.height()), (900, 600));
-        assert_eq!(*output.get_pixel(450, 300), Rgba([80, 90, 100, 255]));
-        assert_eq!(*output.get_pixel(450, 0), Rgba([0, 0, 0, 0]));
     }
 }
 
@@ -3113,6 +2912,58 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::new(AuroraApp::new()))),
     )
+}
+
+fn resize_cover_to_fit(
+    source: &image::RgbaImage,
+    target_width: u32,
+    target_height: u32,
+) -> image::RgbaImage {
+    let scale = (target_width as f64 / source.width() as f64)
+        .min(target_height as f64 / source.height() as f64);
+    let width = ((source.width() as f64 * scale).round() as u32).max(1);
+    let height = ((source.height() as f64 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(
+        source,
+        width,
+        height,
+        image::imageops::FilterType::CatmullRom,
+    );
+    let mut canvas = image::RgbaImage::new(target_width, target_height);
+    let x = i64::from((target_width - width) / 2);
+    let y = i64::from((target_height - height) / 2);
+    image::imageops::overlay(&mut canvas, &resized, x, y);
+    canvas
+}
+
+#[cfg(test)]
+mod cover_resize_tests {
+    use super::resize_cover_to_fit;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn cover_resize_preserves_aspect_and_centers_on_transparent_canvas() {
+        let source = RgbaImage::from_pixel(1000, 1000, Rgba([20, 40, 60, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(149, 300), Rgba([0, 0, 0, 0]));
+        assert_eq!(*output.get_pixel(150, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(749, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(750, 300), Rgba([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn cover_resize_can_upscale_a_small_source_like_the_csharp_implementation() {
+        let source = RgbaImage::from_pixel(100, 50, Rgba([80, 90, 100, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(450, 300), Rgba([80, 90, 100, 255]));
+        assert_eq!(*output.get_pixel(450, 0), Rgba([0, 0, 0, 0]));
+    }
 }
 
 #[cfg(test)]
@@ -3373,7 +3224,6 @@ mod metadata_preview_tests {
         let mut app = AuroraApp::default();
         app.metadata_preview.push(MetadataChange {
             table: "ContentItems".into(),
-            title_id: 1,
             title_id: 1,
             row_id: 1,
             field: "TitleName".into(),
@@ -3649,3 +3499,92 @@ mod unsaved_change_decision_tests {
         assert!(app.online_cancel.is_some());
     }
 }
+
+#[cfg(test)]
+mod pending_change_state_tests {
+    use super::{AuroraApp, GameMetadata, UnsavedChangeDecision};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+        Arc,
+    };
+
+    #[test]
+    fn cancelling_a_later_prompt_preserves_earlier_drafts() {
+        let mut app = AuroraApp::default();
+        app.metadata_dirty = true;
+        app.metadata.title_name = Some("Draft title".into());
+        app.metadata_original.title_name = Some("Saved title".into());
+        app.asset_dirty = true;
+        app.ui_test_unsaved_decisions = [
+            UnsavedChangeDecision::Discard,
+            UnsavedChangeDecision::Cancel,
+        ]
+        .into();
+
+        assert!(!app.resolve_pending_changes(&egui::Context::default(), "switching tabs"));
+        assert!(app.metadata_dirty);
+        assert_eq!(app.metadata.title_name.as_deref(), Some("Draft title"));
+        assert!(app.asset_dirty);
+    }
+
+    #[test]
+    fn discarding_metadata_restores_the_last_saved_baseline() {
+        let mut app = AuroraApp::default();
+        app.metadata_original = GameMetadata {
+            title_name: Some("Saved title".into()),
+            ..GameMetadata::default()
+        };
+        app.metadata = GameMetadata {
+            title_name: Some("Draft title".into()),
+            ..GameMetadata::default()
+        };
+        app.metadata_dirty = true;
+        app.ui_test_unsaved_decisions = [UnsavedChangeDecision::Discard].into();
+
+        assert!(app.resolve_pending_changes(&egui::Context::default(), "switching tabs"));
+        assert!(!app.metadata_dirty);
+        assert_eq!(app.metadata.title_name.as_deref(), Some("Saved title"));
+    }
+
+    #[test]
+    fn pending_batch_requests_cancellation_and_blocks_navigation() {
+        let mut app = AuroraApp::default();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        app.metadata_batch_busy = true;
+        app.online_cancel = Some(Arc::clone(&cancelled));
+
+        assert!(!app.resolve_pending_changes(&egui::Context::default(), "closing Aurorix"));
+        assert!(cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn pending_multi_install_requests_rollback_before_navigation() {
+        let mut app = AuroraApp::default();
+        let (_sender, receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        app.game_data_artwork_rx = Some(receiver);
+        app.game_data_artwork_cancel = Some(Arc::clone(&cancelled));
+
+        assert!(!app.resolve_pending_changes(&egui::Context::default(), "closing Aurorix"));
+        assert!(cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn closing_cancels_all_background_workers() {
+        let mut app = AuroraApp::default();
+        let online = Arc::new(AtomicBool::new(false));
+        let names = Arc::new(AtomicBool::new(false));
+        let artwork = Arc::new(AtomicBool::new(false));
+        app.online_cancel = Some(Arc::clone(&online));
+        app.game_data_lookup_cancel = Some(Arc::clone(&names));
+        app.game_data_artwork_cancel = Some(Arc::clone(&artwork));
+
+        app.cancel_background_work();
+
+        assert!(online.load(Ordering::Acquire));
+        assert!(names.load(Ordering::Acquire));
+        assert!(artwork.load(Ordering::Acquire));
+    }
+}
+
