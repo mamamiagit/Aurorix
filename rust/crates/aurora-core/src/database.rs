@@ -656,7 +656,6 @@ impl ContentDatabase {
                 "ReleaseDate",
                 "LiveRating",
                 "LiveRaters",
-                "LiveRaters",
             ] {
                 if !selection.includes(field) || !available.contains(field) {
                     continue;
@@ -2559,7 +2558,7 @@ mod tests {
             connection
                 .execute_batch(
                     "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
-                     INSERT INTO ContentItems VALUES (1397035009, 'Before');",
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before');",
                 )
                 .unwrap();
         }
@@ -2604,8 +2603,8 @@ mod tests {
             connection
                 .execute_batch(
                     "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
-                     INSERT INTO ContentItems VALUES (1397035009, 'Before One');
-                     INSERT INTO ContentItems VALUES (1397035010, 'Before Two');",
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before One');
+                     INSERT INTO ContentItems VALUES (1397030914, 'Before Two');",
                 )
                 .unwrap();
         }
@@ -2676,7 +2675,7 @@ mod tests {
             connection
                 .execute_batch(
                     "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
-                     INSERT INTO ContentItems VALUES (1397035009, 'Before');",
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before');",
                 )
                 .unwrap();
         }
