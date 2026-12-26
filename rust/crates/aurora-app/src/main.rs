@@ -2313,7 +2313,7 @@ mod tests {
             "aurorix-replace-file-{}-{unique}",
             std::process::id()
         ));
-        fs::create_dir_all(&directory).expect("create test directory");
+        fs::create_dir(&directory).expect("create test directory");
         (
             directory.join("source.tmp"),
             directory.join("destination.asset"),
