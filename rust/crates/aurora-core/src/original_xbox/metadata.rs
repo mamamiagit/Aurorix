@@ -103,19 +103,11 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
                 .position(|month| month.eq_ignore_ascii_case(prefix))
                 .map(|index| index as u32 + 1)
         })?;
-        if value.find(char::is_numeric)? > value.find(char::is_alphabetic)? {
-            (
-                numeric[1].parse::<i32>().ok()?,
-                month,
-                numeric[0].parse::<u32>().ok()?,
-            )
-        } else {
-            (
-                numeric[1].parse::<i32>().ok()?,
-                month,
-                numeric[0].parse::<u32>().ok()?,
-            )
-        }
+        (
+            numeric[1].parse::<i32>().ok()?,
+            month,
+            numeric[0].parse::<u32>().ok()?,
+        )
     } else {
         // Accept "26 Mar 2002" and "Mar 26, 2002".
         let parts = value.split_whitespace().collect::<Vec<_>>();
