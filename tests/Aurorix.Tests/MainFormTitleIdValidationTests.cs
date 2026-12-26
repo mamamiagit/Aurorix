@@ -12,17 +12,25 @@ public sealed class MainFormTitleIdValidationTests
     [Fact]
     public void FindGameDataRootPath_RecognizesAuroraUsbFolderLayout()
     {
-        using var root = Directory.CreateTempSubdirectory();
-        string expected = Path.Combine(root.FullName, "Apps", "Aurora", "Data", "GameData");
-        Directory.CreateDirectory(expected);
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string expected = Path.Combine(root.FullName, "Apps", "Aurora", "Data", "GameData");
+            Directory.CreateDirectory(expected);
 
-        var method = typeof(MainForm).GetMethod(
-            "FindGameDataRootPath",
-            BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(method);
+            var method = typeof(MainForm).GetMethod(
+                "FindGameDataRootPath",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(method);
 
-        string? actual = Assert.IsType<string>(method!.Invoke(null, new object[] { new[] { root.FullName } }));
-        Assert.Equal(expected, actual);
+            string? actual = Assert.IsType<string>(method!.Invoke(null, new object[] { new[] { root.FullName } }));
+            Assert.Equal(expected, actual);
+        }
+        finally
+        {
+            if (Directory.Exists(root.FullName))
+                root.Delete(recursive: true);
+        }
     }
 
     [Fact]
