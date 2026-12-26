@@ -369,6 +369,17 @@ public sealed partial class MainForm : Form
 
         _tabs.DarkMode = _darkMode;
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
+
+        if (_mainToolbar is not null)
+        {
+            _mainToolbar.BackColor = headerBack;
+            _mainToolbar.ForeColor = fore;
+            _mainToolbar.Renderer = new ToolStripProfessionalRenderer(
+                _darkMode ? new DarkMenuColorTable() : new ProfessionalColorTable());
+            foreach (ToolStripItem item in _mainToolbar.Items)
+                item.ForeColor = fore;
+            _mainToolbar.Invalidate();
+        }
     }
 
     private void ApplyThemeToControls(Control.ControlCollection controls, Color back, Color fore,
