@@ -656,7 +656,6 @@ impl ContentDatabase {
                 "ReleaseDate",
                 "LiveRating",
                 "LiveRaters",
-                "LiveRaters",
             ] {
                 if !selection.includes(field) || !available.contains(field) {
                     continue;
@@ -1160,6 +1159,7 @@ fn normalize_batch_title_id(value: &str) -> Result<String> {
     let numeric = parse_title_id(value)?;
     Ok(format!("{numeric:08X}"))
 }
+
 fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
     match field {
         "TitleName" => m.title_name.clone(),
@@ -1384,6 +1384,7 @@ fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool
         "table '{table}' does not exist in the main database"
     )))
 }
+
 fn validate_identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.contains('\0') {
         return Err(AssetError::Database("invalid SQLite identifier".into()));
@@ -2557,7 +2558,7 @@ mod tests {
             connection
                 .execute_batch(
                     "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
-                     INSERT INTO ContentItems VALUES (1397035009, 'Before');",
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before');",
                 )
                 .unwrap();
         }
@@ -2602,8 +2603,8 @@ mod tests {
             connection
                 .execute_batch(
                     "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
-                     INSERT INTO ContentItems VALUES (1397035009, 'Before One');
-                     INSERT INTO ContentItems VALUES (1397035010, 'Before Two');",
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before One');
+                     INSERT INTO ContentItems VALUES (1397030914, 'Before Two');",
                 )
                 .unwrap();
         }
@@ -2674,7 +2675,7 @@ mod tests {
             connection
                 .execute_batch(
                     "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
-                     INSERT INTO ContentItems VALUES (1397035009, 'Before');",
+                     INSERT INTO ContentItems VALUES (1397030913, 'Before');",
                 )
                 .unwrap();
         }
