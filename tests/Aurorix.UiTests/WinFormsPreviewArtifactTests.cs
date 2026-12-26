@@ -101,21 +101,21 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("Boxart/Cover tab was not found in dark mode.");
             darkArtworkTab.Click();
             Thread.Sleep(300);
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "03-main-dark.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "04-main-dark.png"));
 
             advancedTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Advanced").And(cf.ByControlType(ControlType.TabItem)))
                 ?? throw new InvalidOperationException("Advanced tab was not found in dark mode.");
             advancedTab.Click();
             Thread.Sleep(300);
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "04-advanced-dark.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "05-advanced-dark.png"));
 
             metadataTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Metadata").And(cf.ByControlType(ControlType.TabItem)))
                 ?? throw new InvalidOperationException("Metadata tab was not found in dark mode.");
             metadataTab.Click();
             Thread.Sleep(250);
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "05-metadata-dark.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-metadata-dark.png"));
 
             viewMenu = window.FindFirstDescendant(cf =>
                 cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
@@ -135,6 +135,15 @@ public sealed class WinFormsPreviewArtifactTests
 
             var pathBox = window.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"))
                 ?? throw new InvalidOperationException("GameData path field was not found.");
+            var titleIdBox = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"))
+                ?? throw new InvalidOperationException("Title ID field was not found.");
+            var gameSelectorBox = window.FindFirstDescendant(cf => cf.ByAutomationId("GameSelector"))
+                ?? throw new InvalidOperationException("Game selector was not found.");
+            Assert.InRange(pathBox.BoundingRectangle.Height, 28, 34);
+            Assert.InRange(titleIdBox.BoundingRectangle.Height, 28, 34);
+            Assert.InRange(gameSelectorBox.BoundingRectangle.Height, 28, 34);
+            Assert.InRange(Math.Abs(pathBox.BoundingRectangle.Height - titleIdBox.BoundingRectangle.Height), 0, 2);
+            Assert.InRange(Math.Abs(pathBox.BoundingRectangle.Height - gameSelectorBox.BoundingRectangle.Height), 0, 2);
             pathBox.Patterns.Value.Pattern.SetValue(gameData);
             var scanButton = window.FindFirstDescendant(cf => cf.ByName("Scan For Games"))
                 ?? throw new InvalidOperationException("Scan For Games button was not found.");
@@ -150,12 +159,12 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(1200); // allow local GL asset decoding and resized-image caching to finish
             selectorElement.Click();
             Thread.Sleep(400);
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "05-game-dropdown.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "07-game-dropdown.png"));
 
             Keyboard.Press(VirtualKeyShort.DOWN);
             Keyboard.Press(VirtualKeyShort.ENTER);
             Thread.Sleep(300);
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-game-selected.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "08-game-selected.png"));
 
             // Exercise a large local library after capturing the compact three-game visual.
             // Folder creation is test setup; discovery and ComboBox population are measured
