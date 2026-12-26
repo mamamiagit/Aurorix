@@ -5,12 +5,28 @@ namespace AuroraAssetTool.Forms;
 
 public sealed partial class MainForm
 {
+    private readonly ThemedTabControl _advancedTabs = new();
+
     private TabPage BuildAdvancedTab()
     {
         var page = new TabPage("Advanced");
         // Use the same owner-drawn tab control as the main workspace so nested tabs
         // follow the selected light/dark palette instead of retaining the white native header.
-        var tabs = new ThemedTabControl { Dock = DockStyle.Fill, Padding = new Point(10, 4) };
+        var tabs = _advancedTabs;
+        tabs.Dock = DockStyle.Fill;
+        tabs.Padding = new Point(10, 4);
+        tabs.Selecting += (_, e) =>
+        {
+            if (!ConfirmDatabaseTableTransition())
+                e.Cancel = true;
+        };
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (tabs.SelectedTab?.Text == "Metadata")
+                _metadataStatusLabel.Text = IsHex8(_titleIdBox.Text.Trim())
+                    ? $"Ready for metadata lookup: {_titleIdBox.Text.Trim()}."
+                    : "Select a game to begin.";
+        };
 
         tabs.TabPages.Add(BuildDatabaseTab());
 
