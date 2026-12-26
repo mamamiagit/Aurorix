@@ -503,15 +503,17 @@ pub fn apply_multi_install_artwork(
         };
 
         let target_asset_result = if let Some(backup) = &backup_path {
-            AssetFile::read(File::open(backup).map_err(|error| {
-                format!("Cannot read recovery snapshot {}: {error}", backup.display())
-            })?)
-            .map_err(|error| {
-                format!(
-                    "Cannot safely update {}: {error}",
-                    target.asset_path.display()
-                )
-            })
+            (|| -> Result<AssetFile, String> {
+                let file = File::open(backup).map_err(|error| {
+                    format!("Cannot read recovery snapshot {}: {error}", backup.display())
+                })?;
+                AssetFile::read(file).map_err(|error| {
+                    format!(
+                        "Cannot safely update {}: {error}",
+                        target.asset_path.display()
+                    )
+                })
+            })()
         } else {
             empty_asset()
         };
