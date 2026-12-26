@@ -1091,6 +1091,124 @@ mod tests {
     }
 
     #[test]
+    fn settings_defaults_match_the_csharp_app_defaults() {
+        let settings = AppSettings::default();
+        assert!(!settings.dark_mode);
+        assert!(settings.auto_resize_cover_art);
+        assert!(settings.use_compression);
+        assert!(settings.igdb_client_id.is_empty());
+    }
+
+    #[test]
+    fn legacy_csharp_preferences_and_plaintext_secret_are_migrated_and_sanitized() {
+        let root = std::env::temp_dir().join(format!(
+            "aurorix-legacy-settings-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let current = root.join("settings.conf");
+        let legacy = root.join("settings.json");
+        let secret = "legacy-secret-that-must-not-remain-on-disk";
+        fs::write(
+            &legacy,
+            format!(
+                "{{\"DarkMode\":true,\"AutoResizeCoverArt\":false,\"UseCompression\":false,\"IgdbClientId\":\"old-client-id\",\"IgdbClientSecret\":\"{secret}\"}}"
+            ),
+        )
+        .unwrap();
+
+        let backend = MemoryCredentialBackend::default();
+        let manager = CredentialManager::new(backend);
+        let (settings, loaded_secret) =
+            AppSettings::load_with_legacy(&current, Some(&legacy), &manager).unwrap();
+
+        assert!(settings.dark_mode);
+        assert!(!settings.auto_resize_cover_art);
+        assert!(!settings.use_compression);
+        assert_eq!(settings.igdb_client_id, "old-client-id");
+        assert_eq!(loaded_secret.as_deref(), Some(secret));
+        assert!(!fs::read_to_string(&current).unwrap().contains(secret));
+        let sanitized_legacy = fs::read_to_string(&legacy).unwrap();
+        assert!(!sanitized_legacy.contains(secret));
+        assert!(!sanitized_legacy.contains("IgdbClientSecret"));
+        assert!(!sanitized_legacy.contains("ProtectedIgdbClientSecret"));
+
+        let (reloaded, saved_secret) =
+            AppSettings::load_with_legacy(&current, Some(&legacy), &manager).unwrap();
+        assert_eq!(reloaded, settings);
+        assert_eq!(saved_secret.as_deref(), Some(secret));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn credential_store_failure_leaves_legacy_plaintext_for_safe_retry() {
+        let root = std::env::temp_dir().join(format!(
+            "aurorix-legacy-failed-migration-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let current = root.join("settings.conf");
+        let legacy = root.join("settings.json");
+        let secret = "legacy-secret-stays-until-vault-works";
+        fs::write(
+            &legacy,
+            format!("{{\"IgdbClientSecret\":\"{secret}\"}}"),
+        )
+        .unwrap();
+
+        let backend = MemoryCredentialBackend::default();
+        *backend.fail.lock().unwrap() = true;
+        let manager = CredentialManager::new(backend);
+
+        let error = AppSettings::load_with_legacy(&current, Some(&legacy), &manager).unwrap_err();
+
+        assert!(error.contains("legacy file was left unchanged"));
+        assert!(fs::read_to_string(&legacy).unwrap().contains(secret));
+        assert!(!current.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn base64_decoder_accepts_dpapi_payload_encoding_and_rejects_bad_padding() {
+        assert_eq!(decode_base64("AQIDBA==").as_deref(), Some(&[1, 2, 3, 4][..]));
+        assert_eq!(decode_base64(""), Some(Vec::new()));
+        assert!(decode_base64("not-base64!").is_none());
+        assert!(decode_base64("AQ=Z").is_none());
+        assert!(decode_base64("AQIDB").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_files_and_directory_are_private_to_the_current_user() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "aurorix-settings-permissions-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = root.join("Aurorix").join("settings.conf");
+        AppSettings::default().save_to_path(&path).unwrap();
+
+        assert_eq!(fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn credential_manager_rejects_empty_and_oversized_secrets() {
         let manager = CredentialManager::new(MemoryCredentialBackend::default());
         assert_eq!(
