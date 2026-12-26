@@ -1258,9 +1258,12 @@ impl AuroraApp {
                 });
                 let backup_status = match backup_path {
                     Some(path) => format!(" Recovery backup: {}.", path.display()),
-                    None if results.iter().any(|result| {
-                        result.message.contains("recovery backup failed")
-                    }) => " Recovery backup failed, so no database writes were attempted.".into(),
+                    None if results
+                        .iter()
+                        .any(|result| result.message.contains("recovery backup failed")) =>
+                    {
+                        " Recovery backup failed, so no database writes were attempted.".into()
+                    }
                     None => " No recovery backup was needed.".into(),
                 };
                 self.metadata_batch_status = format!(
