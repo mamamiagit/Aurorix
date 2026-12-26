@@ -70,7 +70,9 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
     }
     let date_value = value
         .get(..10)
-        .filter(|prefix| prefix.as_bytes().get(4) == Some(&b'-') && prefix.as_bytes().get(7) == Some(&b'-'))
+        .filter(|prefix| {
+            prefix.as_bytes().get(4) == Some(&b'-') && prefix.as_bytes().get(7) == Some(&b'-')
+        })
         .unwrap_or(value);
     if let Ok(serial) = value.parse::<f64>() {
         if serial.is_finite() && (1.0..=100_000.0).contains(&serial) {
