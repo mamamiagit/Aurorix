@@ -296,14 +296,23 @@ public sealed class WinFormsPreviewArtifactTests
             Assert.True(missingScanTimer.Elapsed < TimeSpan.FromSeconds(2),
                 $"Starting the missing-art scan blocked the UI thread for {missingScanTimer.Elapsed}.");
 
-            FlaUI.Core.AutomationElements.Window? missingArtworkDialog = null;
-            Assert.True(WaitUntil(() =>
-            {
-                missingArtworkDialog = application.GetAllTopLevelWindows(automation)
-                    .FirstOrDefault(candidate => candidate.Name == "Missing Artwork Report");
-                return missingArtworkDialog is not null;
-            }, TimeSpan.FromSeconds(30)), "Missing Artwork Report did not appear after the background scan.");
+            var desktop = automation.GetDesktop();
+            bool reportFound = WaitUntil(() =>
+                desktop.FindFirstChild(cf => cf.ByName("Missing Artwork Report").And(cf.ByControlType(ControlType.Window))) is not null,
+                TimeSpan.FromSeconds(30));
 
+            if (!reportFound)
+            {
+                string visibleWindows = string.Join(", ",
+                    desktop.FindAllChildren(cf => cf.ByControlType(ControlType.Window))
+                        .Select(candidate => candidate.Name)
+                        .Where(name => !string.IsNullOrWhiteSpace(name)));
+                Assert.Fail($"Missing Artwork Report did not appear after the background scan. Desktop windows: {visibleWindows}");
+            }
+
+            var missingArtworkDialog = desktop.FindFirstChild(
+                cf => cf.ByName("Missing Artwork Report").And(cf.ByControlType(ControlType.Window)));
+            Assert.NotNull(missingArtworkDialog);
             var closeMissingReport = missingArtworkDialog!.FindFirstDescendant(cf =>
                 cf.ByName("Close").And(cf.ByControlType(ControlType.Button)));
             Assert.NotNull(closeMissingReport);
