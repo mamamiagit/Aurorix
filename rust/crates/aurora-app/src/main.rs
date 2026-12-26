@@ -163,7 +163,7 @@ impl ImageCompression {
     }
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum AppTab {
     #[default]
     Assets,
