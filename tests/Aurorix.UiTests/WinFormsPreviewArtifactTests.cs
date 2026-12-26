@@ -78,6 +78,13 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(300);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "02-advanced-light.png"));
 
+            var metadataTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Metadata").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Metadata tab was not found in light mode.");
+            metadataTab.Click();
+            Thread.Sleep(250);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "03-metadata-light.png"));
+
             var viewMenu = window.FindFirstDescendant(cf =>
                 cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
                 ?? throw new InvalidOperationException("View menu was not found.");
@@ -102,6 +109,13 @@ public sealed class WinFormsPreviewArtifactTests
             advancedTab.Click();
             Thread.Sleep(300);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "04-advanced-dark.png"));
+
+            metadataTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Metadata").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Metadata tab was not found in dark mode.");
+            metadataTab.Click();
+            Thread.Sleep(250);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "05-metadata-dark.png"));
 
             viewMenu = window.FindFirstDescendant(cf =>
                 cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
