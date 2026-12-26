@@ -1105,6 +1105,7 @@ impl AuroraApp {
 
         let canonical_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         self.cancel_current_online_request();
+        self.cancel_game_data_name_lookup();
         self.asset = Some(asset);
         self.asset_path = Some(canonical_path.clone());
         self.asset_saved_path = Some(canonical_path);
