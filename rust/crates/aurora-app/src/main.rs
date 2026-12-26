@@ -131,6 +131,7 @@ struct AuroraApp {
     game_data_lookup_remaining: usize,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
+    asset_saved_path: Option<PathBuf>,
     asset_dirty: bool,
     asset_generation: u64,
     selected_slot: usize,
@@ -644,9 +645,25 @@ impl AuroraApp {
     }
 
     fn discard_database_table_edits(&mut self) {
-        self.table_page = self.original_table_page.clone();
-        self.db_status =
-            "Unsaved database table edits were discarded. The original rows were restored.".into();
+        if let Some(database) = &self.database {
+            match database.page(&self.selected_table, 100, self.table_offset) {
+                Ok(page) => {
+                    self.original_table_page = Some(page.clone());
+                    self.table_page = Some(page);
+                    self.db_status =
+                        "Unsaved database table edits were discarded. The current database rows were reloaded.".into();
+                }
+                Err(error) => {
+                    self.table_page = self.original_table_page.clone();
+                    self.db_status = format!(
+                        "Unsaved database table edits were discarded, but the page could not be reloaded: {error}"
+                    );
+                }
+            }
+        } else {
+            self.table_page = self.original_table_page.clone();
+            self.db_status = "Unsaved database table edits were discarded.".into();
+        }
     }
 
     fn save_metadata_edits(&mut self) -> bool {
@@ -743,7 +760,11 @@ impl AuroraApp {
         if !self.asset_dirty {
             return true;
         }
-        let Some(path) = self.asset_path.clone() else {
+        let Some(path) = self
+            .asset_saved_path
+            .clone()
+            .or_else(|| self.asset_path.clone())
+        else {
             self.status = "The original asset path is unavailable. The edits were kept.".into();
             return false;
         };
@@ -792,6 +813,15 @@ impl AuroraApp {
     /// Gathers every decision before saving or discarding anything. This prevents a
     /// Cancel on the second prompt from silently discarding state accepted by the first.
     fn resolve_pending_changes(&mut self, ctx: &egui::Context, context: &str) -> bool {
+        if self.metadata_batch_busy {
+            if let Some(cancel) = &self.online_cancel {
+                cancel.store(true, Ordering::Release);
+            }
+            self.metadata_batch_status =
+                "Cancellation requested. Wait for the batch operation to finish before navigating or closing.".into();
+            return false;
+        }
+
         let database_decision = if self.table_has_unsaved_edits() {
             Some(Self::prompt_unsaved_change(
                 "Unsaved database changes",
@@ -822,6 +852,22 @@ impl AuroraApp {
             return false;
         }
 
+        let batch_decision = if !self.metadata_batch_preview.is_empty() {
+            Some(Self::prompt_unsaved_change(
+                "Unapplied batch metadata preview",
+                &format!(
+                    "Apply the {} reviewed batch metadata title(s) before {context}? Choose No to discard the preview, or Cancel to stay here.",
+                    self.metadata_batch_preview.len()
+                ),
+            ))
+        } else {
+            None
+        };
+        if batch_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.metadata_batch_status = "Navigation cancelled. The batch preview was kept.".into();
+            return false;
+        }
+
         let asset_decision = if self.asset_dirty {
             Some(Self::prompt_unsaved_change(
                 "Unsaved asset changes",
@@ -834,6 +880,15 @@ impl AuroraApp {
         };
         if asset_decision == Some(UnsavedChangeDecision::Cancel) {
             self.status = "Navigation cancelled. Your asset edits were kept.".into();
+            return false;
+        }
+
+        // A batch apply is asynchronous and must finish before navigation. Starting it is
+        // equivalent to choosing Save, but the current view remains open until the report arrives.
+        if batch_decision == Some(UnsavedChangeDecision::Save) {
+            self.start_metadata_batch_apply();
+            self.metadata_batch_status =
+                "Batch apply started. Navigation will be available after its per-title results are reported.".into();
             return false;
         }
 
@@ -854,6 +909,10 @@ impl AuroraApp {
         }
         if metadata_decision == Some(UnsavedChangeDecision::Discard) {
             self.discard_metadata_edits();
+        }
+        if batch_decision == Some(UnsavedChangeDecision::Discard) {
+            self.metadata_batch_preview.clear();
+            self.metadata_batch_status = "The unapplied batch preview was discarded.".into();
         }
         if asset_decision == Some(UnsavedChangeDecision::Discard)
             && !self.discard_asset_changes(ctx)
@@ -884,8 +943,10 @@ impl AuroraApp {
             return;
         }
 
+        let canonical_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         self.asset = Some(asset);
-        self.asset_path = Some(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
+        self.asset_path = Some(canonical_path.clone());
+        self.asset_saved_path = Some(canonical_path);
         self.asset_dirty = false;
         self.asset_generation = self.asset_generation.wrapping_add(1);
         self.status = format!("Loaded {}", path.display());
@@ -934,6 +995,7 @@ impl AuroraApp {
             Ok(()) => match replace_file(&temp, &path) {
                 Ok(()) => {
                     self.asset_dirty = false;
+                    self.asset_saved_path = Some(path.clone());
                     self.status = format!("Saved {}", path.display());
                     true
                 }
