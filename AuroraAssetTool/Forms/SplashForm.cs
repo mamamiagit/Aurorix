@@ -25,90 +25,122 @@ public sealed class SplashForm : Form
     private static readonly Color DarkBack = Color.FromArgb(16, 16, 18);
     private static readonly Color DarkFore = Color.Gainsboro;
 
-    public SplashForm(bool darkMode = false)
+    public SplashForm(bool darkMode = false, bool skipConnectivityCheck = false)
     {
         _darkMode = darkMode;
 
         Text = "Aurorix";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96F, 96F);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
         MinimizeBox = false;
-        Width = 480;
-        Height = 300;
-        BackColor = _darkMode ? DarkBack : Color.White;
+        ClientSize = new Size(520, 310);
+        BackColor = _darkMode ? DarkBack : SystemColors.Control;
 
         BuildLayout();
-        Shown += async (_, _) => await CheckConnectivityAsync();
+        if (skipConnectivityCheck)
+        {
+            _statusLabel.Text = "Ready. Online Asset search requires an internet connection.";
+            _progressBar.Style = ProgressBarStyle.Blocks;
+            _progressBar.Value = 100;
+            _continueButton.Enabled = true;
+        }
+        else
+        {
+            Shown += async (_, _) => await CheckConnectivityAsync();
+        }
     }
 
     private void BuildLayout()
     {
-        Color fore = _darkMode ? DarkFore : Color.Black;
+        Color fore = _darkMode ? DarkFore : SystemColors.ControlText;
+        Color back = _darkMode ? DarkBack : SystemColors.Control;
+        Color border = _darkMode ? Color.FromArgb(60, 60, 66) : SystemColors.ControlDark;
 
-        var title = new Label
+        var root = new TableLayoutPanel
         {
-            Text = "Aurorix",
-            Font = new Font("Segoe UI", 20, FontStyle.Bold),
-            ForeColor = fore,
-            AutoSize = true,
-            Location = new Point(30, 30),
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
+            Padding = new Padding(28, 24, 28, 20), Margin = Padding.Empty, BackColor = back,
         };
-        Controls.Add(title);
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        var subtitle = new Label
+        root.Controls.Add(new Label
+        {
+            Text = "Aurorix", Name = "SplashTitle",
+            Font = new Font("Segoe UI", 20, FontStyle.Bold),
+            ForeColor = fore, AutoSize = true, Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty,
+        }, 0, 0);
+
+        root.Controls.Add(new Label
         {
             Text = "Cover Art, Backgrounds, Icons, Banners, and Screenshots - All In One Place.",
-            Font = new Font("Segoe UI", 9),
-            ForeColor = fore,
-            AutoSize = true,
-            Location = new Point(32, 80),
-        };
-        Controls.Add(subtitle);
+            Font = new Font("Segoe UI", 9), ForeColor = fore, AutoSize = true,
+            MaximumSize = new Size(460, 0), Dock = DockStyle.Fill,
+            Margin = new Padding(2, 3, 2, 0),
+        }, 0, 1);
 
-        _statusLabel.Text = "Checking Network Connectivity...";
+        var statusHost = new Panel { Dock = DockStyle.Fill, BackColor = back, Margin = Padding.Empty };
+        _statusLabel.Name = "SplashStatus";
+        _statusLabel.Text = "Checking network connectivity...";
         _statusLabel.ForeColor = fore;
         _statusLabel.AutoSize = true;
-        _statusLabel.Location = new Point(32, 150);
-        Controls.Add(_statusLabel);
+        _statusLabel.Location = new Point(2, 8);
+        statusHost.Controls.Add(_statusLabel);
+        root.Controls.Add(statusHost, 0, 2);
 
+        _progressBar.Name = "SplashProgress";
         _progressBar.DarkMode = _darkMode;
         _progressBar.Style = ProgressBarStyle.Marquee;
         _progressBar.MarqueeAnimationSpeed = 30;
-        _progressBar.Location = new Point(32, 175);
-        _progressBar.Width = 416;
-        Controls.Add(_progressBar);
+        _progressBar.Dock = DockStyle.Fill;
+        _progressBar.Margin = new Padding(0, 2, 0, 2);
+        root.Controls.Add(_progressBar, 0, 3);
 
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false, AutoSize = false, BackColor = back,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+        };
+
+        foreach (Button button in new[] { _retryButton, _continueButton, _exitButton })
+        {
+            button.AutoSize = false;
+            button.Size = new Size(86, 30);
+            button.Margin = new Padding(5, 6, 0, 0);
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = border;
+            button.BackColor = _darkMode ? Color.FromArgb(28, 28, 32) : SystemColors.Control;
+            button.ForeColor = fore;
+        }
+
+        _retryButton.Name = "SplashRetry";
         _retryButton.Text = "Retry";
-        _retryButton.Location = new Point(32, 220);
-        _retryButton.Width = 80;
         _retryButton.Visible = false;
         _retryButton.Click += async (_, _) => await CheckConnectivityAsync();
-        Controls.Add(_retryButton);
 
+        _continueButton.Name = "SplashContinue";
         _continueButton.Text = "Continue";
-        _continueButton.Location = new Point(288, 220);
-        _continueButton.Width = 80;
         _continueButton.Enabled = false;
         _continueButton.Click += (_, _) => { Continue = true; Close(); };
-        Controls.Add(_continueButton);
 
+        _exitButton.Name = "SplashExit";
         _exitButton.Text = "Exit";
-        _exitButton.Location = new Point(374, 220);
-        _exitButton.Width = 74;
         _exitButton.Click += (_, _) => { Continue = false; Close(); };
-        Controls.Add(_exitButton);
 
-        if (_darkMode)
-        {
-            foreach (var button in new[] { _retryButton, _continueButton, _exitButton })
-            {
-                button.BackColor = DarkBack;
-                button.ForeColor = DarkFore;
-                button.FlatStyle = FlatStyle.Flat;
-                button.FlatAppearance.BorderColor = Color.FromArgb(60, 60, 66);
-            }
-        }
+        buttons.Controls.Add(_exitButton);
+        buttons.Controls.Add(_continueButton);
+        buttons.Controls.Add(_retryButton);
+        root.Controls.Add(buttons, 0, 4);
+        Controls.Add(root);
     }
 
     private async Task CheckConnectivityAsync()
