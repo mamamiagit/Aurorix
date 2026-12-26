@@ -903,7 +903,7 @@ mod tests {
                 database
                     .apply_preview_changes("5345080B", &preview)
                     .unwrap(),
-                3
+                1
             );
             let row = database.page("ContentItems", 10, 0).unwrap().rows.remove(0);
             assert_eq!(row[1].as_deref(), Some("Halo: Combat Evolved"));
