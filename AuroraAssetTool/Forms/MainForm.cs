@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -57,6 +58,8 @@ public sealed partial class MainForm : Form
         _useCompression = settings.UseCompression;
 
         Text = "Aurorix";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96F, 96F);
         Width = 920;
         Height = 700;
         MinimumSize = new Size(820, 580);
@@ -137,7 +140,13 @@ public sealed partial class MainForm : Form
             CanOverflow = true,
         };
 
-        void AddButton(string name, string tooltip, AurorixIcon icon, EventHandler action)
+        void AddButton(
+            string name,
+            string tooltip,
+            AurorixIcon icon,
+            EventHandler action,
+            ToolStripItemAlignment alignment = ToolStripItemAlignment.Left,
+            string? actionUrl = null)
         {
             Bitmap image = AurorixIcons.CreateBitmap(icon, 20, GetIconForeground());
             _toolbarBitmaps.Add(image);
@@ -145,7 +154,9 @@ public sealed partial class MainForm : Form
             {
                 Name = name,
                 AccessibleName = tooltip,
+                AccessibleDescription = actionUrl ?? tooltip,
                 ToolTipText = tooltip,
+                Alignment = alignment,
                 DisplayStyle = ToolStripItemDisplayStyle.Image,
                 Image = image,
                 ImageScaling = ToolStripItemImageScaling.None,
@@ -177,24 +188,35 @@ public sealed partial class MainForm : Form
             if (dialog.ShowDialog() == DialogResult.OK)
                 _gameDataPathBox.Text = dialog.SelectedPath;
         });
-        AddButton("ToolbarScanGames", "Scan GameData for games", AurorixIcon.GameLibrary, async (_, _) => await ScanGamesAsync());
-        AddButton("ToolbarCheckArtwork", "Check missing artwork", AurorixIcon.Warning, (_, _) => CheckMissingArtwork());
+        AddButton("ToolbarScanGames", "Scan GameData for games", AurorixIcon.Search, async (_, _) => await ScanGamesAsync());
+        AddButton("ToolbarCheckArtwork", "Check missing artwork", AurorixIcon.Warning, async (_, _) => await CheckMissingArtworkAsync());
         AddButton("ToolbarBatchDownload", "Batch download all artwork", AurorixIcon.Download, async (_, _) => await BatchDownloadAllArtworkAsync());
         toolbar.Items.Add(new ToolStripSeparator());
         AddButton("ToolbarLoadCover", "Load cover asset", AurorixIcon.CoverArt, (_, _) => LoadCoverAsset());
         AddButton("ToolbarLoadBackground", "Load background asset", AurorixIcon.Preview, (_, _) => LoadBackgroundAsset());
-        AddButton("ToolbarLoadIconBanner", "Load icon and banner assets", AurorixIcon.GameLibrary, (_, _) => LoadIconBannerAsset());
+        AddButton("ToolbarLoadIconBanner", "Load icon and banner assets", AurorixIcon.IconBanner, (_, _) => LoadIconBannerAsset());
         AddButton("ToolbarLoadScreenshots", "Load screenshot assets", AurorixIcon.Screenshot, (_, _) => LoadScreenshotsAsset());
+
+        toolbar.Items.Add(new ToolStripSeparator { Name = "ToolbarCommunitySeparator", Alignment = ToolStripItemAlignment.Right });
+        AddButton("ToolbarGitHub", "Open Aurorix GitHub repository", AurorixIcon.GitHub,
+            (_, _) => OpenExternalUrl("https://github.com/mamamiagit/Aurorix"),
+            ToolStripItemAlignment.Right, "https://github.com/mamamiagit/Aurorix");
+        AddButton("ToolbarCredits", "Open Aurorix credits", AurorixIcon.Information,
+            (_, _) => ShowCreditsDialog(), ToolStripItemAlignment.Right);
+        AddButton("ToolbarFeedback", "Send feedback or report an issue", AurorixIcon.Feedback,
+            (_, _) => OpenExternalUrl("https://github.com/mamamiagit/Aurorix/issues/new/choose"),
+            ToolStripItemAlignment.Right, "https://github.com/mamamiagit/Aurorix/issues/new/choose");
 
         return toolbar;
     }
 
     private void ApplyDesktopMetrics(Control.ControlCollection controls)
     {
-        const int inputHeight = 26;
+        // Extra vertical room prevents Segoe UI glyphs from clipping in native single-line inputs.
+        int inputHeight = Math.Max(28, Font.Height + 10);
         const int buttonHeight = 30;
-        var inputMargin = new Padding(3, 2, 3, 2);
-        var buttonMargin = new Padding(3, 2, 3, 2);
+        var inputMargin = new Padding(3, 1, 3, 1);
+        var buttonMargin = new Padding(3, 1, 3, 1);
 
         foreach (Control control in controls)
         {
@@ -413,6 +435,34 @@ public sealed partial class MainForm : Form
         ? AurorixThemeColors.SelectedIcon
         : AurorixThemeColors.DefaultIcon(_darkMode);
 
+    private void SetToolbarButtonEnabled(string name, bool enabled)
+    {
+        ToolStripItem? item = _mainToolbar?.Items.Cast<ToolStripItem>()
+            .FirstOrDefault(candidate => candidate.Name.Equals(name, StringComparison.Ordinal));
+        if (item is not null)
+            item.Enabled = enabled;
+    }
+
+    private void OpenExternalUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                $"Could not open the requested page.\r\n\r\n{ex.Message}",
+                "Open link failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ShowCreditsDialog()
+    {
+        using var dialog = new CreditsForm(_darkMode);
+        dialog.ShowDialog(this);
+    }
+
     private void RefreshTabIcons() => _tabs.Invalidate();
 
     private void RefreshIconImages()
@@ -517,7 +567,11 @@ public sealed partial class MainForm : Form
             ? new ToolStripProfessionalRenderer(new DarkMenuColorTable())
             : new ToolStripProfessionalRenderer();
         if (MainMenuStrip is not null)
+        {
+            MainMenuStrip.BackColor = back;
+            MainMenuStrip.ForeColor = fore;
             ApplyThemeToToolStripItems(MainMenuStrip.Items, fore);
+        }
 
         _tabs.DarkMode = _darkMode;
         RefreshIconImages();
@@ -525,7 +579,7 @@ public sealed partial class MainForm : Form
 
         if (_mainToolbar is not null)
         {
-            _mainToolbar.BackColor = headerBack;
+            _mainToolbar.BackColor = back;
             _mainToolbar.ForeColor = fore;
             _mainToolbar.Renderer = new ToolStripProfessionalRenderer(
                 _darkMode ? new DarkMenuColorTable() : new ProfessionalColorTable());
@@ -789,7 +843,7 @@ public sealed partial class MainForm : Form
         public override Color MenuItemPressedGradientBegin => Selected;
         public override Color MenuItemPressedGradientMiddle => BackLight;
         public override Color MenuItemPressedGradientEnd => Selected;
-        public override Color ToolStripBorder => Border;
+        public override Color ToolStripBorder => Back;
         public override Color SeparatorDark => Border;
         public override Color SeparatorLight => BackLight;
         public override Color ButtonSelectedHighlight => Selected;
