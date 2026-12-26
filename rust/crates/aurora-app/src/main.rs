@@ -506,7 +506,7 @@ impl AuroraApp {
     }
 
     fn multi_install_artwork_dialog(&mut self, ctx: &egui::Context) {
-        let Some(plan) = self.game_data_artwork_pending.clone() else {
+        let Some(mut plan) = self.game_data_artwork_pending.clone() else {
             return;
         };
         let mut apply = false;
@@ -522,7 +522,8 @@ impl AuroraApp {
                 ));
                 ui.separator();
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                    for target in &plan.targets {
+                    for target in &mut plan.targets {
+                        ui.checkbox(&mut target.selected, "Include");
                         let occupied = if target.occupied_slots.is_empty() {
                             "selected slot is empty".to_string()
                         } else {
@@ -541,7 +542,13 @@ impl AuroraApp {
                     if ui.button("Cancel").clicked() {
                         dismiss = true;
                     }
-                    if ui.button("Apply to all installs").clicked() {
+                    if ui
+                        .add_enabled(
+                            plan.targets.iter().any(|target| target.selected),
+                            egui::Button::new("Apply to selected installs"),
+                        )
+                        .clicked()
+                    {
                         apply = true;
                     }
                 });
@@ -550,8 +557,11 @@ impl AuroraApp {
             self.game_data_artwork_pending = None;
             self.game_data_artwork_status =
                 "Artwork update cancelled. No files were changed.".into();
-        } else if apply {
-            self.start_multi_install_artwork();
+        } else {
+            self.game_data_artwork_pending = Some(plan);
+            if apply {
+                self.start_multi_install_artwork();
+            }
         }
     }
 
