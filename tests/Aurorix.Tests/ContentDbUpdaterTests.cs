@@ -91,6 +91,17 @@ public sealed class ContentDbUpdaterTests
             int updated = ContentDbUpdater.ApplyBatch(path, items);
 
             Assert.Equal(3, updated);
+            string baseName = Path.GetFileNameWithoutExtension(path);
+            string[] backups = Directory.GetFiles(Path.GetDirectoryName(path)!, $"{baseName}.backup-*.db");
+            Assert.Single(backups);
+            using (var backupConnection = new SqliteConnection($"Data Source={backups[0]};Pooling=False"))
+            {
+                backupConnection.Open();
+                using var backupCommand = backupConnection.CreateCommand();
+                backupCommand.CommandText = "SELECT COUNT(*) FROM (SELECT TitleName FROM ContentItems UNION ALL SELECT TitleName FROM DvdCache) WHERE TitleName LIKE 'Old %'";
+                Assert.Equal(3L, (long)backupCommand.ExecuteScalar()!);
+            }
+
             using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
             connection.Open();
             using var command = connection.CreateCommand();
