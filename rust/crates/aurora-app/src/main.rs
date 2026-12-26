@@ -57,6 +57,8 @@ struct MetadataBatchLookupSummary {
     live_rated: usize,
     original_errors: usize,
     xbox360_errors: usize,
+    lookup_error_games: usize,
+    unresolved_error_games: usize,
     not_found: usize,
 }
 
@@ -814,9 +816,15 @@ impl AuroraApp {
                 }
                 summary.original_errors += usize::from(record.original_error);
                 summary.xbox360_errors += usize::from(record.xbox360_error);
+                let lookup_failed = record.original_error || record.xbox360_error;
+                summary.lookup_error_games += usize::from(lookup_failed);
 
                 if record.original.is_none() && record.xbox360.is_none() {
-                    summary.not_found += 1;
+                    if lookup_failed {
+                        summary.unresolved_error_games += 1;
+                    } else {
+                        summary.not_found += 1;
+                    }
                     continue;
                 }
                 let metadata = aurora_core::original_xbox::merge_metadata(
@@ -1048,13 +1056,14 @@ impl AuroraApp {
                 self.metadata_batch_results.clear();
                 self.metadata_batch_summary = Some(summary.clone());
                 self.metadata_batch_status = format!(
-                    "Lookup complete: {} titles scanned, {} Original Xbox matches, {} x360db-only matches, {} supplemented, {} with LiveRating, {} not found. Original Xbox errors: {}. x360db errors: {}.",
+                    "Lookup complete: {} titles scanned, {} Original Xbox matches, {} x360db-only matches, {} supplemented, {} with LiveRating, {} not found, {} unresolved with provider errors. Original Xbox errors: {}. x360db errors: {}.",
                     summary.total,
                     summary.original_found,
                     summary.xbox360_only,
                     summary.xbox360_supplemented,
                     summary.live_rated,
                     summary.not_found,
+                    summary.unresolved_error_games,
                     summary.original_errors,
                     summary.xbox360_errors
                 );
@@ -1166,12 +1175,16 @@ impl AuroraApp {
                 }
             }
             Ok(Err(error)) => {
-                self.online_status = error;
+                self.online_status = error.clone();
+                self.metadata_batch_status = error;
+                self.metadata_batch_busy = false;
                 self.online_rx = None;
                 self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.online_status = "Online request stopped unexpectedly.".into();
+                self.metadata_batch_status = self.online_status.clone();
+                self.metadata_batch_busy = false;
                 self.online_rx = None;
                 self.online_cancel = None;
             }
@@ -1507,9 +1520,10 @@ impl AuroraApp {
                 ui.checkbox(&mut selection.developer, "Developer");
                 ui.checkbox(&mut selection.release_date, "Release date");
                 ui.checkbox(&mut selection.live_rating, "Live rating");
+                let mut live_raters_unavailable = false;
                 ui.add_enabled(
                     false,
-                    egui::Checkbox::new(&mut false, "Live raters unavailable"),
+                    egui::Checkbox::new(&mut live_raters_unavailable, "Live raters unavailable"),
                 );
             });
             selection.live_raters = false;
