@@ -19,7 +19,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
 | Persistent application settings | Complete | Partial | Persist preferences safely and protect credentials with platform-appropriate secure storage. |
 | Unsaved-change protection | Complete | Partial | Cover asset, database, and application close/navigation transitions. |
-| Error reporting and cancellation | Complete | Partial | #177 adds bounded GET retries, Retry-After handling, strict HTTPS/loopback URL validation, response byte caps, finite timeouts, and cancellation-aware backoff/provider workers. Blocking HTTP cannot interrupt an in-flight socket immediately. |
+| Error reporting and cancellation | Complete | Partial | #177 adds bounded GET retries, Retry-After delta-seconds and HTTP-date handling, strict HTTPS/loopback URL validation, response byte caps, finite timeouts, and cancellation-aware backoff/provider workers. Blocking HTTP cannot interrupt an in-flight socket immediately. |
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
 | Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
