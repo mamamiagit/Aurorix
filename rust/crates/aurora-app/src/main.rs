@@ -2801,3 +2801,7 @@ mod ui_automation_tests {
         assert!(harness.app.preview.is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "ui_automation_tests.rs"]
+mod ui_automation_integration_tests;
