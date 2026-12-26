@@ -18,6 +18,10 @@ internal sealed class GameSelectorComboBox : ComboBox
 {
     private readonly Dictionary<string, Bitmap> _images = new(StringComparer.OrdinalIgnoreCase);
 
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool DarkMode { get; set; }
+
     public GameSelectorComboBox()
     {
         DrawMode = DrawMode.OwnerDrawFixed;
@@ -48,10 +52,19 @@ internal sealed class GameSelectorComboBox : ComboBox
 
     private void DrawGameItem(object? sender, DrawItemEventArgs e)
     {
-        e.DrawBackground();
+        bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+        Color background = selected
+            ? (DarkMode ? Color.FromArgb(34, 79, 116) : SystemColors.Highlight)
+            : (DarkMode ? Color.FromArgb(26, 26, 30) : SystemColors.Window);
+        Color foreground = selected
+            ? Color.White
+            : (DarkMode ? Color.Gainsboro : SystemColors.WindowText);
+        using (var brush = new SolidBrush(background))
+            e.Graphics.FillRectangle(brush, e.Bounds);
+
         if (e.Index < 0 || e.Index >= Items.Count)
         {
-            e.DrawFocusRectangle();
+            DrawFocus(e, foreground, background);
             return;
         }
 
@@ -80,10 +93,28 @@ internal sealed class GameSelectorComboBox : ComboBox
             title,
             Font,
             textBounds,
-            e.ForeColor,
+            foreground,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        e.DrawFocusRectangle();
+        DrawFocus(e, foreground, background);
+    }
+
+    private void DrawFocus(DrawItemEventArgs e, Color foreground, Color background)
+    {
+        if ((e.State & DrawItemState.Focus) != DrawItemState.Focus)
+            return;
+
+        if (!DarkMode)
+        {
+            ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds, foreground, background);
+            return;
+        }
+
+        Rectangle bounds = e.Bounds;
+        bounds.Width = Math.Max(0, bounds.Width - 2);
+        bounds.Height = Math.Max(0, bounds.Height - 2);
+        using var pen = new Pen(Color.FromArgb(105, 165, 225)) { DashStyle = DashStyle.Dot };
+        e.Graphics.DrawRectangle(pen, bounds);
     }
 
     private static void DrawFallbackIcon(Graphics graphics, Rectangle bounds)
