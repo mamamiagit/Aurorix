@@ -59,6 +59,13 @@ public sealed class SqliteTableEditorTests : IDisposable
             Assert.Equal(1, editor.SaveChanges(table));
             Assert.NotNull(editor.LastBackupPath);
             Assert.True(File.Exists(editor.LastBackupPath));
+            using (var backup = new SqliteConnection($"Data Source={editor.LastBackupPath};Pooling=False"))
+            {
+                backup.Open();
+                using var backupCommand = backup.CreateCommand();
+                backupCommand.CommandText = """SELECT "Display""Name" FROM "Game""Library" """;
+                Assert.Equal("Old title", backupCommand.ExecuteScalar());
+            }
             _backupFiles.Add(editor.LastBackupPath!);
         }
 
