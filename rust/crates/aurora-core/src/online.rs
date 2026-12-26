@@ -41,6 +41,7 @@ pub struct GameInfo {
     pub developer: Option<String>,
     pub publisher: Option<String>,
     pub release_date: Option<String>,
+    pub user_rating: Option<String>,
     pub genre: Vec<String>,
     pub background_url: Option<String>,
     pub banner_url: Option<String>,
@@ -224,6 +225,10 @@ impl X360DbClient {
                 .get("release_date")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            user_rating: json
+                .get("user_rating")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             genre,
             background_url: art("background"),
             banner_url: art("banner"),
@@ -313,6 +318,7 @@ fn is_valid_x360db_metadata(json: &Value) -> bool {
         && valid_text("developer")
         && valid_text("publisher")
         && valid_text("release_date")
+        && valid_text("user_rating")
         && json.get("genre").is_none_or(|value| {
             value.is_null()
                 || value
@@ -933,11 +939,12 @@ impl XboxUnityClient {
 /// IGDB screenshot search. Requires a Twitch application Client ID and Client Secret.
 fn build_twitch_token_request(
     client: &Client,
+    token_url: &reqwest::Url,
     client_id: &str,
     client_secret: &str,
 ) -> Result<reqwest::blocking::Request> {
     client
-        .post("https://id.twitch.tv/oauth2/token")
+        .post(token_url.clone())
         .form(&[
             ("client_id", client_id),
             ("client_secret", client_secret),
@@ -945,6 +952,24 @@ fn build_twitch_token_request(
         ])
         .build()
         .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))
+}
+
+fn parse_igdb_endpoint(value: &str, label: &str) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(value)
+        .map_err(|error| AssetError::Online(format!("invalid IGDB {label} URL: {error}")))?;
+    let Some(host) = url.host_str() else {
+        return Err(AssetError::Online(format!("IGDB {label} URL has no host")));
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || (url.port().is_some() && !is_loopback_host(host))
+    {
+        return Err(AssetError::Online(format!(
+            "IGDB {label} URL must be HTTP(S), contain no credentials, and use only the default port outside loopback tests"
+        )));
+    }
+    Ok(url)
 }
 
 fn normalize_igdb_search_name(game_name: &str) -> String {
@@ -962,6 +987,13 @@ fn normalize_igdb_search_name(game_name: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn valid_igdb_image_component(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 fn build_igdb_search_query(game_name: &str, max_results: usize) -> Result<String> {
@@ -984,28 +1016,56 @@ pub struct IgdbClient {
     http: Client,
     client_id: String,
     client_secret: String,
+    token_url: reqwest::Url,
+    games_url: reqwest::Url,
+    image_base_url: reqwest::Url,
     token: Option<(String, std::time::Instant)>,
 }
 
 impl IgdbClient {
     pub fn new(client_id: impl Into<String>, client_secret: impl Into<String>) -> Result<Self> {
-        let client_id = client_id.into();
-        let client_secret = client_secret.into();
+        Self::with_endpoints(
+            client_id.into(),
+            client_secret.into(),
+            "https://id.twitch.tv/oauth2/token".into(),
+            "https://api.igdb.com/v4/games".into(),
+            "https://images.igdb.com/igdb/image/upload/".into(),
+            Duration::from_secs(20),
+        )
+    }
+
+    fn with_endpoints(
+        client_id: String,
+        client_secret: String,
+        token_url: String,
+        games_url: String,
+        image_base_url: String,
+        timeout: Duration,
+    ) -> Result<Self> {
         if client_id.trim().is_empty() || client_secret.trim().is_empty() {
             return Err(AssetError::Online(
                 "IGDB requires a Twitch Client ID and Client Secret".into(),
             ));
         }
+        let token_url = parse_igdb_endpoint(&token_url, "token")?;
+        let games_url = parse_igdb_endpoint(&games_url, "games")?;
+        let mut image_base_url = parse_igdb_endpoint(&image_base_url, "image")?;
+        if !image_base_url.path().ends_with('/') {
+            image_base_url.set_path(&format!("{}/", image_base_url.path()));
+        }
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(20))
+            .timeout(timeout)
             .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
-            .map_err(|e| AssetError::Online(e.to_string()))?;
+            .map_err(|error| AssetError::Online(error.to_string()))?;
         Ok(Self {
             http,
             client_id,
             client_secret,
+            token_url,
+            games_url,
+            image_base_url,
             token: None,
         })
     }
@@ -1016,11 +1076,16 @@ impl IgdbClient {
                 return Ok(token.clone());
             }
         }
-        let request = build_twitch_token_request(&self.http, &self.client_id, &self.client_secret)?;
+        let request = build_twitch_token_request(
+            &self.http,
+            &self.token_url,
+            &self.client_id,
+            &self.client_secret,
+        )?;
         let response = self
             .http
             .execute(request)
-            .map_err(|e| AssetError::Online(format!("Twitch token request failed: {e}")))?;
+            .map_err(|error| AssetError::Online(format!("Twitch token request failed: {error}")))?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "Twitch token request returned {}",
@@ -1028,8 +1093,9 @@ impl IgdbClient {
             )));
         }
         let bytes = response_bytes(response, MAX_TOKEN_RESPONSE_BYTES)?;
-        let json: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| AssetError::Online(format!("invalid Twitch token response: {e}")))?;
+        let json: Value = serde_json::from_slice(&bytes).map_err(|error| {
+            AssetError::Online(format!("invalid Twitch token response: {error}"))
+        })?;
         let token = json
             .get("access_token")
             .and_then(Value::as_str)
@@ -1060,13 +1126,13 @@ impl IgdbClient {
         let token = self.access_token()?;
         let response = self
             .http
-            .post("https://api.igdb.com/v4/games")
+            .post(self.games_url.clone())
             .header("Client-ID", &self.client_id)
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, "text/plain")
             .body(body)
             .send()
-            .map_err(|e| AssetError::Online(format!("IGDB search failed: {e}")))?;
+            .map_err(|error| AssetError::Online(format!("IGDB search failed: {error}")))?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "IGDB search returned {}",
@@ -1075,7 +1141,7 @@ impl IgdbClient {
         }
         let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
         let json: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| AssetError::Online(format!("invalid IGDB response: {e}")))?;
+            .map_err(|error| AssetError::Online(format!("invalid IGDB response: {error}")))?;
         Ok(Self::extract_exact_game_screenshots(
             &json,
             &normalized_name,
@@ -1111,6 +1177,7 @@ impl IgdbClient {
             .filter_map(|shot| {
                 shot.get("image_id")
                     .and_then(Value::as_str)
+                    .filter(|image_id| valid_igdb_image_component(image_id))
                     .map(str::to_owned)
             })
             .take(max_results)
@@ -1118,27 +1185,54 @@ impl IgdbClient {
     }
 
     pub fn download_screenshot(&self, image_id: &str) -> Result<Vec<u8>> {
-        if image_id.is_empty()
-            || !image_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
+        self.download_screenshot_with_size(image_id, "screenshot_huge")
+    }
+
+    /// Downloads an IGDB image using the requested IGDB size key (for example
+    /// `screenshot_huge`, `screenshot_big`, or `screenshot_med`).
+    pub fn download_screenshot_with_size(&self, image_id: &str, size: &str) -> Result<Vec<u8>> {
+        if !valid_igdb_image_component(image_id) {
             return Err(AssetError::Online("invalid IGDB image ID".into()));
         }
-        let url =
-            format!("https://images.igdb.com/igdb/image/upload/t_screenshot_huge/{image_id}.jpg");
-        let response = self
-            .http
-            .get(url)
-            .send()
-            .map_err(|e| AssetError::Online(format!("IGDB image download failed: {e}")))?;
+        if !valid_igdb_image_component(size) {
+            return Err(AssetError::Online("invalid IGDB image size".into()));
+        }
+        let url = self
+            .image_base_url
+            .join(&format!("t_{size}/{image_id}.jpg"))
+            .map_err(|error| AssetError::Online(format!("invalid IGDB image URL: {error}")))?;
+        let response =
+            self.http.get(url).send().map_err(|error| {
+                AssetError::Online(format!("IGDB image download failed: {error}"))
+            })?;
         if !response.status().is_success() {
             return Err(AssetError::Online(format!(
                 "IGDB image download returned {}",
                 response.status()
             )));
         }
-        response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES)
+        let media_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if !media_type.starts_with("image/") {
+            return Err(AssetError::Online(format!(
+                "IGDB image download returned unexpected content type '{media_type}'"
+            )));
+        }
+        let bytes = response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES)?;
+        if bytes.is_empty() {
+            return Err(AssetError::Online(
+                "IGDB image download returned an empty response".into(),
+            ));
+        }
+        Ok(bytes)
     }
 }
 
@@ -1185,12 +1279,40 @@ mod tests {
         let worker = thread::spawn(move || {
             for (status, content_type, body) in responses {
                 let (mut stream, _) = listener.accept().expect("accept provider request");
-                let mut request = [0_u8; 4096];
-                let count = stream.read(&mut request).expect("read provider request");
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                let mut expected_length = None;
+                loop {
+                    let count = stream.read(&mut buffer).expect("read provider request");
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if expected_length.is_none() {
+                        if let Some(header_end) =
+                            request.windows(4).position(|window| window == b"\r\n\r\n")
+                        {
+                            let headers = String::from_utf8_lossy(&request[..header_end]);
+                            let body_length = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    name.eq_ignore_ascii_case("content-length")
+                                        .then(|| value.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                                .unwrap_or(0);
+                            expected_length = Some(header_end + 4 + body_length);
+                        }
+                    }
+                    if expected_length.is_some_and(|length| request.len() >= length) {
+                        break;
+                    }
+                }
                 captured
                     .lock()
                     .expect("request mutex")
-                    .push(String::from_utf8_lossy(&request[..count]).to_string());
+                    .push(String::from_utf8_lossy(&request).to_string());
                 let reason = match status {
                     200 => "OK",
                     302 => "Found",
@@ -1224,6 +1346,118 @@ mod tests {
             let _ = stream.write_all(response.as_bytes());
         });
         (format!("http://{address}"), worker)
+    }
+
+    #[test]
+    fn x360db_maps_all_csharp_metadata_fields_including_user_rating() {
+        let body = r#"{
+            "title":{"full":"Halo 3"},
+            "description":{"full":"Humanity fights for survival."},
+            "genre":["Shooter","Action"],
+            "developer":"Bungie",
+            "publisher":"Microsoft",
+            "release_date":"2007-09-25",
+            "user_rating":"4.8",
+            "artwork":{
+                "background":"https://download.xbox.com/bg.jpg",
+                "banner":"https://download.xbox.com/banner.png",
+                "boxart":"https://download.xbox.com/boxart.jpg",
+                "icon":"https://download.xbox.com/icon.png"
+            }
+        }"#;
+        let (base, worker) = serve_json_response(body, None);
+        let client = X360DbClient::with_bases(base.clone(), base, Duration::from_secs(2))
+            .expect("create test client");
+
+        let info = client
+            .get_game_info("0x4d5307e6")
+            .unwrap()
+            .expect("game metadata");
+
+        assert_eq!(info.title_id, "4D5307E6");
+        assert_eq!(info.title.as_deref(), Some("Halo 3"));
+        assert_eq!(
+            info.description.as_deref(),
+            Some("Humanity fights for survival.")
+        );
+        assert_eq!(info.genre, vec!["Shooter", "Action"]);
+        assert_eq!(info.developer.as_deref(), Some("Bungie"));
+        assert_eq!(info.publisher.as_deref(), Some("Microsoft"));
+        assert_eq!(info.release_date.as_deref(), Some("2007-09-25"));
+        assert_eq!(info.user_rating.as_deref(), Some("4.8"));
+        assert_eq!(
+            info.background_url.as_deref(),
+            Some("https://download.xbox.com/bg.jpg")
+        );
+        assert_eq!(
+            info.banner_url.as_deref(),
+            Some("https://download.xbox.com/banner.png")
+        );
+        assert_eq!(
+            info.boxart_url.as_deref(),
+            Some("https://download.xbox.com/boxart.jpg")
+        );
+        assert_eq!(
+            info.icon_url.as_deref(),
+            Some("https://download.xbox.com/icon.png")
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn x360db_metadata_schema_rejects_wrong_user_rating_type() {
+        assert!(!is_valid_x360db_metadata(
+            &serde_json::json!({"user_rating": 4.8})
+        ));
+        assert!(is_valid_x360db_metadata(
+            &serde_json::json!({"user_rating": "4.8"})
+        ));
+    }
+
+    #[test]
+    fn igdb_screenshot_extraction_uses_first_exact_match_and_ignores_invalid_ids() {
+        let response = serde_json::json!([
+            {"name":"Halo 2 Multiplayer Map Pack","screenshots":[{"image_id":"wrong_game"}]},
+            {"name":"Halo 2","screenshots":[
+                {"image_id":"halo2_a"},
+                {"image_id":"../../secret"},
+                {"image_id":"halo2-b"}
+            ]},
+            {"name":"Halo 2","screenshots":[{"image_id":"alternate_edition"}]}
+        ]);
+
+        let results = IgdbClient::extract_exact_game_screenshots(&response, "Halo 2", 10);
+
+        assert_eq!(results, vec!["halo2_a".to_owned(), "halo2-b".to_owned()]);
+    }
+
+    #[test]
+    fn igdb_screenshot_extraction_returns_empty_for_no_result_or_malformed_shapes() {
+        assert!(
+            IgdbClient::extract_exact_game_screenshots(&serde_json::json!([]), "Halo 2", 10)
+                .is_empty()
+        );
+        assert!(IgdbClient::extract_exact_game_screenshots(
+            &serde_json::json!({"games":"not-an-array"}),
+            "Halo 2",
+            10
+        )
+        .is_empty());
+        assert!(IgdbClient::extract_exact_game_screenshots(
+            &serde_json::json!([{"name":"Halo 2","screenshots":"not-an-array"}]),
+            "Halo 2",
+            10
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn igdb_image_size_and_id_components_allow_only_safe_characters() {
+        assert!(valid_igdb_image_component("halo2-image_1"));
+        assert!(valid_igdb_image_component("screenshot_huge"));
+        for invalid in ["", "../secret", "size/large", "image?id=1", "with space"] {
+            assert!(!valid_igdb_image_component(invalid), "{invalid}");
+        }
     }
 
     #[test]
@@ -1314,8 +1548,10 @@ mod tests {
 
     #[test]
     fn twitch_client_secret_is_sent_in_the_post_body_not_the_url() {
-        let request = build_twitch_token_request(&Client::new(), "client-id", "client-secret")
-            .expect("build Twitch token request");
+        let token_url = reqwest::Url::parse("https://id.twitch.tv/oauth2/token").unwrap();
+        let request =
+            build_twitch_token_request(&Client::new(), &token_url, "client-id", "client-secret")
+                .expect("build Twitch token request");
 
         assert!(request.url().query().is_none());
         let body = request
@@ -1669,5 +1905,129 @@ mod tests {
     fn igdb_image_ids_reject_url_injection() {
         let client = IgdbClient::new("test-client", "test-secret").unwrap();
         assert!(client.download_screenshot("https://example.com").is_err());
+    }
+    fn igdb_test_client(base: &str) -> IgdbClient {
+        IgdbClient::with_endpoints(
+            "test-client".into(),
+            "test-secret".into(),
+            format!("{base}token"),
+            format!("{base}games"),
+            format!("{base}images/"),
+            Duration::from_secs(2),
+        )
+        .expect("create IGDB test client")
+    }
+
+    #[test]
+    fn igdb_client_uses_injected_token_search_and_image_endpoints() {
+        let token = br#"{"access_token":"test-token","expires_in":3600}"#.to_vec();
+        let games = br#"[{"name":"Halo 2","screenshots":[{"image_id":"halo2_1"}]}]"#.to_vec();
+        let (base, requests, worker) = serve_responses(vec![
+            (200, "application/json".into(), token),
+            (200, "application/json".into(), games),
+            (200, "image/jpeg".into(), vec![0xff, 0xd8, 0xff]),
+        ]);
+        let mut client = igdb_test_client(&base);
+
+        let screenshots = client.search_screenshots("Halo 2", 5).unwrap();
+        let image = client
+            .download_screenshot_with_size(&screenshots[0], "screenshot_big")
+            .unwrap();
+
+        assert_eq!(screenshots, vec!["halo2_1"]);
+        assert_eq!(image, vec![0xff, 0xd8, 0xff]);
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].starts_with("POST /token "));
+        assert!(requests[0].contains("client_id=test-client"));
+        assert!(requests[0].contains("client_secret=test-secret"));
+        assert!(requests[1].starts_with("POST /games "));
+        assert!(requests[1]
+            .to_ascii_lowercase()
+            .contains("client-id: test-client"));
+        assert!(requests[1]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-token"));
+        assert!(requests[1].contains("search \"Halo 2\""));
+        assert!(requests[2].starts_with("GET /images/t_screenshot_big/halo2_1.jpg "));
+        drop(requests);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn igdb_token_http_failure_is_reported_without_a_search_request() {
+        let (base, requests, worker) = serve_responses(vec![(
+            401,
+            "application/json".into(),
+            br#"{"error":"invalid client"}"#.to_vec(),
+        )]);
+        let mut client = igdb_test_client(&base);
+
+        let error = client.search_screenshots("Halo 2", 5).unwrap_err();
+
+        assert!(error
+            .to_string()
+            .contains("Twitch token request returned 401"));
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn igdb_search_http_failure_is_reported_after_token_acquisition() {
+        let (base, requests, worker) = serve_responses(vec![
+            (
+                200,
+                "application/json".into(),
+                br#"{"access_token":"test-token","expires_in":3600}"#.to_vec(),
+            ),
+            (503, "application/json".into(), b"unavailable".to_vec()),
+        ]);
+        let mut client = igdb_test_client(&base);
+
+        let error = client.search_screenshots("Halo 2", 5).unwrap_err();
+
+        assert!(error.to_string().contains("IGDB search returned 503"));
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn igdb_search_returns_empty_for_a_successful_no_results_payload() {
+        let (base, requests, worker) = serve_responses(vec![
+            (
+                200,
+                "application/json".into(),
+                br#"{"access_token":"test-token","expires_in":3600}"#.to_vec(),
+            ),
+            (200, "application/json".into(), b"[]".to_vec()),
+        ]);
+        let mut client = igdb_test_client(&base);
+
+        let screenshots = client.search_screenshots("Unknown game", 5).unwrap();
+
+        assert!(screenshots.is_empty());
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn igdb_image_download_rejects_non_image_and_empty_responses() {
+        let (base, _, worker) = serve_responses(vec![
+            (200, "text/html".into(), b"not an image".to_vec()),
+            (200, "image/png".into(), Vec::new()),
+        ]);
+        let client = igdb_test_client(&base);
+
+        let content_type_error = client
+            .download_screenshot_with_size("halo2_1", "screenshot_huge")
+            .unwrap_err();
+        let empty_error = client
+            .download_screenshot_with_size("halo2_1", "screenshot_big")
+            .unwrap_err();
+
+        assert!(content_type_error
+            .to_string()
+            .contains("unexpected content type"));
+        assert!(empty_error.to_string().contains("empty response"));
+        worker.join().unwrap();
     }
 }
