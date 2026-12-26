@@ -1245,6 +1245,9 @@ impl AuroraApp {
                     .iter()
                     .filter(|result| result.state == MetadataBatchApplyState::Cancelled)
                     .count();
+                let backup_failed = results
+                    .iter()
+                    .any(|result| result.message.contains("recovery backup failed"));
                 self.metadata_batch_results = results;
                 self.metadata_batch_preview.retain(|preview| {
                     self.metadata_batch_results.iter().any(|result| {
@@ -1258,9 +1261,7 @@ impl AuroraApp {
                 });
                 let backup_status = match backup_path {
                     Some(path) => format!(" Recovery backup: {}.", path.display()),
-                    None if results
-                        .iter()
-                        .any(|result| result.message.contains("recovery backup failed")) =>
+                    None if backup_failed =>
                     {
                         " Recovery backup failed, so no database writes were attempted.".into()
                     }
@@ -1947,7 +1948,10 @@ impl AuroraApp {
                         Err(error) => {
                             let backup_status = self.database.as_ref()
                                 .and_then(ContentDatabase::last_recovery_backup_path)
-                                .map_or_else(" No recovery backup was created.".to_owned(), |path| format!(" Recovery backup retained at {}.", path.display()));
+                                .map_or_else(
+                                    || " No recovery backup was created.".to_owned(),
+                                    |path| format!(" Recovery backup retained at {}.", path.display()),
+                                );
                             self.db_status = format!("Save failed.{backup_status} {error}");
                         }
                     }
@@ -2007,7 +2011,10 @@ impl AuroraApp {
                     Err(error) => {
                         let backup_status = self.database.as_ref()
                             .and_then(ContentDatabase::last_recovery_backup_path)
-                            .map_or_else(" No recovery backup was created.".to_owned(), |path| format!(" Recovery backup retained at {}.", path.display()));
+                            .map_or_else(
+                                || " No recovery backup was created.".to_owned(),
+                                |path| format!(" Recovery backup retained at {}.", path.display()),
+                            );
                         self.db_status = format!("Database update failed.{backup_status} {error}");
                     }
                 }
