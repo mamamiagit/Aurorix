@@ -11,7 +11,7 @@ public sealed partial class MainForm
 {
     // Screenshots tab
     private readonly ComboBox _screenshotSelector = new();
-    private readonly PictureBox _screenshotPreview = new();
+    private readonly ThemedPreviewBox _screenshotPreview = new();
     private readonly Label _screenshotStatusLabel = new();
     private AssetFile? _loadedScreenshotsFile;
     private string? _loadedScreenshotsPath;
@@ -46,7 +46,6 @@ public sealed partial class MainForm
         selectRow.Controls.Add(_screenshotSelector);
         layout.Controls.Add(selectRow, 0, 1);
 
-        _screenshotPreview.BorderStyle = BorderStyle.FixedSingle;
         _screenshotPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _screenshotPreview.Dock = DockStyle.Fill;
         _screenshotPreview.BackColor = Color.WhiteSmoke;
