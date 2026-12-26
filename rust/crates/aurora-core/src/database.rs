@@ -231,11 +231,13 @@ impl ContentDatabase {
                     OpenFlags::SQLITE_OPEN_READ_ONLY,
                 )
                 .map_err(db_error)?;
-                let backup =
-                    rusqlite::backup::Backup::new(&source, &mut self.connection).map_err(db_error)?;
-                backup
-                    .run_to_completion(8, std::time::Duration::from_millis(100), None)
-                    .map_err(db_error)?;
+                {
+                    let backup = rusqlite::backup::Backup::new(&source, &mut self.connection)
+                        .map_err(db_error)?;
+                    backup
+                        .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                        .map_err(db_error)?;
+                }
             }
             validate_connection(&self.connection)
         })();
@@ -248,11 +250,13 @@ impl ContentDatabase {
                     OpenFlags::SQLITE_OPEN_READ_ONLY,
                 )
                 .map_err(db_error)?;
-                let backup =
-                    rusqlite::backup::Backup::new(&rollback, &mut self.connection).map_err(db_error)?;
-                backup
-                    .run_to_completion(8, std::time::Duration::from_millis(100), None)
-                    .map_err(db_error)?;
+                {
+                    let backup = rusqlite::backup::Backup::new(&rollback, &mut self.connection)
+                        .map_err(db_error)?;
+                    backup
+                        .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                        .map_err(db_error)?;
+                }
                 validate_connection(&self.connection)
             })();
             return match rollback_result {
@@ -1135,11 +1139,12 @@ fn unique_database_copy_path(database_path: &Path, purpose: &str) -> Result<Path
 
 fn same_path(left: &Path, right: &Path) -> Result<bool> {
     let left_absolute = if left.exists() {
-        fs::canonicalize(left).map_err(db_error)?
+        fs::canonicalize(left).map_err(|error| AssetError::Database(error.to_string()))?
     } else {
         absolute_path(left)?
     };
-    let right_absolute = fs::canonicalize(right).map_err(db_error)?;
+    let right_absolute =
+        fs::canonicalize(right).map_err(|error| AssetError::Database(error.to_string()))?;
     Ok(left_absolute == right_absolute)
 }
 
@@ -1204,11 +1209,12 @@ fn backup_connection_to_path(source: &Connection, destination_path: &Path) -> Re
         destination
             .busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
-        let backup =
-            rusqlite::backup::Backup::new(source, &mut destination).map_err(db_error)?;
-        backup
-            .run_to_completion(8, std::time::Duration::from_millis(100), None)
-            .map_err(db_error)?;
+        {
+            let backup = rusqlite::backup::Backup::new(source, &mut destination).map_err(db_error)?;
+            backup
+                .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                .map_err(db_error)?;
+        }
         validate_connection(&destination)
     })();
     if backup_result.is_err() {
