@@ -798,7 +798,7 @@ impl AuroraApp {
                     .database
                     .as_ref()
                     .and_then(ContentDatabase::last_recovery_backup_path)
-                    .map_or_else(" No recovery backup was created.".to_owned(), |path| {
+                    .map_or_else(|| " No recovery backup was created.".to_owned(), |path| {
                         format!(" Recovery backup retained at {}.", path.display())
                     });
                 self.db_status = format!("Save failed.{backup_status} {error}");
@@ -932,7 +932,6 @@ impl AuroraApp {
 
     /// Gathers every decision before saving or discarding anything. This prevents a
     /// Cancel on the second prompt from silently discarding state accepted by the first.
-
     fn resolve_pending_changes(&mut self, ctx: &egui::Context, context: &str) -> bool {
         if self.game_data_artwork_rx.is_some() {
             if let Some(cancel) = &self.game_data_artwork_cancel {
@@ -3455,7 +3454,7 @@ mod unsaved_change_decision_tests {
                 title_id: 0x53450001,
                 field: "TitleName".into(),
                 old_value: Some("Old".into()),
-                new_value: Some("New".into()),
+                new_value: "New".into(),
             });
         assert!(app.has_pending_changes());
     }
@@ -3484,6 +3483,7 @@ mod unsaved_change_decision_tests {
 #[cfg(test)]
 mod pending_change_state_tests {
     use super::{AuroraApp, GameMetadata, UnsavedChangeDecision};
+    use eframe::egui;
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
