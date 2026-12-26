@@ -1810,26 +1810,43 @@ where
     }
 
     let unchanged = match &backup_path {
-        Some(backup) => match files_are_identical(destination, backup) {
-            Ok(equal) => equal,
+        Some(backup) => {
+            let current_metadata = match std::fs::symlink_metadata(destination) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp_path);
+                    return Err(format!("cannot recheck destination: {error}"));
+                }
+            };
+            if current_metadata.file_type().is_symlink()
+                || !current_metadata.is_file()
+                || current_metadata.permissions().readonly()
+            {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(
+                    "destination became a symbolic link, non-regular file, or read-only while the copy was staged"
+                        .into(),
+                );
+            }
+            match files_are_identical(destination, backup) {
+                Ok(equal) => equal,
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp_path);
+                    return Err(format!(
+                        "cannot verify the destination against its recovery copy {}: {error}",
+                        backup.display()
+                    ));
+                }
+            }
+        }
+        None => match std::fs::symlink_metadata(destination) {
+            Ok(_) => false,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             Err(error) => {
                 let _ = std::fs::remove_file(&temp_path);
-                return Err(format!(
-                    "cannot verify the destination against its recovery copy {}: {error}",
-                    backup.display()
-                ));
+                return Err(format!("cannot recheck destination: {error}"));
             }
         },
-        None => std::fs::symlink_metadata(destination)
-            .map(|_| false)
-            .or_else(|error| {
-                if error.kind() == io::ErrorKind::NotFound {
-                    Ok(true)
-                } else {
-                    Err(error)
-                }
-            })
-            .map_err(|error| format!("cannot recheck destination: {error}"))?,
     };
     if !unchanged {
         let _ = std::fs::remove_file(&temp_path);
