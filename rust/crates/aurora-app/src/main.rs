@@ -3482,6 +3482,28 @@ mod desktop_ui_automation_tests {
     }
 
     #[test]
+    fn resolved_title_names_are_displayed_with_title_id_and_install_count() {
+        let root = test_directory("resolved-titles");
+        fs::create_dir(root.join("4D5307E6_00000001")).unwrap();
+        fs::create_dir(root.join("4D5307E6_00000002")).unwrap();
+
+        let mut app = AuroraApp::default();
+        app.game_data_path = root.display().to_string();
+        app.game_data_entries = aurora_core::game_data::scan_game_data(&root).unwrap();
+        app.game_data_names
+            .insert("4D5307E6".into(), "Halo 2".into());
+        let ui = UiHarness::new(app);
+
+        assert!(ui.widget("gamedata-title-4D5307E6").width() > 0.0);
+        assert_eq!(
+            ui.app.sorted_game_data_titles(),
+            vec![("Halo 2".into(), "4D5307E6".into(), 2)]
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn asset_open_import_preview_and_save_copy_work_through_rendered_controls() {
         let root = test_directory("asset");
         let source = root.join("source.asset");
