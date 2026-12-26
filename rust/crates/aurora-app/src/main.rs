@@ -598,9 +598,15 @@ impl AuroraApp {
     }
 
     fn prompt_unsaved_change(
+        &mut self,
         title: &str,
         description: &str,
     ) -> UnsavedChangeDecision {
+        #[cfg(test)]
+        if !self.automation_decisions.is_empty() {
+            return self.automation_decisions.remove(0);
+        }
+
         unsaved_change_decision(
             rfd::MessageDialog::new()
                 .set_title(title)
@@ -803,7 +809,7 @@ impl AuroraApp {
         if !self.table_has_unsaved_edits() {
             return true;
         }
-        let decision = Self::prompt_unsaved_change(
+        let decision = self.prompt_unsaved_change(
             "Unsaved database changes",
             &format!(
                 "Save the current table edits before {context}? Choose No to discard them, or Cancel to stay on the current table/page."
@@ -2096,22 +2102,24 @@ impl AuroraApp {
     }
 
     fn metadata_batch_ui(&mut self, ui: &mut egui::Ui) {
+        #[cfg(test)]
+        let automation_widgets = Arc::clone(&self.automation_widgets);
         ui.separator();
         ui.heading("Batch metadata update");
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    self.database.is_some() && self.online_rx.is_none(),
-                    egui::Button::new("Look up metadata for every title in content.db"),
-                )
-                .clicked()
-            {
-                if self.resolve_pending_changes(
+            let lookup_batch = ui.add_enabled(
+                self.database.is_some() && self.online_rx.is_none(),
+                egui::Button::new("Look up metadata for every title in content.db"),
+            );
+            #[cfg(test)]
+            record_ui_widget(&automation_widgets, "metadata-batch-lookup", &lookup_batch);
+            if lookup_batch.clicked()
+                && self.resolve_pending_changes(
                     ui.ctx(),
                     "starting another batch metadata lookup",
-                ) {
-                    self.start_metadata_batch_lookup();
-                }
+                )
+            {
+                self.start_metadata_batch_lookup();
             }
             if self.online_rx.is_some() && self.metadata_batch_busy {
                 if ui.button("Cancel batch operation").clicked() {
@@ -2159,13 +2167,13 @@ impl AuroraApp {
             selection.live_raters = false;
             self.metadata_batch_selection = selection;
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        selection.any() && self.online_rx.is_none(),
-                        egui::Button::new("Preview selected fields"),
-                    )
-                    .clicked()
-                {
+                let preview_batch = ui.add_enabled(
+                    selection.any() && self.online_rx.is_none(),
+                    egui::Button::new("Preview selected fields"),
+                );
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "metadata-batch-preview", &preview_batch);
+                if preview_batch.clicked() {
                     match self.database.as_ref().map(|database| {
                         database.preview_metadata_batch(&self.metadata_batch_items, selection)
                     }) {
@@ -2188,13 +2196,13 @@ impl AuroraApp {
                         }
                     }
                 }
-                if ui
-                    .add_enabled(
-                        !self.metadata_batch_preview.is_empty() && self.online_rx.is_none(),
-                        egui::Button::new("Back up and apply reviewed batch"),
-                    )
-                    .clicked()
-                {
+                let apply_batch = ui.add_enabled(
+                    !self.metadata_batch_preview.is_empty() && self.online_rx.is_none(),
+                    egui::Button::new("Back up and apply reviewed batch"),
+                );
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "metadata-batch-apply", &apply_batch);
+                if apply_batch.clicked() {
                     self.start_metadata_batch_apply();
                 }
             });
@@ -2380,9 +2388,15 @@ impl AuroraApp {
                     });
                 });
                 ui.horizontal(|ui| {
-                    save_table_clicked = ui.button("Save table cell edits").clicked();
+                    let save = ui.button("Save table cell edits");
+                    #[cfg(test)]
+                    record_ui_widget(&automation_widgets, "database-save-table", &save);
+                    save_table_clicked = save.clicked();
                     if has_unsaved_edits {
-                        discard_table_clicked = ui.button("Discard edits and reload from database").clicked();
+                        let discard = ui.button("Discard edits and reload from database");
+                        #[cfg(test)]
+                        record_ui_widget(&automation_widgets, "database-discard-table", &discard);
+                        discard_table_clicked = discard.clicked();
                     }
                 });
             }
@@ -2430,7 +2444,11 @@ impl AuroraApp {
                 self.metadata_preview.clear();
                 self.metadata_dirty = true;
             }
-            if ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes")).clicked() {
+            let preview_metadata =
+                ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes"));
+            #[cfg(test)]
+            record_ui_widget(&automation_widgets, "metadata-preview", &preview_metadata);
+            if preview_metadata.clicked() {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
                         Ok(changes) => {
@@ -2441,7 +2459,14 @@ impl AuroraApp {
                     }
                 }
             }
-            if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
+            let apply_metadata =
+                ui.add_enabled(
+                    self.database.is_some() && !self.metadata_preview.is_empty(),
+                    egui::Button::new("Back up and apply changes"),
+                );
+            #[cfg(test)]
+            record_ui_widget(&automation_widgets, "metadata-apply", &apply_metadata);
+            if apply_metadata.clicked() {
                 if let Some(path) = self.database_path.clone() {
                     let backup_path = unique_database_backup_path(&path);
                     let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
