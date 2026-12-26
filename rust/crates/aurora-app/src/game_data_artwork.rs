@@ -37,6 +37,7 @@ pub struct ArtworkTarget {
     pub asset_path: PathBuf,
     pub existed_before: bool,
     pub occupied_slots: Vec<usize>,
+    pub selected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +209,7 @@ pub fn plan_multi_install_artwork(
             asset_path,
             existed_before,
             occupied_slots,
+            selected: true,
         });
     }
 
@@ -407,7 +409,7 @@ pub fn apply_multi_install_artwork(
     source: &AssetFile,
     cancelled: &AtomicBool,
 ) -> Result<MultiInstallArtworkReport, String> {
-    let fresh_plan =
+    let mut fresh_plan =
         plan_multi_install_artwork(&plan.game_data_root, &plan.title_id, plan.kind, &plan.slots)?;
     if fresh_plan.targets.len() != plan.targets.len()
         || fresh_plan
@@ -418,6 +420,18 @@ pub fn apply_multi_install_artwork(
     {
         return Err("The GameData install list changed after confirmation. Review the targets and try again.".into());
     }
+    let selected_paths: Vec<_> = plan
+        .targets
+        .iter()
+        .filter(|target| target.selected)
+        .map(|target| &target.asset_path)
+        .collect();
+    if selected_paths.is_empty() {
+        return Err("Select at least one install folder to update.".into());
+    }
+    fresh_plan
+        .targets
+        .retain(|target| selected_paths.contains(&&target.asset_path));
 
     for slot in &fresh_plan.slots {
         let source_slot = source
