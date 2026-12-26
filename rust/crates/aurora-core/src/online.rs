@@ -1,9 +1,9 @@
 use crate::{AssetError, Result};
 use reqwest::blocking::Client;
 use serde_json::Value;
-use std::time::Duration;
 #[cfg(test)]
 use std::io::Read;
+use std::time::Duration;
 
 const MAX_METADATA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
