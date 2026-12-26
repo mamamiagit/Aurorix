@@ -587,9 +587,12 @@ public sealed partial class MainForm : Form
                         tabBounds.Height);
                 }
 
-                if (selected && DarkMode)
+                if (selected)
                 {
-                    using var accent = new Pen(Color.FromArgb(76, 150, 210), 2f);
+                    Color accentColor = DarkMode
+                        ? Color.FromArgb(76, 150, 210)
+                        : Color.FromArgb(45, 112, 178);
+                    using var accent = new Pen(accentColor, 2f);
                     g.DrawLine(accent, tabBounds.Left + 1, tabBounds.Bottom - 2, tabBounds.Right - 2, tabBounds.Bottom - 2);
                 }
 
