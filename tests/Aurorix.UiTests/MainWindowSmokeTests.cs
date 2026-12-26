@@ -154,8 +154,13 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(creditsButton);
             creditsButton!.Click();
 
-            var creditsWindow = application.GetAllTopLevelWindows(automation)
-                .FirstOrDefault(candidate => candidate.Name == "About Aurorix");
+            FlaUI.Core.AutomationElements.Window? creditsWindow = null;
+            Assert.True(WaitUntil(() =>
+            {
+                creditsWindow = application.GetAllTopLevelWindows(automation)
+                    .FirstOrDefault(candidate => candidate.Name == "About Aurorix");
+                return creditsWindow is not null;
+            }, TimeSpan.FromSeconds(5)), "The Credits window did not appear after its toolbar action.");
             Assert.NotNull(creditsWindow);
             Assert.NotNull(creditsWindow!.FindFirstDescendant(cf => cf.ByAutomationId("CreditsDetails")));
             var closeCredits = creditsWindow.FindFirstDescendant(cf => cf.ByAutomationId("CreditsClose"));
