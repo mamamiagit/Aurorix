@@ -54,7 +54,7 @@ public sealed partial class MainForm
         return page;
     }
 
-    private void LoadBackgroundAsset()
+    private void LoadBackgroundAsset(bool createIfMissing = true)
     {
         _loadedBackgroundFile = null;
         _loadedBackgroundPath = null;
@@ -65,6 +65,12 @@ public sealed partial class MainForm
 
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"BK{titleId}.asset");
+
+        if (!createIfMissing && !File.Exists(assetPath))
+        {
+            _backgroundStatusLabel.Text = "No background artwork for the selected game.";
+            return;
+        }
 
         try
         {
