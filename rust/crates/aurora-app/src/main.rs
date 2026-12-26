@@ -695,7 +695,7 @@ impl AuroraApp {
                 return;
             }
         };
-        let was_resized = self.selected_slot == 2 && self.auto_resize_cover;
+        let was_resized = self.selected_slot == ArtworkSlot::Cover && self.auto_resize_cover;
         if was_resized {
             image = match resize_cover_to_fit(&image, AURORA_COVER_WIDTH, AURORA_COVER_HEIGHT) {
                 Ok(image) => image,
