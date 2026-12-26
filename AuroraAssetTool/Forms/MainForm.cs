@@ -438,7 +438,7 @@ public sealed partial class MainForm : Form
     private void SetToolbarButtonEnabled(string name, bool enabled)
     {
         ToolStripItem? item = _mainToolbar?.Items.Cast<ToolStripItem>()
-            .FirstOrDefault(candidate => candidate.Name.Equals(name, StringComparison.Ordinal));
+            .FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal));
         if (item is not null)
             item.Enabled = enabled;
     }
