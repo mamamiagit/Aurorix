@@ -10,7 +10,7 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Background tab
-    private readonly PictureBox _backgroundPreview = new();
+    private readonly ThemedPreviewBox _backgroundPreview = new();
     private readonly Label _backgroundStatusLabel = new();
     private AssetFile? _loadedBackgroundFile;
     private string? _loadedBackgroundPath;
@@ -32,7 +32,6 @@ public sealed partial class MainForm
         loadRow.Controls.Add(loadButton);
         layout.Controls.Add(loadRow, 0, 0);
 
-        _backgroundPreview.BorderStyle = BorderStyle.FixedSingle;
         _backgroundPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _backgroundPreview.Dock = DockStyle.Fill;
         _backgroundPreview.BackColor = Color.WhiteSmoke;
