@@ -5,6 +5,13 @@ namespace AuroraAssetTool.Forms;
 
 public sealed partial class MainForm
 {
+    // Database (content.db) editor tab
+    private readonly ComboBox _dbTableSelector = new();
+    private readonly DataGridView _dbGrid = new();
+    private readonly Label _dbStatusLabel = new();
+    private SqliteTableEditor? _dbEditor;
+    private DataTable? _dbCurrentTable;
+
     private bool _suppressDatabaseTableChanged;
 
     // ---------------- Database (content.db) editor tab ----------------
