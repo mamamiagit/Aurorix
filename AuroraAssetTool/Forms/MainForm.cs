@@ -112,7 +112,6 @@ public sealed partial class MainForm : Form
             ImageScalingSize = new Size(16, 16),
             AutoSize = true,
             Padding = new Padding(5, 2, 5, 2),
-            ItemPadding = new Padding(3, 2, 3, 2),
             ShowItemToolTips = true,
             CanOverflow = true,
         };
