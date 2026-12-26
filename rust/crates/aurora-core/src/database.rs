@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeSet, HashSet},
     fs::{self, OpenOptions},
     io,
+    io::Write,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -1293,6 +1294,169 @@ mod tests {
             "aurora-content-db-{}-{fixture_id}.sqlite",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn backup_includes_committed_wal_contents_without_checkpointing_source() {
+        let path = fixture_path();
+        let backup = path.with_extension("wal-backup.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            let mode: String = connection
+                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode.to_ascii_lowercase(), "wal");
+            connection
+                .execute_batch(
+                    "CREATE TABLE WalValues (Id INTEGER PRIMARY KEY, Value TEXT);
+                    INSERT INTO WalValues VALUES (1, 'committed in WAL');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            database.backup_to(&backup).unwrap();
+        }
+        {
+            let connection = Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+            let value: String = connection
+                .query_row("SELECT Value FROM WalValues WHERE Id=1", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(value, "committed in WAL");
+            validate_connection(&connection).unwrap();
+        }
+        let _ = fs::remove_file(&backup);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn backup_refuses_existing_destinations_without_overwriting_them() {
+        let path = fixture_path();
+        let backup = path.with_extension("existing-backup.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES ('source');").unwrap();
+        }
+        fs::write(&backup, b"do not overwrite this backup").unwrap();
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let error = database.backup_to(&backup).unwrap_err();
+            assert!(error.to_string().contains("already exists"));
+        }
+        assert_eq!(fs::read(&backup).unwrap(), b"do not overwrite this backup");
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(backup);
+    }
+
+    #[test]
+    fn failed_backup_creation_leaves_source_unchanged_and_no_partial_file() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES ('source');").unwrap();
+        }
+        let missing_folder = path.with_extension("missing-folder").join("backup.sqlite");
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            assert!(database.backup_to(&missing_folder).is_err());
+            let value: String = database.connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(value, "source");
+        }
+        assert!(!missing_folder.exists());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn restore_rejects_corrupted_backup_without_changing_source_database() {
+        let path = fixture_path();
+        let corrupt = path.with_extension("corrupt.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT); INSERT INTO ValuesTable VALUES ('keep');").unwrap();
+        }
+        fs::write(&corrupt, b"not a SQLite database").unwrap();
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let error = database.restore_from_backup(&corrupt).unwrap_err();
+            assert!(error.to_string().contains("quick_check") || error.to_string().contains("open backup"));
+            let value: String = database.connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(value, "keep");
+        }
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(corrupt);
+    }
+
+    #[test]
+    fn restore_rejects_the_database_as_its_own_source() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT);").unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let error = database.restore_from_backup(&path).unwrap_err();
+            assert!(error.to_string().contains("separate backup"));
+        }
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn restore_recovers_previous_data_and_keeps_backup_source_immutable() {
+        let path = fixture_path();
+        let backup = path.with_extension("restore-source.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ValuesTable (Value TEXT);
+                    INSERT INTO ValuesTable VALUES ('original state');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            database.backup_to(&backup).unwrap();
+        }
+        let backup_before = fs::read(&backup).unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute(
+                "UPDATE ValuesTable SET Value='later state'",
+                [],
+            ).unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let rollback = database.restore_from_backup(&backup).unwrap();
+            assert!(rollback.exists());
+            let restored: String = database.connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(restored, "original state");
+            validate_connection(&database.connection).unwrap();
+
+            let previous: String = Connection::open_with_flags(
+                &rollback,
+                OpenFlags::SQLITE_OPEN_READ_ONLY
+            ).unwrap().query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0)).unwrap();
+            assert_eq!(previous, "later state");
+        }
+        assert_eq!(fs::read(&backup).unwrap(), backup_before);
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(backup);
+        let rollback_candidates = fs::read_dir(std::env::temp_dir()).unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains("restore"))
+            .collect::<Vec<_>>();
+        let _ = rollback_candidates;
     }
 
     #[test]
