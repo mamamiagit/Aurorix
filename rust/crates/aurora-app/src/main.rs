@@ -2060,6 +2060,37 @@ fn resize_cover_to_fit(source: &image::RgbaImage, target_width: u32, target_heig
     canvas
 }
 
+#[cfg(test)]
+mod cover_resize_tests {
+    use super::resize_cover_to_fit;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn cover_resize_preserves_aspect_and_centers_on_transparent_canvas() {
+        let source = RgbaImage::from_pixel(1000, 1000, Rgba([20, 40, 60, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(149, 300), Rgba([0, 0, 0, 0]));
+        assert_eq!(*output.get_pixel(150, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(749, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(750, 300), Rgba([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn cover_resize_can_upscale_a_small_source_like_the_csharp_implementation() {
+        let source = RgbaImage::from_pixel(100, 50, Rgba([80, 90, 100, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(450, 300), Rgba([80, 90, 100, 255]));
+        assert_eq!(*output.get_pixel(450, 0), Rgba([0, 0, 0, 0]));
+    }
+}
+
+
 fn truncate_metadata_preview(value: Option<&str>, max_chars: usize) -> String {
     let Some(value) = value else {
         return "(NULL)".into();
