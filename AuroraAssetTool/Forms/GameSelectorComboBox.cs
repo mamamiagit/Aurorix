@@ -59,13 +59,16 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         using (var brush = new SolidBrush(background))
             e.Graphics.FillRectangle(brush, e.Bounds);
 
-        if (e.Index < 0 || e.Index >= Items.Count)
+        // WinForms can raise DrawItem with Index=-1 for the collapsed selected field.
+        // Draw the selected item there so its complete Title ID remains visible.
+        int itemIndex = e.Index >= 0 ? e.Index : SelectedIndex;
+        if (itemIndex < 0 || itemIndex >= Items.Count)
         {
             DrawFocus(e, foreground, background);
             return;
         }
 
-        object item = Items[e.Index]!;
+        object item = Items[itemIndex]!;
         string title = item is IGameSelectorEntry entry ? entry.DisplayName : item.ToString() ?? "";
         string titleId = item is IGameSelectorEntry game ? game.TitleId : "";
         string idSuffix = string.IsNullOrEmpty(titleId) ? string.Empty : $" ({titleId})";
