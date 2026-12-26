@@ -1,8 +1,8 @@
 //! Aurora artwork slot identities and preview-selection validity.
 //!
 //! Indices mirror the production C# AssetType mapping in
-//! AuroraAssetTool/AssetFormat/AssetEnums.cs on main. Index 3 is reserved
-//! and is deliberately not exposed as a user-selectable artwork type.
+//! AuroraAssetTool/AssetFormat/AssetEnums.cs on main. Index 3 is the internal
+//! Slot entry and is deliberately not exposed as a user-selectable artwork type.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ArtworkSlot {
@@ -15,14 +15,16 @@ pub enum ArtworkSlot {
 }
 
 impl ArtworkSlot {
-    pub const fn asset_index(self) -> usize {
+    pub const fn asset_index(self) -> Option<usize> {
         match self {
-            Self::Icon => 0,
-            Self::Banner => 1,
-            Self::Cover => 2,
-            Self::Background => 4,
-            Self::Screenshot(number) if number >= 1 && number <= 20 => 4 + number as usize,
-            Self::Screenshot(_) => 3,
+            Self::Icon => Some(0),
+            Self::Banner => Some(1),
+            Self::Cover => Some(2),
+            Self::Background => Some(4),
+            Self::Screenshot(number) if number >= 1 && number <= 20 => {
+                Some(4 + number as usize)
+            }
+            Self::Screenshot(_) => None,
         }
     }
 
@@ -105,11 +107,11 @@ mod tests {
             let expected_label = entry["label"].as_str().expect("label");
             let slot = ArtworkSlot::from_asset_index(index).expect("selectable slot");
             assert_eq!(slot.label(), expected_label, "asset index {index}");
-            assert_eq!(slot.asset_index(), index);
+            assert_eq!(slot.asset_index(), Some(index));
         }
         assert!(
             ArtworkSlot::from_asset_index(3).is_none(),
-            "reserved slot must not be selectable"
+            "internal Slot entry must not be selectable"
         );
     }
 
@@ -117,13 +119,13 @@ mod tests {
     fn screenshot_slots_are_exactly_indices_five_through_twenty_four() {
         for number in 1..=20 {
             let slot = ArtworkSlot::screenshot(number).expect("valid screenshot number");
-            assert_eq!(slot.asset_index(), number as usize + 4);
+            assert_eq!(slot.asset_index(), Some(number as usize + 4));
             assert!(slot.is_screenshot());
         }
         assert!(ArtworkSlot::screenshot(0).is_none());
         assert!(ArtworkSlot::screenshot(21).is_none());
-        assert_eq!(ArtworkSlot::Screenshot(0).asset_index(), 3);
-        assert_eq!(ArtworkSlot::Screenshot(21).asset_index(), 3);
+        assert_eq!(ArtworkSlot::Screenshot(0).asset_index(), None);
+        assert_eq!(ArtworkSlot::Screenshot(21).asset_index(), None);
     }
 
     #[test]
