@@ -10,8 +10,8 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Icon/Banner tab
-    private readonly PictureBox _iconPreview = new();
-    private readonly PictureBox _bannerPreview = new();
+    private readonly ThemedPreviewBox _iconPreview = new();
+    private readonly ThemedPreviewBox _bannerPreview = new();
     private readonly Label _iconBannerStatusLabel = new();
     private AssetFile? _loadedIconBannerFile;
     private string? _loadedIconBannerPath;
@@ -38,19 +38,18 @@ public sealed partial class MainForm
 
         layout.Controls.Add(new Label { Text = "Icon Preview (click to select)", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, 0, 1);
         _iconPreview.Name = "IconPreview";
-        _iconPreview.BorderStyle = BorderStyle.Fixed3D;
         _iconPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _iconPreview.Width = 96;
         _iconPreview.Height = 96;
         _iconPreview.BackColor = Color.WhiteSmoke;
         _iconPreview.Cursor = Cursors.Hand;
+        _iconPreview.IsSelected = true;
         _iconPreview.Click += (_, _) => SelectIconOrBanner(AssetType.Icon);
         EnableImageDrop(_iconPreview, path => { SelectIconOrBanner(AssetType.Icon); ApplyIconOrBannerFile(AssetType.Icon, path); });
         layout.Controls.Add(_iconPreview, 0, 2);
 
         layout.Controls.Add(new Label { Text = "Banner Preview (click to select)", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, 0, 3);
         _bannerPreview.Name = "BannerPreview";
-        _bannerPreview.BorderStyle = BorderStyle.FixedSingle;
         _bannerPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _bannerPreview.Width = 430;
         _bannerPreview.Height = 160;
@@ -79,8 +78,10 @@ public sealed partial class MainForm
     private void SelectIconOrBanner(AssetType type)
     {
         _selectedIconBannerType = type;
-        _iconPreview.BorderStyle = type == AssetType.Icon ? BorderStyle.Fixed3D : BorderStyle.FixedSingle;
-        _bannerPreview.BorderStyle = type == AssetType.Banner ? BorderStyle.Fixed3D : BorderStyle.FixedSingle;
+        _iconPreview.IsSelected = type == AssetType.Icon;
+        _bannerPreview.IsSelected = type == AssetType.Banner;
+        _iconPreview.Invalidate();
+        _bannerPreview.Invalidate();
         _iconBannerStatusLabel.Text = $"{(type == AssetType.Icon ? "Icon" : "Banner")} selected.";
     }
 
