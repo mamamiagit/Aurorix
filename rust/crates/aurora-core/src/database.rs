@@ -2612,6 +2612,54 @@ mod tests {
     }
 
     #[test]
+    fn metadata_batch_does_not_write_when_recovery_backup_fails() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1397035009, 'Before');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let changes = database
+            .preview_metadata(
+                "53450001",
+                &GameMetadata {
+                    title_name: Some("After".into()),
+                    ..GameMetadata::default()
+                },
+            )
+            .unwrap();
+        database.path = path
+            .parent()
+            .unwrap()
+            .join("missing-recovery-directory")
+            .join("content.db");
+        let results = database.apply_preview_batch(
+            &[MetadataBatchPreview {
+                title_id: "53450001".into(),
+                current_title_name: Some("Before".into()),
+                source: "test".into(),
+                changes,
+            }],
+            &AtomicBool::new(false),
+        );
+        assert_eq!(results[0].state, MetadataBatchApplyState::Failed);
+        assert!(results[0].message.contains("recovery backup failed"));
+        assert!(database.last_recovery_backup_path().is_none());
+        let current: String = database
+            .connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(current, "Before");
+        drop(database);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn release_dates_must_be_valid_iso_dates() {
         assert!(valid_iso_date("2024-02-29"));
         assert!(!valid_iso_date("2025-02-29"));
