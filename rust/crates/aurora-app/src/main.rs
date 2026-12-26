@@ -892,16 +892,35 @@ impl AuroraApp {
             return false;
         }
 
-        if database_decision == Some(UnsavedChangeDecision::Save)
-            && !self.save_database_table_edits()
-        {
-            return false;
+        if let Some(decision) = database_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_database_table_edits()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
         }
-        if metadata_decision == Some(UnsavedChangeDecision::Save) && !self.save_metadata_edits() {
-            return false;
+        if let Some(decision) = metadata_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_metadata_edits()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
         }
-        if asset_decision == Some(UnsavedChangeDecision::Save) && !self.save_asset_copy() {
-            return false;
+        if let Some(decision) = asset_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_asset_copy()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
         }
 
         if database_decision == Some(UnsavedChangeDecision::Discard) {
@@ -944,6 +963,7 @@ impl AuroraApp {
         }
 
         let canonical_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        self.cancel_background_work();
         self.asset = Some(asset);
         self.asset_path = Some(canonical_path.clone());
         self.asset_saved_path = Some(canonical_path);
@@ -1075,9 +1095,12 @@ impl AuroraApp {
             return;
         }
 
+        self.cancel_background_work();
         self.clear_metadata_preview();
         self.metadata_batch_preview.clear();
         self.metadata_batch_results.clear();
+        self.metadata_dirty = false;
+        self.metadata = GameMetadata::default();
         self.selected_table = tables.first().cloned().unwrap_or_default();
         self.table_names = tables;
         self.database = Some(database);
@@ -1726,13 +1749,22 @@ impl eframe::App for AuroraApp {
                 ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0));
                 if ui.button("Browse…").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.set_game_data_path(path);
+                        if self.resolve_pending_changes(ctx, "changing the GameData folder") {
+                            self.cancel_background_work();
+                            self.set_game_data_path(path);
+                        }
                     }
                 }
-                if ui.button("Auto-detect USB").clicked() {
+                if ui.button("Auto-detect USB").clicked()
+                    && self.resolve_pending_changes(ctx, "changing the GameData folder")
+                {
+                    self.cancel_background_work();
                     self.discover_game_data();
                 }
-                if ui.button("Scan").clicked() {
+                if ui.button("Scan").clicked()
+                    && self.resolve_pending_changes(ctx, "rescanning the GameData folder")
+                {
+                    self.cancel_game_data_name_lookup();
                     self.rescan_game_data();
                 }
             });
@@ -1757,6 +1789,7 @@ impl eframe::App for AuroraApp {
 
         if requested_tab != self.active_tab {
             if self.resolve_pending_changes(ctx, "switching tabs") {
+                self.cancel_background_work();
                 self.active_tab = requested_tab;
             } else {
                 self.status = "Tab switch cancelled. Your unsaved changes were kept.".into();
@@ -1972,7 +2005,12 @@ impl AuroraApp {
                 )
                 .clicked()
             {
-                self.start_metadata_batch_lookup();
+                if self.resolve_pending_changes(
+                    ui.ctx(),
+                    "starting another batch metadata lookup",
+                ) {
+                    self.start_metadata_batch_lookup();
+                }
             }
             if self.online_rx.is_some() && self.metadata_batch_busy {
                 if ui.button("Cancel batch operation").clicked() {
@@ -2322,16 +2360,14 @@ impl AuroraApp {
                 self.database_restore_pending = None;
             } else if restore {
                 self.database_restore_pending = None;
-                self.restore_database_backup(&backup_path, ctx);
+                if self.resolve_pending_changes(ctx, "restoring a database backup") {
+                    self.restore_database_backup(&backup_path);
+                }
             }
         }
     }
 
-    fn restore_database_backup(&mut self, backup_path: &Path, ctx: &egui::Context) {
-        if !self.resolve_pending_changes(ctx, "restoring a database backup") {
-            self.db_status = "Restore cancelled. Your pending edits were kept.".into();
-            return;
-        }
+    fn restore_database_backup(&mut self, backup_path: &Path) {
         let result = self
             .database
             .as_mut()
