@@ -1488,14 +1488,15 @@ impl AuroraApp {
             {
                 self.start_metadata_batch_lookup();
             }
-            if self.online_rx.is_some() && self.metadata_batch_busy {
-                if ui.button("Cancel batch operation").clicked() {
-                    if let Some(cancel) = &self.online_cancel {
-                        cancel.store(true, Ordering::Release);
-                    }
-                    self.metadata_batch_status =
-                        "Cancellation requested. Completed title updates will be retained and remaining titles will be skipped.".into();
+            if self.online_rx.is_some()
+                && self.metadata_batch_busy
+                && ui.button("Cancel batch operation").clicked()
+            {
+                if let Some(cancel) = &self.online_cancel {
+                    cancel.store(true, Ordering::Release);
                 }
+                self.metadata_batch_status =
+                    "Cancellation requested. Completed title updates will be retained and remaining titles will be skipped.".into();
             }
         });
         if !self.metadata_batch_status.is_empty() {
