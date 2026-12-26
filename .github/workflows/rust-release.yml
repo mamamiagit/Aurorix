@@ -108,12 +108,15 @@ jobs:
               shasum -a 256 "$archive" > "${archive}.sha256"
             fi
           )
-          tar -tzf "dist/$archive" | grep -Fq "aurora-app"
-          tar -tzf "dist/$archive" | grep -Fq "README.md"
-          tar -tzf "dist/$archive" | grep -Fq "LICENSE"
-          tar -tzf "dist/$archive" | grep -Fq "RUST_FEATURE_PARITY.md"
-          test -s "$package_root/aurora-app"
-          test -x "$package_root/aurora-app"
+          listing="dist/${archive}.contents"
+          tar -tzf "dist/$archive" > "$listing"
+          grep -Fq "aurora-app" "$listing"
+          grep -Fq "README.md" "$listing"
+          grep -Fq "LICENSE" "$listing"
+          grep -Fq "RUST_FEATURE_PARITY.md" "$listing"
+          rm "$listing"
+          test -s "$PACKAGE_ROOT/aurora-app"
+          test -x "$PACKAGE_ROOT/aurora-app"
           (cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum --check "${archive}.sha256"; else shasum -a 256 --check "${archive}.sha256"; fi)
 
       - name: Stage package (Windows)
