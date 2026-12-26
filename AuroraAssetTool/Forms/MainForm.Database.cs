@@ -100,8 +100,16 @@ public sealed partial class MainForm
         layout.Controls.Add(_dbGrid, 0, 2);
 
         var bottomRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-                var saveButton = new Button { Name = "SaveDatabaseChanges", Text = "Save Changes", AutoSize = true };
+                var saveButton = new Button
+        {
+            Name = "SaveDatabaseChanges",
+            Text = "Save Changes",
+            AutoSize = true,
+            AccessibleName = "Save pending content.db edits",
+            MinimumSize = new Size(132, 30),
+        };
         SetCompactButtonIcon(saveButton, AurorixIcon.Backup);
+        _tooltips.SetToolTip(saveButton, "Write the pending database edits to content.db. A backup is created before changes are saved.");
         saveButton.Click += (_, _) => SaveDatabaseChanges();
         bottomRow.Controls.Add(saveButton);
 
