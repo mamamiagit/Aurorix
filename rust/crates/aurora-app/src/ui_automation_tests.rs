@@ -175,6 +175,7 @@ fn app_tabs_switch_using_visible_controls() {
 }
 
 #[test]
+#[allow(clippy::field_reassign_with_default)]
 fn game_data_scan_and_title_selection_work_through_the_ui() {
     let temp = TestDirectory::new();
     let game_data = temp.path().join("GameData");
@@ -197,6 +198,7 @@ fn game_data_scan_and_title_selection_work_through_the_ui() {
     assert_eq!(app.game_data_selected_title_id.as_deref(), Some("4D5307E6"));
 }
 
+#[allow(clippy::field_reassign_with_default)]
 fn database_app(path: &Path) -> AuroraApp {
     let database = ContentDatabase::open(path).expect("open test database");
     let table_names = database.table_names().expect("list test database tables");
