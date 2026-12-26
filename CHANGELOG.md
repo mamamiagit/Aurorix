@@ -13,7 +13,7 @@
 - Improved provider fallback and error handling for online title and artwork lookups.
 
 ### Build and testing
-- Windows releases are now distributed as a single self-contained `Aurorix-win-x64.exe`. No .NET installation or supporting files are required.
+- Windows releases are now distributed as a single self-contained `Aurorix.exe`. No .NET installation or supporting files are required.
 - Added live Windows coverage that downloads and decodes real XboxUnity cover images.
 - Expanded automated coverage for game scanning, provider fallback, and artwork handling.
 

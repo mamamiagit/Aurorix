@@ -16,7 +16,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ## Quick start
 
-1. Download `Aurorix-win-x64.exe` from [Releases](https://github.com/mamamiagit/Aurorix/releases/latest).
+1. Download `Aurorix.exe` from [Releases](https://github.com/mamamiagit/Aurorix/releases/latest).
 2. Run the executable. The Windows x64 release is self-contained, so you do not need to install .NET or extract supporting files.
 3. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
 

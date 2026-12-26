@@ -1,0 +1,147 @@
+using System.Data;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using AuroraAssetTool.AssetFormat;
+
+namespace AuroraAssetTool.Forms;
+
+public sealed partial class MainForm
+{
+    // Screenshots tab
+    private readonly ComboBox _screenshotSelector = new();
+    private readonly PictureBox _screenshotPreview = new();
+    private readonly Label _screenshotStatusLabel = new();
+    private AssetFile? _loadedScreenshotsFile;
+    private string? _loadedScreenshotsPath;
+
+    // ---------------- Screenshots tab ----------------
+
+    private TabPage BuildScreenshotsTab()
+    {
+        var page = new TabPage("Screenshots");
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10) };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var loadButton = new Button { Text = "Load Screenshots", AutoSize = true };
+        loadButton.Click += (_, _) => LoadScreenshotsAsset();
+        loadRow.Controls.Add(loadButton);
+        layout.Controls.Add(loadRow, 0, 0);
+
+        var selectRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        selectRow.Controls.Add(new Label { Text = "Select screenshot:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
+        _screenshotSelector.Name = "ScreenshotSelector";
+        _screenshotSelector.DropDownStyle = ComboBoxStyle.DropDownList;
+        _screenshotSelector.Width = 160;
+        for (int i = 1; i <= 20; i++)
+            _screenshotSelector.Items.Add($"Screenshot {i}");
+        _screenshotSelector.SelectedIndexChanged += (_, _) => ShowSelectedScreenshot();
+        _screenshotSelector.SelectedIndex = 0; // show a real selection immediately, matching the other tabs' ready-to-use look
+        selectRow.Controls.Add(_screenshotSelector);
+        layout.Controls.Add(selectRow, 0, 1);
+
+        _screenshotPreview.BorderStyle = BorderStyle.FixedSingle;
+        _screenshotPreview.SizeMode = PictureBoxSizeMode.Zoom;
+        _screenshotPreview.Dock = DockStyle.Fill;
+        _screenshotPreview.BackColor = Color.WhiteSmoke;
+        EnableImageDrop(_screenshotPreview, ApplyScreenshotFile);
+        layout.Controls.Add(_screenshotPreview, 0, 2);
+
+        var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var replaceButton = new Button { Name = "ReplaceSelectedScreenshot", Text = "Replace selected screenshot from file...", AutoSize = true };
+        replaceButton.Click += (_, _) => ReplaceScreenshotFromFile();
+        buttonRow.Controls.Add(replaceButton);
+
+        _screenshotStatusLabel.Name = "ScreenshotStatus";
+        buttonRow.Controls.Add(_screenshotStatusLabel);
+        _screenshotStatusLabel.Margin = new Padding(12, 8, 0, 0);
+        _screenshotStatusLabel.AutoSize = true;
+        layout.Controls.Add(buttonRow, 0, 3);
+
+        page.Controls.Add(layout);
+        return page;
+    }
+
+    private static AssetType ScreenshotTypeForIndex(int index) => (AssetType)(1u << (5 + index)); // 0-based index -> Screenshot1..20
+
+    private void LoadScreenshotsAsset()
+    {
+        _loadedScreenshotsFile = null;
+        _loadedScreenshotsPath = null;
+        SetPreviewImage(_screenshotPreview, null);
+        _screenshotStatusLabel.Text = "Not loaded.";
+        string? folder = FindGameFolder(out string error);
+        if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+        string titleId = _titleIdBox.Text.Trim();
+        string assetPath = Path.Combine(folder, $"SS{titleId}.asset");
+
+        try
+        {
+            _loadedScreenshotsFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
+            _loadedScreenshotsPath = assetPath;
+            _screenshotStatusLabel.Text = "Loaded.";
+            if (_screenshotSelector.SelectedIndex < 0)
+                _screenshotSelector.SelectedIndex = 0;
+            else
+                ShowSelectedScreenshot();
+            if (damaged) _screenshotStatusLabel.Text = DamagedFileNote;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "load the asset", assetPath), "Load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ShowSelectedScreenshot()
+    {
+        if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0) return;
+        var type = ScreenshotTypeForIndex(_screenshotSelector.SelectedIndex);
+        SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
+        _screenshotStatusLabel.Text = _screenshotPreview.Image is null ? "Empty slot." : "Loaded.";
+    }
+
+    private void ReplaceScreenshotFromFile()
+    {
+        using var dialog = new OpenFileDialog { Filter = ImageIO.OpenFileDialogFilter };
+        if (dialog.ShowDialog() != DialogResult.OK) return;
+        ApplyScreenshotFile(dialog.FileName);
+    }
+
+    private void ApplyScreenshotFile(string path)
+    {
+        // Always re-read from disk for the CURRENT Title ID (see ApplyIconOrBannerFile).
+        _loadedScreenshotsFile = null;
+        LoadScreenshotsAsset();
+        if (_loadedScreenshotsFile is null) return; // LoadScreenshotsAsset already showed the error
+        if (_screenshotSelector.SelectedIndex < 0)
+            _screenshotSelector.SelectedIndex = 0;
+
+        var type = ScreenshotTypeForIndex(_screenshotSelector.SelectedIndex);
+
+        try
+        {
+            using var newImage = ImageIO.LoadBitmap(path);
+            _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
+            SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
+            string titleId = _titleIdBox.Text.Trim();
+            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
+            _screenshotStatusLabel.Text = ArtworkSaveStatus.Format("Screenshot", savedCount);
+            if (savedCount == 0)
+            {
+                MessageBox.Show(this, _screenshotStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+}
