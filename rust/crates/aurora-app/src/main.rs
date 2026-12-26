@@ -657,7 +657,7 @@ impl AuroraApp {
         let id = self.title_id.trim().to_owned();
         let destination_slot = kind.asset_slot();
         let asset_generation = self.asset_generation;
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |_| {
             X360DbClient::new()
                 .and_then(|client| client.download_artwork(&id, kind))
                 .map(|bytes| {
@@ -689,7 +689,7 @@ impl AuroraApp {
         let client_secret = self.igdb_client_secret.clone();
         let game_name = self.igdb_game_name.trim().to_owned();
         let title_id = self.title_id.trim().to_owned();
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |_| {
             IgdbClient::new(client_id, client_secret)
                 .and_then(|mut client| client.search_screenshots(&game_name, 10))
                 .map(|ids| OnlineResult::IgdbScreenshots(ids, game_name.clone(), title_id.clone()))
@@ -728,7 +728,7 @@ impl AuroraApp {
         let client_secret = self.igdb_client_secret.clone();
         let destination_slot = self.selected_slot;
         let asset_generation = self.asset_generation;
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |_| {
             IgdbClient::new(client_id, client_secret)
                 .and_then(|client| client.download_screenshot(&image_id))
                 .map(|bytes| {
@@ -758,7 +758,7 @@ impl AuroraApp {
         }
         let id = self.title_id.trim().to_owned();
         let asset_generation = self.asset_generation;
-        let (rx, cancel) = spawn_online_worker(move || {
+        let (rx, cancel) = spawn_online_worker(move |_| {
             XboxUnityClient::new()
                 .and_then(|client| client.download_icon(&id))
                 .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None))
@@ -1763,6 +1763,7 @@ mod metadata_preview_tests {
         let mut app = AuroraApp::default();
         app.metadata_preview.push(MetadataChange {
             table: "ContentItems".into(),
+            title_id: 1,
             row_id: 1,
             field: "TitleName".into(),
             old_value: Some("Old".into()),
