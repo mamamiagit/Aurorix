@@ -214,11 +214,9 @@ impl ContentDatabase {
         let restored_temp = unique_database_copy_path(&self.path, "restore")?;
         let restore_result = (|| -> Result<()> {
             {
-                let source = Connection::open_with_flags(
-                    backup_path,
-                    OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )
-                .map_err(db_error)?;
+                let source =
+                    Connection::open_with_flags(backup_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(db_error)?;
                 source
                     .busy_timeout(std::time::Duration::from_secs(5))
                     .map_err(db_error)?;
@@ -226,11 +224,9 @@ impl ContentDatabase {
             }
             validate_database_file(&restored_temp)?;
             {
-                let source = Connection::open_with_flags(
-                    &restored_temp,
-                    OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )
-                .map_err(db_error)?;
+                let source =
+                    Connection::open_with_flags(&restored_temp, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(db_error)?;
                 {
                     let backup = rusqlite::backup::Backup::new(&source, &mut self.connection)
                         .map_err(db_error)?;
@@ -245,11 +241,9 @@ impl ContentDatabase {
         let _ = fs::remove_file(&restored_temp);
         if let Err(restore_error) = restore_result {
             let rollback_result = (|| -> Result<()> {
-                let rollback = Connection::open_with_flags(
-                    &rollback_path,
-                    OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )
-                .map_err(db_error)?;
+                let rollback =
+                    Connection::open_with_flags(&rollback_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(db_error)?;
                 {
                     let backup = rusqlite::backup::Backup::new(&rollback, &mut self.connection)
                         .map_err(db_error)?;
@@ -1210,7 +1204,8 @@ fn backup_connection_to_path(source: &Connection, destination_path: &Path) -> Re
             .busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
         {
-            let backup = rusqlite::backup::Backup::new(source, &mut destination).map_err(db_error)?;
+            let backup =
+                rusqlite::backup::Backup::new(source, &mut destination).map_err(db_error)?;
             backup
                 .run_to_completion(8, std::time::Duration::from_millis(100), None)
                 .map_err(db_error)?;
@@ -1224,12 +1219,9 @@ fn backup_connection_to_path(source: &Connection, destination_path: &Path) -> Re
 }
 
 fn validate_database_file(path: &Path) -> Result<()> {
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| {
-            AssetError::Database(format!(
-                "could not open backup {}: {error}",
-                path.display()
-            ))
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|error| {
+            AssetError::Database(format!("could not open backup {}: {error}", path.display()))
         })?;
     validate_connection(&connection).map_err(|error| {
         AssetError::Database(format!(
@@ -1329,10 +1321,12 @@ mod tests {
         }
         drop(wal_connection);
         {
-            let connection = Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .unwrap();
+            let connection =
+                Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             let value: String = connection
-                .query_row("SELECT Value FROM WalValues WHERE Id=1", [], |row| row.get(0))
+                .query_row("SELECT Value FROM WalValues WHERE Id=1", [], |row| {
+                    row.get(0)
+                })
                 .unwrap();
             assert_eq!(value, "committed in WAL");
             validate_connection(&connection).unwrap();
@@ -1373,7 +1367,8 @@ mod tests {
         {
             let database = ContentDatabase::open(&path).unwrap();
             assert!(database.backup_to(&missing_folder).is_err());
-            let value: String = database.connection
+            let value: String = database
+                .connection
                 .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(value, "source");
@@ -1394,7 +1389,10 @@ mod tests {
         {
             let mut database = ContentDatabase::open(&path).unwrap();
             let error = database.restore_from_backup(&corrupt).unwrap_err();
-            assert!(error.to_string().contains("quick_check") || error.to_string().contains("open backup"));
+            assert!(
+                error.to_string().contains("quick_check")
+                    || error.to_string().contains("open backup")
+            );
             let value: String = database.connection
                 .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
                 .unwrap();
@@ -1409,7 +1407,9 @@ mod tests {
         let path = fixture_path();
         {
             let connection = Connection::open(&path).unwrap();
-            connection.execute_batch("CREATE TABLE ValuesTable (Value TEXT);").unwrap();
+            connection
+                .execute_batch("CREATE TABLE ValuesTable (Value TEXT);")
+                .unwrap();
         }
         {
             let mut database = ContentDatabase::open(&path).unwrap();
@@ -1439,26 +1439,25 @@ mod tests {
         let backup_before = fs::read(&backup).unwrap();
         {
             let connection = Connection::open(&path).unwrap();
-            connection.execute(
-                "UPDATE ValuesTable SET Value='later state'",
-                [],
-            ).unwrap();
+            connection
+                .execute("UPDATE ValuesTable SET Value='later state'", [])
+                .unwrap();
         }
         let rollback_path;
         {
             let mut database = ContentDatabase::open(&path).unwrap();
             rollback_path = database.restore_from_backup(&backup).unwrap();
             assert!(rollback_path.exists());
-            let restored: String = database.connection
+            let restored: String = database
+                .connection
                 .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(restored, "original state");
             validate_connection(&database.connection).unwrap();
 
-            let rollback_connection = Connection::open_with_flags(
-                &rollback_path,
-                OpenFlags::SQLITE_OPEN_READ_ONLY
-            ).unwrap();
+            let rollback_connection =
+                Connection::open_with_flags(&rollback_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .unwrap();
             let previous: String = rollback_connection
                 .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
                 .unwrap();
@@ -2029,7 +2028,12 @@ mod tests {
             let mut edited = original.clone();
             edited.rows[1][0] = Some("Updated".into());
 
-            assert_eq!(database.save_changes("NoDeclaredKey", &original, &edited).unwrap(), 1);
+            assert_eq!(
+                database
+                    .save_changes("NoDeclaredKey", &original, &edited)
+                    .unwrap(),
+                1
+            );
             let page = database.page("NoDeclaredKey", 10, 0).unwrap();
             assert_eq!(page.rows[0][0].as_deref(), Some("First"));
             assert_eq!(page.rows[1][0].as_deref(), Some("Updated"));
@@ -2063,7 +2067,12 @@ mod tests {
             let mut edited = original.clone();
             edited.rows[1][2] = Some("Europe updated".into());
 
-            assert_eq!(database.save_changes("CompositeKey", &original, &edited).unwrap(), 1);
+            assert_eq!(
+                database
+                    .save_changes("CompositeKey", &original, &edited)
+                    .unwrap(),
+                1
+            );
             let actual = database.page("CompositeKey", 10, 0).unwrap();
             assert_eq!(actual.rows[0][2].as_deref(), Some("North America"));
             assert_eq!(actual.rows[1][2].as_deref(), Some("Europe updated"));
@@ -2133,7 +2142,9 @@ mod tests {
             let mut edited = original.clone();
             edited.rows[0][1] = Some("Edited".into());
             let external = Connection::open(&path).unwrap();
-            external.execute("ALTER TABLE SchemaChanges ADD COLUMN Publisher TEXT", []).unwrap();
+            external
+                .execute("ALTER TABLE SchemaChanges ADD COLUMN Publisher TEXT", [])
+                .unwrap();
             drop(external);
 
             let error = database
