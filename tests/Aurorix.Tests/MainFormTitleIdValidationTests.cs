@@ -10,6 +10,22 @@ namespace AuroraAssetTool.Tests;
 public sealed class MainFormTitleIdValidationTests
 {
     [Fact]
+    public void FindGameDataRootPath_RecognizesAuroraUsbFolderLayout()
+    {
+        using var root = Directory.CreateTempSubdirectory();
+        string expected = Path.Combine(root.FullName, "Apps", "Aurora", "Data", "GameData");
+        Directory.CreateDirectory(expected);
+
+        var method = typeof(MainForm).GetMethod(
+            "FindGameDataRootPath",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        string? actual = Assert.IsType<string>(method!.Invoke(null, new object[] { new[] { root.FullName } }));
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
     public void FindAllGameFolders_RejectsNonHexTitleIdsBeforeUsingThemAsPaths()
     {
         Exception? failure = null;
