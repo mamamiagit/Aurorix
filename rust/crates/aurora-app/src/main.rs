@@ -1,11 +1,11 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
     http_policy::CancellationFlag,
+    image_input::{decode_image_bytes, decode_image_path},
     image_input::{
         decode_image_bytes, decode_image_path, resize_cover_to_fit, AURORA_COVER_HEIGHT,
         AURORA_COVER_WIDTH,
     },
-    image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     original_xbox::OriginalXboxClient,
     ArtworkSlot, AssetFile, Compression,
