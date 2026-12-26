@@ -15,7 +15,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Online artwork providers | Complete | Partial | Match provider coverage, redirect validation, response limits, cancellation, and fallback behavior. |
 | Original Xbox metadata | Complete | Partial | #178 implements MobCat lookup and synopsis workbook acquisition/validation/cache. #179 adds original-first metadata merge, x360db LiveRating fallback, exact-preview transactional apply across matching ContentItems/DvdCache rows, and stale-preview rejection. Full UI automation remains #185. |
 | Metadata preview and batch apply | Complete | Partial | #179 adds exact-preview single-title transactional apply. #180 adds all-Title-ID enumeration, Original Xbox/x360db batch lookup, selectable fields, per-title before/after previews, backup and per-title stale-conflict results. Rust commits each title separately to report partial outcomes; C# uses one transaction for the entire batch. |
-| SQLite table browsing and editing | Complete | Partial | Match type preservation, row targeting, optimistic concurrency, and unsupported-schema handling. |
+| SQLite table browsing and editing | Complete | Partial | Rust preserves SQLite storage classes, edits only changed cells by rowid, checks optimistic concurrency, supports rowid tables with composite/no primary keys, rejects WITHOUT ROWID, and detects schema changes before writes. #181 adds regression fixtures; UI automation remains #185. |
 | Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
 | Persistent application settings | Complete | Partial | Persist preferences safely and protect credentials with platform-appropriate secure storage. |
 | Unsaved-change protection | Complete | Partial | Cover asset, database, and application close/navigation transitions. |
@@ -101,6 +101,26 @@ Intentional difference for project-owner approval:
 Focused Rust tests cover distinct Title ID enumeration across both tables, duplicate ID elimination, zero/negative/out-of-range values, selectable fields, per-title provider/source context, region/duplicate rows, partial success when one title is stale, rollback of all fields for that title, successful later titles, cancellation before writes, duplicate batch IDs, and empty field selection.
 
 Remaining verification: cross-platform CI and UI automation of lookup, field selection, preview cancel, backup, apply, conflict and cancellation in #185.
+
+## SQLite table editor parity (#181)
+
+C# production references on `main`:
+- `AuroraAssetTool/AssetFormat/SqliteTableEditor.cs`: `LoadTable` uses `PRAGMA table_list` to read SQLite's parsed `wr` flag, rejects `WITHOUT ROWID`, loads `rowid AS rowid, *`, marks rowid and BLOB cells read-only, and retains a snapshot.
+- `SaveChanges` compares only changed cells, creates a SQLite backup before writes, writes by rowid, checks original changed-cell values atomically, and commits all table changes in one transaction.
+- `tests/Aurorix.Tests/SqliteTableEditorTests.cs` covers quoted identifiers, tables without declared primary keys, composite primary keys on rowid tables, WITHOUT ROWID rejection, comment text containing the token, NULL versus empty string, and concurrent edits.
+- `tests/Aurorix.Tests/SqliteTableEditorTypeTests.cs` verifies INTEGER, REAL and BLOB type preservation.
+
+Rust implementation in `rust/crates/aurora-core/src/database.rs`:
+- `ContentDatabase::page` reads schema columns and SQLite storage classes separately. NULL, INTEGER, REAL, TEXT and BLOB values are not collapsed into strings in the underlying snapshot.
+- BLOB values and row IDs are shown read-only in the table UI. Save updates only cells changed since the original page was loaded.
+- `save_changes` uses rowid plus the original values of all non-BLOB columns as its optimistic concurrency predicate. A stale row aborts the transaction. Declared numeric types and original storage classes are used when converting edited values back to SQLite values.
+- `table_uses_without_rowid` now reads SQLite's parsed `PRAGMA table_list` flag instead of searching CREATE TABLE text. Both page load and save reject WITHOUT ROWID tables with a clear unsupported-schema message.
+- Before saving, the live column names and declared types are compared with the loaded snapshot. An ALTER TABLE or other schema change requires a reload before data is written.
+- Rowid tables with composite primary keys and tables with no declared primary key are supported because updates target the hidden SQLite rowid. WITHOUT ROWID tables are explicitly rejected, matching the C# implementation.
+
+Focused tests cover composite-key rowid tables, tables without declared primary keys, comment text containing `WITHOUT ROWID`, actual WITHOUT ROWID rejection, schema changes after load, storage-class preservation, invalid numeric edits, BLOB non-editability, and stale concurrent edits.
+
+Remaining verification: CI on Linux, Windows and macOS, then desktop interaction and failure-path automation through #185.
 
 ## Release readiness gate
 
