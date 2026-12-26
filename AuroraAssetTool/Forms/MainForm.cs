@@ -407,7 +407,9 @@ public sealed partial class MainForm : Form
                 case ComboBox combo:
                     combo.BackColor = inputBack;
                     combo.ForeColor = fore;
-                    combo.FlatStyle = darkMode ? FlatStyle.Flat : FlatStyle.Standard;
+                    combo.FlatStyle = darkMode ? FlatStyle.Popup : FlatStyle.Standard;
+                    if (combo is GameSelectorComboBox gameSelector)
+                        gameSelector.DarkMode = darkMode;
                     ApplyNativeControlTheme(combo);
                     if (combo.DrawMode != DrawMode.OwnerDrawFixed)
                     {
@@ -440,6 +442,10 @@ public sealed partial class MainForm : Form
                     break;
                 case Label:
                     control.ForeColor = fore;
+                    break;
+                case ThemedTabControl themedTabs:
+                    themedTabs.DarkMode = darkMode;
+                    themedTabs.Invalidate();
                     break;
                 case ThemedPreviewBox preview:
                     preview.BackColor = previewBack;
@@ -515,6 +521,7 @@ public sealed partial class MainForm : Form
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                       ControlStyles.OptimizedDoubleBuffer, true);
+            HandleCreated += (_, _) => NativeMethods.SetWindowTheme(Handle, "", "");
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -526,7 +533,7 @@ public sealed partial class MainForm : Form
             // that caused the dark-mode bug in the first place. Painting everything ourselves,
             // always, means there's only ever one code path to get right.
             Color back = DarkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
-            Color selectedBack = DarkMode ? Color.FromArgb(38, 38, 44) : SystemColors.ControlLightLight;
+            Color selectedBack = DarkMode ? Color.FromArgb(34, 57, 80) : SystemColors.ControlLightLight;
             Color fore = DarkMode ? Color.Gainsboro : SystemColors.ControlText;
 
             var g = e.Graphics;
@@ -557,6 +564,12 @@ public sealed partial class MainForm : Form
                         tabBounds.Height);
                 }
 
+                if (selected && DarkMode)
+                {
+                    using var accent = new Pen(Color.FromArgb(76, 150, 210), 2f);
+                    g.DrawLine(accent, tabBounds.Left + 1, tabBounds.Bottom - 2, tabBounds.Right - 2, tabBounds.Bottom - 2);
+                }
+
                 TextRenderer.DrawText(g, TabPages[i].Text, Font, textBounds, fore,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -583,7 +596,7 @@ public sealed partial class MainForm : Form
         private static readonly Color Back = Color.FromArgb(16, 16, 18);
         private static readonly Color BackLight = Color.FromArgb(28, 28, 32);
         private static readonly Color Border = Color.FromArgb(60, 60, 66);
-        private static readonly Color Selected = Color.FromArgb(55, 55, 92);
+        private static readonly Color Selected = Color.FromArgb(34, 57, 80);
 
         public override Color ToolStripDropDownBackground => Back;
         public override Color ImageMarginGradientBegin => Back;
