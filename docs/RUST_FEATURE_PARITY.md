@@ -13,7 +13,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Multi-folder artwork updates | Complete | Missing | Apply changes to every matching install with preflight and accurate partial-failure reporting. |
 | Cover, Background, Icon/Banner, Screenshots | Complete | Partial | Implement all workflows, slot selection, preview invalidation, and save behavior. |
 | Online artwork providers | Complete | Partial | Match provider coverage, redirect validation, response limits, cancellation, and fallback behavior. |
-| Original Xbox metadata | Complete | Missing | Implement MobCat lookup, synopsis workbook validation/cache, exact-title matching, and metadata merge. |
+| Original Xbox metadata | Complete | Partial | Core lookup, workbook validation/cache and exact-title matching are implemented (#178, see below). Metadata preview/merge into `content.db` and UI wiring remain (#179). |
 | Metadata preview and batch apply | Complete | Partial | Match preview semantics, batch behavior, conflict detection, and backup guarantees. |
 | SQLite table browsing and editing | Complete | Partial | Match type preservation, row targeting, optimistic concurrency, and unsupported-schema handling. |
 | Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
@@ -29,3 +29,34 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 Do not promote Rust to the production release path until all required user-facing workflows are complete or explicitly approved as intentional differences, core tests pass on every supported platform, desktop UI automation covers critical workflows, shared asset/database fixtures pass, release packaging and update behavior are verified, and the project owner approves the transition.
 
 The C# application remains the supported release while this checklist is incomplete.
+
+## Original Xbox metadata ingestion (#178)
+
+Implementation: `rust/crates/aurora-core/src/original_xbox/`. C# reference on `main`: `AuroraAssetTool/AssetFormat/OriginalXboxMetadataClient.cs`, `AuroraAssetTool/AssetFormat/HttpContentReader.cs`, `tests/Aurorix.Tests/OriginalXboxMetadataClientTests.cs`.
+
+Matching C# behavior:
+
+- Same two sources. MobCat supplies the name and fallback publisher; the workbook is matched only on the exact normalized title. An unknown Title ID does not request the workbook.
+- 7-day freshness, 64 MiB download limit, two attempts for transport errors, timeouts, 408/425/429/5xx and invalid content, `Retry-After` capped at 30 s, expired-cache fallback that never hides cancellation.
+- Workbook limits of 1,024 ZIP entries, 32 MiB per XML part and 128 MiB total, DTDs rejected, internal worksheet relationships only.
+
+Intentional differences, for project-owner approval:
+
+1. A workbook must have a worksheet with title, overview/synopsis, publisher, developer, release date and genre columns, and contain at least one game. C# accepts any structurally valid workbook and leaves unmatched fields empty.
+2. A MobCat download must have the expected table and columns before it replaces the cache. C# checks them only at lookup time.
+3. Cached files have a SHA-256 record; a file changed after download is treated as invalid. Upstream publishes no checksums, so this does not authenticate the provider.
+4. Redirects are followed only within the same scheme, host and port. C# follows the `HttpClient` default.
+5. A cache timestamp in the future counts as expired. A blank MobCat publisher counts as absent.
+6. The cache is `<local data>/Aurorix/MetadataCache`, separate from the C# cache.
+7. Title IDs accept one `0x` prefix (the existing Rust rule).
+
+Verification:
+
+- 28 tests in `original_xbox/tests.rs`, with fixtures in `rust/crates/aurora-core/tests/fixtures/original_xbox/` (invented data; regenerate with `generate.py`) covering valid, changed-schema, corrupt, oversized and stale-cache cases.
+- One-off comparison on the real upstream workbook (350,670 bytes, downloaded 2026-12-25): the unmodified C# parser and title normalization and the Rust lookup returned identical cleaned name, description, publisher, developer, release date and genre for all 1,070 rows. SQLite was stubbed on the C# side and the MobCat database was generated from the workbook rows.
+
+Limitations:
+
+- The real MobCat database was unreachable from the development environment, so its schema follows the C# reader and has not been exercised against the live file.
+- The workbook also has a `titleid` column. Neither implementation uses it.
+- `release_date` is returned as stored (for example `26 Mar 2002`); C# normalizes it when applying, which belongs to #179.
