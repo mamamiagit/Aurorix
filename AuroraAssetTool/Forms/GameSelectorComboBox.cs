@@ -22,7 +22,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     {
         DrawMode = DrawMode.OwnerDrawFixed;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = 32;
+        ItemHeight = 22;
         DropDownHeight = 420;
         IntegralHeight = false;
         DrawItem += DrawGameItem;
@@ -67,7 +67,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         object item = Items[e.Index]!;
         string title = item is IGameSelectorEntry entry ? entry.DisplayName : item.ToString() ?? "";
         string titleId = item is IGameSelectorEntry game ? game.TitleId : "";
-        var imageBounds = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + (e.Bounds.Height - 26) / 2, 26, 26);
+        var imageBounds = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + (e.Bounds.Height - 20) / 2, 26, 26);
 
         if (_images.TryGetValue(titleId, out Bitmap? image))
         {
@@ -83,7 +83,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
             DrawFallbackIcon(e.Graphics, imageBounds);
         }
 
-        var textBounds = new Rectangle(imageBounds.Right + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 42), e.Bounds.Height);
+        var textBounds = new Rectangle(imageBounds.Right + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 36), e.Bounds.Height);
         TextRenderer.DrawText(
             e.Graphics,
             title,
