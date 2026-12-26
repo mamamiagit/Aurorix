@@ -934,6 +934,15 @@ impl AuroraApp {
     /// Gathers every decision before saving or discarding anything. This prevents a
     /// Cancel on the second prompt from silently discarding state accepted by the first.
     fn resolve_pending_changes(&mut self, ctx: &egui::Context, context: &str) -> bool {
+        self.resolve_pending_changes_with_batch(ctx, context, true)
+    }
+
+    fn resolve_pending_changes_with_batch(
+        &mut self,
+        ctx: &egui::Context,
+        context: &str,
+        include_batch: bool,
+    ) -> bool {
         if self.game_data_artwork_rx.is_some() {
             if let Some(cancel) = &self.game_data_artwork_cancel {
                 cancel.store(true, Ordering::Release);
@@ -984,7 +993,7 @@ impl AuroraApp {
             return false;
         }
 
-        let batch_decision = if !self.metadata_batch_preview.is_empty() {
+        let batch_decision = if include_batch && !self.metadata_batch_preview.is_empty() {
             Some(self.prompt_unsaved_change(
                 "Unapplied batch metadata preview",
                 &format!(
@@ -1725,6 +1734,11 @@ impl AuroraApp {
                 self.online_rx = None;
                 self.online_cancel = None;
                 self.metadata_batch_busy = false;
+                let current_title_updated = results.iter().any(|result| {
+                    result.title_id.eq_ignore_ascii_case(self.title_id.trim())
+                        && result.state == MetadataBatchApplyState::Applied
+                        && result.updated_rows > 0
+                });
                 let applied = results
                     .iter()
                     .filter(|result| result.state == MetadataBatchApplyState::Applied)
@@ -1761,6 +1775,16 @@ impl AuroraApp {
                 self.metadata_batch_status = format!(
                     "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled.{backup_status}"
                 );
+                if current_title_updated {
+                    self.clear_metadata_preview();
+                    self.metadata = GameMetadata::default();
+                    self.metadata_original = GameMetadata::default();
+                    self.metadata_dirty = false;
+                    self.online_metadata = None;
+                    self.game_info = None;
+                    self.online_status =
+                        "The selected Title ID was updated by the batch apply. Look up metadata again before editing.".into();
+                }
                 self.refresh_database_page();
             }
             Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
@@ -2083,7 +2107,10 @@ impl AuroraApp {
             ui.heading("Online artwork");
             ui.horizontal(|ui| {
                 ui.label("Title ID");
-                ui.text_edit_singleline(&mut self.title_id);
+                ui.add_enabled(
+                    !self.metadata_batch_busy,
+                    egui::TextEdit::singleline(&mut self.title_id),
+                );
                 if ui.button("Look up x360db").clicked() {
                     self.start_online_lookup();
                 }
@@ -2283,6 +2310,11 @@ impl AuroraApp {
                         egui::Button::new("Back up and apply reviewed batch"),
                     )
                     .clicked()
+                    && self.resolve_pending_changes_with_batch(
+                        ui.ctx(),
+                        "applying the reviewed batch",
+                        false,
+                    )
                 {
                     self.start_metadata_batch_apply();
                 }
@@ -3489,7 +3521,10 @@ mod unsaved_change_decision_tests {
 
 #[cfg(test)]
 mod pending_change_state_tests {
-    use super::{AuroraApp, GameMetadata, UnsavedChangeDecision};
+    use super::{
+        AuroraApp, GameMetadata, MetadataBatchApplyResult, MetadataBatchApplyState, OnlineResult,
+        UnsavedChangeDecision,
+    };
     use eframe::egui;
     use std::sync::{
         atomic::{AtomicBool, Ordering},
@@ -3572,6 +3607,85 @@ mod pending_change_state_tests {
         assert!(online.load(Ordering::Acquire));
         assert!(names.load(Ordering::Acquire));
         assert!(artwork.load(Ordering::Acquire));
+    }
+
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn explicit_batch_apply_resolves_other_pending_edits_without_prompting_about_its_preview() {
+        let mut app = AuroraApp::default();
+        app.metadata_original = GameMetadata {
+            title_name: Some("Saved title".into()),
+            ..GameMetadata::default()
+        };
+        app.metadata = GameMetadata {
+            title_name: Some("Draft title".into()),
+            ..GameMetadata::default()
+        };
+        app.metadata_dirty = true;
+        app.metadata_batch_preview.push(
+            aurora_core::database::MetadataBatchPreview {
+                title_id: "53450001".into(),
+                current_title_name: Some("Old".into()),
+                source: "test".into(),
+                changes: vec![aurora_core::database::MetadataChange {
+                    table: "ContentItems".into(),
+                    row_id: 1,
+                    title_id: 0x53450001,
+                    field: "TitleName".into(),
+                    old_value: Some("Old".into()),
+                    new_value: "New".into(),
+                }],
+            },
+        );
+        app.ui_test_unsaved_decisions = [UnsavedChangeDecision::Discard].into();
+
+        assert!(app.resolve_pending_changes_with_batch(
+            &egui::Context::default(),
+            "applying the reviewed batch",
+            false,
+        ));
+        assert!(!app.metadata_dirty);
+        assert_eq!(app.metadata.title_name.as_deref(), Some("Saved title"));
+        assert_eq!(app.metadata_batch_preview.len(), 1);
+        assert!(app.ui_test_unsaved_decisions.is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn batch_apply_clears_stale_metadata_for_the_updated_current_title() {
+        let mut app = AuroraApp::default();
+        app.title_id = "53450001".into();
+        app.metadata = GameMetadata {
+            title_name: Some("Stale title".into()),
+            ..GameMetadata::default()
+        };
+        app.metadata_original = app.metadata.clone();
+        app.online_metadata = Some(app.metadata.clone());
+        let (sender, receiver) = mpsc::channel();
+        app.online_rx = Some(receiver);
+        app.online_cancel = Some(Arc::new(AtomicBool::new(false)));
+        app.metadata_batch_busy = true;
+
+        sender
+            .send(Ok(OnlineResult::MetadataBatchApplied(
+                vec![MetadataBatchApplyResult {
+                    title_id: "53450001".into(),
+                    state: MetadataBatchApplyState::Applied,
+                    updated_rows: 1,
+                    message: "Updated".into(),
+                }],
+                Some(std::path::PathBuf::from("backup.db")),
+            )))
+            .unwrap();
+
+        app.poll_online(&egui::Context::default());
+
+        assert_eq!(app.metadata.title_name, None);
+        assert_eq!(app.metadata_original.title_name, None);
+        assert!(app.online_metadata.is_none());
+        assert!(app.game_info.is_none());
+        assert!(!app.metadata_dirty);
+        assert!(app.online_status.contains("Look up metadata again"));
     }
 
     #[test]
