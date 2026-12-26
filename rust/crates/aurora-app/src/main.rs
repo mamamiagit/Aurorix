@@ -850,18 +850,6 @@ impl AuroraApp {
             return true;
         }
 
-        let confirmation = rfd::MessageDialog::new()
-            .set_title("Apply metadata changes")
-            .set_description(&format!(
-                "Apply {} metadata row update(s) to the open database? Aurorix will create a verified recovery backup first.",
-                preview.len()
-            ))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show();
-        if confirmation != rfd::MessageDialogResult::Yes {
-            return false;
-        }
-
         self.metadata_preview = preview;
         let result = self
             .database
