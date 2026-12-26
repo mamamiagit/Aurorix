@@ -153,6 +153,7 @@ pub struct MetadataBatchApplyResult {
 pub struct ContentDatabase {
     connection: Connection,
     path: PathBuf,
+    last_recovery_backup: Option<PathBuf>,
 }
 
 impl ContentDatabase {
@@ -174,6 +175,7 @@ impl ContentDatabase {
         Ok(Self {
             connection,
             path: canonical_path,
+            last_recovery_backup: None,
         })
     }
 
@@ -192,10 +194,16 @@ impl ContentDatabase {
     }
 
     /// Creates a unique, verified recovery copy beside the currently open database.
-    pub fn create_recovery_backup(&self) -> Result<PathBuf> {
+    pub fn create_recovery_backup(&mut self) -> Result<PathBuf> {
+        self.last_recovery_backup = None;
         let path = unique_database_copy_path(&self.path, "backup")?;
         self.backup_to(&path)?;
+        self.last_recovery_backup = Some(path.clone());
         Ok(path)
+    }
+
+    pub fn last_recovery_backup_path(&self) -> Option<&Path> {
+        self.last_recovery_backup.as_deref()
     }
 
     /// Restores a validated backup into the open database using SQLite's online backup API.
@@ -455,6 +463,24 @@ impl ContentDatabase {
                 "table snapshot does not match the loaded table".into(),
             ));
         }
+        let mut has_changes = false;
+        for row_index in 0..current.rows.len() {
+            for column_index in 0..current.columns.len() {
+                if original.rows[row_index][column_index] != current.rows[row_index][column_index] {
+                    if original.blob_cells[row_index][column_index] {
+                        return Err(AssetError::Database(format!(
+                            "binary column '{}' cannot be edited in the table grid",
+                            current.columns[column_index]
+                        )));
+                    }
+                    has_changes = true;
+                }
+            }
+        }
+        if !has_changes {
+            return Ok(0);
+        }
+        self.create_recovery_backup()?;
         let tx = self.connection.transaction().map_err(db_error)?;
         let mut updated = 0usize;
         for (row_index, row_id) in current.row_ids.iter().enumerate() {
@@ -729,6 +755,8 @@ impl ContentDatabase {
         cancelled: &AtomicBool,
     ) -> Vec<MetadataBatchApplyResult> {
         let mut results = Vec::with_capacity(previews.len());
+        let mut backup_created = false;
+        let mut backup_error = None;
         for preview in previews {
             if cancelled.load(Ordering::Acquire) {
                 results.push(MetadataBatchApplyResult {
@@ -748,7 +776,32 @@ impl ContentDatabase {
                 });
                 continue;
             }
-            match self.apply_preview_changes(&preview.title_id, &preview.changes) {
+            if let Some(error) = &backup_error {
+                results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::Failed,
+                    updated_rows: 0,
+                    message: format!("Batch was not applied because its recovery backup failed: {error}"),
+                });
+                continue;
+            }
+            if !backup_created {
+                match self.create_recovery_backup() {
+                    Ok(_) => backup_created = true,
+                    Err(error) => {
+                        let message = error.to_string();
+                        backup_error = Some(message.clone());
+                        results.push(MetadataBatchApplyResult {
+                            title_id: preview.title_id.clone(),
+                            state: MetadataBatchApplyState::Failed,
+                            updated_rows: 0,
+                            message: format!("Batch was not applied because its recovery backup failed: {message}"),
+                        });
+                        continue;
+                    }
+                }
+            }
+            match self.apply_preview_changes_internal(&preview.title_id, &preview.changes, false) {
                 Ok(updated_rows) => results.push(MetadataBatchApplyResult {
                     title_id: preview.title_id.clone(),
                     state: MetadataBatchApplyState::Applied,
@@ -772,6 +825,15 @@ impl ContentDatabase {
         &mut self,
         title_id_hex: &str,
         changes: &[MetadataChange],
+    ) -> Result<usize> {
+        self.apply_preview_changes_internal(title_id_hex, changes, true)
+    }
+
+    fn apply_preview_changes_internal(
+        &mut self,
+        title_id_hex: &str,
+        changes: &[MetadataChange],
+        create_backup: bool,
     ) -> Result<usize> {
         let title_id = parse_title_id(title_id_hex)?;
         if changes.is_empty() {
@@ -841,6 +903,9 @@ impl ContentDatabase {
             }
         }
 
+        if create_backup {
+            self.create_recovery_backup()?;
+        }
         let tx = self.connection.transaction().map_err(db_error)?;
         let mut updated_rows = std::collections::HashSet::new();
         for change in changes {
@@ -892,6 +957,7 @@ impl ContentDatabase {
 
     pub fn apply_metadata(&mut self, title_id_hex: &str, metadata: &GameMetadata) -> Result<usize> {
         let title_id = parse_title_id(title_id_hex)?;
+        self.create_recovery_backup()?;
         let tx = self.connection.transaction().map_err(db_error)?;
         let mut updated = 0usize;
         for table in ["ContentItems", "DvdCache"] {
