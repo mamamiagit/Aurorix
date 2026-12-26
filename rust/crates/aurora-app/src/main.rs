@@ -2605,3 +2605,7 @@ mod save_copy_safety_tests {
         );
     }
 }
+
+
+#[cfg(test)]
+mod ui_automation_tests;
