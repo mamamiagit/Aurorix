@@ -9,6 +9,8 @@ use aurora_core::{
     AssetFile, Compression,
 };
 use eframe::egui;
+mod app_settings;
+use app_settings::{AppSettings, CredentialManager, OsCredentialBackend};
 mod game_data_artwork;
 mod game_data_ui;
 use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallArtworkReport};
@@ -133,6 +135,10 @@ struct AuroraApp {
     original_table_page: Option<aurora_core::database::DatabasePage>,
     database_restore_pending: Option<PathBuf>,
     db_status: String,
+    settings: AppSettings,
+    settings_path: Option<PathBuf>,
+    settings_status: String,
+    applied_dark_mode: Option<bool>,
     title_id: String,
     metadata: GameMetadata,
     metadata_preview: Vec<aurora_core::database::MetadataChange>,
@@ -158,7 +164,7 @@ struct AuroraApp {
     online_cancel: Option<Arc<AtomicBool>>,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum ImageCompression {
     #[default]
     Bc3,
@@ -198,12 +204,107 @@ impl Drop for AuroraApp {
 impl AuroraApp {
     fn new() -> Self {
         let mut app = Self::default();
-        if let Some(settings_file) = game_data_ui::default_settings_file() {
+        app.settings_path = AppSettings::default_path();
+        let credential_manager = CredentialManager::new(OsCredentialBackend);
+        if let Some(settings_path) = app.settings_path.as_deref() {
+            match AppSettings::load_with_legacy(
+                settings_path,
+                AppSettings::legacy_windows_path().as_deref(),
+                &credential_manager,
+            ) {
+                Ok((settings, secret, warning)) => {
+                    app.settings = settings;
+                    app.igdb_client_id = app.settings.igdb_client_id.clone();
+                    app.igdb_client_secret = secret.unwrap_or_default();
+                    app.compression = if app.settings.use_compression {
+                        ImageCompression::Bc3
+                    } else {
+                        ImageCompression::Argb
+                    };
+                    if let Some(warning) = warning {
+                        app.settings_status = format!("Preferences loaded. {warning}");
+                    }
+                }
+                Err(error) => {
+                    app.settings_status =
+                        format!("Preferences could not be loaded. Defaults are active: {error}");
+                }
+            }
+        } else {
+            app.settings_status =
+                "No per-user settings directory is available on this system.".into();
+            if let Ok(secret) = credential_manager.load_igdb_secret() {
+                app.igdb_client_secret = secret.unwrap_or_default();
+            }
+        }
+
+        let stored_game_data = app
+            .settings
+            .game_data_path
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir());
+        if let Some(path) = stored_game_data {
+            app.set_game_data_path(path);
+        } else if let Some(settings_file) = game_data_ui::default_settings_file() {
             if let Some(path) = game_data_ui::load_last_valid_game_data_path(&settings_file) {
                 app.set_game_data_path(path);
             }
         }
         app
+    }
+
+    fn persist_settings(&mut self) {
+        let Some(path) = self.settings_path.as_deref() else {
+            self.settings_status =
+                "Preferences cannot be saved because the user settings directory is unavailable."
+                    .into();
+            return;
+        };
+        match self.settings.save_to_path(path) {
+            Ok(()) => {
+                if self.settings_status.is_empty() || self.settings_status == "Settings saved." {
+                    self.settings_status = "Settings saved.".into();
+                }
+            }
+            Err(error) => {
+                self.settings_status = format!("Could not save preferences: {error}");
+            }
+        }
+    }
+
+    fn save_igdb_credentials(&mut self) {
+        self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
+        self.persist_settings();
+        let secret = self.igdb_client_secret.trim().to_owned();
+        let manager = CredentialManager::new(OsCredentialBackend);
+        match manager.save_igdb_secret(&secret) {
+            Ok(()) => {
+                self.settings_status =
+                    "IGDB Client ID saved to preferences. Client Secret saved to the OS credential vault."
+                        .into();
+            }
+            Err(error) => {
+                self.settings_status = format!(
+                    "The Client ID was saved if the settings write succeeded, but the Client Secret was not saved: {error}"
+                );
+            }
+        }
+    }
+
+    fn clear_igdb_credentials(&mut self) {
+        let manager = CredentialManager::new(OsCredentialBackend);
+        match manager.clear_igdb_secret() {
+            Ok(_) => {
+                self.igdb_client_secret.clear();
+                self.settings_status =
+                    "Saved IGDB Client Secret removed from the OS credential vault.".into();
+            }
+            Err(error) => {
+                self.settings_status =
+                    format!("Could not remove the saved IGDB Client Secret: {error}");
+            }
+        }
     }
 
     fn cancel_game_data_name_lookup(&mut self) {
@@ -378,6 +479,8 @@ impl AuroraApp {
                     }
                 };
                 if !cfg!(test) {
+                    self.settings.game_data_path = Some(path.display().to_string());
+                    self.persist_settings();
                     if let Some(settings_file) = game_data_ui::default_settings_file() {
                         if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path)
                         {
@@ -714,24 +817,35 @@ impl AuroraApp {
         else {
             return;
         };
-        let image = match decode_image_path(&path).map(|image| image.to_rgba8()) {
+        let mut image = match decode_image_path(&path).map(|image| image.to_rgba8()) {
             Ok(image) => image,
             Err(error) => {
                 self.status = format!("Image import failed: {error}");
                 return;
             }
         };
+        let resized = self.selected_slot == 2 && self.settings.auto_resize_cover_art;
+        if resized {
+            image = resize_cover_to_fit(&image, 900, 600);
+        }
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
                 self.asset_dirty = true;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
-                self.status = format!(
-                    "Encoded {}x{} image into slot {}",
-                    image.width(),
-                    image.height(),
-                    self.selected_slot
-                );
+                self.status = if resized {
+                    format!(
+                        "Resized and encoded cover to 900x600 in slot {}.",
+                        self.selected_slot
+                    )
+                } else {
+                    format!(
+                        "Encoded {}x{} image into slot {}",
+                        image.width(),
+                        image.height(),
+                        self.selected_slot
+                    )
+                };
                 self.refresh_preview(ctx);
             }
             Err(error) => self.status = format!("Image replacement failed: {error}"),
@@ -1370,6 +1484,14 @@ impl AuroraApp {
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.applied_dark_mode != Some(self.settings.dark_mode) {
+            ctx.set_visuals(if self.settings.dark_mode {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+            self.applied_dark_mode = Some(self.settings.dark_mode);
+        }
         if ctx.input(|input| input.viewport().close_requested())
             && (self.asset_dirty || self.table_has_unsaved_edits())
         {
@@ -1563,6 +1685,7 @@ impl AuroraApp {
             });
             ui.horizontal(|ui| {
                 ui.label("Encoding:");
+                let previous = self.compression;
                 ui.selectable_value(
                     &mut self.compression,
                     ImageCompression::Bc3,
@@ -1573,6 +1696,25 @@ impl AuroraApp {
                     ImageCompression::Argb,
                     "Uncompressed ARGB",
                 );
+                if previous != self.compression {
+                    self.settings.use_compression = self.compression == ImageCompression::Bc3;
+                    self.persist_settings();
+                }
+            });
+            ui.collapsing("Preferences", |ui| {
+                let mut changed = false;
+                changed |= ui
+                    .checkbox(&mut self.settings.dark_mode, "Dark mode")
+                    .changed();
+                changed |= ui
+                    .checkbox(
+                        &mut self.settings.auto_resize_cover_art,
+                        "Auto-resize cover art to 900x600",
+                    )
+                    .changed();
+                if changed {
+                    self.persist_settings();
+                }
             });
             ui.label(&self.status);
             ui.separator();
@@ -1633,15 +1775,27 @@ impl AuroraApp {
             });
             ui.horizontal(|ui| {
                 ui.label("Twitch Client ID");
-                ui.text_edit_singleline(&mut self.igdb_client_id);
+                if ui.text_edit_singleline(&mut self.igdb_client_id).changed() {
+                    self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
+                    self.persist_settings();
+                }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Client Secret");
                 ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true));
+                if ui.button("Save securely").clicked() {
+                    self.save_igdb_credentials();
+                }
+                if ui.button("Remove saved secret").clicked() {
+                    self.clear_igdb_credentials();
+                }
                 if ui.button("Search IGDB").clicked() {
                     self.start_igdb_search();
                 }
             });
+            if !self.settings_status.is_empty() {
+                ui.label(&self.settings_status);
+            }
             let igdb_results_match =
                 self.igdb_result_game_name.as_deref().is_some_and(|name| {
                     name.trim().eq_ignore_ascii_case(self.igdb_game_name.trim())
@@ -2261,6 +2415,58 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::new(AuroraApp::new()))),
     )
+}
+
+fn resize_cover_to_fit(
+    source: &image::RgbaImage,
+    target_width: u32,
+    target_height: u32,
+) -> image::RgbaImage {
+    let scale = (target_width as f64 / source.width() as f64)
+        .min(target_height as f64 / source.height() as f64);
+    let width = ((source.width() as f64 * scale).round() as u32).max(1);
+    let height = ((source.height() as f64 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(
+        source,
+        width,
+        height,
+        image::imageops::FilterType::CatmullRom,
+    );
+    let mut canvas = image::RgbaImage::new(target_width, target_height);
+    let x = i64::from((target_width - width) / 2);
+    let y = i64::from((target_height - height) / 2);
+    image::imageops::overlay(&mut canvas, &resized, x, y);
+    canvas
+}
+
+#[cfg(test)]
+mod cover_resize_tests {
+    use super::resize_cover_to_fit;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn cover_resize_preserves_aspect_and_centers_on_transparent_canvas() {
+        let source = RgbaImage::from_pixel(1000, 1000, Rgba([20, 40, 60, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(149, 300), Rgba([0, 0, 0, 0]));
+        assert_eq!(*output.get_pixel(150, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(749, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(750, 300), Rgba([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn cover_resize_can_upscale_a_small_source_like_the_csharp_implementation() {
+        let source = RgbaImage::from_pixel(100, 50, Rgba([80, 90, 100, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(450, 300), Rgba([80, 90, 100, 255]));
+        assert_eq!(*output.get_pixel(450, 0), Rgba([0, 0, 0, 0]));
+    }
 }
 
 #[cfg(test)]

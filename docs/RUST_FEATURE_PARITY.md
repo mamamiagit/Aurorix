@@ -18,7 +18,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Metadata preview and batch apply | Complete | Partial | Match preview semantics, batch behavior, conflict detection, and backup guarantees. |
 | SQLite table browsing and editing | Complete | Partial | Rust preserves SQLite storage classes, edits only changed cells by rowid, checks optimistic concurrency, supports rowid tables with composite/no primary keys, rejects WITHOUT ROWID, and detects schema changes before writes. #181 adds regression fixtures; UI automation remains #185. |
 | Database backup and recovery | Complete | Partial | #182 adds collision-safe exclusive backups, quick_check verification, active-WAL snapshots, automatic recovery copies before table and metadata writes, one pre-batch snapshot, read-only backup validation, restore with a retained pre-restore rollback copy, and source immutability checks. CI and failure-path UI automation remain. |
-| Persistent application settings | Complete | Partial | Persist preferences safely and protect credentials with platform-appropriate secure storage. |
+| Persistent application settings | Complete | Partial | #183 adds versioned atomic preferences, private Unix config permissions, C# settings migration, persisted theme/resize/compression/provider ID, and OS credential-vault storage for IGDB secrets. Credential-store/UI failure automation remains. |
 | Unsaved-change protection | Complete | Partial | Cover asset, database, and application close/navigation transitions. |
 | Error reporting and cancellation | Complete | Partial | Match actionable errors, bounded retries, cancellation, and accurate UI status. |
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
@@ -150,6 +150,29 @@ Rust implementation in `rust/crates/aurora-core/src/database.rs`:
 Focused tests cover active-WAL backup inclusion while the WAL connection remains open, destination collisions without overwriting existing files, failed backup creation without source changes, corrupt-backup rejection, same-file restore rejection, restoring an older backup while retaining the previous live database, backup-source immutability, and post-restore integrity checks.
 
 Remaining verification: CI on Linux, Windows and macOS. UI automation of confirmation, cancellation, corrupt backup reporting, and successful restore remains in #185.
+
+## Persistent preferences and secure provider credentials (#183)
+
+C# production references on `main`:
+- `AuroraAssetTool/AppSettings.cs` stores `DarkMode`, `AutoResizeCoverArt` (default true), `UseCompression` (default true), and `IgdbClientId` in the per-user `AuroraAssetTool/settings.json` file.
+- `IgdbClientSecret` is excluded from JSON serialization. C# writes `ProtectedIgdbClientSecret` using Windows DPAPI (`ProtectedData.Protect`, current-user scope). Loading recognizes and migrates legacy plaintext secrets immediately.
+- `AuroraAssetTool/Forms/MainForm.cs` applies theme, cover-resize, and BC3-compression preferences, and exposes the IGDB credential editor.
+- `tests/Aurorix.Tests/AppSettingsTests.cs` covers current-user secret round trips, legacy plaintext migration, migration on load, and missing/corrupt protected values.
+
+Rust implementation in `rust/crates/aurora-app/src/app_settings.rs` and `main.rs`:
+- Preferences are stored in a versioned non-secret `settings.conf` under the current user's config directory: AppData on Windows, Application Support on macOS, and XDG config on Linux. Writes use a same-directory temporary file, flush/sync and atomic replacement.
+- On Unix, the Aurorix settings directory is set to mode 0700 and the settings file to 0600. The file schema contains no secret property. Client ID and GameData path values are hex-encoded, and unknown entries are ignored for forward compatibility.
+- Startup loads theme, auto-resize, compression, and provider ID. The editor applies Dark/Light visuals, BC3/ARGB selection and the 900x600 centered transparent-canvas cover resize. GameData path is persisted with preferences and the existing validated path fallback remains supported.
+- IGDB Client Secret is stored separately by `CredentialManager`. Windows uses the current user's Windows Credential Manager generic credential, macOS uses Keychain Services, and Linux uses the Secret Service through `secret-tool`. Linux secrets are sent on stdin, never as command-line arguments. The UI offers explicit secure save and removal actions; unavailable vaults produce a generic status message without exposing credential bytes.
+- Legacy Windows C# settings are imported once. Plaintext `IgdbClientSecret` values are moved to Credential Manager; DPAPI-protected `ProtectedIgdbClientSecret` values are unprotected with the current user's DPAPI context and then moved to Credential Manager. Secret properties are removed from the legacy JSON only after vault storage succeeds. If the vault is unavailable, the legacy file remains unchanged and the user is warned. The Rust settings file is saved without secret fields.
+- Focused tests cover default parity, settings round trips, secret-free serialization, old C# JSON migration, legacy-file sanitization, retry-safe vault failures, private Unix permissions, credential read/write/delete, invalid secret sizes and redacted errors, plus cover resize aspect/centering/transparency.
+
+Intentional differences for project-owner approval:
+- C# uses Windows DPAPI because the production C# app is Windows-only. Rust uses the platform-native credential vault on each supported OS. A legacy DPAPI-protected secret can only be migrated on the original Windows user account; macOS/Linux builds do not attempt to decrypt Windows DPAPI data.
+- Linux secure storage requires an available, unlocked Secret Service and the `secret-tool` utility. When it is unavailable, settings still load, but IGDB secret load/save reports an error and the app does not fall back to plaintext.
+- Rust's settings file is versioned and located under the Aurorix app identity rather than overwriting the legacy C# settings file. The legacy file is sanitized only after successful credential migration.
+
+Remaining verification: full Linux, Windows and macOS CI; UI automation of preference changes across restarts, credential save/load/remove, denied/unavailable vault behavior and legacy migration in #185.
 
 ## Release readiness gate
 
