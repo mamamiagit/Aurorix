@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using SkiaSharp;
 using FluentIcons.Common;
 using FluentIcons.WinForms;
 using FluentIconGlyph = FluentIcons.Common.Icon;
@@ -17,7 +18,8 @@ public enum AurorixIcon
     CoverArt, Screenshot, Preview,
     Metadata, BatchEdit,
     Search, Download, Refresh,
-    Warning, Information
+    Warning, Information,
+    IconBanner, UsbDrive, Feedback, GitHub
 }
 
 /// <summary>
@@ -49,6 +51,9 @@ public static class AurorixIcons
             [AurorixIcon.Refresh] = FluentIconGlyph.ArrowSync,
             [AurorixIcon.Warning] = FluentIconGlyph.Warning,
             [AurorixIcon.Information] = FluentIconGlyph.Info,
+            [AurorixIcon.IconBanner] = FluentIconGlyph.Collections,
+            [AurorixIcon.UsbDrive] = FluentIconGlyph.UsbStick,
+            [AurorixIcon.Feedback] = FluentIconGlyph.Chat,
         };
 
     public static Bitmap CreateBitmap(AurorixIcon icon, int size, Color? color = null, bool filled = false)
@@ -57,6 +62,9 @@ public static class AurorixIcons
             throw new ArgumentOutOfRangeException(nameof(size), "Fluent icons are rendered at 16, 20, 24, or 32 pixels.");
 
         Color foreground = color ?? Color.FromArgb(72, 82, 96);
+        if (icon == AurorixIcon.GitHub)
+            return CreateGitHubMarkBitmap(size, foreground);
+
         Color matte = Color.FromArgb(240, 240, 240);
 
         using var glyph = new FluentIcon
@@ -77,6 +85,37 @@ public static class AurorixIcons
         glyph.DrawToBitmap(bitmap, new Rectangle(0, 0, size, size));
         ConvertMatteToAlpha(bitmap, foreground, matte);
         return bitmap;
+    }
+
+    // GitHub mark path sourced from simple-icons/icons/github.svg (CC0 1.0).
+    // The monochrome mark is used only as a link to the Aurorix GitHub repository.
+    private const string GitHubMarkPath =
+        "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12";
+
+    private static Bitmap CreateGitHubMarkBitmap(int size, Color foreground)
+    {
+        using var bitmap = new SKBitmap(size, size, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+
+        using var path = SKPath.ParseSvgPathData(GitHubMarkPath)
+            ?? throw new InvalidOperationException("The GitHub mark path could not be parsed.");
+        using var paint = new SKPaint
+        {
+            Color = new SKColor(foreground.R, foreground.G, foreground.B, foreground.A),
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+        };
+
+        canvas.Scale(size / 24f, size / 24f);
+        canvas.DrawPath(path, paint);
+        canvas.Flush();
+
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("The GitHub mark could not be encoded.");
+        using var stream = new MemoryStream(encoded.ToArray());
+        using var decoded = new Bitmap(stream);
+        return new Bitmap(decoded);
     }
 
     /// <summary>
@@ -183,6 +222,9 @@ public static class AurorixIcons
         AurorixIcon.GameLibrary => "Game Library",
         AurorixIcon.CoverArt => "Cover Art",
         AurorixIcon.BatchEdit => "Batch Edit",
+        AurorixIcon.IconBanner => "Icon and Banner",
+        AurorixIcon.UsbDrive => "USB Drive",
+        AurorixIcon.GitHub => "GitHub",
         _ => icon.ToString()
     };
 }
