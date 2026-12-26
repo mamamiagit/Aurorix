@@ -3460,9 +3460,9 @@ mod desktop_ui_automation_tests {
         app.game_data_path = root.display().to_string();
         let mut ui = UiHarness::new(app);
 
-        assert!(ui.widget("tab-assets").is_positive());
-        assert!(ui.widget("tab-database").is_positive());
-        assert!(ui.widget("gamedata-path").is_positive());
+        assert!(ui.widget("tab-assets").width() > 0.0);
+        assert!(ui.widget("tab-database").width() > 0.0);
+        assert!(ui.widget("gamedata-path").width() > 0.0);
         ui.click("gamedata-scan");
 
         assert_eq!(ui.app.game_data_entries.len(), 1);
@@ -3559,7 +3559,7 @@ mod desktop_ui_automation_tests {
         assert_eq!(title, "Edited through grid");
         assert!(fs::read_dir(&root)
             .unwrap()
-            .filter_map(Result::ok)
+            .filter_map(|entry| entry.ok())
             .any(|entry| entry.file_name().to_string_lossy().contains(".backup-")));
 
         ui.app.metadata = GameMetadata {
