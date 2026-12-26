@@ -53,6 +53,32 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
+    public void ApplyPreviewChanges_ReturnsTheBackupCreatedBeforeWriting()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            var preview = ContentDbUpdater.PreviewChanges(
+                path, "4D5307E6", "Updated title", null, null, null, null);
+
+            int updated = ContentDbUpdater.ApplyPreviewChanges(path, preview, out string? backupPath);
+
+            Assert.Equal(3, updated);
+            Assert.NotNull(backupPath);
+            Assert.True(File.Exists(backupPath));
+            using var backup = new SqliteConnection($"Data Source={backupPath};Pooling=False");
+            backup.Open();
+            using var command = backup.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM (SELECT TitleName FROM ContentItems UNION ALL SELECT TitleName FROM DvdCache) WHERE TitleName LIKE 'Old %'";
+            Assert.Equal(3L, (long)command.ExecuteScalar()!);
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    [Fact]
     public void PreviewAndApply_SkipMetadataTablesThatDoNotExist()
     {
         string path = CreateDatabase(includeContentItems: false, includeDvdCache: true);
