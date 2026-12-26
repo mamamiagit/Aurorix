@@ -40,7 +40,7 @@ public static class AurorixIcons
 
     public static Bitmap CreateContactSheet()
     {
-        const int columns = 6, cellWidth = 150, cellHeight = 78, margin = 12;
+        const int columns = 3, cellWidth = 220, cellHeight = 78, margin = 12;
         int rows = (All.Count + columns - 1) / columns;
         var sheet = new Bitmap(columns * cellWidth + margin * 2, rows * cellHeight + margin * 2, PixelFormat.Format32bppArgb);
         using Graphics g = Graphics.FromImage(sheet);
@@ -65,9 +65,9 @@ public static class AurorixIcons
             g.DrawImageUnscaled(medium, x + 30, y + 23);
             g.DrawImageUnscaled(large, x + 60, y + 19);
 
-            TextRenderer.DrawText(g, LabelFor(All[i]), labelFont, new Rectangle(x + 98, y + 11, 46, 43),
+            TextRenderer.DrawText(g, LabelFor(All[i]), labelFont, new Rectangle(x + 104, y + 9, 106, 44),
                 Color.FromArgb(35, 43, 53), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
-            TextRenderer.DrawText(g, "16 24 32", detailFont, new Rectangle(x + 8, y + 58, 80, 12),
+            TextRenderer.DrawText(g, "16 / 24 / 32 px", detailFont, new Rectangle(x + 8, y + 58, 92, 12),
                 Color.FromArgb(105, 112, 122), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         }
         return sheet;
