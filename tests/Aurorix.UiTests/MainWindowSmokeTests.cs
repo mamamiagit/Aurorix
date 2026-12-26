@@ -189,4 +189,17 @@ public sealed class MainWindowSmokeTests
         }
     }
 
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < timeout)
+        {
+            if (condition())
+                return true;
+
+            Thread.Sleep(50);
+        }
+
+        return condition();
+    }
 }
