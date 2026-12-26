@@ -1289,7 +1289,8 @@ impl AuroraApp {
                                 .selectable_value(&mut self.selected_slot, slot, slot.label())
                                 .changed()
                             {
-                                self.asset_generation = self.asset_generation.wrapping_add(1);
+                                self.asset_generation =
+                                    self.asset_generation.wrapping_add(1);
                                 self.refresh_preview(ctx);
                             }
                         }
