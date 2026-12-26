@@ -2539,8 +2539,7 @@ mod save_copy_safety_tests {
                 .map_err(|error| error.to_string())?
                 .permissions();
             read_only.set_readonly(true);
-            std::fs::set_permissions(&destination, read_only)
-                .map_err(|error| error.to_string())?;
+            std::fs::set_permissions(&destination, read_only).map_err(|error| error.to_string())?;
             file.write_all(b"new asset bytes")
                 .map_err(|error| error.to_string())
         });
@@ -2554,5 +2553,4 @@ mod save_copy_safety_tests {
             b"original destination"
         );
     }
-
 }
