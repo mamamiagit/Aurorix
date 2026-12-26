@@ -11,8 +11,16 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         bool isUiTestMode = args.Contains("--ui-test", StringComparer.OrdinalIgnoreCase);
-        AppSettings.IsUiTestMode = isUiTestMode;
+        bool isSplashPreview = args.Contains("--splash-preview", StringComparer.OrdinalIgnoreCase);
+        AppSettings.IsUiTestMode = isUiTestMode || isSplashPreview;
         var settings = AppSettings.Load();
+
+        if (isSplashPreview)
+        {
+            using var splashPreview = new SplashForm(settings.DarkMode, skipConnectivityCheck: true);
+            splashPreview.ShowDialog();
+            return;
+        }
 
         // UI automation launches the real application but skips the network-dependent
         // welcome screen so startup tests remain deterministic and do not require internet.
