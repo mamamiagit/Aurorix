@@ -7,6 +7,8 @@ using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Xunit;
 
@@ -101,22 +103,20 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("Scan For Games button was not found.");
             scanButton.Click();
 
+            var scanStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("GameScanStatus"))
+                ?? throw new InvalidOperationException("Game scan status was not found.");
+            Assert.True(WaitUntil(() => scanStatus.Name.StartsWith("3 game(s) loaded", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(15)), $"The local GameData fixture did not load three entries. Status: {scanStatus.Name}");
+
             var selectorElement = window.FindFirstDescendant(cf => cf.ByAutomationId("GameSelector"))
                 ?? throw new InvalidOperationException("Game selector was not found.");
-            var selector = selectorElement.AsComboBox();
-            DateTime deadline = DateTime.UtcNow.AddSeconds(15);
-            while (selector.Items.Length != 3 && DateTime.UtcNow < deadline)
-                Thread.Sleep(100);
-
-            Assert.Equal(3, selector.Items.Length);
             Thread.Sleep(1200); // allow local GL asset decoding and resized-image caching to finish
-            selector.Expand();
+            selectorElement.Click();
             Thread.Sleep(400);
             CaptureScreen(Path.Combine(output, "04-game-dropdown.png"));
 
-            var firstItem = selector.Items[0];
-            firstItem.Select();
-            selector.Collapse();
+            Keyboard.Press(VirtualKeyShort.DOWN);
+            Keyboard.Press(VirtualKeyShort.ENTER);
             Thread.Sleep(300);
             CaptureScreen(Path.Combine(output, "05-game-selected.png"));
         }
@@ -137,6 +137,17 @@ public sealed class WinFormsPreviewArtifactTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition()) return true;
+            Thread.Sleep(100);
+        }
+        return condition();
     }
 
     private static void CreateGameFixture(string gameData, string folderName, Color primary, Color secondary)
