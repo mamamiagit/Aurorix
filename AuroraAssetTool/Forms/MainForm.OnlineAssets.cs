@@ -154,7 +154,7 @@ public sealed partial class MainForm
         _onlineStatusLabel.AutoSize = false;
         _onlineStatusLabel.Dock = DockStyle.Fill;
         _onlineStatusLabel.Margin = new Padding(0, 8, 0, 0);
-        _onlineStatusLabel.Text = "Pick a game at the top, then use a button above.";
+        _onlineStatusLabel.Text = "Select a game to search.";
         layout.Controls.Add(_onlineStatusLabel, 0, 5);
 
         page.Controls.Add(layout);
@@ -192,13 +192,13 @@ public sealed partial class MainForm
             if (searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _onlineStatusLabel.Text = "Game changed. Search cancelled.";
                 _slideCounterLabel.Text = "Search cancelled";
                 return;
             }
             if (covers.Count == 0)
             {
-                _onlineStatusLabel.Text = "No covers found for this Title ID.";
+                _onlineStatusLabel.Text = "No covers found.";
                 _slideCounterLabel.Text = "No covers found";
                 return;
             }
@@ -215,7 +215,7 @@ public sealed partial class MainForm
             if (searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _onlineStatusLabel.Text = "Game changed. Search cancelled.";
                 _slideCounterLabel.Text = "Search cancelled";
                 return;
             }
@@ -551,7 +551,7 @@ public sealed partial class MainForm
             var screenshotSlots = Enumerable.Range(0, Math.Min(screenshots.Count, 20)).Select(ScreenshotTypeForIndex).ToArray();
             if (!ConfirmArtworkOverwrite(targetFolders, fileName, screenshotSlots))
             {
-                _igdbStatusLabel.Text = "Screenshot download cancelled. Existing artwork was left unchanged.";
+                _igdbStatusLabel.Text = "Cancelled. Existing screenshots kept.";
                 return;
             }
             string assetPath = Path.Combine(folder, fileName);
@@ -610,7 +610,7 @@ public sealed partial class MainForm
         if (!ConfirmArtworkOverwrite(targetFolders, $"BK{titleId}.asset", AssetType.Background) ||
             !ConfirmArtworkOverwrite(targetFolders, $"GL{titleId}.asset", AssetType.Icon, AssetType.Banner))
         {
-            _onlineStatusLabel.Text = "Artwork download cancelled. Existing assets were left unchanged.";
+            _onlineStatusLabel.Text = "Cancelled. Existing artwork kept.";
             return;
         }
 
