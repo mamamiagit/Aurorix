@@ -443,10 +443,6 @@ public sealed partial class MainForm : Form
                 case Label:
                     control.ForeColor = fore;
                     break;
-                case ThemedTabControl themedTabs:
-                    themedTabs.DarkMode = darkMode;
-                    themedTabs.Invalidate();
-                    break;
                 case ThemedPreviewBox preview:
                     preview.BackColor = previewBack;
                     preview.DarkMode = darkMode;
