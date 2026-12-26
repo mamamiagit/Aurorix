@@ -2596,9 +2596,10 @@ mod tests {
             .to_path_buf();
         let backup_connection =
             Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        let before: Vec<String> = backup_connection
+        let mut statement = backup_connection
             .prepare("SELECT TitleName FROM ContentItems ORDER BY TitleId")
-            .unwrap()
+            .unwrap();
+        let before: Vec<String> = statement
             .query_map([], |row| row.get(0))
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
