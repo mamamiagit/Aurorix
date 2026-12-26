@@ -1748,7 +1748,7 @@ where
         ));
     }
 
-    let initial_metadata = match std::fs::symlink_metadata(destination) {
+    let destination_exists = match std::fs::symlink_metadata(destination) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() {
                 return Err("refusing to replace a symbolic link destination".into());
@@ -1759,33 +1759,17 @@ where
             if metadata.permissions().readonly() {
                 return Err("destination is read-only".into());
             }
-            Some(metadata)
+            true
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(format!("cannot inspect destination: {error}")),
     };
 
-    let (temp_path, mut temp_file) = create_temp_asset_file(destination)
-        .map_err(|error| format!("cannot create temporary asset file: {error}"))?;
-    let write_result = writer(&mut temp_file)
-        .and_then(|()| temp_file.flush().map_err(|error| error.to_string()))
-        .and_then(|()| temp_file.sync_all().map_err(|error| error.to_string()));
-    drop(temp_file);
-    if let Err(error) = write_result {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(format!(
-            "could not finish writing the temporary asset: {error}"
-        ));
-    }
-
-    let backup_path = if initial_metadata.is_some() {
-        let (backup_path, mut backup_file) = match create_temp_backup_file(destination) {
-            Ok(created) => created,
-            Err(error) => {
-                let _ = std::fs::remove_file(&temp_path);
-                return Err(format!("cannot create destination recovery copy: {error}"));
-            }
-        };
+    // Snapshot the existing destination before staging starts. Comparing against this
+    // backup after the writer finishes detects edits made while the copy is being built.
+    let backup_path = if destination_exists {
+        let (backup_path, mut backup_file) = create_temp_backup_file(destination)
+            .map_err(|error| format!("cannot create destination recovery copy: {error}"))?;
         let backup_result = (|| -> io::Result<()> {
             let mut original = std::fs::File::open(destination)?;
             io::copy(&mut original, &mut backup_file)?;
@@ -1795,13 +1779,35 @@ where
         drop(backup_file);
         if let Err(error) = backup_result {
             let _ = std::fs::remove_file(&backup_path);
-            let _ = std::fs::remove_file(&temp_path);
             return Err(format!("cannot back up the existing destination: {error}"));
         }
         Some(backup_path)
     } else {
         None
     };
+
+    let (temp_path, mut temp_file) = match create_temp_asset_file(destination) {
+        Ok(created) => created,
+        Err(error) => {
+            if let Some(backup) = &backup_path {
+                let _ = std::fs::remove_file(backup);
+            }
+            return Err(format!("cannot create temporary asset file: {error}"));
+        }
+    };
+    let write_result = writer(&mut temp_file)
+        .and_then(|()| temp_file.flush().map_err(|error| error.to_string()))
+        .and_then(|()| temp_file.sync_all().map_err(|error| error.to_string()));
+    drop(temp_file);
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temp_path);
+        if let Some(backup) = &backup_path {
+            let _ = std::fs::remove_file(backup);
+        }
+        return Err(format!(
+            "could not finish writing the temporary asset: {error}"
+        ));
+    }
 
     let unchanged = match &backup_path {
         Some(backup) => match files_are_identical(destination, backup) {
