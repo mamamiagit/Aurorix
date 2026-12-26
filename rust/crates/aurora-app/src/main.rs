@@ -3,7 +3,7 @@ use aurora_core::{
     image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     original_xbox::OriginalXboxClient,
-    AssetFile, Compression,
+    ArtworkSlot, AssetFile, Compression,
 };
 use eframe::egui;
 mod game_data_artwork;
@@ -110,8 +110,9 @@ struct AuroraApp {
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
     asset_dirty: bool,
+    // Shared stale-result generation: advances on asset replacement and artwork slot changes.
     asset_generation: u64,
-    selected_slot: usize,
+    selected_slot: ArtworkSlot,
     preview: Option<egui::TextureHandle>,
     status: String,
     database: Option<ContentDatabase>,
@@ -456,7 +457,7 @@ impl AuroraApp {
             self.game_data_artwork_status = "Select a GameData title first.".into();
             return;
         };
-        let Some(kind) = artwork_kind_for_slot(self.selected_slot) else {
+        let Some(kind) = artwork_kind_for_slot(self.selected_slot.asset_index()) else {
             self.game_data_artwork_status =
                 "The selected slot cannot be applied to GameData.".into();
             return;
@@ -470,7 +471,7 @@ impl AuroraApp {
             Path::new(&self.game_data_path),
             &title_id,
             kind,
-            &[self.selected_slot],
+            &[self.selected_slot.asset_index()],
         ) {
             Ok(plan) => {
                 self.game_data_artwork_pending = Some(plan);
@@ -582,15 +583,24 @@ impl AuroraApp {
     }
 
     fn refresh_preview(&mut self, ctx: &egui::Context) {
+        self.preview = None;
         self.preview = self.asset.as_ref().and_then(|asset| {
             asset
-                .preview_image(self.selected_slot)
+                .preview_image(self.selected_slot.asset_index())
                 .ok()
                 .flatten()
                 .map(|image| {
                     let size = [image.width() as usize, image.height() as usize];
                     let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-                    ctx.load_texture("asset-preview", color, egui::TextureOptions::LINEAR)
+                    ctx.load_texture(
+                        format!(
+                            "asset-preview-{}-{}",
+                            self.asset_generation,
+                            self.selected_slot.asset_index()
+                        ),
+                        color,
+                        egui::TextureOptions::LINEAR,
+                    )
                 })
         });
     }
@@ -703,7 +713,11 @@ impl AuroraApp {
             }
         };
         let Some(asset) = &mut self.asset else { return };
-        match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
+        match asset.replace_image(
+            self.selected_slot.asset_index(),
+            &image,
+            self.compression.texture_mode(),
+        ) {
             Ok(()) => {
                 self.asset_dirty = true;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
@@ -711,7 +725,7 @@ impl AuroraApp {
                     "Encoded {}x{} image into slot {}",
                     image.width(),
                     image.height(),
-                    self.selected_slot
+                    self.selected_slot.label()
                 );
                 self.refresh_preview(ctx);
             }
@@ -877,7 +891,24 @@ impl AuroraApp {
         }
         let client_id = self.igdb_client_id.clone();
         let client_secret = self.igdb_client_secret.clone();
-        let destination_slot = self.selected_slot;
+        let destination = if self.selected_slot.is_screenshot() {
+            Some(self.selected_slot)
+        } else {
+            self.asset.as_ref().and_then(|asset| {
+                ArtworkSlot::screenshots().find(|slot| {
+                    asset
+                        .slots()
+                        .get(slot.asset_index())
+                        .is_some_and(|entry| !entry.has_image)
+                })
+            })
+        };
+        let Some(destination) = destination else {
+            self.online_status =
+                "All screenshot slots are occupied. Select a screenshot slot to replace it.".into();
+            return;
+        };
+        let destination_slot = destination.asset_index();
         let asset_generation = self.asset_generation;
         let (rx, cancel) = spawn_online_worker(move || {
             IgdbClient::new(client_id, client_secret)
@@ -912,7 +943,15 @@ impl AuroraApp {
         let (rx, cancel) = spawn_online_worker(move || {
             XboxUnityClient::new()
                 .and_then(|client| client.download_icon(&id))
-                .map(|bytes| OnlineResult::Artwork(bytes, 0, asset_generation, id.clone(), None))
+                .map(|bytes| {
+                    OnlineResult::Artwork(
+                        bytes,
+                        ArtworkSlot::Icon.asset_index(),
+                        asset_generation,
+                        id.clone(),
+                        None,
+                    )
+                })
                 .map_err(|error| error.to_string())
         });
         self.online_rx = Some(rx);
@@ -1014,6 +1053,12 @@ impl AuroraApp {
                                 ) {
                                     Ok(()) => {
                                         self.asset_dirty = true;
+                                        self.asset_generation = self.asset_generation.wrapping_add(1);
+                                        if let Some(slot) =
+                                            ArtworkSlot::from_asset_index(destination_slot)
+                                        {
+                                            self.selected_slot = slot;
+                                        }
                                         self.online_status =
                                             "Artwork encoded into the requested asset slot.".into();
                                         self.refresh_preview(ctx);
@@ -1234,15 +1279,16 @@ impl AuroraApp {
             });
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label("Asset slot:");
+                ui.label("Artwork slot:");
                 egui::ComboBox::from_id_salt("asset-slot")
-                    .selected_text(slot_name(self.selected_slot))
+                    .selected_text(self.selected_slot.label())
                     .show_ui(ui, |ui| {
-                        for index in 0..25 {
+                        for slot in ArtworkSlot::all() {
                             if ui
-                                .selectable_value(&mut self.selected_slot, index, slot_name(index))
+                                .selectable_value(&mut self.selected_slot, slot, slot.label())
                                 .changed()
                             {
+                                self.asset_generation = self.asset_generation.wrapping_add(1);
                                 self.refresh_preview(ctx);
                             }
                         }
@@ -1563,36 +1609,6 @@ fn artwork_kind_for_slot(index: usize) -> Option<ArtworkAssetKind> {
         4 => Some(ArtworkAssetKind::Background),
         5..=24 => Some(ArtworkAssetKind::Screenshots),
         _ => None,
-    }
-}
-
-fn slot_name(index: usize) -> &'static str {
-    match index {
-        0 => "Icon",
-        1 => "Banner",
-        2 => "Boxart",
-        3 => "Slot",
-        4 => "Background",
-        5 => "Screenshot 1",
-        6 => "Screenshot 2",
-        7 => "Screenshot 3",
-        8 => "Screenshot 4",
-        9 => "Screenshot 5",
-        10 => "Screenshot 6",
-        11 => "Screenshot 7",
-        12 => "Screenshot 8",
-        13 => "Screenshot 9",
-        14 => "Screenshot 10",
-        15 => "Screenshot 11",
-        16 => "Screenshot 12",
-        17 => "Screenshot 13",
-        18 => "Screenshot 14",
-        19 => "Screenshot 15",
-        20 => "Screenshot 16",
-        21 => "Screenshot 17",
-        22 => "Screenshot 18",
-        23 => "Screenshot 19",
-        _ => "Screenshot 20",
     }
 }
 
@@ -2030,6 +2046,13 @@ mod artwork_result_tests {
     fn rejects_result_for_replaced_asset() {
         assert!(!artwork_result_is_current(
             4, 5, "4D5307E6", "4D5307E6", None, ""
+        ));
+    }
+
+    #[test]
+    fn rejects_result_after_artwork_slot_selection_invalidates_generation() {
+        assert!(!artwork_result_is_current(
+            7, 8, "4D5307E6", "4D5307E6", None, ""
         ));
     }
 

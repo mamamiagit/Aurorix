@@ -347,7 +347,6 @@ pub(crate) fn normalize_title_id(value: &str) -> Result<String> {
     Ok(id)
 }
 
-#[cfg(test)]
 fn exact_title_name(items: &[Value], title_id: &str) -> Option<String> {
     items
         .iter()
@@ -360,573 +359,64 @@ fn exact_title_name(items: &[Value], title_id: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[cfg(test)]
+/// XboxUnity's public artwork endpoints. These endpoints are community-operated and may be unavailable.
+const XBOXUNITY_RESOURCES_BASE: &str = "https://xboxunity.net/Resources/Lib";
+
 fn xboxunity_resource_url(resource: &str) -> String {
-    format!("{XBOXUNITY_RESOURCES_BASE}{resource}")
-}
-
-/// XboxUnity's public artwork endpoints. The community service and archive are optional.
-const XBOXUNITY_RESOURCES_BASE: &str = "https://xboxunity.net/Resources/Lib/";
-const XBOXUNITY_ARCHIVE_BASE: &str =
-    "https://archive.org/download/xboxunity-covers-fulldump_202311/xboxunity-covers-fulldump/";
-const XBOXUNITY_MAX_COVERS: usize = 100;
-const XBOXUNITY_MAX_ARCHIVE_VARIANTS: usize = 100;
-const XBOXUNITY_MAX_REDIRECTS: usize = 5;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoverInfo {
-    pub cover_id: String,
-    pub rating: i32,
-    pub official: bool,
-    pub username: String,
-    pub file_size_kb: i32,
-    pub uploaded_date: String,
-    pub is_archive: bool,
-    pub image_url: Option<String>,
-}
-
-impl CoverInfo {
-    fn xboxunity(cover_id: String, value: &Value) -> Self {
-        Self {
-            cover_id,
-            rating: json_integer(value, "Rating"),
-            official: json_truthy(value, "Official"),
-            username: json_scalar(value, "Username").unwrap_or_default(),
-            file_size_kb: json_integer(value, "FileSize"),
-            uploaded_date: json_scalar(value, "UploadedDate").unwrap_or_default(),
-            is_archive: false,
-            image_url: None,
-        }
-    }
-
-    fn archive(cover_id: String, image_url: String) -> Self {
-        Self {
-            cover_id,
-            rating: 0,
-            official: false,
-            username: "Internet Archive".into(),
-            file_size_kb: 0,
-            uploaded_date: String::new(),
-            is_archive: true,
-            image_url: Some(image_url),
-        }
-    }
-}
-
-fn json_scalar(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(|field| match field {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
-        _ => None,
-    })
-}
-
-fn json_integer(value: &Value, key: &str) -> i32 {
-    value
-        .get(key)
-        .and_then(|field| match field {
-            Value::Number(number) => number.as_i64().and_then(|value| i32::try_from(value).ok()),
-            Value::String(text) => text.parse::<i32>().ok(),
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
-fn json_truthy(value: &Value, key: &str) -> bool {
-    value.get(key).is_some_and(|field| match field {
-        Value::Bool(value) => *value,
-        Value::Number(number) => number.as_i64().is_some_and(|value| value != 0),
-        Value::String(value) => matches!(value.as_str(), "1" | "true" | "True"),
-        _ => false,
-    })
-}
-
-fn valid_cover_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok_and(|number| number > 0)
-}
-
-fn normalize_xboxunity_title_id(value: &str) -> Result<String> {
-    if value.len() != 8 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(AssetError::Online(
-            "Title ID must contain exactly eight hexadecimal characters".into(),
-        ));
-    }
-    Ok(value.to_ascii_uppercase())
-}
-
-/// Parses the simple directory anchors emitted by the Internet Archive listing.
-/// A folder is accepted only when its href and visible label are the same positive decimal ID.
-fn parse_archive_cover_ids(html: &str) -> Vec<String> {
-    let lower = html.to_ascii_lowercase();
-    let mut results = Vec::new();
-    let mut offset = 0;
-    while let Some(relative_start) = lower[offset..].find("href=\"") {
-        let start = offset + relative_start + "href=\"".len();
-        let Some(href_end) = html[start..].find('"') else {
-            break;
-        };
-        let href = &html[start..start + href_end];
-        let after_href = start + href_end + 1;
-        let Some(open_end) = html[after_href..].find('>') else {
-            break;
-        };
-        let label_start = after_href + open_end + 1;
-        let Some(label_end) = lower[label_start..].find("</a>") else {
-            break;
-        };
-        let label = &html[label_start..label_start + label_end];
-        let id = href.strip_suffix('/');
-        let visible = label.strip_suffix('/');
-        if let (Some(id), Some(visible)) = (id, visible) {
-            if id == visible && valid_cover_id(id) && !results.iter().any(|existing| existing == id)
-            {
-                results.push(id.to_owned());
-                if results.len() >= XBOXUNITY_MAX_ARCHIVE_VARIANTS {
-                    break;
-                }
-            }
-        }
-        offset = label_start + label_end + "</a>".len();
-    }
-    results
-}
-
-fn normalize_redirect_location(value: &str) -> String {
-    let value = value.trim();
-    if value
-        .get(..6)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http:/"))
-        && !value
-            .get(..7)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
-    {
-        return format!("http://{}", value[6..].trim_start_matches('/'));
-    }
-    if value
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https:/"))
-        && !value
-            .get(..8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
-    {
-        return format!("https://{}", value[7..].trim_start_matches('/'));
-    }
-    value.to_owned()
-}
-
-fn trusted_redirect_root(initial_host: &str, archive: bool) -> String {
-    if archive
-        && (initial_host.eq_ignore_ascii_case("archive.org")
-            || initial_host.to_ascii_lowercase().ends_with(".archive.org"))
-    {
-        "archive.org".into()
-    } else {
-        initial_host.to_ascii_lowercase()
-    }
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
-}
-
-fn is_allowed_provider_redirect(target: &reqwest::Url, initial: &reqwest::Url) -> bool {
-    let Some(target_host) = target.host_str() else {
-        return false;
-    };
-    let Some(initial_host) = initial.host_str() else {
-        return false;
-    };
-    if !matches!(target.scheme(), "http" | "https")
-        || !target.username().is_empty()
-        || target.password().is_some()
-    {
-        return false;
-    }
-    let ports_match = target.port() == initial.port()
-        && (target.port().is_none()
-            || (target_host.eq_ignore_ascii_case(initial_host) && is_loopback_host(target_host)));
-    if !ports_match {
-        return false;
-    }
-    let initial_is_archive = initial_host.eq_ignore_ascii_case("archive.org")
-        || initial_host.to_ascii_lowercase().ends_with(".archive.org");
-    let root = trusted_redirect_root(initial_host, initial_is_archive);
-    target_host.eq_ignore_ascii_case(&root)
-        || target_host
-            .to_ascii_lowercase()
-            .ends_with(&format!(".{root}"))
+    format!("{XBOXUNITY_RESOURCES_BASE}/{resource}")
 }
 
 pub struct XboxUnityClient {
     http: Client,
-    base_url: reqwest::Url,
-    archive_base_url: reqwest::Url,
 }
 
 impl XboxUnityClient {
     pub fn new() -> Result<Self> {
-        Self::with_bases(
-            XBOXUNITY_RESOURCES_BASE.into(),
-            XBOXUNITY_ARCHIVE_BASE.into(),
-            Duration::from_secs(60),
-        )
-    }
-
-    fn with_bases(base_url: String, archive_base_url: String, timeout: Duration) -> Result<Self> {
-        let base_url = reqwest::Url::parse(&base_url)
-            .map_err(|error| AssetError::Online(format!("invalid XboxUnity base URL: {error}")))?;
-        let archive_base_url = reqwest::Url::parse(&archive_base_url).map_err(|error| {
-            AssetError::Online(format!("invalid XboxUnity archive URL: {error}"))
-        })?;
-        for url in [&base_url, &archive_base_url] {
-            if !matches!(url.scheme(), "http" | "https")
-                || url.host_str().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || (url.port().is_some() && !url.host_str().is_some_and(is_loopback_host))
-            {
-                return Err(AssetError::Online(
-                    "provider base URLs must be absolute HTTP(S) URLs without credentials or non-loopback custom ports"
-                        .into(),
-                ));
-            }
-        }
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(timeout)
-            .user_agent("AuroraAssetTool/1.0")
+            .timeout(Duration::from_secs(15))
+            .user_agent("AuroraAssetTool-Rust/0.1")
             .build()
-            .map_err(|error| AssetError::Online(error.to_string()))?;
-        Ok(Self {
-            http,
-            base_url,
-            archive_base_url,
-        })
+            .map_err(|e| AssetError::Online(e.to_string()))?;
+        Ok(Self { http })
     }
 
-    fn send_get_following_redirects(
-        &self,
-        initial: reqwest::Url,
-    ) -> Result<reqwest::blocking::Response> {
-        let mut current = initial.clone();
-        for redirects in 0..=XBOXUNITY_MAX_REDIRECTS {
-            let response = self.http.get(current.clone()).send().map_err(|error| {
-                AssetError::Online(format!("XboxUnity request failed: {error}"))
-            })?;
-            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                return Ok(response);
-            }
-            if redirects == XBOXUNITY_MAX_REDIRECTS {
-                return Err(AssetError::Online(format!(
-                    "XboxUnity exceeded {XBOXUNITY_MAX_REDIRECTS} redirects while loading {initial}"
-                )));
-            }
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| {
-                    AssetError::Online(format!(
-                        "XboxUnity returned a redirect without a valid Location header for {current}"
-                    ))
-                })?;
-            let normalized = normalize_redirect_location(location);
-            let next = current.join(&normalized).map_err(|error| {
-                AssetError::Online(format!(
-                    "XboxUnity returned invalid redirect URL '{location}' for {current}: {error}"
-                ))
-            })?;
-            if !is_allowed_provider_redirect(&next, &initial) {
-                return Err(AssetError::Online(format!(
-                    "XboxUnity redirected to unsupported URL '{next}'. The target must remain on the originating provider host or trusted subdomain."
-                )));
-            }
-            current = next;
-        }
-        Err(AssetError::Online("XboxUnity redirect loop".into()))
-    }
-
-    fn download_bytes(&self, url: reqwest::Url) -> Result<Vec<u8>> {
-        let response = self.send_get_following_redirects(url.clone())?;
-        if !response.status().is_success() {
-            return Err(AssetError::Online(format!(
-                "XboxUnity download returned {} for {url}",
-                response.status()
-            )));
-        }
-        let media_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        if media_type == "text/html"
-            || media_type == "application/json"
-            || media_type.ends_with("+json")
-        {
-            return Err(AssetError::Online(format!(
-                "XboxUnity returned {media_type} instead of image data for {url}"
-            )));
-        }
-        let bytes = response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES)?;
-        if bytes.is_empty() {
-            return Err(AssetError::Online(format!(
-                "XboxUnity returned an empty image response for {url}"
-            )));
-        }
-        Ok(bytes)
-    }
-
-    fn download_cover_url(&self, cover: &CoverInfo, size: &str) -> Result<Vec<u8>> {
-        if !matches!(size, "small" | "medium" | "large") {
-            return Err(AssetError::Online(
-                "cover size must be small, medium, or large".into(),
-            ));
-        }
-        if let Some(image_url) = &cover.image_url {
-            let url = reqwest::Url::parse(image_url).map_err(|error| {
-                AssetError::Online(format!("invalid archive cover URL: {error}"))
-            })?;
-            if !is_allowed_provider_redirect(&url, &self.archive_base_url) {
-                return Err(AssetError::Online(
-                    "archive cover URL must use the configured Internet Archive host".into(),
-                ));
-            }
-            return self.download_bytes(url);
-        }
-        if !valid_cover_id(&cover.cover_id) {
-            return Err(AssetError::Online(
-                "XboxUnity cover ID must be a positive decimal number".into(),
-            ));
-        }
-        let mut url = self
-            .base_url
-            .join("Cover.php")
-            .map_err(|error| AssetError::Online(format!("invalid XboxUnity cover URL: {error}")))?;
-        url.query_pairs_mut()
-            .append_pair("size", size)
-            .append_pair("cid", &cover.cover_id);
-        self.download_bytes(url)
-    }
-
-    /// Lists up to one hundred XboxUnity covers for an eight-character hexadecimal Title ID.
-    pub fn get_covers(&self, title_id: &str) -> Result<Vec<CoverInfo>> {
-        let id = normalize_xboxunity_title_id(title_id)?;
-        let mut url = self.base_url.join("CoverInfo.php").map_err(|error| {
-            AssetError::Online(format!("invalid XboxUnity cover search URL: {error}"))
-        })?;
-        url.query_pairs_mut().append_pair("titleid", &id);
-        let response = self.send_get_following_redirects(url)?;
-        if !response.status().is_success() {
-            return Err(AssetError::Online(format!(
-                "XboxUnity cover search returned {}",
-                response.status()
-            )));
-        }
-        let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
-        let json: Value = serde_json::from_slice(&bytes).map_err(|error| {
-            AssetError::Online(format!("invalid XboxUnity cover JSON: {error}"))
-        })?;
-        let Some(covers) = json.get("Covers").and_then(Value::as_array) else {
-            return Ok(Vec::new());
-        };
-        let mut results = Vec::new();
-        for value in covers {
-            if results.len() >= XBOXUNITY_MAX_COVERS {
-                break;
-            }
-            let Some(cover_id) = json_scalar(value, "CoverID") else {
-                continue;
-            };
-            if !valid_cover_id(&cover_id) {
-                continue;
-            }
-            results.push(CoverInfo::xboxunity(cover_id, value));
-        }
-        Ok(results)
-    }
-
-    /// Reads the Internet Archive directory and returns matching cover variants.
-    pub fn get_archive_covers(&self, title_id: &str) -> Result<Vec<CoverInfo>> {
-        let id = normalize_xboxunity_title_id(title_id)?;
-        let url = self
-            .archive_base_url
-            .join(&format!("{id}/"))
-            .map_err(|error| {
-                AssetError::Online(format!("invalid XboxUnity archive URL: {error}"))
-            })?;
-        let response = self.send_get_following_redirects(url)?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Vec::new());
-        }
-        if !response.status().is_success() {
-            return Err(AssetError::Online(format!(
-                "Internet Archive cover listing returned {}",
-                response.status()
-            )));
-        }
-        let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
-        let html = String::from_utf8_lossy(&bytes);
-        let mut covers = Vec::new();
-        for cover_id in parse_archive_cover_ids(&html) {
-            let image_url = self
-                .archive_base_url
-                .join(&format!("{id}/{cover_id}/boxart.png"))
-                .map_err(|error| AssetError::Online(error.to_string()))?
-                .to_string();
-            covers.push(CoverInfo::archive(cover_id, image_url));
-        }
-        Ok(covers)
-    }
-
-    /// Downloads a selected XboxUnity or Internet Archive cover image.
-    pub fn download_cover(&self, cover: &CoverInfo, size: &str) -> Result<Vec<u8>> {
-        self.download_cover_url(cover, size)
-    }
-
-    /// Downloads an XboxUnity cover by its decimal cover ID.
-    pub fn download_cover_by_id(&self, cover_id: &str, size: &str) -> Result<Vec<u8>> {
-        let cover = CoverInfo {
-            cover_id: cover_id.into(),
-            rating: 0,
-            official: false,
-            username: String::new(),
-            file_size_kb: 0,
-            uploaded_date: String::new(),
-            is_archive: false,
-            image_url: None,
-        };
-        self.download_cover_url(&cover, size)
-    }
-
-    /// Downloads the public 64x64 PNG icon for a Title ID.
+    /// Downloads the public 64x64 PNG icon for a Title ID, if the service has one.
     pub fn download_icon(&self, title_id: &str) -> Result<Option<Vec<u8>>> {
-        let id = normalize_xboxunity_title_id(title_id)?;
-        let mut url = self
-            .base_url
-            .join("Icon.php")
-            .map_err(|error| AssetError::Online(format!("invalid XboxUnity icon URL: {error}")))?;
-        url.query_pairs_mut().append_pair("tid", &id);
-        match self.download_bytes(url) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(AssetError::Online(message)) if message.contains("returned 404") => Ok(None),
-            Err(error) => Err(error),
+        let id = normalize_title_id(title_id)?;
+        let url = xboxunity_resource_url(&format!("Icon.php?tid={id}"));
+        match self.http.get(url).send() {
+            Ok(response) if response.status().is_success() => {
+                response_bytes(response, MAX_ARTWORK_RESPONSE_BYTES).map(Some)
+            }
+            Ok(_) => Ok(None),
+            Err(error) => Err(AssetError::Online(format!(
+                "XboxUnity request failed: {error}"
+            ))),
         }
     }
 
     /// Resolves the display name for a Title ID, preferring an exact ID match.
     pub fn lookup_title_name(&self, title_id: &str) -> Result<Option<String>> {
-        let id = normalize_xboxunity_title_id(title_id)?;
-        let mut url = self
-            .base_url
-            .join("TitleList.php")
-            .map_err(|error| AssetError::Online(format!("invalid XboxUnity title URL: {error}")))?;
-        url.query_pairs_mut()
-            .append_pair("page", "0")
-            .append_pair("count", "5")
-            .append_pair("search", &id)
-            .append_pair("sort", "0")
-            .append_pair("direction", "0")
-            .append_pair("category", "0")
-            .append_pair("filter", "0");
-        let response = self.send_get_following_redirects(url)?;
+        let id = normalize_title_id(title_id)?;
+        let url = xboxunity_resource_url(&format!(
+            "TitleList.php?page=0&count=5&search={id}&sort=0&direction=0&category=0&filter=0"
+        ));
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .map_err(|e| AssetError::Online(format!("XboxUnity request failed: {e}")))?;
         if !response.status().is_success() {
-            return Err(AssetError::Online(format!(
-                "XboxUnity title lookup returned {}",
-                response.status()
-            )));
+            return Ok(None);
         }
         let bytes = response_bytes(response, MAX_METADATA_RESPONSE_BYTES)?;
         let json: Value = serde_json::from_slice(&bytes)
-            .map_err(|error| AssetError::Online(format!("invalid XboxUnity JSON: {error}")))?;
+            .map_err(|e| AssetError::Online(format!("invalid XboxUnity JSON: {e}")))?;
         let Some(items) = json.get("Items").and_then(Value::as_array) else {
             return Ok(None);
         };
-        Ok(items
-            .iter()
-            .find(|item| {
-                json_scalar(item, "TitleID").is_some_and(|value| value.eq_ignore_ascii_case(&id))
-            })
-            .and_then(|item| json_scalar(item, "Name")))
-    }
-
-    fn probe_cover_image(&self, cover: &CoverInfo, size: &str) -> Result<()> {
-        let bytes = self.download_cover(cover, size)?;
-        crate::image_input::decode_image_bytes(&bytes)
-            .map(|_| ())
-            .map_err(|error| {
-                AssetError::Online(format!("XboxUnity cover was not a valid image: {error}"))
-            })
-    }
-
-    /// Prefers a working XboxUnity cover. Uses the public archive dump when the provider or its
-    /// image CDN fails, and moves the first verified archive image to the front of the results.
-    pub fn get_covers_with_fallback(&self, title_id: &str) -> Result<(Vec<CoverInfo>, bool)> {
-        let id = normalize_xboxunity_title_id(title_id)?;
-        let mut xbox_covers = Vec::new();
-        let mut xbox_error = None;
-        match self.get_covers(&id) {
-            Ok(covers) => {
-                xbox_covers = covers;
-                if let Some(first) = xbox_covers.first() {
-                    match self.probe_cover_image(first, "small") {
-                        Ok(()) => return Ok((xbox_covers, false)),
-                        Err(error) => xbox_error = Some(error),
-                    }
-                }
-            }
-            Err(error) => xbox_error = Some(error),
-        }
-
-        let mut archive_covers = match self.get_archive_covers(&id) {
-            Ok(covers) => covers,
-            Err(archive_error) => {
-                if let Some(xbox_error) = xbox_error {
-                    return Err(AssetError::Online(format!(
-                        "XboxUnity images failed and the Internet Archive backup could not be searched for Title ID {id}: {xbox_error}; {archive_error}"
-                    )));
-                }
-                return Err(archive_error);
-            }
-        };
-        if archive_covers.is_empty() {
-            if let Some(xbox_error) = xbox_error {
-                return Err(AssetError::Online(format!(
-                    "XboxUnity images are unavailable and the Internet Archive has no cover backup for Title ID {id}: {xbox_error}"
-                )));
-            }
-            return Ok((xbox_covers, false));
-        }
-
-        let mut last_archive_error = None;
-        for index in 0..archive_covers.len() {
-            match self.probe_cover_image(&archive_covers[index], "large") {
-                Ok(()) => {
-                    if index > 0 {
-                        let working = archive_covers.remove(index);
-                        archive_covers.insert(0, working);
-                    }
-                    return Ok((archive_covers, true));
-                }
-                Err(error) => last_archive_error = Some(error),
-            }
-        }
-        Err(AssetError::Online(format!(
-            "XboxUnity images are unavailable and none of the Internet Archive images could be downloaded for Title ID {id}: {}",
-            last_archive_error
-                .or(xbox_error)
-                .map_or_else(|| "no working cover image was found".into(), |error| error.to_string())
-        )))
+        Ok(exact_title_name(items, &id))
     }
 }
 
@@ -1146,9 +636,8 @@ impl IgdbClient {
 mod tests {
     use super::*;
     use std::{
-        io::{Cursor, Read, Write},
+        io::{Read, Write},
         net::TcpListener,
-        sync::{Arc, Mutex},
         thread,
     };
 
@@ -1173,42 +662,6 @@ mod tests {
             let _ = stream.write_all(response.as_bytes());
         });
         (format!("http://{address}"), worker)
-    }
-
-    fn serve_responses(
-        responses: Vec<(u16, String, Vec<u8>)>,
-    ) -> (String, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind multi-response test server");
-        let address = listener.local_addr().expect("test server address");
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let captured = Arc::clone(&requests);
-        let worker = thread::spawn(move || {
-            for (status, content_type, body) in responses {
-                let (mut stream, _) = listener.accept().expect("accept provider request");
-                let mut request = [0_u8; 4096];
-                let count = stream.read(&mut request).expect("read provider request");
-                captured
-                    .lock()
-                    .expect("request mutex")
-                    .push(String::from_utf8_lossy(&request[..count]).to_string());
-                let reason = match status {
-                    200 => "OK",
-                    302 => "Found",
-                    404 => "Not Found",
-                    520 => "Unknown Error",
-                    _ => "Response",
-                };
-                let headers = format!(
-                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                stream
-                    .write_all(headers.as_bytes())
-                    .expect("write test response header");
-                stream.write_all(&body).expect("write test response body");
-            }
-        });
-        (format!("http://{address}/"), requests, worker)
     }
 
     fn serve_redirect_response(location: String) -> (String, thread::JoinHandle<()>) {
@@ -1444,225 +897,6 @@ mod tests {
             vec!["halo2_a".to_owned(), "halo2_b".to_owned()]
         );
         assert!(IgdbClient::extract_exact_game_screenshots(&response, "Halo", 10).is_empty());
-    }
-
-    #[test]
-    fn xboxunity_cover_search_accepts_numeric_ids_and_caps_results_at_one_hundred() {
-        let covers = (1..=105)
-            .map(|id| serde_json::json!({
-                "CoverID": if id == 1 { serde_json::json!(5777) } else { serde_json::json!(id.to_string()) },
-                "Rating": "4",
-                "Official": "1",
-                "Username": "tester",
-                "FileSize": 123,
-                "UploadedDate": "2026-01-01"
-            }))
-            .collect::<Vec<_>>();
-        let body = serde_json::json!({ "Covers": covers }).to_string();
-        let (base, _, worker) =
-            serve_responses(vec![(200, "application/json".into(), body.into_bytes())]);
-        let client = XboxUnityClient::with_bases(
-            format!("{base}Resources/Lib/"),
-            format!("{base}archive/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-
-        let results = client.get_covers("4d5307e6").unwrap();
-
-        assert_eq!(results.len(), 100);
-        assert_eq!(results[0].cover_id, "5777");
-        assert_eq!(results[0].rating, 4);
-        assert!(results[0].official);
-        assert_eq!(results[0].username, "tester");
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn xboxunity_cover_search_skips_malformed_ids_and_rejects_bad_title_ids_before_network() {
-        let body = r#"{"Covers":[{"CoverID":"bad"},{"CoverID":"0"},{"CoverID":-1},{"CoverID":"100000000000000000000"},{"CoverID":"5778"}]}"#;
-        let (base, _, worker) = serve_responses(vec![(
-            200,
-            "application/json".into(),
-            body.as_bytes().to_vec(),
-        )]);
-        let client = XboxUnityClient::with_bases(
-            format!("{base}Resources/Lib/"),
-            format!("{base}archive/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-
-        assert!(client.get_covers("../").is_err());
-        let results = client.get_covers("4D5307E6").unwrap();
-
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].cover_id, "5778");
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn xboxunity_archive_parser_requires_matching_positive_numeric_directory_names() {
-        let html = r#"<html><a href="../">../</a><a href="225/">225/</a><a href="226/">226/</a><a href="bad/">bad/</a><a href="227/">not-227/</a><a href="225/">225/</a></html>"#;
-        assert_eq!(
-            parse_archive_cover_ids(html),
-            vec!["225".to_owned(), "226".to_owned()]
-        );
-    }
-
-    #[test]
-    fn xboxunity_archive_parser_caps_variants_at_one_hundred() {
-        let links = (1..=150)
-            .map(|id| format!("<a href=\"{id}/\">{id}/</a>"))
-            .collect::<String>();
-        assert_eq!(parse_archive_cover_ids(&links).len(), 100);
-    }
-
-    #[test]
-    fn xboxunity_cover_download_uses_the_expected_size_and_cover_id_query() {
-        let (base, requests, worker) =
-            serve_responses(vec![(200, "image/jpeg".into(), vec![1, 2, 3])]);
-        let client = XboxUnityClient::with_bases(
-            format!("{base}Resources/Lib/"),
-            format!("{base}archive/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-
-        assert_eq!(
-            client.download_cover_by_id("5777", "large").unwrap(),
-            vec![1, 2, 3]
-        );
-        let requests = requests.lock().unwrap();
-        assert!(requests[0].contains("/Resources/Lib/Cover.php?size=large&cid=5777"));
-        drop(requests);
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn xboxunity_rejects_archive_image_urls_outside_the_configured_host() {
-        let (base, _, worker) = serve_responses(Vec::new());
-        let client = XboxUnityClient::with_bases(
-            format!("{base}Resources/Lib/"),
-            format!("{base}archive/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-        let cover = CoverInfo::archive("225".into(), "https://untrusted.example/cover.png".into());
-
-        assert!(client.download_cover(&cover, "large").is_err());
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn xboxunity_cover_download_rejects_html_error_pages() {
-        let (base, _, worker) = serve_responses(vec![(
-            200,
-            "text/html".into(),
-            b"<html>not an image</html>".to_vec(),
-        )]);
-        let client = XboxUnityClient::with_bases(
-            format!("{base}Resources/Lib/"),
-            format!("{base}archive/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-
-        let error = client.download_cover_by_id("5777", "large").unwrap_err();
-
-        assert!(error.to_string().contains("text/html"));
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn xboxunity_cover_download_rejects_invalid_size_and_cover_id_without_requests() {
-        let (base, requests, worker) = serve_responses(Vec::new());
-        let client = XboxUnityClient::with_bases(
-            format!("{base}Resources/Lib/"),
-            format!("{base}archive/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-
-        assert!(client.download_cover_by_id("../", "large").is_err());
-        assert!(client.download_cover_by_id("5777", "huge").is_err());
-        assert!(requests.lock().unwrap().is_empty());
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn xboxunity_rejects_redirects_to_external_hosts() {
-        let target_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        target_listener.set_nonblocking(true).unwrap();
-        let target_address = target_listener.local_addr().unwrap();
-        let (base, worker) = serve_redirect_response(format!("http://{target_address}/stolen"));
-        let client = XboxUnityClient::with_bases(
-            format!("{base}/Resources/Lib/"),
-            format!("{base}/archive/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-
-        assert!(client.get_covers("4D5307E6").is_err());
-        assert!(matches!(
-            target_listener.accept(),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
-        ));
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn xboxunity_repairs_malformed_http_redirects_but_keeps_the_same_host() {
-        let malformed = "http:/xboxunity.net/Resources/Lib/image.png";
-        let normalized = normalize_redirect_location(malformed);
-        let initial = reqwest::Url::parse("https://xboxunity.net/Resources/Lib/").unwrap();
-        let target = reqwest::Url::parse(&normalized).unwrap();
-
-        assert_eq!(normalized, "http://xboxunity.net/Resources/Lib/image.png");
-        assert!(is_allowed_provider_redirect(&target, &initial));
-    }
-
-    #[test]
-    fn xboxunity_falls_back_to_the_first_verified_internet_archive_cover() {
-        let (provider_base, _, provider_worker) = serve_responses(vec![
-            (
-                200,
-                "application/json".into(),
-                br#"{"Covers":[{"CoverID":"5514","Rating":"5","Official":"1"}]}"#.to_vec(),
-            ),
-            (520, "text/plain".into(), Vec::new()),
-        ]);
-        let mut png = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
-            2,
-            2,
-            image::Rgba([20, 40, 60, 255]),
-        ))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
-        let (archive_base, _, archive_worker) = serve_responses(vec![
-            (
-                200,
-                "text/html".into(),
-                br#"<html><a href="225/">225/</a></html>"#.to_vec(),
-            ),
-            (200, "image/png".into(), png.into_inner()),
-        ]);
-        let client = XboxUnityClient::with_bases(
-            format!("{provider_base}Resources/Lib/"),
-            format!("{archive_base}covers/"),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-
-        let (covers, used_archive) = client.get_covers_with_fallback("5343080B").unwrap();
-
-        assert!(used_archive);
-        assert_eq!(covers[0].cover_id, "225");
-        assert!(covers[0].is_archive);
-        assert_eq!(covers[0].username, "Internet Archive");
-        provider_worker.join().unwrap();
-        archive_worker.join().unwrap();
     }
 
     #[test]
