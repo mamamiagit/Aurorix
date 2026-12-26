@@ -63,6 +63,22 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(window);
             Assert.Equal("Aurorix", window!.Name);
 
+            foreach (string toolbarAction in new[]
+            {
+                "Browse for GameData folder",
+                "Scan GameData for games",
+                "Check missing artwork",
+                "Batch download all artwork",
+                "Load cover asset",
+                "Load background asset",
+                "Load icon and banner assets",
+                "Load screenshot assets",
+            })
+            {
+                var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
+                Assert.NotNull(toolbarButton);
+            }
+
             var tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
                 .Select(tab => tab.Name)
                 .ToHashSet(StringComparer.Ordinal);
