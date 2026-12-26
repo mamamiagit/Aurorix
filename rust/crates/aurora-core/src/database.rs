@@ -1603,6 +1603,35 @@ mod tests {
     }
 
     #[test]
+    fn editor_uses_rowid_for_tables_without_a_declared_primary_key() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE NoDeclaredKey (Value TEXT, Notes TEXT);
+                    INSERT INTO NoDeclaredKey VALUES ('First', 'Keep');
+                    INSERT INTO NoDeclaredKey VALUES ('Second', 'Also keep');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let original = database.page("NoDeclaredKey", 10, 0).unwrap();
+            assert_eq!(original.row_ids.len(), 2);
+            let mut edited = original.clone();
+            edited.rows[1][0] = Some("Updated".into());
+
+            assert_eq!(database.save_changes("NoDeclaredKey", &original, &edited).unwrap(), 1);
+            let page = database.page("NoDeclaredKey", 10, 0).unwrap();
+            assert_eq!(page.rows[0][0].as_deref(), Some("First"));
+            assert_eq!(page.rows[1][0].as_deref(), Some("Updated"));
+            assert_eq!(page.rows[1][1].as_deref(), Some("Also keep"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn editor_supports_composite_primary_keys_on_rowid_tables() {
         let path = fixture_path();
         {
