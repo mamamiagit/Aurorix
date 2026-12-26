@@ -10,7 +10,7 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Online Assets tab (slideshow cover browser)
-    private readonly PictureBox _slidePreview = new();
+    private readonly ThemedPreviewBox _slidePreview = new();
     private readonly FlowLayoutPanel _coverSidebar = new();
     private readonly List<Button> _sidebarThumbnails = new();
     private readonly Label _slideCaptionLabel = new();
@@ -62,7 +62,7 @@ public sealed partial class MainForm
         layout.Controls.Add(searchRow, 0, 0);
 
         // --- slideshow ---
-        var slideArea = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
+        var slideArea = new ThemedBorderPanel { Dock = DockStyle.Fill };
 
         _slidePreview.Name = "CoverPreview";
         _slidePreview.SizeMode = PictureBoxSizeMode.Zoom;
