@@ -112,8 +112,11 @@ impl AppSettings {
                     settings.use_compression = parse_bool(value)?;
                 }
                 "igdb_client_id_hex" => {
-                    settings.igdb_client_id = decode_hex(value.trim())
-                        .ok_or_else(|| "stored IGDB Client ID is malformed".to_owned())?;
+                    settings.igdb_client_id = String::from_utf8(
+                        decode_hex(value.trim())
+                            .ok_or_else(|| "stored IGDB Client ID is malformed".to_owned())?,
+                    )
+                    .map_err(|_| "stored IGDB Client ID is not UTF-8".to_owned())?;
                 }
                 "game_data_path_hex" => {
                     let decoded = decode_hex(value.trim())
@@ -278,7 +281,7 @@ impl CredentialBackend for OsCredentialBackend {
     fn store(&self, secret: &str) -> Result<(), CredentialStoreError> {
         if secret.is_empty()
             || secret.len() > MAX_SECRET_BYTES
-            || secret.contains(['\\r', '\\n'])
+            || secret.bytes().any(|byte| byte == 10 || byte == 13)
         {
             return Err(CredentialStoreError::InvalidSecret);
         }
@@ -312,14 +315,15 @@ impl<B: CredentialBackend> CredentialManager<B> {
     }
 }
 
-/// Imports the legacy C# AppSettings JSON into the Rust settings file. Any stored
-/// client secret is moved to the OS credential vault before the legacy file is sanitized.
-pub fn load_with_legacy<B: CredentialBackend>(
+impl AppSettings {
+    /// Imports the legacy C# AppSettings JSON into the Rust settings file. Any stored
+    /// client secret is moved to the OS credential vault before the legacy file is sanitized.
+    pub fn load_with_legacy<B: CredentialBackend>(
     path: &Path,
     legacy_path: Option<&Path>,
     credentials: &CredentialManager<B>,
 ) -> Result<(AppSettings, Option<String>, Option<String>), String> {
-    let mut settings = if path.exists() {
+    let settings = if path.exists() {
         AppSettings::load_from_path(path)?
     } else if let Some(legacy_path) = legacy_path.filter(|path| path.is_file()) {
         import_legacy_preferences(legacy_path)?
@@ -399,6 +403,7 @@ pub fn load_with_legacy<B: CredentialBackend>(
         }
     };
     Ok((settings, secret, credential_warning))
+    }
 }
 
 fn import_legacy_preferences(path: &Path) -> Result<AppSettings, String> {
@@ -594,7 +599,6 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::sync::Mutex;
     use std::ptr::null_mut;
 
     const CRED_TYPE_GENERIC: u32 = 1;
@@ -678,7 +682,7 @@ mod platform {
     }
 
     pub fn store_secret(secret: &str) -> Result<(), CredentialStoreError> {
-        let target = target_name();
+        let mut target = target_name();
         let mut account = account_name();
         let mut blob = secret.as_bytes().to_vec();
         let credential = CredentialW {
@@ -1013,6 +1017,7 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[derive(Default)]
     struct MemoryCredentialBackend {
