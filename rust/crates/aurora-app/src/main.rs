@@ -1118,6 +1118,12 @@ impl AuroraApp {
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.show_ui(ctx);
+    }
+}
+
+impl AuroraApp {
+    fn show_ui(&mut self, ctx: &egui::Context) {
         if ctx.input(|input| input.viewport().close_requested())
             && (self.asset_dirty || self.table_has_unsaved_edits())
         {
@@ -1266,9 +1272,7 @@ impl eframe::App for AuroraApp {
         }
         self.multi_install_artwork_dialog(ctx);
     }
-}
 
-impl AuroraApp {
     fn asset_ui(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
