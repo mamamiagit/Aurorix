@@ -5,7 +5,7 @@ use rusqlite::{
     types::{Value, ValueRef},
     Connection, OpenFlags,
 };
-use std::path::Path;
+use std::{collections::{BTreeSet, HashSet}, path::Path, sync::atomic::{AtomicBool, Ordering}};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn {
@@ -53,6 +53,93 @@ pub struct GameMetadata {
     pub release_date: Option<String>,
     pub live_rating: Option<f64>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetadataFieldSelection {
+    pub title_name: bool,
+    pub description: bool,
+    pub publisher: bool,
+    pub developer: bool,
+    pub release_date: bool,
+    pub live_rating: bool,
+    /// The current x360db metadata endpoint has no rater-count field. This remains selectable
+    /// for compatible future sources, but is ignored when no provider supplies a value.
+    pub live_raters: bool,
+}
+
+impl Default for MetadataFieldSelection {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl MetadataFieldSelection {
+    pub const fn all() -> Self {
+        Self {
+            title_name: true,
+            description: true,
+            publisher: true,
+            developer: true,
+            release_date: true,
+            live_rating: true,
+            live_raters: true,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.title_name
+            || self.description
+            || self.publisher
+            || self.developer
+            || self.release_date
+            || self.live_rating
+            || self.live_raters
+    }
+
+    fn includes(self, field: &str) -> bool {
+        match field {
+            "TitleName" => self.title_name,
+            "Description" => self.description,
+            "Publisher" => self.publisher,
+            "Developer" => self.developer,
+            "ReleaseDate" => self.release_date,
+            "LiveRating" => self.live_rating,
+            "LiveRaters" => self.live_raters,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MetadataBatchItem {
+    pub title_id: String,
+    pub metadata: GameMetadata,
+    pub source: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct MetadataBatchPreview {
+    pub title_id: String,
+    pub current_title_name: Option<String>,
+    pub source: String,
+    pub changes: Vec<MetadataChange>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetadataBatchApplyState {
+    Applied,
+    NoChanges,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetadataBatchApplyResult {
+    pub title_id: String,
+    pub state: MetadataBatchApplyState,
+    pub updated_rows: usize,
+    pub message: String,
+}
+
 pub struct ContentDatabase {
     connection: Connection,
 }
@@ -329,11 +416,55 @@ impl ContentDatabase {
         Ok(updated)
     }
 
+    pub fn all_title_ids_hex(&self) -> Result<Vec<String>> {
+        let mut ids = BTreeSet::<u32>::new();
+        let tables = self.table_names()?;
+        for table in ["ContentItems", "DvdCache"] {
+            if !tables.iter().any(|name| name == table) {
+                continue;
+            }
+            let columns = self.columns(table)?;
+            if !columns.iter().any(|column| column.name == "TitleId") {
+                continue;
+            }
+            let sql = format!(
+                "SELECT DISTINCT \"TitleId\" FROM {} WHERE \"TitleId\" IS NOT NULL ORDER BY \"TitleId\"",
+                quote_identifier(table)
+            );
+            let mut statement = self.connection.prepare(&sql).map_err(db_error)?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, i64>(0))
+                .map_err(db_error)?;
+            for row in rows {
+                let value = row.map_err(db_error)?;
+                if value <= 0 || value > i64::from(u32::MAX) {
+                    continue;
+                }
+                ids.insert(value as u32);
+            }
+        }
+        Ok(ids.into_iter().map(|id| format!("{id:08X}")).collect())
+    }
+
     pub fn preview_metadata(
         &self,
         title_id_hex: &str,
         metadata: &GameMetadata,
     ) -> Result<Vec<MetadataChange>> {
+        self.preview_metadata_selected(title_id_hex, metadata, MetadataFieldSelection::all())
+    }
+
+    pub fn preview_metadata_selected(
+        &self,
+        title_id_hex: &str,
+        metadata: &GameMetadata,
+        selection: MetadataFieldSelection,
+    ) -> Result<Vec<MetadataChange>> {
+        if !selection.any() {
+            return Err(AssetError::Database(
+                "select at least one metadata field before creating a preview".into(),
+            ));
+        }
         let title_id = parse_title_id(title_id_hex)?;
         let mut changes = Vec::new();
         for table in ["ContentItems", "DvdCache"] {
@@ -369,8 +500,9 @@ impl ContentDatabase {
                 "Developer",
                 "ReleaseDate",
                 "LiveRating",
+                "LiveRaters",
             ] {
-                if !available.contains(field) {
+                if !selection.includes(field) || !available.contains(field) {
                     continue;
                 }
                 let Some(new_value) =
@@ -407,6 +539,125 @@ impl ContentDatabase {
         Ok(changes)
     }
 
+    /// Builds per-title previews from a batch of provider results. Each title is previewed
+    /// against every matching row in both ContentItems and DvdCache.
+    pub fn preview_metadata_batch(
+        &self,
+        items: &[MetadataBatchItem],
+        selection: MetadataFieldSelection,
+    ) -> Result<Vec<MetadataBatchPreview>> {
+        if !selection.any() {
+            return Err(AssetError::Database(
+                "select at least one metadata field before creating a batch preview".into(),
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut previews = Vec::new();
+        for item in items {
+            let title_id = normalize_batch_title_id(&item.title_id)?;
+            if !seen.insert(title_id.clone()) {
+                return Err(AssetError::Database(format!(
+                    "batch contains duplicate Title ID {title_id}"
+                )));
+            }
+            let changes =
+                self.preview_metadata_selected(&title_id, &item.metadata, selection)?;
+            if changes.is_empty() {
+                continue;
+            }
+            let current_title_name = match changes
+                .iter()
+                .find(|change| change.field == "TitleName")
+                .and_then(|change| change.old_value.clone())
+            {
+                Some(name) => Some(name),
+                None => self.current_title_name(&title_id)?,
+            };
+            previews.push(MetadataBatchPreview {
+                title_id,
+                current_title_name,
+                source: item.source.clone(),
+                changes,
+            });
+        }
+        Ok(previews)
+    }
+
+    fn current_title_name(&self, title_id_hex: &str) -> Result<Option<String>> {
+        let title_id = parse_title_id(title_id_hex)?;
+        let tables = self.table_names()?;
+        for table in ["ContentItems", "DvdCache"] {
+            if !tables.iter().any(|name| name == table) {
+                continue;
+            }
+            let columns = self.columns(table)?;
+            if !columns.iter().any(|column| column.name == "TitleName")
+                || !columns.iter().any(|column| column.name == "TitleId")
+            {
+                continue;
+            }
+            let sql = format!(
+                "SELECT \"TitleName\" FROM {} WHERE \"TitleId\"=?1 ORDER BY rowid LIMIT 1",
+                quote_identifier(table)
+            );
+            let value = self
+                .connection
+                .query_row(&sql, [title_id], |row| row.get::<_, Option<String>>(0))
+                .optional()
+                .map_err(db_error)?;
+            if value.is_some() {
+                return Ok(value.flatten());
+            }
+        }
+        Ok(None)
+    }
+
+    /// Applies each title's exact preview in its own transaction. A stale title rolls back
+    /// only its own rows, while later titles can still succeed. Cancellation is observed
+    /// between titles and never interrupts an in-flight SQLite transaction.
+    pub fn apply_preview_batch(
+        &mut self,
+        previews: &[MetadataBatchPreview],
+        cancelled: &AtomicBool,
+    ) -> Vec<MetadataBatchApplyResult> {
+        let mut results = Vec::with_capacity(previews.len());
+        for preview in previews {
+            if cancelled.load(Ordering::Acquire) {
+                results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::Cancelled,
+                    updated_rows: 0,
+                    message: "Cancelled before this title was applied.".into(),
+                });
+                continue;
+            }
+            if preview.changes.is_empty() {
+                results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::NoChanges,
+                    updated_rows: 0,
+                    message: "No metadata changes were required.".into(),
+                });
+                continue;
+            }
+            match self.apply_preview_changes(&preview.title_id, &preview.changes) {
+                Ok(updated_rows) => results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::Applied,
+                    updated_rows,
+                    message: format!("Updated {updated_rows} row(s)."),
+                }),
+                Err(error) => results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::Failed,
+                    updated_rows: 0,
+                    message: error.to_string(),
+                }),
+            }
+        }
+        results
+    }
+
     /// Applies an exact reviewed preview. Every row is checked against the Title ID and
     /// old value captured during preview. Any conflict aborts the entire transaction.
     pub fn apply_preview_changes(
@@ -440,6 +691,7 @@ impl ContentDatabase {
                     | "Developer"
                     | "ReleaseDate"
                     | "LiveRating"
+                    | "LiveRaters"
             ) {
                 return Err(AssetError::Database(format!(
                     "metadata preview contains an unsupported field '{}'",
@@ -462,6 +714,17 @@ impl ContentDatabase {
                         "LiveRating must be a finite number between 0 and 5".into(),
                     ));
                 }
+            }
+            if change.field == "LiveRaters"
+                && change
+                    .new_value
+                    .parse::<i64>()
+                    .ok()
+                    .is_none_or(|value| value < 0)
+            {
+                return Err(AssetError::Database(
+                    "LiveRaters must be a non-negative integer".into(),
+                ));
             }
             if !seen.insert((change.table.as_str(), change.row_id, change.field.as_str())) {
                 return Err(AssetError::Database(
@@ -560,6 +823,7 @@ impl ContentDatabase {
                 "Developer",
                 "ReleaseDate",
                 "LiveRating",
+                "LiveRaters",
             ] {
                 if !table_columns.contains(field) {
                     continue;
@@ -667,6 +931,11 @@ fn cell_to_sql_value(
     }
 }
 
+fn normalize_batch_title_id(value: &str) -> Result<String> {
+    let numeric = parse_title_id(value)?;
+    Ok(format!("{numeric:08X}"))
+}
+
 fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
     match field {
         "TitleName" => m.title_name.clone(),
@@ -682,9 +951,10 @@ fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
             .live_rating
             .filter(|value| value.is_finite() && (0.0..=5.0).contains(value))
             .map(|value| {
-                let value = format!("{value:.2}");
+                let value = format!("{value:.16}");
                 value.trim_end_matches('0').trim_end_matches('.').to_owned()
             }),
+        "LiveRaters" => None,
         _ => None,
     }
 }
@@ -1030,6 +1300,262 @@ mod tests {
             let row = database.page("ContentItems", 10, 0).unwrap().rows.remove(0);
             assert_eq!(row[0], Some("1".into()));
             assert_eq!(row[1].as_deref(), Some("Old title"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+
+    #[test]
+    fn all_title_ids_enumerates_unique_ids_from_both_metadata_tables() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES
+                        (1297287142, 'A'), (1297287142, 'A duplicate'), (0, 'Zero'),
+                        (-1, 'Negative'), (4294967296, 'Out of range');
+                     INSERT INTO DvdCache VALUES
+                        (1397032971, 'B'), (1297287142, 'A cache duplicate');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            assert_eq!(
+                database.all_title_ids_hex().unwrap(),
+                vec!["4D5307E6".to_owned(), "5345080B".to_owned()]
+            );
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_preview_respects_field_selection_and_keeps_per_title_context() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     INSERT INTO ContentItems VALUES
+                        (1297287142, 'Old A', 'Description A'),
+                        (1297287142, 'Old A duplicate', 'Description A duplicate');
+                     INSERT INTO DvdCache VALUES (1397032971, 'Old B', 'Description B');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let items = vec![
+                MetadataBatchItem {
+                    title_id: "4D5307E6".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("New A".into()),
+                        description: Some("New description A".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Original Xbox + x360db".into(),
+                },
+                MetadataBatchItem {
+                    title_id: "5345080B".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("New B".into()),
+                        description: Some("New description B".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Original Xbox".into(),
+                },
+            ];
+            let selection = MetadataFieldSelection {
+                title_name: true,
+                description: false,
+                publisher: false,
+                developer: false,
+                release_date: false,
+                live_rating: false,
+                live_raters: false,
+            };
+
+            let previews = database.preview_metadata_batch(&items, selection).unwrap();
+
+            assert_eq!(previews.len(), 2);
+            assert_eq!(previews[0].title_id, "4D5307E6");
+            assert_eq!(previews[0].current_title_name.as_deref(), Some("Old A"));
+            assert_eq!(previews[0].source, "Original Xbox + x360db");
+            assert_eq!(previews[0].changes.len(), 2);
+            assert!(previews[0].changes.iter().all(|change| change.field == "TitleName"));
+            assert_eq!(previews[1].title_id, "5345080B");
+            assert_eq!(previews[1].changes.len(), 1);
+            assert!(previews[1].changes.iter().all(|change| change.field == "TitleName"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_apply_is_atomic_per_title_and_reports_partial_failures() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     INSERT INTO ContentItems VALUES
+                        (1297287142, 'A row 1', 'A desc 1'),
+                        (1297287142, 'A row 2', 'A desc 2'),
+                        (1397032971, 'B row 1', 'B desc 1');
+                     INSERT INTO DvdCache VALUES
+                        (1297287142, 'A cache row', 'A cache desc'),
+                        (1397032971, 'B cache row', 'B cache desc');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let items = vec![
+                MetadataBatchItem {
+                    title_id: "4D5307E6".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("Updated A".into()),
+                        description: Some("Updated A description".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Original Xbox".into(),
+                },
+                MetadataBatchItem {
+                    title_id: "5345080B".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("Updated B".into()),
+                        description: Some("Updated B description".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Xbox 360".into(),
+                },
+            ];
+            let selection = MetadataFieldSelection {
+                title_name: true,
+                description: true,
+                publisher: false,
+                developer: false,
+                release_date: false,
+                live_rating: false,
+                live_raters: false,
+            };
+            let previews = database.preview_metadata_batch(&items, selection).unwrap();
+            assert_eq!(previews.len(), 2);
+            assert_eq!(previews[0].changes.len(), 6);
+            assert_eq!(previews[1].changes.len(), 4);
+
+            let external = Connection::open(&path).unwrap();
+            external
+                .execute(
+                    "UPDATE ContentItems SET TitleName='External edit' WHERE rowid=2",
+                    [],
+                )
+                .unwrap();
+            drop(external);
+
+            let results =
+                database.apply_preview_batch(&previews, &AtomicBool::new(false));
+
+            assert_eq!(results.len(), 2);
+            assert_eq!(results[0].state, MetadataBatchApplyState::Failed);
+            assert_eq!(results[0].updated_rows, 0);
+            assert!(results[0].message.contains("changed after preview"));
+            assert_eq!(results[1].state, MetadataBatchApplyState::Applied);
+            assert_eq!(results[1].updated_rows, 2);
+
+            let a_rows = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(a_rows.rows[0][1].as_deref(), Some("A row 1"));
+            assert_eq!(a_rows.rows[0][2].as_deref(), Some("A desc 1"));
+            assert_eq!(a_rows.rows[1][1].as_deref(), Some("External edit"));
+            assert_eq!(a_rows.rows[1][2].as_deref(), Some("A desc 2"));
+            let b_rows = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(b_rows.rows[2][1].as_deref(), Some("Updated B"));
+            assert_eq!(b_rows.rows[2][2].as_deref(), Some("Updated B description"));
+            let b_cache = database.page("DvdCache", 10, 0).unwrap();
+            assert_eq!(b_cache.rows[1][1].as_deref(), Some("Updated B"));
+            assert_eq!(b_cache.rows[1][2].as_deref(), Some("Updated B description"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_apply_honors_cancellation_before_writing_any_title() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1297287142, 'Original');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let items = vec![MetadataBatchItem {
+                title_id: "4D5307E6".into(),
+                metadata: GameMetadata {
+                    title_name: Some("Updated".into()),
+                    ..GameMetadata::default()
+                },
+                source: "Test".into(),
+            }];
+            let previews = database
+                .preview_metadata_batch(&items, MetadataFieldSelection::all())
+                .unwrap();
+            let cancelled = AtomicBool::new(true);
+
+            let results = database.apply_preview_batch(&previews, &cancelled);
+
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].state, MetadataBatchApplyState::Cancelled);
+            assert_eq!(
+                database.page("ContentItems", 10, 0).unwrap().rows[0][1].as_deref(),
+                Some("Original")
+            );
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_preview_rejects_duplicate_title_ids_and_empty_field_selection() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1297287142, 'Original');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let item = MetadataBatchItem {
+                title_id: "4D5307E6".into(),
+                metadata: GameMetadata {
+                    title_name: Some("Updated".into()),
+                    ..GameMetadata::default()
+                },
+                source: "Test".into(),
+            };
+            assert!(database.preview_metadata_batch(&[item.clone(), item], MetadataFieldSelection::all()).is_err());
+            let none_selected = MetadataFieldSelection {
+                title_name: false,
+                description: false,
+                publisher: false,
+                developer: false,
+                release_date: false,
+                live_rating: false,
+                live_raters: false,
+            };
+            assert!(database.preview_metadata_batch(&[], none_selected).is_err());
         }
         let _ = std::fs::remove_file(path);
     }
