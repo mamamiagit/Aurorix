@@ -22,8 +22,9 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     {
         DrawMode = DrawMode.OwnerDrawFixed;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = 22;
-        DropDownHeight = 420;
+        ItemHeight = 28;
+        DropDownHeight = 460;
+        DropDownWidth = 640;
         IntegralHeight = false;
         DrawItem += DrawGameItem;
     }
@@ -67,30 +68,53 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         object item = Items[e.Index]!;
         string title = item is IGameSelectorEntry entry ? entry.DisplayName : item.ToString() ?? "";
         string titleId = item is IGameSelectorEntry game ? game.TitleId : "";
-        var imageBounds = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + (e.Bounds.Height - 20) / 2, 26, 26);
+        string idSuffix = string.IsNullOrEmpty(titleId) ? string.Empty : $" ({titleId})";
+        if (idSuffix.Length > 0 && title.EndsWith(idSuffix, StringComparison.OrdinalIgnoreCase))
+            title = title[..^idSuffix.Length];
+
+        const int iconSlot = 26;
+        const int idColumnWidth = 82;
+        var imageBounds = new Rectangle(e.Bounds.Left + 4,
+            e.Bounds.Top + (e.Bounds.Height - iconSlot) / 2, iconSlot, iconSlot);
 
         if (_images.TryGetValue(titleId, out Bitmap? image))
         {
-            // Keep the decoded image at its cached pixel size. Center it in the 26px slot
-            // instead of stretching it to fill the whole bounds.
-            var imageLocation = new Point(
-                imageBounds.Left + (imageBounds.Width - image.Width) / 2,
-                imageBounds.Top + (imageBounds.Height - image.Height) / 2);
-            e.Graphics.DrawImageUnscaled(image, imageLocation);
+            float scale = Math.Min((float)(imageBounds.Width - 2) / image.Width,
+                (float)(imageBounds.Height - 2) / image.Height);
+            int width = Math.Max(1, (int)Math.Round(image.Width * scale));
+            int height = Math.Max(1, (int)Math.Round(image.Height * scale));
+            var destination = new Rectangle(imageBounds.Left + (imageBounds.Width - width) / 2,
+                imageBounds.Top + (imageBounds.Height - height) / 2, width, height);
+            var previousInterpolation = e.Graphics.InterpolationMode;
+            try
+            {
+                e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                e.Graphics.DrawImage(image, destination);
+            }
+            finally
+            {
+                e.Graphics.InterpolationMode = previousInterpolation;
+            }
         }
         else
         {
             DrawFallbackIcon(e.Graphics, imageBounds);
         }
 
-        var textBounds = new Rectangle(imageBounds.Right + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 36), e.Bounds.Height);
-        TextRenderer.DrawText(
-            e.Graphics,
-            title,
-            Font,
-            textBounds,
-            foreground,
+        int textLeft = imageBounds.Right + 8;
+        int idLeft = e.Bounds.Right - idColumnWidth - 5;
+        var textBounds = new Rectangle(textLeft, e.Bounds.Top,
+            Math.Max(0, idLeft - textLeft - 8), e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics, title, Font, textBounds, foreground,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+        if (!string.IsNullOrEmpty(titleId))
+        {
+            using var idFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.Size - 1f), FontStyle.Bold);
+            var idBounds = new Rectangle(idLeft, e.Bounds.Top, idColumnWidth, e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, titleId, idFont, idBounds, foreground,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
 
         DrawFocus(e, foreground, background);
     }
