@@ -548,7 +548,7 @@ public sealed partial class MainForm
 
         AssetFile asset = AssetFile.Load(iconPath);
         using Bitmap? original = asset.GetImage(AssetType.Icon);
-        return original is null ? null : ImageIO.ResizeToFit(original, 24, 24);
+        return original is null ? null : ImageIO.ResizeToFit(original, 20, 20);
     }
 
     private int _gameArtworkLoadGeneration;
