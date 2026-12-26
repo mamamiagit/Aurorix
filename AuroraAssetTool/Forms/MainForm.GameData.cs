@@ -46,8 +46,9 @@ public sealed partial class MainForm
         container.Controls.Add(row, 0, 0);
 
         var gamesRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
-
         gamesRow.Controls.Add(new Label { Text = "Games:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
+
+        _gameSelector.Name = "GameSelector";
         _gameSelector.DropDownStyle = ComboBoxStyle.DropDownList;
         _gameSelector.Width = 220;
         _gameSelector.SelectedIndexChanged += (_, _) =>
@@ -68,36 +69,35 @@ public sealed partial class MainForm
             ApplySelectedGame(entry, requireConfirmation: false);
         };
         gamesRow.Controls.Add(_gameSelector);
+
+        _scanGamesButton.Name = "ScanForGames";
         _scanGamesButton.Text = "Scan For Games";
-        _gameSelector.Name = "GameSelector";
         SetCompactButtonIcon(_scanGamesButton, AurorixIcon.Search);
         _scanGamesButton.AutoSize = true;
-        _scanGamesButton.Margin = new Padding(8, 3, 0, 0);
         _scanGamesButton.Click += async (_, _) => await ScanGamesAsync();
         gamesRow.Controls.Add(_scanGamesButton);
 
-        _gameScanStatusLabel.Name = "GameScanStatus";
-        _gameScanStatusLabel.AutoSize = true;
-        _gameScanStatusLabel.Margin = new Padding(8, 6, 0, 0);
-        gamesRow.Controls.Add(_gameScanStatusLabel);
+        _checkMissingArtworkButton.Name = "CheckMissingArtwork";
+        _checkMissingArtworkButton.Text = "Check Missing Artwork";
+        SetCompactButtonIcon(_checkMissingArtworkButton, AurorixIcon.Warning);
+        _checkMissingArtworkButton.AutoSize = true;
+        _checkMissingArtworkButton.Click += (_, _) => CheckMissingArtwork();
+        gamesRow.Controls.Add(_checkMissingArtworkButton);
+
+        _batchDownloadButton.Name = "BatchDownloadArtwork";
+        _batchDownloadButton.Text = "Batch Download All Artwork";
+        SetButtonIcon(_batchDownloadButton, AurorixIcon.Download);
+        _batchDownloadButton.AutoSize = true;
+        _batchDownloadButton.Click += async (_, _) => await BatchDownloadAllArtworkAsync();
+        gamesRow.Controls.Add(_batchDownloadButton);
 
         container.Controls.Add(gamesRow, 0, 1);
 
         var toolsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-
-        _checkMissingArtworkButton.Text = "Check Missing Artwork";
-        SetCompactButtonIcon(_checkMissingArtworkButton, AurorixIcon.Warning);
-        _checkMissingArtworkButton.AutoSize = true;
-        _checkMissingArtworkButton.Margin = new Padding(8, 0, 0, 0);
-        _checkMissingArtworkButton.Click += (_, _) => CheckMissingArtwork();
-        toolsRow.Controls.Add(_checkMissingArtworkButton);
-
-        _batchDownloadButton.Text = "Batch Download All Artwork";
-        SetButtonIcon(_batchDownloadButton, AurorixIcon.Download);
-        _batchDownloadButton.AutoSize = true;
-        _batchDownloadButton.Margin = new Padding(8, 0, 0, 0);
-        _batchDownloadButton.Click += async (_, _) => await BatchDownloadAllArtworkAsync();
-        toolsRow.Controls.Add(_batchDownloadButton);
+        _gameScanStatusLabel.Name = "GameScanStatus";
+        _gameScanStatusLabel.AutoSize = true;
+        _gameScanStatusLabel.Margin = new Padding(2, 5, 0, 0);
+        toolsRow.Controls.Add(_gameScanStatusLabel);
 
         _toolsStatusLabel.AutoSize = true;
         _toolsStatusLabel.Margin = new Padding(12, 5, 0, 0);
@@ -671,6 +671,10 @@ public sealed partial class MainForm
             _gameSelector.EndUpdate();
             _suppressGameSelectionChanged = false;
         }
+        InvalidateSelectedGameArtwork();
+        ResetOnlineAssetsForGameChange();
+        _selectedGameTitleId = null;
+        _titleIdBox.Clear();
         _gameScanStatusLabel.Text = "Scanning folders...";
 
         try
