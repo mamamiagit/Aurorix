@@ -26,15 +26,44 @@ public sealed class IconContactSheetTests
     }
 
     [Fact]
+    public void Theme_palette_uses_white_black_and_xbox_360_green()
+    {
+        Assert.Equal(Color.White, AurorixThemeColors.DefaultIcon(darkMode: true));
+        Assert.Equal(Color.Black, AurorixThemeColors.DefaultIcon(darkMode: false));
+        Assert.Equal(Color.FromArgb(141, 198, 63), AurorixThemeColors.SelectedIcon);
+    }
+
+    [Fact]
+    public void Artwork_preview_geometry_contains_and_centers_without_stretching()
+    {
+        RectangleF wide = ArtworkPreviewLayout.CalculateContainBounds(
+            new Size(1600, 900), new Rectangle(0, 0, 400, 400));
+        Assert.Equal(400f, wide.Width, 2);
+        Assert.Equal(225f, wide.Height, 2);
+        Assert.Equal(87.5f, wide.Top, 2);
+        Assert.Equal(0f, wide.Left, 2);
+
+        RectangleF tall = ArtworkPreviewLayout.CalculateContainBounds(
+            new Size(300, 600), new Rectangle(0, 0, 800, 400));
+        Assert.Equal(200f, tall.Width, 2);
+        Assert.Equal(400f, tall.Height, 2);
+        Assert.Equal(300f, tall.Left, 2);
+        Assert.Equal(0f, tall.Top, 2);
+    }
+
+    [Fact]
     public void Renders_regular_icons_and_filled_active_icons()
     {
         RunOnSta(() =>
         {
             foreach (AurorixIcon icon in AurorixIcons.All)
             {
-                using Bitmap bitmap = AurorixIcons.CreateBitmap(icon, 16, Color.FromArgb(50, 60, 70));
-                Assert.True(HasVisiblePixels(bitmap), $"The regular {icon} icon rendered blank.");
-                AssertTransparentBackground(bitmap, icon, "regular");
+                using Bitmap light = AurorixIcons.CreateBitmap(icon, 16, AurorixThemeColors.DefaultIcon(darkMode: false));
+                using Bitmap dark = AurorixIcons.CreateBitmap(icon, 16, AurorixThemeColors.DefaultIcon(darkMode: true));
+                Assert.True(HasForegroundColor(light, Color.Black), $"The light-mode {icon} icon was not black.");
+                Assert.True(HasForegroundColor(dark, Color.White), $"The dark-mode {icon} icon was not white.");
+                AssertTransparentBackground(light);
+                AssertTransparentBackground(dark);
             }
 
             AurorixIcon[] activeIcons =
@@ -46,19 +75,34 @@ public sealed class IconContactSheetTests
 
             foreach (AurorixIcon icon in activeIcons)
             {
-                using Bitmap bitmap = AurorixIcons.CreateBitmap(icon, 16, Color.FromArgb(0, 91, 158), filled: true);
-                Assert.True(HasVisiblePixels(bitmap), $"The filled {icon} icon rendered blank.");
-                AssertTransparentBackground(bitmap, icon, "filled");
+                using Bitmap bitmap = AurorixIcons.CreateBitmap(
+                    icon, 16, AurorixThemeColors.SelectedIcon, filled: true);
+                Assert.True(HasForegroundColor(bitmap, AurorixThemeColors.Xbox360Green),
+                    $"The selected {icon} icon was not Xbox 360 green.");
+                AssertTransparentBackground(bitmap);
             }
         });
     }
 
-    private static void AssertTransparentBackground(Bitmap bitmap, AurorixIcon icon, string variant)
+    private static void AssertTransparentBackground(Bitmap bitmap)
     {
         Assert.Equal(0, bitmap.GetPixel(0, 0).A);
         Assert.Equal(0, bitmap.GetPixel(bitmap.Width - 1, 0).A);
         Assert.Equal(0, bitmap.GetPixel(0, bitmap.Height - 1).A);
         Assert.Equal(0, bitmap.GetPixel(bitmap.Width - 1, bitmap.Height - 1).A);
+    }
+
+    private static bool HasForegroundColor(Bitmap bitmap, Color expected)
+    {
+        for (int y = 0; y < bitmap.Height; y++)
+        for (int x = 0; x < bitmap.Width; x++)
+        {
+            Color pixel = bitmap.GetPixel(x, y);
+            if (pixel.A > 0 && pixel.R == expected.R && pixel.G == expected.G && pixel.B == expected.B)
+                return true;
+        }
+
+        return false;
     }
 
     private static bool HasVisiblePixels(Bitmap bitmap)
