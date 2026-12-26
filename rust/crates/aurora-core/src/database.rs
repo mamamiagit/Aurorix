@@ -559,11 +559,14 @@ impl ContentDatabase {
             if changes.is_empty() {
                 continue;
             }
-            let current_title_name = changes
+            let current_title_name = match changes
                 .iter()
                 .find(|change| change.field == "TitleName")
                 .and_then(|change| change.old_value.clone())
-                .or_else(|| self.current_title_name(&title_id).ok().flatten());
+            {
+                Some(name) => Some(name),
+                None => self.current_title_name(&title_id)?,
+            };
             previews.push(MetadataBatchPreview {
                 title_id,
                 current_title_name,
@@ -682,6 +685,7 @@ impl ContentDatabase {
                     | "Developer"
                     | "ReleaseDate"
                     | "LiveRating"
+                    | "LiveRaters"
             ) {
                 return Err(AssetError::Database(format!(
                     "metadata preview contains an unsupported field '{}'",
@@ -704,6 +708,17 @@ impl ContentDatabase {
                         "LiveRating must be a finite number between 0 and 5".into(),
                     ));
                 }
+            }
+            if change.field == "LiveRaters"
+                && change
+                    .new_value
+                    .parse::<i64>()
+                    .ok()
+                    .is_none_or(|value| value < 0)
+            {
+                return Err(AssetError::Database(
+                    "LiveRaters must be a non-negative integer".into(),
+                ));
             }
             if !seen.insert((change.table.as_str(), change.row_id, change.field.as_str())) {
                 return Err(AssetError::Database(
