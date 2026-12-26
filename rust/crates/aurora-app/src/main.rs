@@ -2311,6 +2311,12 @@ impl AuroraApp {
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.update_ui(ctx);
+    }
+}
+
+impl AuroraApp {
+    fn update_ui(&mut self, ctx: &egui::Context) {
         if self.applied_dark_mode != Some(self.settings.dark_mode) {
             ctx.set_visuals(if self.settings.dark_mode {
                 egui::Visuals::dark()
@@ -2435,10 +2441,9 @@ impl eframe::App for AuroraApp {
             AppTab::Database => self.database_ui(ctx),
         }
         self.multi_install_artwork_dialog(ctx);
+    
     }
-}
 
-impl AuroraApp {
     fn asset_ui(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -3987,3 +3992,6 @@ mod unsaved_change_decision_tests {
         assert!(app.online_cancel.is_some());
     }
 }
+
+#[cfg(test)]
+mod ui_tests;
