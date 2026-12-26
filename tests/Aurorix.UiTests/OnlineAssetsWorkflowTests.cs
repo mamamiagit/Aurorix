@@ -356,7 +356,9 @@ public sealed class OnlineAssetsWorkflowTests
                 cf => cf.ByAutomationId("CoverThumbnail_3"),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(thirdThumbnail);
-            thirdThumbnail!.Click();
+            thirdThumbnail!.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
+            Assert.False(thirdThumbnail.IsOffscreen, "The third cover thumbnail should be brought into the visible sidebar before clicking.");
+            thirdThumbnail.Click();
             Assert.True(WaitUntil(() => SafeName(counter!) == "3 of 3", TimeSpan.FromSeconds(10)),
                 $"Selecting a sidebar thumbnail did not show result 3. Counter: {SafeName(counter!)}");
             Assert.False(nextButton.IsEnabled, "Next should be disabled on the final result.");
