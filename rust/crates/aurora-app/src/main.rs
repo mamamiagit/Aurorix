@@ -1457,37 +1457,12 @@ impl AuroraApp {
         self.clear_metadata_preview();
         self.game_info = None;
         self.online_metadata = None;
-        self.online_metadata = None;
         let id = self.title_id.trim().to_owned();
         let (rx, cancel) = spawn_online_worker(move |cancelled| {
             let original_result =
                 OriginalXboxClient::new().and_then(|client| client.get_game_info(&id, cancelled));
             let original_error = original_result.as_ref().err().map(ToString::to_string);
             let original = original_result.ok().flatten();
-
-            let fallback_result =
-                if aurora_core::original_xbox::should_query_x360db_fallback(original.as_ref()) {
-                    X360DbClient::new().and_then(|client| client.get_game_info(&id))
-                } else {
-                    Ok(None)
-                };
-            let fallback_error = fallback_result.as_ref().err().map(ToString::to_string);
-            let fallback = fallback_result.ok().flatten();
-
-            if original.is_none() && fallback.is_none() {
-                let reason = original_error
-                    .or(fallback_error)
-                    .unwrap_or_else(|| "No exact Original Xbox or x360db match was found.".into());
-                return Err(reason);
-            }
-
-            let merged = aurora_core::original_xbox::merge_metadata(
-                &id,
-                original.as_ref(),
-                fallback.as_ref(),
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(OnlineResult::Info(Box::new(fallback), merged, id.clone()))
 
             let fallback_result =
                 if aurora_core::original_xbox::should_query_x360db_fallback(original.as_ref()) {
