@@ -2659,3 +2659,136 @@ mod save_copy_safety_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ui_automation_tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct UiHarness {
+        context: egui::Context,
+        app: AuroraApp,
+    }
+
+    impl UiHarness {
+        fn new() -> Self {
+            let mut harness = Self {
+                context: egui::Context::default(),
+                app: AuroraApp::default(),
+            };
+            harness.frame(Vec::new());
+            harness
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = self.context.run(input, |context| self.app.render_ui(context));
+        }
+
+        fn click(&mut self, key: &'static str) {
+            let rect = *self
+                .app
+                .ui_test_rects
+                .get(key)
+                .unwrap_or_else(|| panic!("UI control '{key}' was not rendered"));
+            let position = rect.center();
+            let modifiers = egui::Modifiers::default();
+            self.frame(vec![
+                Event::PointerMoved(position),
+                Event::PointerButton {
+                    pos: position,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers,
+                },
+                Event::PointerButton {
+                    pos: position,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                },
+            ]);
+        }
+
+        fn is_enabled(&self, key: &'static str) -> bool {
+            *self
+                .app
+                .ui_test_enabled
+                .get(key)
+                .unwrap_or_else(|| panic!("UI control '{key}' was not recorded"))
+        }
+    }
+
+    fn unique_temp_directory(label: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "aurorix-ui-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("create UI test directory");
+        path
+    }
+
+    #[test]
+    fn primary_tabs_switch_and_asset_actions_require_an_open_asset() {
+        let mut harness = UiHarness::new();
+
+        assert_eq!(harness.app.active_tab, AppTab::Assets);
+        assert!(harness.is_enabled("asset.open"));
+        assert!(!harness.is_enabled("asset.import"));
+        assert!(!harness.is_enabled("asset.save_copy"));
+
+        harness.click("tab.database");
+        assert_eq!(harness.app.active_tab, AppTab::Database);
+        assert!(harness.is_enabled("database.open"));
+        assert!(!harness.is_enabled("database.preview"));
+        assert!(!harness.is_enabled("database.apply_metadata"));
+
+        harness.click("tab.assets");
+        assert_eq!(harness.app.active_tab, AppTab::Assets);
+    }
+
+    #[test]
+    fn scanning_a_selected_gamedata_folder_updates_the_visible_game_list() {
+        let root = unique_temp_directory("gamedata");
+        std::fs::create_dir(root.join("4D5307E6_00000001"))
+            .expect("create recognized GameData install folder");
+
+        let mut harness = UiHarness::new();
+        harness.app.game_data_path = root.display().to_string();
+        harness.frame(Vec::new());
+        harness.click("game_data.scan");
+
+        assert_eq!(harness.app.game_data_entries.len(), 1);
+        assert!(harness.app.game_data_status.contains("1 game(s) found"));
+        assert!(harness.app.game_data_entries[0]
+            .title_id
+            .eq_ignore_ascii_case("4D5307E6"));
+
+        std::fs::remove_dir_all(root).expect("remove GameData UI test directory");
+    }
+
+    #[test]
+    fn changing_the_artwork_slot_updates_selection_and_invalidates_preview_generation() {
+        let mut harness = UiHarness::new();
+        let initial_generation = harness.app.asset_generation;
+
+        harness.click("asset.slot.combo");
+        harness.frame(Vec::new());
+        assert!(harness.app.ui_test_rects.contains_key("asset.slot.background"));
+
+        harness.click("asset.slot.background");
+
+        assert_eq!(harness.app.selected_slot, ArtworkSlot::Background);
+        assert_eq!(harness.app.asset_generation, initial_generation.wrapping_add(1));
+        assert!(harness.app.preview.is_none());
+    }
+}
