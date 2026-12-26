@@ -15,6 +15,7 @@ mod game_data_artwork;
 mod game_data_ui;
 use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallArtworkReport};
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
+
 use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
@@ -32,6 +33,28 @@ enum OnlineResult {
     IgdbScreenshots(Vec<String>, String, String),
     MetadataBatch(Vec<MetadataBatchItem>, MetadataBatchLookupSummary),
     MetadataBatchApplied(Vec<MetadataBatchApplyResult>, Option<PathBuf>),
+}
+
+#[derive(Clone, Debug, Default)]
+struct MetadataBatchLookupSummary {
+    total: usize,
+    original_found: usize,
+    xbox360_only: usize,
+    xbox360_supplemented: usize,
+    live_rated: usize,
+    original_errors: usize,
+    xbox360_errors: usize,
+    lookup_error_games: usize,
+    unresolved_error_games: usize,
+    not_found: usize,
+}
+
+#[derive(Default)]
+struct MetadataBatchLookupRecord {
+    original: Option<aurora_core::original_xbox::OriginalXboxGameInfo>,
+    xbox360: Option<GameInfo>,
+    original_error: bool,
+    xbox360_error: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -78,6 +101,7 @@ where
     let result = operation(cancelled);
     let keep_batch_report = matches!(&result, Ok(OnlineResult::MetadataBatchApplied(_, _)));
     if cancelled.load(Ordering::Acquire) && !keep_batch_report {
+    if cancelled.load(Ordering::Acquire) && !keep_batch_report {
         return Err("Online request cancelled. The active network operation has finished.".into());
     }
     result
@@ -121,6 +145,7 @@ struct AuroraApp {
     game_data_artwork_last_report: Option<MultiInstallArtworkReport>,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
+    asset_saved_path: Option<PathBuf>,
     asset_dirty: bool,
     asset_generation: u64,
     selected_slot: usize,
@@ -134,7 +159,12 @@ struct AuroraApp {
     table_page: Option<aurora_core::database::DatabasePage>,
     original_table_page: Option<aurora_core::database::DatabasePage>,
     database_restore_pending: Option<PathBuf>,
+    database_restore_pending: Option<PathBuf>,
     db_status: String,
+    settings: AppSettings,
+    settings_path: Option<PathBuf>,
+    settings_status: String,
+    applied_dark_mode: Option<bool>,
     settings: AppSettings,
     settings_path: Option<PathBuf>,
     settings_status: String,
@@ -142,9 +172,18 @@ struct AuroraApp {
     title_id: String,
     metadata: GameMetadata,
     metadata_preview: Vec<aurora_core::database::MetadataChange>,
+    metadata_dirty: bool,
     game_info: Option<GameInfo>,
     online_metadata: Option<GameMetadata>,
+    online_metadata: Option<GameMetadata>,
     online_status: String,
+    metadata_batch_items: Vec<MetadataBatchItem>,
+    metadata_batch_selection: MetadataFieldSelection,
+    metadata_batch_preview: Vec<MetadataBatchPreview>,
+    metadata_batch_results: Vec<MetadataBatchApplyResult>,
+    metadata_batch_summary: Option<MetadataBatchLookupSummary>,
+    metadata_batch_status: String,
+    metadata_batch_busy: bool,
     metadata_batch_items: Vec<MetadataBatchItem>,
     metadata_batch_selection: MetadataFieldSelection,
     metadata_batch_preview: Vec<MetadataBatchPreview>,
@@ -180,7 +219,30 @@ impl ImageCompression {
     }
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnsavedChangeDecision {
+    Save,
+    Discard,
+    Cancel,
+}
+
+fn unsaved_change_decision(result: rfd::MessageDialogResult) -> UnsavedChangeDecision {
+    match result {
+        rfd::MessageDialogResult::Yes => UnsavedChangeDecision::Save,
+        rfd::MessageDialogResult::No => UnsavedChangeDecision::Discard,
+        _ => UnsavedChangeDecision::Cancel,
+    }
+}
+
+fn decision_allows_transition(decision: UnsavedChangeDecision, save_succeeded: bool) -> bool {
+    match decision {
+        UnsavedChangeDecision::Save => save_succeeded,
+        UnsavedChangeDecision::Discard => true,
+        UnsavedChangeDecision::Cancel => false,
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum AppTab {
     #[default]
     Assets,
@@ -247,11 +309,106 @@ impl AuroraApp {
         if let Some(path) = stored_game_data {
             app.set_game_data_path(path);
         } else if let Some(settings_file) = game_data_ui::default_settings_file() {
+        let credential_manager = CredentialManager::new(OsCredentialBackend);
+        if let Some(settings_path) = app.settings_path.as_deref() {
+            match AppSettings::load_with_legacy(
+                settings_path,
+                AppSettings::legacy_windows_path().as_deref(),
+                &credential_manager,
+            ) {
+                Ok((settings, secret, warning)) => {
+                    app.settings = settings;
+                    app.igdb_client_id = app.settings.igdb_client_id.clone();
+                    app.igdb_client_secret = secret.unwrap_or_default();
+                    app.compression = if app.settings.use_compression {
+                        ImageCompression::Bc3
+                    } else {
+                        ImageCompression::Argb
+                    };
+                    if let Some(warning) = warning {
+                        app.settings_status = format!("Preferences loaded. {warning}");
+                    }
+                }
+                Err(error) => {
+                    app.settings_status =
+                        format!("Preferences could not be loaded. Defaults are active: {error}");
+                }
+            }
+        } else {
+            app.settings_status =
+                "No per-user settings directory is available on this system.".into();
+            if let Ok(secret) = credential_manager.load_igdb_secret() {
+                app.igdb_client_secret = secret.unwrap_or_default();
+            }
+        }
+
+        let stored_game_data = app
+            .settings
+            .game_data_path
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir());
+        if let Some(path) = stored_game_data {
+            app.set_game_data_path(path);
+        } else if let Some(settings_file) = game_data_ui::default_settings_file() {
             if let Some(path) = game_data_ui::load_last_valid_game_data_path(&settings_file) {
                 app.set_game_data_path(path);
             }
         }
         app
+    }
+
+    fn persist_settings(&mut self) {
+        let Some(path) = self.settings_path.as_deref() else {
+            self.settings_status =
+                "Preferences cannot be saved because the user settings directory is unavailable."
+                    .into();
+            return;
+        };
+        match self.settings.save_to_path(path) {
+            Ok(()) => {
+                if self.settings_status.is_empty() || self.settings_status == "Settings saved." {
+                    self.settings_status = "Settings saved.".into();
+                }
+            }
+            Err(error) => {
+                self.settings_status = format!("Could not save preferences: {error}");
+            }
+        }
+    }
+
+    fn save_igdb_credentials(&mut self) {
+        self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
+        self.persist_settings();
+        let secret = self.igdb_client_secret.trim().to_owned();
+        let manager = CredentialManager::new(OsCredentialBackend);
+        match manager.save_igdb_secret(&secret) {
+            Ok(()) => {
+                self.settings_status =
+                    "IGDB Client ID saved to preferences. Client Secret saved to the OS credential vault."
+                        .into();
+            }
+            Err(error) => {
+                self.settings_status = format!(
+                    "The Client ID was saved if the settings write succeeded, but the Client Secret was not saved: {error}"
+                );
+            }
+        }
+    }
+
+    fn clear_igdb_credentials(&mut self) {
+        let manager = CredentialManager::new(OsCredentialBackend);
+        match manager.clear_igdb_secret() {
+            Ok(_) => {
+                self.igdb_client_secret.clear();
+                self.settings_status =
+                    "Saved IGDB Client Secret removed from the OS credential vault.".into();
+            }
+            Err(error) => {
+                self.settings_status =
+                    format!("Could not remove the saved IGDB Client Secret: {error}");
+            }
+        }
     }
 
     fn persist_settings(&mut self) {
@@ -373,6 +530,8 @@ impl AuroraApp {
                             None => {
                                 Err("Original Xbox/MobCat client could not be initialized".into())
                             }
+                                Err("Original Xbox/MobCat client could not be initialized".into())
+                            }
                         },
                         |id| match &xboxunity {
                             Some(client) => client
@@ -479,6 +638,8 @@ impl AuroraApp {
                     }
                 };
                 if !cfg!(test) {
+                    self.settings.game_data_path = Some(path.display().to_string());
+                    self.persist_settings();
                     self.settings.game_data_path = Some(path.display().to_string());
                     self.persist_settings();
                     if let Some(settings_file) = game_data_ui::default_settings_file() {
@@ -717,58 +878,409 @@ impl AuroraApp {
         });
     }
 
-    fn confirm_open_asset(&mut self) -> bool {
-        if !self.asset_dirty {
+    fn prompt_unsaved_change(title: &str, description: &str) -> UnsavedChangeDecision {
+        unsaved_change_decision(
+            rfd::MessageDialog::new()
+                .set_title(title)
+                .set_description(description)
+                .set_buttons(rfd::MessageButtons::YesNoCancel)
+                .show(),
+        )
+    }
+
+    fn save_database_table_edits(&mut self) -> bool {
+        if !self.table_has_unsaved_edits() {
             return true;
         }
-
-        match rfd::MessageDialog::new()
-            .set_title("Unsaved asset changes")
-            .set_description("Save a copy before opening another asset?")
-            .set_buttons(rfd::MessageButtons::YesNoCancel)
-            .show()
-        {
-            rfd::MessageDialogResult::Yes => {
-                self.save_asset_copy();
-                !self.asset_dirty
+        let (Some(original), Some(current)) = (
+            self.original_table_page.clone(),
+            self.table_page.clone(),
+        ) else {
+            self.db_status =
+                "The current database page cannot be saved. Reload it before continuing.".into();
+            return false;
+        };
+        if self.database.is_none() {
+            self.db_status = "No database is open. The table edits were kept.".into();
+            return false;
+        }
+        let result = self
+            .database
+            .as_mut()
+            .expect("database was checked above")
+            .save_changes(&self.selected_table, &original, &current);
+        match result {
+            Ok(count) => {
+                let backup_status = self
+                    .database
+                    .as_ref()
+                    .and_then(ContentDatabase::last_recovery_backup_path)
+                    .map_or_else(String::new, |path| {
+                        format!(" Recovery backup: {}.", path.display())
+                    });
+                self.original_table_page = Some(current);
+                self.refresh_database_page();
+                self.db_status = format!("Saved {count} changed row(s).{backup_status}");
+                true
             }
-            rfd::MessageDialogResult::No => true,
-            rfd::MessageDialogResult::Cancel => false,
-            _ => false,
+            Err(error) => {
+                let backup_status = self
+                    .database
+                    .as_ref()
+                    .and_then(ContentDatabase::last_recovery_backup_path)
+                    .map_or_else(
+                        " No recovery backup was created.".to_owned(),
+                        |path| format!(" Recovery backup retained at {}.", path.display()),
+                    );
+                self.db_status = format!("Save failed.{backup_status} {error}");
+                false
+            }
         }
     }
 
+    fn discard_database_table_edits(&mut self) {
+        if let Some(database) = &self.database {
+            match database.page(&self.selected_table, 100, self.table_offset) {
+                Ok(page) => {
+                    self.original_table_page = Some(page.clone());
+                    self.table_page = Some(page);
+                    self.db_status =
+                        "Unsaved database table edits were discarded. The current database rows were reloaded.".into();
+                }
+                Err(error) => {
+                    self.table_page = self.original_table_page.clone();
+                    self.db_status = format!(
+                        "Unsaved database table edits were discarded, but the page could not be reloaded: {error}"
+                    );
+                }
+            }
+        } else {
+            self.table_page = self.original_table_page.clone();
+            self.db_status = "Unsaved database table edits were discarded.".into();
+        }
+    }
+
+    fn save_metadata_edits(&mut self) -> bool {
+        if !self.metadata_dirty {
+            return true;
+        }
+        let Some(database) = self.database.as_ref() else {
+            self.db_status =
+                "Open content.db before saving the metadata edits. Your edits were kept.".into();
+            return false;
+        };
+        let preview = match database.preview_metadata(&self.title_id, &self.metadata) {
+            Ok(preview) => preview,
+            Err(error) => {
+                self.db_status = format!("Metadata preview failed. Your edits were kept: {error}");
+                return false;
+            }
+        };
+        if preview.is_empty() {
+            self.metadata_preview.clear();
+            self.metadata_dirty = false;
+            self.db_status = "No database metadata changes were needed.".into();
+            return true;
+        }
+        let summary = preview
+            .iter()
+            .take(12)
+            .map(|change| format!("{} row {}: {}", change.table, change.row_id, change.field))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let confirmation = rfd::MessageDialog::new()
+            .set_title("Apply metadata changes")
+            .set_description(format!(
+                "Apply {} reviewed metadata field change(s) to Title ID {}?\n\n{}{}",
+                preview.len(),
+                self.title_id,
+                summary,
+                if preview.len() > 12 { "\n…" } else { "" }
+            ))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if confirmation != rfd::MessageDialogResult::Yes {
+            self.db_status = "Metadata save was cancelled. Your edits were kept.".into();
+            return false;
+        }
+
+        let Some(path) = self.database_path.clone() else {
+            self.db_status =
+                "The database path is unavailable. Your metadata edits were kept.".into();
+            return false;
+        };
+        let backup_path = unique_database_backup_path(&path);
+        if let Err(error) = self
+            .database
+            .as_ref()
+            .expect("database is open")
+            .backup_to(&backup_path)
+        {
+            self.db_status = format!("Backup failed. Metadata was not applied: {error}");
+            return false;
+        }
+        match self
+            .database
+            .as_mut()
+            .expect("database is open")
+            .apply_preview_changes(&self.title_id, &preview)
+        {
+            Ok(count) => {
+                self.metadata_preview.clear();
+                self.metadata_dirty = false;
+                self.refresh_database_page();
+                self.db_status = format!(
+                    "Applied {count} metadata row update(s). Backup: {}.",
+                    backup_path.display()
+                );
+                true
+            }
+            Err(error) => {
+                self.db_status = format!(
+                    "Metadata apply failed. Backup remains at {}. Your draft was kept: {error}",
+                    backup_path.display()
+                );
+                false
+            }
+        }
+    }
+
+    fn discard_metadata_edits(&mut self) {
+        self.metadata = GameMetadata::default();
+        self.metadata_preview.clear();
+        self.metadata_dirty = false;
+        self.db_status = "Unsaved metadata edits were discarded.".into();
+    }
+
+    fn discard_asset_changes(&mut self, ctx: &egui::Context) -> bool {
+        if !self.asset_dirty {
+            return true;
+        }
+        let Some(path) = self
+            .asset_saved_path
+            .clone()
+            .or_else(|| self.asset_path.clone())
+        else {
+            self.status = "The original asset path is unavailable. The edits were kept.".into();
+            return false;
+        };
+        let restored = std::fs::File::open(&path)
+            .map_err(aurora_core::AssetError::from)
+            .and_then(AssetFile::read);
+        match restored {
+            Ok(asset) => {
+                self.asset = Some(asset);
+                self.asset_dirty = false;
+                self.asset_generation = self.asset_generation.wrapping_add(1);
+                self.refresh_preview(ctx);
+                self.status =
+                    "Unsaved asset edits were discarded. The original file was reloaded.".into();
+                true
+            }
+            Err(error) => {
+                self.status =
+                    format!("Could not reload the original asset. Your edits were kept: {error}");
+                false
+            }
+        }
+    }
+
+    fn resolve_database_table_edits(
+        &mut self,
+        ctx: &egui::Context,
+        context: &str,
+    ) -> bool {
+        self.resolve_pending_changes(ctx, context)
+    }
+
+    fn has_pending_changes(&self) -> bool {
+        self.table_has_unsaved_edits()
+            || self.metadata_dirty
+            || !self.metadata_batch_preview.is_empty()
+            || self.asset_dirty
+    }
+
+    /// Gathers every decision before saving or discarding anything. This prevents a
+    /// Cancel on the second prompt from silently discarding state accepted by the first.
+    fn resolve_pending_changes(&mut self, ctx: &egui::Context, context: &str) -> bool {
+        if self.metadata_batch_busy {
+            if let Some(cancel) = &self.online_cancel {
+                cancel.store(true, Ordering::Release);
+            }
+            self.metadata_batch_status =
+                "Cancellation requested. Wait for the batch operation to finish before navigating or closing.".into();
+            return false;
+        }
+        if !self.has_pending_changes() {
+            return true;
+        }
+
+        let database_decision = if self.table_has_unsaved_edits() {
+            Some(Self::prompt_unsaved_change(
+                "Unsaved database changes",
+                &format!(
+                    "Save database table edits before {context}? Choose No to discard them, or Cancel to stay here."
+                ),
+            ))
+        } else {
+            None
+        };
+        if database_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.db_status = "Navigation cancelled. Your database edits were kept.".into();
+            return false;
+        }
+
+        let metadata_decision = if self.metadata_dirty {
+            Some(Self::prompt_unsaved_change(
+                "Unsaved metadata changes",
+                &format!(
+                    "Apply the metadata draft to the currently open content.db before {context}? Choose No to discard it, or Cancel to stay here."
+                ),
+            ))
+        } else {
+            None
+        };
+        if metadata_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.db_status = "Navigation cancelled. Your metadata draft was kept.".into();
+            return false;
+        }
+
+        let batch_decision = if !self.metadata_batch_preview.is_empty() {
+            Some(Self::prompt_unsaved_change(
+                "Unapplied batch metadata preview",
+                &format!(
+                    "Apply the {} reviewed batch metadata title(s) before {context}? Choose No to discard the preview, or Cancel to stay here.",
+                    self.metadata_batch_preview.len()
+                ),
+            ))
+        } else {
+            None
+        };
+        if batch_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.metadata_batch_status = "Navigation cancelled. The batch preview was kept.".into();
+            return false;
+        }
+
+        let asset_decision = if self.asset_dirty {
+            Some(Self::prompt_unsaved_change(
+                "Unsaved asset changes",
+                &format!(
+                    "Save a copy of the edited asset before {context}? Choose No to discard the edits, or Cancel to stay here."
+                ),
+            ))
+        } else {
+            None
+        };
+        if asset_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.status = "Navigation cancelled. Your asset edits were kept.".into();
+            return false;
+        }
+
+        // A batch apply is asynchronous and must finish before navigation. Starting it is
+        // equivalent to choosing Save, but the current view remains open until the report arrives.
+        if batch_decision == Some(UnsavedChangeDecision::Save) {
+            self.start_metadata_batch_apply();
+            self.metadata_batch_status =
+                "Batch apply started. Navigation will be available after its per-title results are reported.".into();
+            return false;
+        }
+
+        if let Some(decision) = database_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_database_table_edits()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
+        }
+        if let Some(decision) = metadata_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_metadata_edits()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
+        }
+        if let Some(decision) = asset_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_asset_copy()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
+        }
+
+        if database_decision == Some(UnsavedChangeDecision::Discard) {
+            self.discard_database_table_edits();
+        }
+        if metadata_decision == Some(UnsavedChangeDecision::Discard) {
+            self.discard_metadata_edits();
+        }
+        if batch_decision == Some(UnsavedChangeDecision::Discard) {
+            self.metadata_batch_preview.clear();
+            self.metadata_batch_status = "The unapplied batch preview was discarded.".into();
+        }
+        if asset_decision == Some(UnsavedChangeDecision::Discard)
+            && !self.discard_asset_changes(ctx)
+        {
+            return false;
+        }
+        true
+    }
+
+    fn cancel_background_work(&mut self) {
+        self.cancel_current_online_request();
+        self.cancel_game_data_name_lookup();
+    }
+
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
-        if !self.confirm_open_asset() {
+        let asset = match std::fs::File::open(&path)
+            .map_err(aurora_core::AssetError::from)
+            .and_then(AssetFile::read)
+        {
+            Ok(asset) => asset,
+            Err(error) => {
+                self.status = format!("Could not open asset: {error}");
+                return;
+            }
+        };
+        if !self.resolve_pending_changes(ctx, "opening another asset") {
             self.status = "Opening another asset was cancelled. Your changes were kept.".into();
             return;
         }
 
-        match std::fs::File::open(&path)
-            .map_err(aurora_core::AssetError::from)
-            .and_then(AssetFile::read)
-        {
-            Ok(asset) => {
-                self.asset = Some(asset);
-                self.asset_path =
-                    Some(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
-                self.asset_dirty = false;
-                self.asset_generation = self.asset_generation.wrapping_add(1);
-                self.status = format!("Loaded {}", path.display());
-                self.refresh_preview(ctx);
-            }
-            Err(error) => self.status = format!("Could not open asset: {error}"),
-        }
+        let canonical_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        self.cancel_current_online_request();
+        self.asset = Some(asset);
+        self.asset_path = Some(canonical_path.clone());
+        self.asset_saved_path = Some(canonical_path);
+        self.asset_dirty = false;
+        self.asset_generation = self.asset_generation.wrapping_add(1);
+        self.status = format!("Loaded {}", path.display());
+        self.refresh_preview(ctx);
     }
 
-    fn save_asset_copy(&mut self) {
-        let Some(asset) = &self.asset else { return };
+    fn save_asset_copy(&mut self) -> bool {
+        if !self.asset_dirty {
+            return true;
+        }
+        let Some(asset) = &self.asset else {
+            self.status = "There is no edited asset to save.".into();
+            return false;
+        };
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Aurora asset", &["asset"])
             .set_file_name("asset-copy.asset")
             .save_file()
         else {
-            return;
+            self.status = "Save cancelled. The asset edits were kept.".into();
+            return false;
         };
         if self
             .asset_path
@@ -778,13 +1290,13 @@ impl AuroraApp {
             self.status =
                 "Saving over the original asset is disabled. Choose a different destination."
                     .into();
-            return;
+            return false;
         }
         let (temp, mut file) = match create_temp_asset_file(&path) {
             Ok(created) => created,
             Err(error) => {
                 self.status = format!("Save failed: {error}");
-                return;
+                return false;
             }
         };
         let result = asset
@@ -796,16 +1308,20 @@ impl AuroraApp {
             Ok(()) => match replace_file(&temp, &path) {
                 Ok(()) => {
                     self.asset_dirty = false;
+                    self.asset_saved_path = Some(path.clone());
                     self.status = format!("Saved {}", path.display());
+                    true
                 }
                 Err(error) => {
                     let _ = std::fs::remove_file(&temp);
                     self.status = format!("Save failed: {error}");
+                    false
                 }
             },
             Err(error) => {
                 let _ = std::fs::remove_file(&temp);
                 self.status = format!("Save failed: {error}");
+                false
             }
         }
     }
@@ -828,6 +1344,10 @@ impl AuroraApp {
         if resized {
             image = resize_cover_to_fit(&image, 900, 600);
         }
+        let resized = self.selected_slot == 2 && self.settings.auto_resize_cover_art;
+        if resized {
+            image = resize_cover_to_fit(&image, 900, 600);
+        }
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
@@ -846,32 +1366,55 @@ impl AuroraApp {
                         self.selected_slot
                     )
                 };
+                    format!(
+                        "Encoded {}x{} image into slot {}",
+                        image.width(),
+                        image.height(),
+                        self.selected_slot
+                    )
+                };
                 self.refresh_preview(ctx);
             }
             Err(error) => self.status = format!("Image replacement failed: {error}"),
         }
     }
 
-    fn open_database(&mut self, path: PathBuf) {
-        if self.table_has_unsaved_edits() {
-            self.db_status = "Save the current table edits before opening another database. Your edits were kept.".into();
+    fn open_database(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let database = match ContentDatabase::open(&path) {
+            Ok(database) => database,
+            Err(error) => {
+                self.db_status = format!("Could not open database: {error}");
+                return;
+            }
+        };
+        let tables = match database.table_names() {
+            Ok(tables) => tables,
+            Err(error) => {
+                self.db_status = format!("Could not list tables: {error}");
+                return;
+            }
+        };
+        if !self.resolve_pending_changes(ctx, "opening another database") {
+            self.db_status =
+                "Opening another database was cancelled. Your changes were kept.".into();
             return;
         }
-        match ContentDatabase::open(&path) {
-            Ok(database) => match database.table_names() {
-                Ok(tables) => {
-                    self.clear_metadata_preview();
-                    self.selected_table = tables.first().cloned().unwrap_or_default();
-                    self.table_names = tables;
-                    self.database = Some(database);
-                    self.database_path = Some(path.clone());
-                    self.db_status = format!("Opened {}", path.display());
-                    self.refresh_database_page();
-                }
-                Err(error) => self.db_status = format!("Could not list tables: {error}"),
-            },
-            Err(error) => self.db_status = format!("Could not open database: {error}"),
-        }
+
+        self.cancel_current_online_request();
+        self.clear_metadata_preview();
+        self.metadata_batch_preview.clear();
+        self.metadata_batch_results.clear();
+        self.metadata_dirty = false;
+        self.metadata = GameMetadata::default();
+        self.selected_table = tables.first().cloned().unwrap_or_default();
+        self.table_names = tables;
+        self.database = Some(database);
+        self.database_path = Some(path.clone());
+        self.table_offset = 0;
+        self.original_table_page = None;
+        self.table_page = None;
+        self.db_status = format!("Opened {}", path.display());
+        self.refresh_database_page();
     }
 
     fn refresh_database_page(&mut self) {
@@ -918,12 +1461,37 @@ impl AuroraApp {
         self.clear_metadata_preview();
         self.game_info = None;
         self.online_metadata = None;
+        self.online_metadata = None;
         let id = self.title_id.trim().to_owned();
         let (rx, cancel) = spawn_online_worker(move |cancelled| {
             let original_result =
                 OriginalXboxClient::new().and_then(|client| client.get_game_info(&id, cancelled));
             let original_error = original_result.as_ref().err().map(ToString::to_string);
             let original = original_result.ok().flatten();
+
+            let fallback_result =
+                if aurora_core::original_xbox::should_query_x360db_fallback(original.as_ref()) {
+                    X360DbClient::new().and_then(|client| client.get_game_info(&id))
+                } else {
+                    Ok(None)
+                };
+            let fallback_error = fallback_result.as_ref().err().map(ToString::to_string);
+            let fallback = fallback_result.ok().flatten();
+
+            if original.is_none() && fallback.is_none() {
+                let reason = original_error
+                    .or(fallback_error)
+                    .unwrap_or_else(|| "No exact Original Xbox or x360db match was found.".into());
+                return Err(reason);
+            }
+
+            let merged = aurora_core::original_xbox::merge_metadata(
+                &id,
+                original.as_ref(),
+                fallback.as_ref(),
+            )
+            .map_err(|error| error.to_string())?;
+            Ok(OnlineResult::Info(Box::new(fallback), merged, id.clone()))
 
             let fallback_result =
                 if aurora_core::original_xbox::should_query_x360db_fallback(original.as_ref()) {
@@ -1156,6 +1724,211 @@ impl AuroraApp {
         self.online_cancel = Some(cancel);
     }
 
+    fn start_metadata_batch_lookup(&mut self) {
+        self.cancel_current_online_request();
+        if self.block_if_online_request_running() {
+            return;
+        }
+        let Some(database) = self.database.as_ref() else {
+            self.metadata_batch_status = "Open content.db before starting a batch lookup.".into();
+            return;
+        };
+        let title_ids = match database.all_title_ids_hex() {
+            Ok(ids) => ids,
+            Err(error) => {
+                self.metadata_batch_status =
+                    format!("Could not enumerate content.db Title IDs: {error}");
+                return;
+            }
+        };
+        if title_ids.is_empty() {
+            self.metadata_batch_status =
+                "No valid Title IDs were found in ContentItems or DvdCache.".into();
+            self.metadata_batch_items.clear();
+            self.metadata_batch_preview.clear();
+            self.metadata_batch_results.clear();
+            self.metadata_batch_summary = None;
+            return;
+        }
+
+        self.metadata_batch_items.clear();
+        self.metadata_batch_preview.clear();
+        self.metadata_batch_results.clear();
+        self.metadata_batch_summary = None;
+        self.metadata_batch_busy = true;
+        self.metadata_batch_status = format!(
+            "Looking up Original Xbox and x360db metadata for {} titles...",
+            title_ids.len()
+        );
+
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
+            let original_client = OriginalXboxClient::new().ok();
+            let xbox360_client = X360DbClient::new().ok();
+            let records = (0..title_ids.len())
+                .map(|_| Mutex::new(MetadataBatchLookupRecord::default()))
+                .collect::<Vec<_>>();
+
+            let original_next = std::sync::atomic::AtomicUsize::new(0);
+            thread::scope(|scope| {
+                for _ in 0..3 {
+                    let records = &records;
+                    let title_ids = &title_ids;
+                    let next = &original_next;
+                    let client = original_client.as_ref();
+                    scope.spawn(move || loop {
+                        if cancelled.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= title_ids.len() {
+                            break;
+                        }
+                        let result =
+                            client.map(|client| client.get_game_info(&title_ids[index], cancelled));
+                        let mut record = records[index]
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        match result {
+                            Some(Ok(info)) => record.original = info,
+                            Some(Err(error)) => {
+                                record.original_error = true;
+                                if error.to_string().to_ascii_lowercase().contains("cancelled") {
+                                    break;
+                                }
+                            }
+                            None => record.original_error = true,
+                        }
+                    });
+                }
+            });
+            if cancelled.load(Ordering::Acquire) {
+                return Err(
+                    "Batch metadata lookup cancelled during Original Xbox requests.".into(),
+                );
+            }
+
+            let xbox360_next = std::sync::atomic::AtomicUsize::new(0);
+            thread::scope(|scope| {
+                for _ in 0..5 {
+                    let records = &records;
+                    let title_ids = &title_ids;
+                    let next = &xbox360_next;
+                    let client = xbox360_client.as_ref();
+                    scope.spawn(move || loop {
+                        if cancelled.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= title_ids.len() {
+                            break;
+                        }
+                        let result = client.map(|client| client.get_game_info(&title_ids[index]));
+                        let mut record = records[index]
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        match result {
+                            Some(Ok(info)) => record.xbox360 = info,
+                            Some(Err(_)) | None => record.xbox360_error = true,
+                        }
+                    });
+                }
+            });
+
+            let mut items = Vec::new();
+            let mut summary = MetadataBatchLookupSummary {
+                total: title_ids.len(),
+                ..MetadataBatchLookupSummary::default()
+            };
+            for (index, record) in records.into_iter().enumerate() {
+                let record = record
+                    .into_inner()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if record.original.is_some() {
+                    summary.original_found += 1;
+                }
+                if record.original.is_some() && record.xbox360.is_some() {
+                    summary.xbox360_supplemented += 1;
+                } else if record.original.is_none() && record.xbox360.is_some() {
+                    summary.xbox360_only += 1;
+                }
+                if record
+                    .xbox360
+                    .as_ref()
+                    .and_then(|info| {
+                        aurora_core::original_xbox::parse_live_rating(info.user_rating.as_deref())
+                    })
+                    .is_some()
+                {
+                    summary.live_rated += 1;
+                }
+                summary.original_errors += usize::from(record.original_error);
+                summary.xbox360_errors += usize::from(record.xbox360_error);
+                let lookup_failed = record.original_error || record.xbox360_error;
+                summary.lookup_error_games += usize::from(lookup_failed);
+
+                if record.original.is_none() && record.xbox360.is_none() {
+                    if lookup_failed {
+                        summary.unresolved_error_games += 1;
+                    } else {
+                        summary.not_found += 1;
+                    }
+                    continue;
+                }
+                let metadata = aurora_core::original_xbox::merge_metadata(
+                    &title_ids[index],
+                    record.original.as_ref(),
+                    record.xbox360.as_ref(),
+                )
+                .map_err(|error| {
+                    format!("Could not merge metadata for {}: {error}", title_ids[index])
+                })?;
+                let source = match (record.original.is_some(), record.xbox360.is_some()) {
+                    (true, true) => "Original Xbox + x360db",
+                    (true, false) => "Original Xbox",
+                    (false, true) => "Xbox 360",
+                    (false, false) => unreachable!(),
+                };
+                items.push(MetadataBatchItem {
+                    title_id: title_ids[index].clone(),
+                    metadata,
+                    source: source.into(),
+                });
+            }
+            Ok(OnlineResult::MetadataBatch(items, summary))
+        });
+        self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
+    }
+
+    fn start_metadata_batch_apply(&mut self) {
+        if self.metadata_batch_preview.is_empty() {
+            self.metadata_batch_status = "Create a batch preview before applying changes.".into();
+            return;
+        }
+        if self.block_if_online_request_running() {
+            return;
+        }
+        let Some(path) = self.database_path.clone() else {
+            self.metadata_batch_status = "Database path is unavailable. Reopen content.db.".into();
+            return;
+        };
+        let previews = self.metadata_batch_preview.clone();
+        self.metadata_batch_busy = true;
+        self.metadata_batch_status =
+            "Creating a consistent backup and applying reviewed title previews...".into();
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
+            let mut database = ContentDatabase::open(&path).map_err(|error| error.to_string())?;
+            let backup_path = unique_database_backup_path(&path);
+            database.backup_to(&backup_path).map_err(|error| {
+                format!("Could not back up content.db. No changes were applied: {error}")
+            })?;
+            let results = database.apply_preview_batch(&previews, cancelled);
+            Ok(OnlineResult::MetadataBatchApplied(results, backup_path))
+        });
+        self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
+    }
+
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
         self.cancel_current_online_request();
         if self.block_if_online_request_running() {
@@ -1295,11 +2068,18 @@ impl AuroraApp {
             && !batch_apply_report
             && !matches!(&received, Err(mpsc::TryRecvError::Empty))
         {
+            matches!(&received, Ok(Ok(OnlineResult::MetadataBatchApplied(_, _))));
+        if cancellation_requested
+            && !batch_apply_report
+            && !matches!(&received, Err(mpsc::TryRecvError::Empty))
+        {
             self.online_rx = None;
             self.online_cancel = None;
             self.metadata_batch_busy = false;
+            self.metadata_batch_busy = false;
             self.online_status =
                 "Online request cancelled. The active network operation has finished.".into();
+            self.metadata_batch_status = self.online_status.clone();
             self.metadata_batch_status = self.online_status.clone();
             return;
         }
@@ -1318,13 +2098,27 @@ impl AuroraApp {
                 let title = merged.title_name.as_deref().unwrap_or(&request_title_id);
                 self.online_status = if merged.live_rating.is_some() {
                     format!("Found Original Xbox metadata for {title}, with x360db LiveRating.")
-                } else {
-                    format!("Found Original Xbox metadata for {title}. No valid x360db LiveRating was available.")
-                };
             }
             Ok(Ok(OnlineResult::MetadataBatch(items, summary))) => {
                 self.online_rx = None;
                 self.online_cancel = None;
+                self.metadata_batch_busy = false;
+                self.metadata_batch_items = items;
+                self.metadata_batch_preview.clear();
+                self.metadata_batch_results.clear();
+                self.metadata_batch_summary = Some(summary.clone());
+                self.metadata_batch_status = format!(
+                    "Lookup complete: {} titles scanned, {} Original Xbox matches, {} x360db-only matches, {} supplemented, {} with LiveRating, {} not found, {} unresolved with provider errors. Original Xbox errors: {}. x360db errors: {}.",
+                    summary.total,
+                    summary.original_found,
+                    summary.xbox360_only,
+                    summary.xbox360_supplemented,
+                    summary.live_rated,
+                    summary.not_found,
+                    summary.unresolved_error_games,
+                    summary.original_errors,
+                    summary.xbox360_errors
+                );
                 self.metadata_batch_busy = false;
                 self.metadata_batch_items = items;
                 self.metadata_batch_preview.clear();
@@ -1382,6 +2176,39 @@ impl AuroraApp {
                 };
                 self.metadata_batch_status = format!(
                     "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled.{backup_status}"
+                );
+                self.refresh_database_page();
+            }
+            Ok(Ok(OnlineResult::MetadataBatchApplied(results, backup_path))) => {
+                self.online_rx = None;
+                self.online_cancel = None;
+                self.metadata_batch_busy = false;
+                let applied = results
+                    .iter()
+                    .filter(|result| result.state == MetadataBatchApplyState::Applied)
+                    .count();
+                let failed = results
+                    .iter()
+                    .filter(|result| result.state == MetadataBatchApplyState::Failed)
+                    .count();
+                let cancelled = results
+                    .iter()
+                    .filter(|result| result.state == MetadataBatchApplyState::Cancelled)
+                    .count();
+                self.metadata_batch_results = results;
+                self.metadata_batch_preview.retain(|preview| {
+                    self.metadata_batch_results.iter().any(|result| {
+                        result.title_id.eq_ignore_ascii_case(&preview.title_id)
+                            && matches!(
+                                result.state,
+                                MetadataBatchApplyState::Failed
+                                    | MetadataBatchApplyState::Cancelled
+                            )
+                    })
+                });
+                self.metadata_batch_status = format!(
+                    "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled. Backup: {}.",
+                    backup_path.display()
                 );
                 self.refresh_database_page();
             }
@@ -1463,11 +2290,15 @@ impl AuroraApp {
                 self.online_status = error.clone();
                 self.metadata_batch_status = error;
                 self.metadata_batch_busy = false;
+                self.metadata_batch_status = error;
+                self.metadata_batch_busy = false;
                 self.online_rx = None;
                 self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.online_status = "Online request stopped unexpectedly.".into();
+                self.metadata_batch_status = self.online_status.clone();
+                self.metadata_batch_busy = false;
                 self.metadata_batch_status = self.online_status.clone();
                 self.metadata_batch_busy = false;
                 self.online_rx = None;
@@ -1492,74 +2323,25 @@ impl eframe::App for AuroraApp {
             });
             self.applied_dark_mode = Some(self.settings.dark_mode);
         }
-        if ctx.input(|input| input.viewport().close_requested())
-            && (self.asset_dirty || self.table_has_unsaved_edits())
-        {
+        if ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-
-            let mut discard_database = false;
-            let mut discard_asset = false;
-
-            if self.table_has_unsaved_edits() {
-                match rfd::MessageDialog::new()
-                    .set_title("Unsaved database changes")
-                    .set_description(
-                        "Save the database table edits before closing? Choose Yes to return and save them, No to discard them, or Cancel to keep Aurorix open.",
-                    )
-                    .set_buttons(rfd::MessageButtons::YesNoCancel)
-                    .show()
-                {
-                    rfd::MessageDialogResult::Yes => {
-                        self.db_status =
-                            "Save the database table edits before closing Aurorix.".into();
-                        return;
-                    }
-                    rfd::MessageDialogResult::No => discard_database = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
-                }
+            if self.resolve_pending_changes(ctx, "closing Aurorix") {
+                self.cancel_background_work();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-
-            if self.asset_dirty {
-                match rfd::MessageDialog::new()
-                    .set_title("Unsaved asset changes")
-                    .set_description("Save a copy before closing Aurorix?")
-                    .set_buttons(rfd::MessageButtons::YesNoCancel)
-                    .show()
-                {
-                    rfd::MessageDialogResult::Yes => {
-                        self.save_asset_copy();
-                        if self.asset_dirty {
-                            return;
-                        }
-                    }
-                    rfd::MessageDialogResult::No => discard_asset = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
-                }
-            }
-
-            if discard_database {
-                self.table_page = self.original_table_page.clone();
-                self.db_status = "Unsaved database table edits were discarded.".into();
-            }
-            if discard_asset {
-                self.asset_dirty = false;
-            }
-
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         self.poll_online(ctx);
         self.poll_game_data_name_results(ctx);
         self.poll_multi_install_artwork();
         let game_data_titles = self.sorted_game_data_titles();
+        let mut requested_tab = self.active_tab;
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Aurora Asset Tool");
                 ui.separator();
-                ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
-                ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
+                ui.selectable_value(&mut requested_tab, AppTab::Assets, "Asset editor");
+                ui.selectable_value(&mut requested_tab, AppTab::Database, "content.db");
             });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
@@ -1567,13 +2349,22 @@ impl eframe::App for AuroraApp {
                 ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0));
                 if ui.button("Browse…").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.set_game_data_path(path);
+                        if self.resolve_pending_changes(ctx, "changing the GameData folder") {
+                            self.cancel_current_online_request();
+                            self.set_game_data_path(path);
+                        }
                     }
                 }
-                if ui.button("Auto-detect USB").clicked() {
+                if ui.button("Auto-detect USB").clicked()
+                    && self.resolve_pending_changes(ctx, "changing the GameData folder")
+                {
+                    self.cancel_current_online_request();
                     self.discover_game_data();
                 }
-                if ui.button("Scan").clicked() {
+                if ui.button("Scan").clicked()
+                    && self.resolve_pending_changes(ctx, "rescanning the GameData folder")
+                {
+                    self.cancel_game_data_name_lookup();
                     self.rescan_game_data();
                 }
             });
@@ -1634,6 +2425,15 @@ impl eframe::App for AuroraApp {
             }
         });
 
+        if requested_tab != self.active_tab {
+            if self.resolve_pending_changes(ctx, "switching tabs") {
+                self.cancel_current_online_request();
+                self.active_tab = requested_tab;
+            } else {
+                self.status = "Tab switch cancelled. Your unsaved changes were kept.".into();
+            }
+        }
+
         match self.active_tab {
             AppTab::Assets => self.asset_ui(ctx),
             AppTab::Database => self.database_ui(ctx),
@@ -1686,6 +2486,7 @@ impl AuroraApp {
             ui.horizontal(|ui| {
                 ui.label("Encoding:");
                 let previous = self.compression;
+                let previous = self.compression;
                 ui.selectable_value(
                     &mut self.compression,
                     ImageCompression::Bc3,
@@ -1698,6 +2499,25 @@ impl AuroraApp {
                 );
                 if previous != self.compression {
                     self.settings.use_compression = self.compression == ImageCompression::Bc3;
+                    self.persist_settings();
+                }
+                if previous != self.compression {
+                    self.settings.use_compression = self.compression == ImageCompression::Bc3;
+                    self.persist_settings();
+                }
+            });
+            ui.collapsing("Preferences", |ui| {
+                let mut changed = false;
+                changed |= ui
+                    .checkbox(&mut self.settings.dark_mode, "Dark mode")
+                    .changed();
+                changed |= ui
+                    .checkbox(
+                        &mut self.settings.auto_resize_cover_art,
+                        "Auto-resize cover art to 900x600",
+                    )
+                    .changed();
+                if changed {
                     self.persist_settings();
                 }
             });
@@ -1779,6 +2599,9 @@ impl AuroraApp {
                     self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
                     self.persist_settings();
                 }
+                    self.settings.igdb_client_id = self.igdb_client_id.trim().to_owned();
+                    self.persist_settings();
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Client Secret");
@@ -1789,10 +2612,19 @@ impl AuroraApp {
                 if ui.button("Remove saved secret").clicked() {
                     self.clear_igdb_credentials();
                 }
+                if ui.button("Save securely").clicked() {
+                    self.save_igdb_credentials();
+                }
+                if ui.button("Remove saved secret").clicked() {
+                    self.clear_igdb_credentials();
+                }
                 if ui.button("Search IGDB").clicked() {
                     self.start_igdb_search();
                 }
             });
+            if !self.settings_status.is_empty() {
+                ui.label(&self.settings_status);
+            }
             if !self.settings_status.is_empty() {
                 ui.label(&self.settings_status);
             }
@@ -1846,17 +2678,21 @@ impl AuroraApp {
                 )
                 .clicked()
             {
-                self.start_metadata_batch_lookup();
-            }
-            if self.online_rx.is_some()
-                && self.metadata_batch_busy
-                && ui.button("Cancel batch operation").clicked()
-            {
-                if let Some(cancel) = &self.online_cancel {
-                    cancel.store(true, Ordering::Release);
+                if self.resolve_pending_changes(
+                    ui.ctx(),
+                    "starting another batch metadata lookup",
+                ) {
+                    self.start_metadata_batch_lookup();
                 }
-                self.metadata_batch_status =
-                    "Cancellation requested. Completed title updates will be retained and remaining titles will be skipped.".into();
+            }
+            if self.online_rx.is_some() && self.metadata_batch_busy {
+                if ui.button("Cancel batch operation").clicked() {
+                    if let Some(cancel) = &self.online_cancel {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    self.metadata_batch_status =
+                        "Cancellation requested. Completed title updates will be retained and remaining titles will be skipped.".into();
+                }
             }
         });
         if !self.metadata_batch_status.is_empty() {
@@ -1985,15 +2821,20 @@ impl AuroraApp {
         }
     }
 
-    fn database_ui(&mut self, _ctx: &egui::Context) {
-        egui::CentralPanel::default().show(_ctx, |ui| {
+    fn database_ui(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Open content.db").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().add_filter("SQLite database", &["db", "sqlite", "sqlite3"]).pick_file() { self.open_database(path); }
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
+                        .pick_file()
+                    {
+                        self.open_database(path, ctx);
+                    }
                 }
                 if ui
                     .add_enabled(
-                        self.database.is_some() && !self.table_has_unsaved_edits(),
+                        self.database.is_some(),
                         egui::Button::new("Restore from backup..."),
                     )
                     .clicked()
@@ -2003,48 +2844,73 @@ impl AuroraApp {
                         .pick_file();
                 }
                 if !self.table_names.is_empty() {
-                    let previous = self.selected_table.clone();
-                    egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
-                        for table in &self.table_names { ui.selectable_value(&mut self.selected_table, table.clone(), table); }
-                    });
-                    if previous != self.selected_table {
-                        if self.table_has_unsaved_edits() {
-                            self.selected_table = previous;
-                            self.db_status = "Save the current table edits before selecting another table. Your edits were kept.".into();
-                        } else {
-                            self.table_offset = 0;
-                            self.refresh_database_page();
-                        }
+                    let mut requested_table = self.selected_table.clone();
+                    egui::ComboBox::from_id_salt("database-table")
+                        .selected_text(&self.selected_table)
+                        .show_ui(ui, |ui| {
+                            for table in &self.table_names {
+                                ui.selectable_value(&mut requested_table, table.clone(), table);
+                            }
+                        });
+                    if requested_table != self.selected_table
+                        && self.resolve_database_table_edits(ctx, "changing tables")
+                    {
+                        self.selected_table = requested_table;
+                        self.table_offset = 0;
+                        self.refresh_database_page();
                     }
                 }
             });
             ui.label(&self.db_status);
-            let page_total = self.table_page.as_ref().map(|page| page.total_rows).unwrap_or(0);
-            let page_len = self.table_page.as_ref().map(|page| page.rows.len()).unwrap_or(0);
+            let page_total = self
+                .table_page
+                .as_ref()
+                .map(|page| page.total_rows)
+                .unwrap_or(0);
+            let page_len = self
+                .table_page
+                .as_ref()
+                .map(|page| page.rows.len())
+                .unwrap_or(0);
             let last_row = self.table_offset + page_len as u64;
-            let mut page_changed = false;
+            let mut requested_offset = None;
             if self.table_page.is_some() {
                 ui.horizontal(|ui| {
-                    let first = if page_len == 0 { 0 } else { self.table_offset + 1 };
+                    let first = if page_len == 0 {
+                        0
+                    } else {
+                        self.table_offset + 1
+                    };
                     ui.label(format!("Rows {first}-{last_row} of {page_total}"));
-                    if ui.add_enabled(self.table_offset > 0 && !self.table_has_unsaved_edits(), egui::Button::new("Previous")).clicked() {
-                        self.table_offset = self.table_offset.saturating_sub(100);
-                        page_changed = true;
+                    if ui
+                        .add_enabled(self.table_offset > 0, egui::Button::new("Previous"))
+                        .clicked()
+                    {
+                        requested_offset = Some(self.table_offset.saturating_sub(100));
                     }
-                    if ui.add_enabled(last_row < page_total && !self.table_has_unsaved_edits(), egui::Button::new("Next")).clicked() {
-                        self.table_offset = self.table_offset.saturating_add(100);
-                        page_changed = true;
+                    if ui
+                        .add_enabled(last_row < page_total, egui::Button::new("Next"))
+                        .clicked()
+                    {
+                        requested_offset = Some(self.table_offset.saturating_add(100));
                     }
                 });
             }
-            if page_changed { self.refresh_database_page(); }
+            if let Some(offset) = requested_offset {
+                if self.resolve_database_table_edits(ctx, "changing database pages") {
+                    self.table_offset = offset;
+                    self.refresh_database_page();
+                }
+            }
             let has_unsaved_edits = self.table_has_unsaved_edits();
             let mut save_table_clicked = false;
             let mut discard_table_clicked = false;
             if let Some(page) = &mut self.table_page {
                 egui::ScrollArea::both().show(ui, |ui| {
                     egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
-                        for column in &page.columns { ui.strong(column); }
+                        for column in &page.columns {
+                            ui.strong(column);
+                        }
                         ui.end_row();
                         for (row, blob_row) in page.rows.iter_mut().zip(&page.blob_cells) {
                             for (value, is_blob) in row.iter_mut().zip(blob_row) {
@@ -2058,7 +2924,10 @@ impl AuroraApp {
                                         *value = if is_null { None } else { Some(String::new()) };
                                     }
                                     if let Some(text) = value {
-                                        ui.add_sized([100.0, 24.0], egui::TextEdit::singleline(text));
+                                        ui.add_sized(
+                                            [100.0, 24.0],
+                                            egui::TextEdit::singleline(text),
+                                        );
                                     } else {
                                         ui.label("SQL NULL");
                                     }
@@ -2071,16 +2940,14 @@ impl AuroraApp {
                 ui.horizontal(|ui| {
                     save_table_clicked = ui.button("Save table cell edits").clicked();
                     if has_unsaved_edits {
-                        discard_table_clicked = ui.button("Discard edits and reload from database").clicked();
+                        discard_table_clicked = ui
+                            .button("Discard edits and reload from database")
+                            .clicked();
                     }
                 });
             }
             if discard_table_clicked {
-                // Reset to the last loaded snapshot first so refresh_database_page does not
-                // mistake the intentional discard for another unsaved edit.
-                self.table_page = self.original_table_page.clone();
-                self.refresh_database_page();
-                self.db_status = "Unsaved table edits were discarded. The page was reloaded from the database.".into();
+                self.discard_database_table_edits();
             }
             if save_table_clicked {
                 if let (Some(original), Some(current)) = (
@@ -2116,7 +2983,9 @@ impl AuroraApp {
             ui.horizontal(|ui| {
                 ui.label("Title ID");
                 metadata_changed |= ui.text_edit_singleline(&mut self.title_id).changed();
-                if ui.button("Look up online metadata").clicked() { self.start_online_lookup(); }
+                if ui.button("Look up online metadata").clicked() {
+                    self.start_online_lookup();
+                }
             });
             if let Some(merged) = self.online_metadata.as_ref() {
                 ui.label(format!(
@@ -2129,27 +2998,86 @@ impl AuroraApp {
                 if ui.button("Reload merged online metadata").clicked() {
                     self.metadata = merged.clone();
                     self.metadata_preview.clear();
+                    self.metadata_dirty = true;
                 }
             }
-            ui.horizontal(|ui| { ui.label("Title"); metadata_changed |= ui.text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new)).changed(); });
-            ui.horizontal(|ui| { ui.label("Publisher"); metadata_changed |= ui.text_edit_singleline(self.metadata.publisher.get_or_insert_with(String::new)).changed(); });
-            ui.horizontal(|ui| { ui.label("Developer"); metadata_changed |= ui.text_edit_singleline(self.metadata.developer.get_or_insert_with(String::new)).changed(); });
-            ui.horizontal(|ui| { ui.label("Release date"); metadata_changed |= ui.text_edit_singleline(self.metadata.release_date.get_or_insert_with(String::new)).changed(); });
+            ui.horizontal(|ui| {
+                ui.label("Title");
+                metadata_changed |= ui
+                    .text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new))
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Publisher");
+                metadata_changed |= ui
+                    .text_edit_singleline(self.metadata.publisher.get_or_insert_with(String::new))
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Developer");
+                metadata_changed |= ui
+                    .text_edit_singleline(self.metadata.developer.get_or_insert_with(String::new))
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Release date");
+                metadata_changed |= ui
+                    .text_edit_singleline(
+                        self.metadata.release_date.get_or_insert_with(String::new),
+                    )
+                    .changed();
+            });
             ui.label("Description");
-            metadata_changed |= ui.text_edit_multiline(self.metadata.description.get_or_insert_with(String::new)).changed();
-            if metadata_changed { self.metadata_preview.clear(); }
-            if ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes")).clicked() {
+            metadata_changed |= ui
+                .text_edit_multiline(self.metadata.description.get_or_insert_with(String::new))
+                .changed();
+            if metadata_changed {
+                self.metadata_preview.clear();
+                self.metadata_dirty = true;
+            }
+            if ui
+                .add_enabled(
+                    self.database.is_some(),
+                    egui::Button::new("Preview database changes"),
+                )
+                .clicked()
+            {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
                         Ok(changes) => {
-                            self.db_status = if changes.is_empty() { "No metadata changes found. Confirm the Title ID and existing rows.".into() } else { format!("{} metadata field(s) would change: {}", changes.len(), changes.iter().map(|c| format!("{} row {}: {} {:?} → {}", c.table, c.row_id, c.field, c.old_value, c.new_value)).collect::<Vec<_>>().join(" | ")) };
+                            self.db_status = if changes.is_empty() {
+                                "No metadata changes found. Confirm the Title ID and existing rows."
+                                    .into()
+                            } else {
+                                format!(
+                                    "{} metadata field(s) would change: {}",
+                                    changes.len(),
+                                    changes
+                                        .iter()
+                                        .map(|c| format!(
+                                            "{} row {}: {} {:?} → {}",
+                                            c.table, c.row_id, c.field, c.old_value, c.new_value
+                                        ))
+                                        .collect::<Vec<_>>()
+                                        .join(" | ")
+                                )
+                            };
                             self.metadata_preview = changes;
                         }
-                        Err(error) => { self.metadata_preview.clear(); self.db_status = error.to_string(); }
+                        Err(error) => {
+                            self.metadata_preview.clear();
+                            self.db_status = error.to_string();
+                        }
                     }
                 }
             }
-            if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
+            if ui
+                .add_enabled(
+                    self.database.is_some() && !self.metadata_preview.is_empty(),
+                    egui::Button::new("Back up and apply changes"),
+                )
+                .clicked()
+            {
                 let update_result = self.database.as_mut().expect("database is open")
                     .apply_preview_changes(&self.title_id, &self.metadata_preview);
                 match update_result {
@@ -2173,6 +3101,7 @@ impl AuroraApp {
                 }
             }
             self.metadata_batch_ui(ui);
+            self.metadata_batch_ui(ui);
         });
 
         if let Some(backup_path) = self.database_restore_pending.clone() {
@@ -2183,7 +3112,7 @@ impl AuroraApp {
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut open)
-                .show(_ctx, |ui| {
+                .show(ctx, |ui| {
                     ui.label("Restoring will replace the currently open content.db with the selected backup.");
                     ui.label(format!("Backup: {}", backup_path.display()));
                     ui.label("Aurorix will first create a verified recovery backup of the current database. This operation should only proceed when the current editor page has no unsaved changes.");
@@ -2200,7 +3129,9 @@ impl AuroraApp {
                 self.database_restore_pending = None;
             } else if restore {
                 self.database_restore_pending = None;
-                self.restore_database_backup(&backup_path);
+                if self.resolve_pending_changes(ctx, "restoring a database backup") {
+                    self.restore_database_backup(&backup_path);
+                }
             }
         }
     }
@@ -2260,6 +3191,115 @@ impl AuroraApp {
                 self.db_status = format!("Database restore failed: {error}");
             }
         }
+    }
+
+    fn restore_database_backup(&mut self, backup_path: &Path) {
+        if self.table_has_unsaved_edits() {
+            self.db_status =
+                "Restore cancelled. Save or discard the current table edits first.".into();
+            return;
+        }
+        let result = self
+            .database
+            .as_mut()
+            .ok_or_else(|| "No database is open.".to_owned())
+            .and_then(|database| {
+                database
+                    .restore_from_backup(backup_path)
+                    .map_err(|error| error.to_string())
+            });
+        match result {
+            Ok(rollback_path) => {
+                let table_names = self
+                    .database
+                    .as_ref()
+                    .map(ContentDatabase::table_names)
+                    .unwrap_or_else(|| {
+                        Err(aurora_core::AssetError::Database(
+                            "No database is open.".into(),
+                        ))
+                    });
+                match table_names {
+                    Ok(names) => {
+                        self.table_names = names;
+                        if !self.table_names.contains(&self.selected_table) {
+                            self.selected_table =
+                                self.table_names.first().cloned().unwrap_or_default();
+                        }
+                        self.table_offset = 0;
+                        self.refresh_database_page();
+                        self.db_status = format!(
+                            "Database restored and verified. Previous database retained at {}.",
+                            rollback_path.display()
+                        );
+                    }
+                    Err(error) => {
+                        self.db_status = format!(
+                            "Database restored, but table refresh failed. Recovery copy: {}. {error}",
+                            rollback_path.display()
+                        );
+                    }
+                }
+                self.metadata_preview.clear();
+                self.metadata_batch_preview.clear();
+                self.metadata_batch_results.clear();
+            }
+            Err(error) => {
+                self.db_status = format!("Database restore failed: {error}");
+            }
+        }
+    }
+}
+
+fn resize_cover_to_fit(
+    source: &image::RgbaImage,
+    target_width: u32,
+    target_height: u32,
+) -> image::RgbaImage {
+    let scale = (target_width as f64 / source.width() as f64)
+        .min(target_height as f64 / source.height() as f64);
+    let width = ((source.width() as f64 * scale).round() as u32).max(1);
+    let height = ((source.height() as f64 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(
+        source,
+        width,
+        height,
+        image::imageops::FilterType::CatmullRom,
+    );
+    let mut canvas = image::RgbaImage::new(target_width, target_height);
+    let x = i64::from((target_width - width) / 2);
+    let y = i64::from((target_height - height) / 2);
+    image::imageops::overlay(&mut canvas, &resized, x, y);
+    canvas
+}
+
+#[cfg(test)]
+mod cover_resize_tests {
+    use super::resize_cover_to_fit;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn cover_resize_preserves_aspect_and_centers_on_transparent_canvas() {
+        let source = RgbaImage::from_pixel(1000, 1000, Rgba([20, 40, 60, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(149, 300), Rgba([0, 0, 0, 0]));
+        assert_eq!(*output.get_pixel(150, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(749, 300), Rgba([20, 40, 60, 255]));
+        assert_eq!(*output.get_pixel(750, 300), Rgba([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn cover_resize_can_upscale_a_small_source_like_the_csharp_implementation() {
+        let source = RgbaImage::from_pixel(100, 50, Rgba([80, 90, 100, 255]));
+
+        let output = resize_cover_to_fit(&source, 900, 600);
+
+        assert_eq!((output.width(), output.height()), (900, 600));
+        assert_eq!(*output.get_pixel(450, 300), Rgba([80, 90, 100, 255]));
+        assert_eq!(*output.get_pixel(450, 0), Rgba([0, 0, 0, 0]));
     }
 }
 
@@ -2415,58 +3455,6 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions::default(),
         Box::new(|_cc| Ok(Box::new(AuroraApp::new()))),
     )
-}
-
-fn resize_cover_to_fit(
-    source: &image::RgbaImage,
-    target_width: u32,
-    target_height: u32,
-) -> image::RgbaImage {
-    let scale = (target_width as f64 / source.width() as f64)
-        .min(target_height as f64 / source.height() as f64);
-    let width = ((source.width() as f64 * scale).round() as u32).max(1);
-    let height = ((source.height() as f64 * scale).round() as u32).max(1);
-    let resized = image::imageops::resize(
-        source,
-        width,
-        height,
-        image::imageops::FilterType::CatmullRom,
-    );
-    let mut canvas = image::RgbaImage::new(target_width, target_height);
-    let x = i64::from((target_width - width) / 2);
-    let y = i64::from((target_height - height) / 2);
-    image::imageops::overlay(&mut canvas, &resized, x, y);
-    canvas
-}
-
-#[cfg(test)]
-mod cover_resize_tests {
-    use super::resize_cover_to_fit;
-    use image::{Rgba, RgbaImage};
-
-    #[test]
-    fn cover_resize_preserves_aspect_and_centers_on_transparent_canvas() {
-        let source = RgbaImage::from_pixel(1000, 1000, Rgba([20, 40, 60, 255]));
-
-        let output = resize_cover_to_fit(&source, 900, 600);
-
-        assert_eq!((output.width(), output.height()), (900, 600));
-        assert_eq!(*output.get_pixel(149, 300), Rgba([0, 0, 0, 0]));
-        assert_eq!(*output.get_pixel(150, 300), Rgba([20, 40, 60, 255]));
-        assert_eq!(*output.get_pixel(749, 300), Rgba([20, 40, 60, 255]));
-        assert_eq!(*output.get_pixel(750, 300), Rgba([0, 0, 0, 0]));
-    }
-
-    #[test]
-    fn cover_resize_can_upscale_a_small_source_like_the_csharp_implementation() {
-        let source = RgbaImage::from_pixel(100, 50, Rgba([80, 90, 100, 255]));
-
-        let output = resize_cover_to_fit(&source, 900, 600);
-
-        assert_eq!((output.width(), output.height()), (900, 600));
-        assert_eq!(*output.get_pixel(450, 300), Rgba([80, 90, 100, 255]));
-        assert_eq!(*output.get_pixel(450, 0), Rgba([0, 0, 0, 0]));
-    }
 }
 
 #[cfg(test)]
@@ -2728,6 +3716,7 @@ mod metadata_preview_tests {
         app.metadata_preview.push(MetadataChange {
             table: "ContentItems".into(),
             title_id: 1,
+            title_id: 1,
             row_id: 1,
             field: "TitleName".into(),
             old_value: Some("Old".into()),
@@ -2897,5 +3886,108 @@ mod tests {
         );
         assert!(!source.exists(), "source should be moved");
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
+    }
+}
+
+#[cfg(test)]
+mod unsaved_change_decision_tests {
+    use super::{
+        decision_allows_transition, unsaved_change_decision, AuroraApp, UnsavedChangeDecision,
+    };
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    #[test]
+    fn message_dialog_yes_no_cancel_map_to_save_discard_cancel() {
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::Yes),
+            UnsavedChangeDecision::Save
+        );
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::No),
+            UnsavedChangeDecision::Discard
+        );
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::Cancel),
+            UnsavedChangeDecision::Cancel
+        );
+    }
+
+    #[test]
+    fn save_only_allows_transition_after_successful_save() {
+        assert!(decision_allows_transition(
+            UnsavedChangeDecision::Save,
+            true
+        ));
+        assert!(!decision_allows_transition(
+            UnsavedChangeDecision::Save,
+            false
+        ));
+    }
+
+    #[test]
+    fn discard_allows_transition_and_cancel_always_blocks_it() {
+        assert!(decision_allows_transition(
+            UnsavedChangeDecision::Discard,
+            true
+        ));
+        assert!(decision_allows_transition(
+            UnsavedChangeDecision::Discard,
+            false
+        ));
+        assert!(!decision_allows_transition(
+            UnsavedChangeDecision::Cancel,
+            true
+        ));
+        assert!(!decision_allows_transition(
+            UnsavedChangeDecision::Cancel,
+            false
+        ));
+    }
+
+    #[test]
+    fn every_editable_draft_is_counted_as_pending_for_navigation() {
+        let mut app = AuroraApp::default();
+        assert!(!app.has_pending_changes());
+
+        app.asset_dirty = true;
+        assert!(app.has_pending_changes());
+        app.asset_dirty = false;
+
+        app.metadata_dirty = true;
+        assert!(app.has_pending_changes());
+        app.metadata_dirty = false;
+
+        app.metadata_batch_preview.push(aurora_core::database::MetadataChange {
+            table: "ContentItems".into(),
+            row_id: 1,
+            title_id: 0x53450001,
+            field: "TitleName".into(),
+            old_value: Some("Old".into()),
+            new_value: Some("New".into()),
+        });
+        assert!(app.has_pending_changes());
+    }
+
+    #[test]
+    fn active_batch_operation_is_cancelled_before_navigation_without_discarding_drafts() {
+        let mut app = AuroraApp::default();
+        let cancellation = Arc::new(AtomicBool::new(false));
+        app.metadata_batch_busy = true;
+        app.online_cancel = Some(Arc::clone(&cancellation));
+        app.metadata_dirty = true;
+        app.asset_dirty = true;
+
+        let allowed =
+            app.resolve_pending_changes(&eframe::egui::Context::default(), "switching tabs");
+
+        assert!(!allowed);
+        assert!(cancellation.load(Ordering::Acquire));
+        assert!(app.metadata_batch_busy);
+        assert!(app.metadata_dirty);
+        assert!(app.asset_dirty);
+        assert!(app.online_cancel.is_some());
     }
 }
