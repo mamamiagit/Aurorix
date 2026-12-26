@@ -73,6 +73,9 @@ public sealed class MainWindowSmokeTests
                 "Load background asset",
                 "Load icon and banner assets",
                 "Load screenshot assets",
+                "Open Aurorix GitHub repository",
+                "Open Aurorix credits",
+                "Send feedback or report an issue",
             })
             {
                 var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
@@ -146,6 +149,18 @@ public sealed class MainWindowSmokeTests
                 var menu = window.FindFirstDescendant(cf => cf.ByName(menuName));
                 Assert.NotNull(menu);
             }
+
+            var creditsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix credits"));
+            Assert.NotNull(creditsButton);
+            creditsButton!.Click();
+
+            var creditsWindow = application.GetAllTopLevelWindows(automation)
+                .FirstOrDefault(candidate => candidate.Name == "About Aurorix");
+            Assert.NotNull(creditsWindow);
+            Assert.NotNull(creditsWindow!.FindFirstDescendant(cf => cf.ByAutomationId("CreditsDetails")));
+            var closeCredits = creditsWindow.FindFirstDescendant(cf => cf.ByAutomationId("CreditsClose"));
+            Assert.NotNull(closeCredits);
+            closeCredits!.Click();
         }
         finally
         {
