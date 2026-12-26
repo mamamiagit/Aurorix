@@ -11,6 +11,7 @@ public sealed partial class MainForm
 {
     private string? _selectedGameTitleId;
     private bool _suppressGameSelectionChanged;
+    private int _missingArtworkScanRunning;
 
     private Control BuildSharedHeader()
     {
@@ -34,13 +35,22 @@ public sealed partial class MainForm
         _detectGameDataButton.Text = "Auto-detect (USB)";
         SetCompactButtonIcon(_detectGameDataButton, AurorixIcon.Search);
         _detectGameDataButton.AutoSize = true;
-        _detectGameDataButton.Margin = new Padding(4, 3, 0, 0);
-        _detectGameDataButton.Click += (_, _) => DetectGameDataFolder();
+        _detectGameDataButton.Margin = new Padding(4, 1, 0, 1);
+        _detectGameDataButton.Click += async (_, _) => await DetectGameDataFolderAsync();
         row.Controls.Add(_detectGameDataButton);
 
-        row.Controls.Add(new Label { Text = "  Title ID: ", AutoSize = true, Margin = new Padding(8, 6, 4, 0) });
+        row.Controls.Add(new Label { Text = "Title ID:", AutoSize = true, Margin = new Padding(8, 5, 4, 0) });
         _titleIdBox.Width = 120;
+        _titleIdBox.MaxLength = 8;
         _titleIdBox.CharacterCasing = CharacterCasing.Upper;
+        _titleIdBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            CommitTitleIdLookup();
+        };
+        _titleIdBox.Leave += (_, _) => CommitTitleIdLookup();
         row.Controls.Add(_titleIdBox);
 
         container.Controls.Add(row, 0, 0);
@@ -50,7 +60,8 @@ public sealed partial class MainForm
 
         _gameSelector.Name = "GameSelector";
         _gameSelector.DropDownStyle = ComboBoxStyle.DropDownList;
-        _gameSelector.Width = 220;
+        _gameSelector.Width = 260;
+        _gameSelector.DropDownWidth = 640;
         _gameSelector.SelectedIndexChanged += (_, _) =>
         {
             if (_suppressGameSelectionChanged || _gameSelector.SelectedItem is not GameEntry entry)
@@ -81,7 +92,7 @@ public sealed partial class MainForm
         _checkMissingArtworkButton.Text = "Check Missing Artwork";
         SetCompactButtonIcon(_checkMissingArtworkButton, AurorixIcon.Warning);
         _checkMissingArtworkButton.AutoSize = true;
-        _checkMissingArtworkButton.Click += (_, _) => CheckMissingArtwork();
+        _checkMissingArtworkButton.Click += async (_, _) => await CheckMissingArtworkAsync();
         gamesRow.Controls.Add(_checkMissingArtworkButton);
 
         _batchDownloadButton.Name = "BatchDownloadArtwork";
@@ -99,6 +110,7 @@ public sealed partial class MainForm
         _gameScanStatusLabel.Margin = new Padding(2, 5, 0, 0);
         toolsRow.Controls.Add(_gameScanStatusLabel);
 
+        _toolsStatusLabel.Name = "ToolsStatus";
         _toolsStatusLabel.AutoSize = true;
         _toolsStatusLabel.Margin = new Padding(12, 5, 0, 0);
         toolsRow.Controls.Add(_toolsStatusLabel);
@@ -108,8 +120,72 @@ public sealed partial class MainForm
         return container;
     }
 
-    /// <summary>Looks for a GameData folder on any attached drive (typical Aurora USB layout).</summary>
-    private void DetectGameDataFolder()
+    /// <summary>Looks for GameData on connected drives and starts the normal scan after validation.</summary>
+    private async Task DetectGameDataFolderAsync()
+    {
+        if (!_detectGameDataButton.Enabled)
+            return;
+
+        _detectGameDataButton.Enabled = false;
+        _toolsStatusLabel.Text = "Searching connected drives for GameData...";
+        try
+        {
+            string? testRoot = AppSettings.IsUiTestMode
+                ? Environment.GetEnvironmentVariable("AURORIX_UI_TEST_USB_ROOT")
+                : null;
+
+            string? candidate = await Task.Run(() =>
+                string.IsNullOrWhiteSpace(testRoot)
+                    ? FindGameDataOnConnectedDrives()
+                    : FindGameDataRootPath(new[] { testRoot }));
+
+            if (string.IsNullOrWhiteSpace(candidate) || !Directory.Exists(candidate))
+            {
+                _toolsStatusLabel.Text = "No valid Aurora GameData folder was found on the connected drive.";
+                MessageBox.Show(this,
+                    "Couldn't find a valid Aurora GameData folder on any connected drive. " +
+                    "Expected \\Apps\\Aurora\\Data\\GameData or \\Aurora\\Data\\GameData. " +
+                    "Plug in the USB drive or set the folder manually.",
+                    "Not found", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            _gameDataPathBox.Text = candidate;
+            _toolsStatusLabel.Text = $"Found GameData: {candidate}. Scanning games...";
+            await ScanGamesAsync();
+        }
+        catch (Exception ex)
+        {
+            _toolsStatusLabel.Text = "USB GameData detection failed.";
+            MessageBox.Show(this, FileOperationError.Format(ex, "detect GameData on a connected drive"),
+                "USB detection failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _detectGameDataButton.Enabled = true;
+        }
+    }
+
+    private static string? FindGameDataOnConnectedDrives()
+    {
+        var roots = new List<string>();
+        foreach (DriveInfo drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (drive.IsReady)
+                    roots.Add(drive.RootDirectory.FullName);
+            }
+            catch
+            {
+                // An unavailable or disconnected drive must not stop other roots from being checked.
+            }
+        }
+
+        return FindGameDataRootPath(roots);
+    }
+
+    internal static string? FindGameDataRootPath(IEnumerable<string> driveRoots)
     {
         string[] candidateRelativePaths =
         {
@@ -117,94 +193,128 @@ public sealed partial class MainForm
             Path.Combine("Aurora", "Data", "GameData"),
         };
 
-        foreach (var drive in DriveInfo.GetDrives())
+        foreach (string root in driveRoots)
         {
-            if (!drive.IsReady) continue;
+            if (string.IsNullOrWhiteSpace(root))
+                continue;
 
             foreach (string relative in candidateRelativePaths)
             {
-                string candidate = Path.Combine(drive.RootDirectory.FullName, relative);
-                if (Directory.Exists(candidate))
+                string candidate = Path.Combine(root, relative);
+                try
                 {
-                    _gameDataPathBox.Text = candidate;
-                    _toolsStatusLabel.Text = $"Found GameData on {drive.Name}";
-                    return;
+                    if (Directory.Exists(candidate))
+                        return candidate;
+                }
+                catch
+                {
+                    // Continue searching supported drive layouts.
                 }
             }
         }
 
-        MessageBox.Show(this,
-            "Couldn't find an Aurora GameData folder on any connected drive (looked for \\Apps\\Aurora\\Data\\GameData). " +
-            "Plug in the USB drive or set the folder manually.",
-            "Not found", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return null;
     }
 
     /// <summary>Scans every TitleId_ContentId folder and reports which core assets are missing.</summary>
-    private void CheckMissingArtwork()
+    private async Task CheckMissingArtworkAsync()
     {
         string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData))
+        if (string.IsNullOrWhiteSpace(gameData))
         {
             MessageBox.Show(this, "Set a GameData folder first.", "Can't check", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        List<string?> folders;
+        if (Interlocked.CompareExchange(ref _missingArtworkScanRunning, 1, 0) != 0)
+            return;
+
+        _checkMissingArtworkButton.Enabled = false;
+        SetToolbarButtonEnabled("ToolbarCheckArtwork", enabled: false);
+        _toolsStatusLabel.Text = "Checking missing artwork...";
+        var progress = new Progress<string>(status =>
+        {
+            if (!IsDisposed && !Disposing && IsHandleCreated)
+                _toolsStatusLabel.Text = status;
+        });
+
         try
         {
-            folders = Directory.GetDirectories(gameData)
-                .Select(Path.GetFileName)
-                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-                .ToList();
+            MissingArtworkScanResult result = await Task.Run(() => ScanMissingArtwork(gameData, progress));
+            if (IsDisposed || Disposing)
+                return;
+
+            if (result.TotalGames == 0)
+            {
+                _toolsStatusLabel.Text = "No game folders found under GameData.";
+                MessageBox.Show(this, "No game folders found under GameData.", "Nothing to check",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string summary = result.GamesWithGaps == 0
+                ? $"All {result.TotalGames} game(s) have Boxart, Background, and Icon set."
+                : $"{result.GamesWithGaps} of {result.TotalGames} game(s) are missing artwork:\r\n\r\n{result.Report}";
+
+            _toolsStatusLabel.Text = $"Artwork check complete: {result.GamesWithGaps} game(s) with missing artwork.";
+            ShowReportDialog("Missing Artwork Report", summary);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, FileOperationError.Format(ex, "check artwork in the GameData folder", gameData),
-                "Artwork check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
+            if (!IsDisposed && !Disposing)
+            {
+                _toolsStatusLabel.Text = "Missing artwork check failed.";
+                MessageBox.Show(this, FileOperationError.Format(ex, "check artwork in the GameData folder", gameData),
+                    "Artwork check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
-
-        if (folders.Count == 0)
+        finally
         {
-            MessageBox.Show(this, "No game folders found under GameData.", "Nothing to check", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            Interlocked.Exchange(ref _missingArtworkScanRunning, 0);
+            if (!IsDisposed && !Disposing)
+            {
+                _checkMissingArtworkButton.Enabled = true;
+                SetToolbarButtonEnabled("ToolbarCheckArtwork", enabled: true);
+            }
         }
+    }
+
+    private static MissingArtworkScanResult ScanMissingArtwork(string gameData, IProgress<string>? progress)
+    {
+        var folders = Directory.EnumerateDirectories(gameData)
+            .Select(Path.GetFileName)
+            .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+            .ToList();
 
         var report = new System.Text.StringBuilder();
         int gamesWithGaps = 0;
 
-        try
+        for (int i = 0; i < folders.Count; i++)
         {
-            foreach (var folderName in folders)
+            string folderName = folders[i]!;
+            string titleId = folderName[..8];
+            string folderPath = Path.Combine(gameData, folderName);
+            var missing = new List<string>();
+
+            CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, "Boxart/Cover", missing);
+            CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, "Background", missing);
+            CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, "Icon", missing);
+
+            if (missing.Count > 0)
             {
-                string titleId = folderName![..8];
-                string folderPath = Path.Combine(gameData, folderName);
-                var missing = new List<string>();
-
-                CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, "Boxart/Cover", missing);
-                CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, "Background", missing);
-                CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, "Icon", missing);
-
-                if (missing.Count > 0)
-                {
-                    gamesWithGaps++;
-                    report.AppendLine($"{titleId}: missing {string.Join(", ", missing)}");
-                }
+                gamesWithGaps++;
+                report.AppendLine($"{titleId}: missing {string.Join(", ", missing)}");
             }
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, FileOperationError.Format(ex, "check artwork in the GameData folder", gameData),
-                "Artwork check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
+
+            int completed = i + 1;
+            if (completed == folders.Count || completed % 20 == 0)
+                progress?.Report($"Checking missing artwork... {completed}/{folders.Count} folders");
         }
 
-        string summary = gamesWithGaps == 0
-            ? $"All {folders.Count} game(s) have Boxart, Background, and Icon set."
-            : $"{gamesWithGaps} of {folders.Count} game(s) are missing artwork:\r\n\r\n{report}";
-
-        ShowReportDialog("Missing Artwork Report", summary);
+        return new MissingArtworkScanResult(folders.Count, gamesWithGaps, report.ToString());
     }
+
+    private sealed record MissingArtworkScanResult(int TotalGames, int GamesWithGaps, string Report);
 
     private static void CheckSlot(string folderPath, string fileName, AssetType type, string label, List<string> missing)
     {
@@ -845,6 +955,67 @@ public sealed partial class MainForm
 
         await Task.WhenAll(lookups);
     }
+
+    private void CommitTitleIdLookup()
+    {
+        if (_suppressGameSelectionChanged)
+            return;
+
+        string entered = _titleIdBox.Text.Trim();
+        if (entered.Length == 0)
+        {
+            RestoreSelectedTitleIdText();
+            return;
+        }
+
+        string titleId = entered.ToUpperInvariant();
+        if (!IsHex8(titleId))
+        {
+            _gameScanStatusLabel.Text = "Invalid Title ID. Enter exactly 8 hexadecimal characters.";
+            RestoreSelectedTitleIdText();
+            return;
+        }
+
+        GameEntry? entry = _gameSelector.Items.Cast<object>()
+            .OfType<GameEntry>()
+            .FirstOrDefault(candidate => candidate.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
+
+        if (entry is null)
+        {
+            _gameScanStatusLabel.Text = $"Title ID {titleId} was not found in the scanned GameData folder. Current selection was kept.";
+            RestoreSelectedTitleIdText();
+            return;
+        }
+
+        if (_selectedGameTitleId?.Equals(titleId, StringComparison.OrdinalIgnoreCase) == true)
+        {
+            _titleIdBox.Text = entry.TitleId;
+            return;
+        }
+
+        if (!ConfirmDatabaseTableTransition())
+        {
+            RestoreGameSelectorSelection();
+            RestoreSelectedTitleIdText();
+            return;
+        }
+
+        _suppressGameSelectionChanged = true;
+        try
+        {
+            _gameSelector.SelectedItem = entry;
+        }
+        finally
+        {
+            _suppressGameSelectionChanged = false;
+        }
+
+        ApplySelectedGame(entry, requireConfirmation: false);
+        _gameScanStatusLabel.Text = $"Selected {entry.DisplayName}.";
+    }
+
+    private void RestoreSelectedTitleIdText() =>
+        _titleIdBox.Text = _selectedGameTitleId ?? string.Empty;
 
     private static bool IsHex8(string s) => s.Length == 8 && s.All(Uri.IsHexDigit);
 
