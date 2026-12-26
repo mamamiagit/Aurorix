@@ -7,12 +7,14 @@ on:
       - "rust/**"
       - ".github/workflows/rust.yml"
       - ".github/workflows/build.yml"
+      - ".github/workflows/rust-release.yml"
   pull_request:
     branches: [main, upstream-desktop-upgrades, rust-rewrite, "feat/**", "rust/**"]
     paths:
       - "rust/**"
       - ".github/workflows/rust.yml"
       - ".github/workflows/build.yml"
+      - ".github/workflows/rust-release.yml"
   workflow_dispatch:
 
 permissions:
@@ -34,6 +36,9 @@ jobs:
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           workspaces: rust
+      - name: Validate workflow YAML
+        run: ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.{yml,yaml}").each { |file| YAML.parse_file(file) }'
+
       - name: Format Rust sources
         working-directory: rust
         run: cargo fmt --all -- --check
