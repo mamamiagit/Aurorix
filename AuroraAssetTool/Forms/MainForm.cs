@@ -37,6 +37,7 @@ public sealed partial class MainForm : Form
     private readonly ImageList _buttonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _tabSizingImages = new() { ImageSize = new Size(20, 20), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
+    private Bitmap? _tabSizingImage;
     private readonly List<Bitmap> _imageListBitmaps = new();
     private readonly List<Bitmap> _toolbarBitmaps = new();
     private readonly Dictionary<Button, (AurorixIcon Icon, ImageList Images, int Index, int Size)> _buttonIconControls = new();
@@ -86,12 +87,10 @@ public sealed partial class MainForm : Form
         _tabs.Dock = DockStyle.Fill;
         // Let each item size to its label and icon instead of forcing every tab to 128 px.
         // The transparent image reserves the same icon column used by the custom renderer.
-        using (var sizingImage = new Bitmap(20, 20))
-        {
-            using Graphics graphics = Graphics.FromImage(sizingImage);
+        _tabSizingImage = new Bitmap(20, 20);
+        using (Graphics graphics = Graphics.FromImage(_tabSizingImage))
             graphics.Clear(Color.Transparent);
-            _tabSizingImages.Images.Add(sizingImage);
-        }
+        _tabSizingImages.Images.Add(_tabSizingImage);
         _tabs.ImageList = _tabSizingImages;
         _tabs.SizeMode = TabSizeMode.Normal;
         _tabs.Padding = new Point(12, 8);
@@ -927,6 +926,7 @@ public sealed partial class MainForm : Form
             SetPreviewImage(_slidePreview, null);
             ClearSidebarThumbnails();
             _tabSizingImages.Dispose();
+            _tabSizingImage?.Dispose();
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _originalXbox.Dispose();
