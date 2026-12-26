@@ -18,7 +18,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | SQLite table browsing and editing | Complete | Partial | Rust preserves SQLite storage classes, edits only changed cells by rowid, checks optimistic concurrency, supports rowid tables with composite/no primary keys, rejects WITHOUT ROWID, and detects schema changes before writes. #181 adds regression fixtures; UI automation remains #185. |
 | Database backup and recovery | Complete | Partial | #182 adds collision-safe exclusive backups, quick_check verification, active-WAL snapshot coverage, read-only backup validation, restore with a retained pre-restore rollback copy, and source immutability checks. CI and failure-path UI automation remain. |
 | Persistent application settings | Complete | Partial | #183 adds versioned atomic preferences, private Unix config permissions, C# settings migration, persisted theme/resize/compression/provider ID, and OS credential-vault storage for IGDB secrets. Credential-store/UI failure automation remains. |
-| Unsaved-change protection | Complete | Partial | Cover asset, database, and application close/navigation transitions. |
+| Unsaved-change protection | Complete | Partial | #184 adds save/discard/cancel guards for asset, database, metadata and batch-preview drafts across tab, asset, database, GameData-root, table/page and close transitions. Batch navigation requests cancellation and waits for a final report. Cross-platform UI automation remains #185. |
 | Error reporting and cancellation | Complete | Partial | Match actionable errors, bounded retries, cancellation, and accurate UI status. |
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
 | Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
@@ -163,6 +163,33 @@ Intentional differences for project-owner approval:
 - Rust's settings file is versioned and located under the Aurorix app identity rather than overwriting the legacy C# settings file. The legacy file is sanitized only after successful credential migration.
 
 Remaining verification: full Linux, Windows and macOS CI; UI automation of preference changes across restarts, credential save/load/remove, denied/unavailable vault behavior and legacy migration in #185.
+
+## Unsaved changes, navigation and cancellation (#184)
+
+C# production comparison on `main`:
+- `AuroraAssetTool/Forms/MainForm.cs` applies cover, background, icon/banner and screenshot changes directly to the corresponding asset files and GameData copies. The WinForms artwork flow does not retain an in-memory dirty artwork document after a successful apply.
+- `AuroraAssetTool/Forms/MainForm.cs` for metadata updates builds a before/after preview, asks the user to confirm, creates a database backup, and applies only the reviewed changes. The batch metadata workflow similarly gathers provider results, asks the user to select fields, shows a grouped preview, and uses Apply/Cancel before writing.
+- `AuroraAssetTool/AssetFormat/SqliteTableEditor.cs` retains an original table snapshot and does not write cell edits until SaveChanges. The user can abandon the in-memory grid changes by leaving the editor without saving.
+- Relevant regression coverage is in `tests/Aurorix.Tests/AssetFilePersistenceTests.cs`, `tests/Aurorix.Tests/ContentDbUpdaterTests.cs`, `tests/Aurorix.Tests/ContentDbBatchTests.cs`, and the FlaUI workflows in `tests/Aurorix.UiTests/ArtworkWorkflowTests.cs` and `DatabaseWorkflowTests.cs`.
+
+Rust implementation in `rust/crates/aurora-app/src/main.rs`:
+- Asset opening first validates and reads the replacement file, then requests Save/Discard/Cancel for the current dirty asset. Save uses an atomic save-copy workflow and never overwrites the original source. Discard reloads the last saved asset snapshot; Cancel leaves the active asset and edits unchanged.
+- Tab switching, opening another asset, opening another database, changing or auto-detecting the GameData root, restoring a database backup, and application close route through a shared transition guard.
+- The guard gathers decisions for dirty database cells, a single-title metadata draft, an unapplied batch preview and dirty asset artwork before performing any save or discard. A Cancel or failed save leaves the transition blocked and preserves remaining drafts. It does not discard an earlier item while a later prompt is still unanswered.
+- Database table selection and Previous/Next paging have their own Save/Discard/Cancel prompt. Save uses a verified SQLite backup before committing the exact changed rows. Discard reloads the current table page from the database rather than copying a possibly stale in-memory baseline.
+- Metadata edits have explicit dirty tracking. Save previews the current Title ID and metadata, displays the fields to be changed, requires confirmation, backs up the database and applies the exact preview. Cancel or failed backup/apply keeps the metadata draft. Discard resets the draft and its preview.
+- Unapplied batch previews are treated as pending work. Save starts the bounded async per-title apply operation and keeps the current view active until its result report arrives. Discard clears the unapplied preview. If a batch lookup/apply is already running, navigation requests cancellation and remains blocked until the worker reports completion.
+- Successful transitions cancel stale online work. GameData title-name resolution remains active across unrelated asset/database tab changes. Replacing the GameData root cancels the previous title-name generation and starts a fresh scan/lookup.
+- Application close requests are intercepted. The same transition guard resolves all dirty states first. Only after the user accepts saves/discards does the app cancel remaining online and GameData background work and close.
+
+Focused Rust tests cover Yes/No/Cancel mapping, save failure blocking the transition, discard/cancel semantics, and cancellation requests while batch work is active without clearing other dirty drafts. Existing tests cover stale artwork result rejection, database optimistic concurrency, transactional preview apply, and async request cancellation.
+
+Intentional differences for project-owner approval:
+- C# artwork operations write through to disk as part of the selected replacement action. Rust keeps a dirty in-memory asset until the user saves a separate copy or explicitly discards it. This provides the requested Save/Discard/Cancel flow while continuing to protect the original source asset.
+- C# metadata is edited in dialog/prompt flows rather than as a continuously editable draft. Rust exposes a persistent draft panel, so it tracks metadata dirtiness and offers transition prompts around that draft.
+- Rust applies an unapplied batch preview per title with per-title results, as required by #180. A navigation Save request starts that same operation asynchronously and waits for the report rather than blocking the UI thread.
+
+Remaining verification: Linux, Windows and macOS CI plus FlaUI-equivalent desktop automation for dirty asset open/tab/close, table/page navigation, metadata preview cancellation, batch cancellation and restore cancellation in #185.
 
 ## Release readiness gate
 

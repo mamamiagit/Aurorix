@@ -131,6 +131,7 @@ struct AuroraApp {
     game_data_lookup_remaining: usize,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
+    asset_saved_path: Option<PathBuf>,
     asset_dirty: bool,
     asset_generation: u64,
     selected_slot: usize,
@@ -152,6 +153,7 @@ struct AuroraApp {
     title_id: String,
     metadata: GameMetadata,
     metadata_preview: Vec<aurora_core::database::MetadataChange>,
+    metadata_dirty: bool,
     game_info: Option<GameInfo>,
     online_metadata: Option<GameMetadata>,
     online_status: String,
@@ -190,7 +192,33 @@ impl ImageCompression {
     }
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnsavedChangeDecision {
+    Save,
+    Discard,
+    Cancel,
+}
+
+fn unsaved_change_decision(result: rfd::MessageDialogResult) -> UnsavedChangeDecision {
+    match result {
+        rfd::MessageDialogResult::Yes => UnsavedChangeDecision::Save,
+        rfd::MessageDialogResult::No => UnsavedChangeDecision::Discard,
+        _ => UnsavedChangeDecision::Cancel,
+    }
+}
+
+fn decision_allows_transition(
+    decision: UnsavedChangeDecision,
+    save_succeeded: bool,
+) -> bool {
+    match decision {
+        UnsavedChangeDecision::Save => save_succeeded,
+        UnsavedChangeDecision::Discard => true,
+        UnsavedChangeDecision::Cancel => false,
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum AppTab {
     #[default]
     Assets,
@@ -557,58 +585,409 @@ impl AuroraApp {
         });
     }
 
-    fn confirm_open_asset(&mut self) -> bool {
-        if !self.asset_dirty {
+    fn prompt_unsaved_change(
+        title: &str,
+        description: &str,
+    ) -> UnsavedChangeDecision {
+        unsaved_change_decision(
+            rfd::MessageDialog::new()
+                .set_title(title)
+                .set_description(description)
+                .set_buttons(rfd::MessageButtons::YesNoCancel)
+                .show(),
+        )
+    }
+
+    fn save_database_table_edits(&mut self) -> bool {
+        if !self.table_has_unsaved_edits() {
             return true;
         }
-
-        match rfd::MessageDialog::new()
-            .set_title("Unsaved asset changes")
-            .set_description("Save a copy before opening another asset?")
-            .set_buttons(rfd::MessageButtons::YesNoCancel)
-            .show()
-        {
-            rfd::MessageDialogResult::Yes => {
-                self.save_asset_copy();
-                !self.asset_dirty
+        let (Some(original), Some(current), Some(path)) = (
+            self.original_table_page.clone(),
+            self.table_page.clone(),
+            self.database_path.clone(),
+        ) else {
+            self.db_status = "The current database page cannot be saved. Reload it before continuing.".into();
+            return false;
+        };
+        let Some(database) = self.database.as_ref() else {
+            self.db_status = "No database is open. The table edits were kept.".into();
+            return false;
+        };
+        let backup_path = unique_database_backup_path(&path);
+        if let Err(error) = database.backup_to(&backup_path) {
+            self.db_status = format!("Backup failed. No table changes were saved: {error}");
+            return false;
+        }
+        let result = self
+            .database
+            .as_mut()
+            .expect("database was checked above")
+            .save_changes(&self.selected_table, &original, &current);
+        match result {
+            Ok(count) => {
+                self.original_table_page = Some(current);
+                self.refresh_database_page();
+                self.db_status = format!(
+                    "Saved {count} changed row(s). Backup: {}.",
+                    backup_path.display()
+                );
+                true
             }
-            rfd::MessageDialogResult::No => true,
-            rfd::MessageDialogResult::Cancel => false,
-            _ => false,
+            Err(error) => {
+                self.db_status = format!(
+                    "Save failed. Backup remains at {}. {error}",
+                    backup_path.display()
+                );
+                false
+            }
         }
     }
 
+    fn discard_database_table_edits(&mut self) {
+        if let Some(database) = &self.database {
+            match database.page(&self.selected_table, 100, self.table_offset) {
+                Ok(page) => {
+                    self.original_table_page = Some(page.clone());
+                    self.table_page = Some(page);
+                    self.db_status =
+                        "Unsaved database table edits were discarded. The current database rows were reloaded.".into();
+                }
+                Err(error) => {
+                    self.table_page = self.original_table_page.clone();
+                    self.db_status = format!(
+                        "Unsaved database table edits were discarded, but the page could not be reloaded: {error}"
+                    );
+                }
+            }
+        } else {
+            self.table_page = self.original_table_page.clone();
+            self.db_status = "Unsaved database table edits were discarded.".into();
+        }
+    }
+
+    fn save_metadata_edits(&mut self) -> bool {
+        if !self.metadata_dirty {
+            return true;
+        }
+        let Some(database) = self.database.as_ref() else {
+            self.db_status = "Open content.db before saving the metadata edits. Your edits were kept.".into();
+            return false;
+        };
+        let preview = match database.preview_metadata(&self.title_id, &self.metadata) {
+            Ok(preview) => preview,
+            Err(error) => {
+                self.db_status = format!("Metadata preview failed. Your edits were kept: {error}");
+                return false;
+            }
+        };
+        if preview.is_empty() {
+            self.metadata_preview.clear();
+            self.metadata_dirty = false;
+            self.db_status = "No database metadata changes were needed.".into();
+            return true;
+        }
+        let summary = preview
+            .iter()
+            .take(12)
+            .map(|change| format!("{} row {}: {}", change.table, change.row_id, change.field))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let confirmation = rfd::MessageDialog::new()
+            .set_title("Apply metadata changes")
+            .set_description(format!(
+                "Apply {} reviewed metadata field change(s) to Title ID {}?\n\n{}{}",
+                preview.len(),
+                self.title_id,
+                summary,
+                if preview.len() > 12 { "\n…" } else { "" }
+            ))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if confirmation != rfd::MessageDialogResult::Yes {
+            self.db_status = "Metadata save was cancelled. Your edits were kept.".into();
+            return false;
+        }
+
+        let Some(path) = self.database_path.clone() else {
+            self.db_status = "The database path is unavailable. Your metadata edits were kept.".into();
+            return false;
+        };
+        let backup_path = unique_database_backup_path(&path);
+        if let Err(error) = self
+            .database
+            .as_ref()
+            .expect("database is open")
+            .backup_to(&backup_path)
+        {
+            self.db_status = format!("Backup failed. Metadata was not applied: {error}");
+            return false;
+        }
+        match self
+            .database
+            .as_mut()
+            .expect("database is open")
+            .apply_preview_changes(&self.title_id, &preview)
+        {
+            Ok(count) => {
+                self.metadata_preview.clear();
+                self.metadata_dirty = false;
+                self.refresh_database_page();
+                self.db_status = format!(
+                    "Applied {count} metadata row update(s). Backup: {}.",
+                    backup_path.display()
+                );
+                true
+            }
+            Err(error) => {
+                self.db_status = format!(
+                    "Metadata apply failed. Backup remains at {}. Your draft was kept: {error}",
+                    backup_path.display()
+                );
+                false
+            }
+        }
+    }
+
+    fn discard_metadata_edits(&mut self) {
+        self.metadata = GameMetadata::default();
+        self.metadata_preview.clear();
+        self.metadata_dirty = false;
+        self.db_status = "Unsaved metadata edits were discarded.".into();
+    }
+
+    fn discard_asset_changes(&mut self, ctx: &egui::Context) -> bool {
+        if !self.asset_dirty {
+            return true;
+        }
+        let Some(path) = self
+            .asset_saved_path
+            .clone()
+            .or_else(|| self.asset_path.clone())
+        else {
+            self.status = "The original asset path is unavailable. The edits were kept.".into();
+            return false;
+        };
+        let restored = std::fs::File::open(&path)
+            .map_err(aurora_core::AssetError::from)
+            .and_then(AssetFile::read);
+        match restored {
+            Ok(asset) => {
+                self.asset = Some(asset);
+                self.asset_dirty = false;
+                self.asset_generation = self.asset_generation.wrapping_add(1);
+                self.refresh_preview(ctx);
+                self.status = "Unsaved asset edits were discarded. The original file was reloaded.".into();
+                true
+            }
+            Err(error) => {
+                self.status = format!("Could not reload the original asset. Your edits were kept: {error}");
+                false
+            }
+        }
+    }
+
+    fn resolve_database_table_edits(&mut self, context: &str) -> bool {
+        if !self.table_has_unsaved_edits() {
+            return true;
+        }
+        let decision = Self::prompt_unsaved_change(
+            "Unsaved database changes",
+            &format!(
+                "Save the current table edits before {context}? Choose No to discard them, or Cancel to stay on the current table/page."
+            ),
+        );
+        match decision {
+            UnsavedChangeDecision::Save => self.save_database_table_edits(),
+            UnsavedChangeDecision::Discard => {
+                self.discard_database_table_edits();
+                true
+            }
+            UnsavedChangeDecision::Cancel => {
+                self.db_status = "Navigation cancelled. Your table edits were kept.".into();
+                false
+            }
+        }
+    }
+
+    /// Gathers every decision before saving or discarding anything. This prevents a
+    /// Cancel on the second prompt from silently discarding state accepted by the first.
+    fn resolve_pending_changes(&mut self, ctx: &egui::Context, context: &str) -> bool {
+        if self.metadata_batch_busy {
+            if let Some(cancel) = &self.online_cancel {
+                cancel.store(true, Ordering::Release);
+            }
+            self.metadata_batch_status =
+                "Cancellation requested. Wait for the batch operation to finish before navigating or closing.".into();
+            return false;
+        }
+
+        let database_decision = if self.table_has_unsaved_edits() {
+            Some(Self::prompt_unsaved_change(
+                "Unsaved database changes",
+                &format!(
+                    "Save database table edits before {context}? Choose No to discard them, or Cancel to stay here."
+                ),
+            ))
+        } else {
+            None
+        };
+        if database_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.db_status = "Navigation cancelled. Your database edits were kept.".into();
+            return false;
+        }
+
+        let metadata_decision = if self.metadata_dirty {
+            Some(Self::prompt_unsaved_change(
+                "Unsaved metadata changes",
+                &format!(
+                    "Apply the metadata draft to the currently open content.db before {context}? Choose No to discard it, or Cancel to stay here."
+                ),
+            ))
+        } else {
+            None
+        };
+        if metadata_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.db_status = "Navigation cancelled. Your metadata draft was kept.".into();
+            return false;
+        }
+
+        let batch_decision = if !self.metadata_batch_preview.is_empty() {
+            Some(Self::prompt_unsaved_change(
+                "Unapplied batch metadata preview",
+                &format!(
+                    "Apply the {} reviewed batch metadata title(s) before {context}? Choose No to discard the preview, or Cancel to stay here.",
+                    self.metadata_batch_preview.len()
+                ),
+            ))
+        } else {
+            None
+        };
+        if batch_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.metadata_batch_status = "Navigation cancelled. The batch preview was kept.".into();
+            return false;
+        }
+
+        let asset_decision = if self.asset_dirty {
+            Some(Self::prompt_unsaved_change(
+                "Unsaved asset changes",
+                &format!(
+                    "Save a copy of the edited asset before {context}? Choose No to discard the edits, or Cancel to stay here."
+                ),
+            ))
+        } else {
+            None
+        };
+        if asset_decision == Some(UnsavedChangeDecision::Cancel) {
+            self.status = "Navigation cancelled. Your asset edits were kept.".into();
+            return false;
+        }
+
+        // A batch apply is asynchronous and must finish before navigation. Starting it is
+        // equivalent to choosing Save, but the current view remains open until the report arrives.
+        if batch_decision == Some(UnsavedChangeDecision::Save) {
+            self.start_metadata_batch_apply();
+            self.metadata_batch_status =
+                "Batch apply started. Navigation will be available after its per-title results are reported.".into();
+            return false;
+        }
+
+        if let Some(decision) = database_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_database_table_edits()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
+        }
+        if let Some(decision) = metadata_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_metadata_edits()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
+        }
+        if let Some(decision) = asset_decision {
+            let save_succeeded = if decision == UnsavedChangeDecision::Save {
+                self.save_asset_copy()
+            } else {
+                true
+            };
+            if !decision_allows_transition(decision, save_succeeded) {
+                return false;
+            }
+        }
+
+        if database_decision == Some(UnsavedChangeDecision::Discard) {
+            self.discard_database_table_edits();
+        }
+        if metadata_decision == Some(UnsavedChangeDecision::Discard) {
+            self.discard_metadata_edits();
+        }
+        if batch_decision == Some(UnsavedChangeDecision::Discard) {
+            self.metadata_batch_preview.clear();
+            self.metadata_batch_status = "The unapplied batch preview was discarded.".into();
+        }
+        if asset_decision == Some(UnsavedChangeDecision::Discard)
+            && !self.discard_asset_changes(ctx)
+        {
+            return false;
+        }
+        true
+    }
+
+    fn cancel_background_work(&mut self) {
+        self.cancel_current_online_request();
+        self.cancel_game_data_name_lookup();
+    }
+
     fn open_asset(&mut self, path: PathBuf, ctx: &egui::Context) {
-        if !self.confirm_open_asset() {
+        let asset = match std::fs::File::open(&path)
+            .map_err(aurora_core::AssetError::from)
+            .and_then(AssetFile::read)
+        {
+            Ok(asset) => asset,
+            Err(error) => {
+                self.status = format!("Could not open asset: {error}");
+                return;
+            }
+        };
+        if !self.resolve_pending_changes(ctx, "opening another asset") {
             self.status = "Opening another asset was cancelled. Your changes were kept.".into();
             return;
         }
 
-        match std::fs::File::open(&path)
-            .map_err(aurora_core::AssetError::from)
-            .and_then(AssetFile::read)
-        {
-            Ok(asset) => {
-                self.asset = Some(asset);
-                self.asset_path =
-                    Some(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
-                self.asset_dirty = false;
-                self.asset_generation = self.asset_generation.wrapping_add(1);
-                self.status = format!("Loaded {}", path.display());
-                self.refresh_preview(ctx);
-            }
-            Err(error) => self.status = format!("Could not open asset: {error}"),
-        }
+        let canonical_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        self.cancel_current_online_request();
+        self.asset = Some(asset);
+        self.asset_path = Some(canonical_path.clone());
+        self.asset_saved_path = Some(canonical_path);
+        self.asset_dirty = false;
+        self.asset_generation = self.asset_generation.wrapping_add(1);
+        self.status = format!("Loaded {}", path.display());
+        self.refresh_preview(ctx);
     }
 
-    fn save_asset_copy(&mut self) {
-        let Some(asset) = &self.asset else { return };
+    fn save_asset_copy(&mut self) -> bool {
+        if !self.asset_dirty {
+            return true;
+        }
+        let Some(asset) = &self.asset else {
+            self.status = "There is no edited asset to save.".into();
+            return false;
+        };
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Aurora asset", &["asset"])
             .set_file_name("asset-copy.asset")
             .save_file()
         else {
-            return;
+            self.status = "Save cancelled. The asset edits were kept.".into();
+            return false;
         };
         if self
             .asset_path
@@ -618,13 +997,13 @@ impl AuroraApp {
             self.status =
                 "Saving over the original asset is disabled. Choose a different destination."
                     .into();
-            return;
+            return false;
         }
         let (temp, mut file) = match create_temp_asset_file(&path) {
             Ok(created) => created,
             Err(error) => {
                 self.status = format!("Save failed: {error}");
-                return;
+                return false;
             }
         };
         let result = asset
@@ -636,16 +1015,20 @@ impl AuroraApp {
             Ok(()) => match replace_file(&temp, &path) {
                 Ok(()) => {
                     self.asset_dirty = false;
+                    self.asset_saved_path = Some(path.clone());
                     self.status = format!("Saved {}", path.display());
+                    true
                 }
                 Err(error) => {
                     let _ = std::fs::remove_file(&temp);
                     self.status = format!("Save failed: {error}");
+                    false
                 }
             },
             Err(error) => {
                 let _ = std::fs::remove_file(&temp);
                 self.status = format!("Save failed: {error}");
+                false
             }
         }
     }
@@ -692,26 +1075,41 @@ impl AuroraApp {
         }
     }
 
-    fn open_database(&mut self, path: PathBuf) {
-        if self.table_has_unsaved_edits() {
-            self.db_status = "Save the current table edits before opening another database. Your edits were kept.".into();
+    fn open_database(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let database = match ContentDatabase::open(&path) {
+            Ok(database) => database,
+            Err(error) => {
+                self.db_status = format!("Could not open database: {error}");
+                return;
+            }
+        };
+        let tables = match database.table_names() {
+            Ok(tables) => tables,
+            Err(error) => {
+                self.db_status = format!("Could not list tables: {error}");
+                return;
+            }
+        };
+        if !self.resolve_pending_changes(ctx, "opening another database") {
+            self.db_status = "Opening another database was cancelled. Your changes were kept.".into();
             return;
         }
-        match ContentDatabase::open(&path) {
-            Ok(database) => match database.table_names() {
-                Ok(tables) => {
-                    self.clear_metadata_preview();
-                    self.selected_table = tables.first().cloned().unwrap_or_default();
-                    self.table_names = tables;
-                    self.database = Some(database);
-                    self.database_path = Some(path.clone());
-                    self.db_status = format!("Opened {}", path.display());
-                    self.refresh_database_page();
-                }
-                Err(error) => self.db_status = format!("Could not list tables: {error}"),
-            },
-            Err(error) => self.db_status = format!("Could not open database: {error}"),
-        }
+
+        self.cancel_current_online_request();
+        self.clear_metadata_preview();
+        self.metadata_batch_preview.clear();
+        self.metadata_batch_results.clear();
+        self.metadata_dirty = false;
+        self.metadata = GameMetadata::default();
+        self.selected_table = tables.first().cloned().unwrap_or_default();
+        self.table_names = tables;
+        self.database = Some(database);
+        self.database_path = Some(path.clone());
+        self.table_offset = 0;
+        self.original_table_page = None;
+        self.table_page = None;
+        self.db_status = format!("Opened {}", path.display());
+        self.refresh_database_page();
     }
 
     fn refresh_database_page(&mut self) {
@@ -1326,73 +1724,24 @@ impl eframe::App for AuroraApp {
             });
             self.applied_dark_mode = Some(self.settings.dark_mode);
         }
-        if ctx.input(|input| input.viewport().close_requested())
-            && (self.asset_dirty || self.table_has_unsaved_edits())
-        {
+        if ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-
-            let mut discard_database = false;
-            let mut discard_asset = false;
-
-            if self.table_has_unsaved_edits() {
-                match rfd::MessageDialog::new()
-                    .set_title("Unsaved database changes")
-                    .set_description(
-                        "Save the database table edits before closing? Choose Yes to return and save them, No to discard them, or Cancel to keep Aurorix open.",
-                    )
-                    .set_buttons(rfd::MessageButtons::YesNoCancel)
-                    .show()
-                {
-                    rfd::MessageDialogResult::Yes => {
-                        self.db_status =
-                            "Save the database table edits before closing Aurorix.".into();
-                        return;
-                    }
-                    rfd::MessageDialogResult::No => discard_database = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
-                }
+            if self.resolve_pending_changes(ctx, "closing Aurorix") {
+                self.cancel_background_work();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-
-            if self.asset_dirty {
-                match rfd::MessageDialog::new()
-                    .set_title("Unsaved asset changes")
-                    .set_description("Save a copy before closing Aurorix?")
-                    .set_buttons(rfd::MessageButtons::YesNoCancel)
-                    .show()
-                {
-                    rfd::MessageDialogResult::Yes => {
-                        self.save_asset_copy();
-                        if self.asset_dirty {
-                            return;
-                        }
-                    }
-                    rfd::MessageDialogResult::No => discard_asset = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
-                }
-            }
-
-            if discard_database {
-                self.table_page = self.original_table_page.clone();
-                self.db_status = "Unsaved database table edits were discarded.".into();
-            }
-            if discard_asset {
-                self.asset_dirty = false;
-            }
-
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         self.poll_online(ctx);
         self.poll_game_data_name_results(ctx);
         let game_data_titles = self.sorted_game_data_titles();
+        let mut requested_tab = self.active_tab;
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Aurora Asset Tool");
                 ui.separator();
-                ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
-                ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
+                ui.selectable_value(&mut requested_tab, AppTab::Assets, "Asset editor");
+                ui.selectable_value(&mut requested_tab, AppTab::Database, "content.db");
             });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
@@ -1400,13 +1749,22 @@ impl eframe::App for AuroraApp {
                 ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0));
                 if ui.button("Browse…").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.set_game_data_path(path);
+                        if self.resolve_pending_changes(ctx, "changing the GameData folder") {
+                            self.cancel_current_online_request();
+                            self.set_game_data_path(path);
+                        }
                     }
                 }
-                if ui.button("Auto-detect USB").clicked() {
+                if ui.button("Auto-detect USB").clicked()
+                    && self.resolve_pending_changes(ctx, "changing the GameData folder")
+                {
+                    self.cancel_current_online_request();
                     self.discover_game_data();
                 }
-                if ui.button("Scan").clicked() {
+                if ui.button("Scan").clicked()
+                    && self.resolve_pending_changes(ctx, "rescanning the GameData folder")
+                {
+                    self.cancel_game_data_name_lookup();
                     self.rescan_game_data();
                 }
             });
@@ -1428,6 +1786,15 @@ impl eframe::App for AuroraApp {
                 );
             }
         });
+
+        if requested_tab != self.active_tab {
+            if self.resolve_pending_changes(ctx, "switching tabs") {
+                self.cancel_current_online_request();
+                self.active_tab = requested_tab;
+            } else {
+                self.status = "Tab switch cancelled. Your unsaved changes were kept.".into();
+            }
+        }
 
         match self.active_tab {
             AppTab::Assets => self.asset_ui(ctx),
@@ -1638,7 +2005,12 @@ impl AuroraApp {
                 )
                 .clicked()
             {
-                self.start_metadata_batch_lookup();
+                if self.resolve_pending_changes(
+                    ui.ctx(),
+                    "starting another batch metadata lookup",
+                ) {
+                    self.start_metadata_batch_lookup();
+                }
             }
             if self.online_rx.is_some() && self.metadata_batch_busy {
                 if ui.button("Cancel batch operation").clicked() {
@@ -1776,15 +2148,20 @@ impl AuroraApp {
         }
     }
 
-    fn database_ui(&mut self, _ctx: &egui::Context) {
-        egui::CentralPanel::default().show(_ctx, |ui| {
+    fn database_ui(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Open content.db").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().add_filter("SQLite database", &["db", "sqlite", "sqlite3"]).pick_file() { self.open_database(path); }
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
+                        .pick_file()
+                    {
+                        self.open_database(path, ctx);
+                    }
                 }
                 if ui
                     .add_enabled(
-                        self.database.is_some() && !self.table_has_unsaved_edits(),
+                        self.database.is_some(),
                         egui::Button::new("Restore from backup..."),
                     )
                     .clicked()
@@ -1794,18 +2171,24 @@ impl AuroraApp {
                         .pick_file();
                 }
                 if !self.table_names.is_empty() {
-                    let previous = self.selected_table.clone();
-                    egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
-                        for table in &self.table_names { ui.selectable_value(&mut self.selected_table, table.clone(), table); }
-                    });
-                    if previous != self.selected_table {
-                        if self.table_has_unsaved_edits() {
-                            self.selected_table = previous;
-                            self.db_status = "Save the current table edits before selecting another table. Your edits were kept.".into();
-                        } else {
-                            self.table_offset = 0;
-                            self.refresh_database_page();
-                        }
+                    let mut requested_table = self.selected_table.clone();
+                    egui::ComboBox::from_id_salt("database-table")
+                        .selected_text(&self.selected_table)
+                        .show_ui(ui, |ui| {
+                            for table in &self.table_names {
+                                ui.selectable_value(
+                                    &mut requested_table,
+                                    table.clone(),
+                                    table,
+                                );
+                            }
+                        });
+                    if requested_table != self.selected_table
+                        && self.resolve_database_table_edits("changing tables")
+                    {
+                        self.selected_table = requested_table;
+                        self.table_offset = 0;
+                        self.refresh_database_page();
                     }
                 }
             });
@@ -1813,22 +2196,34 @@ impl AuroraApp {
             let page_total = self.table_page.as_ref().map(|page| page.total_rows).unwrap_or(0);
             let page_len = self.table_page.as_ref().map(|page| page.rows.len()).unwrap_or(0);
             let last_row = self.table_offset + page_len as u64;
-            let mut page_changed = false;
+            let mut requested_offset = None;
             if self.table_page.is_some() {
                 ui.horizontal(|ui| {
                     let first = if page_len == 0 { 0 } else { self.table_offset + 1 };
                     ui.label(format!("Rows {first}-{last_row} of {page_total}"));
-                    if ui.add_enabled(self.table_offset > 0 && !self.table_has_unsaved_edits(), egui::Button::new("Previous")).clicked() {
-                        self.table_offset = self.table_offset.saturating_sub(100);
-                        page_changed = true;
+                    if ui
+                        .add_enabled(
+                            self.table_offset > 0,
+                            egui::Button::new("Previous"),
+                        )
+                        .clicked()
+                    {
+                        requested_offset = Some(self.table_offset.saturating_sub(100));
                     }
-                    if ui.add_enabled(last_row < page_total && !self.table_has_unsaved_edits(), egui::Button::new("Next")).clicked() {
-                        self.table_offset = self.table_offset.saturating_add(100);
-                        page_changed = true;
+                    if ui
+                        .add_enabled(last_row < page_total, egui::Button::new("Next"))
+                        .clicked()
+                    {
+                        requested_offset = Some(self.table_offset.saturating_add(100));
                     }
                 });
             }
-            if page_changed { self.refresh_database_page(); }
+            if let Some(offset) = requested_offset {
+                if self.resolve_database_table_edits("changing database pages") {
+                    self.table_offset = offset;
+                    self.refresh_database_page();
+                }
+            }
             let has_unsaved_edits = self.table_has_unsaved_edits();
             let mut save_table_clicked = false;
             let mut discard_table_clicked = false;
@@ -1867,34 +2262,10 @@ impl AuroraApp {
                 });
             }
             if discard_table_clicked {
-                // Reset to the last loaded snapshot first so refresh_database_page does not
-                // mistake the intentional discard for another unsaved edit.
-                self.table_page = self.original_table_page.clone();
-                self.refresh_database_page();
-                self.db_status = "Unsaved table edits were discarded. The page was reloaded from the database.".into();
+                self.discard_database_table_edits();
             }
             if save_table_clicked {
-                if let (Some(original), Some(current), Some(path)) = (
-                    self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
-                ) {
-                    let backup_path = unique_database_backup_path(&path);
-                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
-                    match backup_result {
-                        Ok(()) => {
-                            let save_result = self.database.as_mut().expect("database is open")
-                                .save_changes(&self.selected_table, &original, &current);
-                            match save_result {
-                                Ok(count) => {
-                                    self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
-                                    self.original_table_page = self.table_page.clone();
-                                    self.refresh_database_page();
-                                }
-                                Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
-                            }
-                        }
-                        Err(error) => self.db_status = format!("Backup failed. No changes were saved: {error}"),
-                    }
-                }
+                self.save_database_table_edits();
             }
             ui.separator();
             ui.heading("Update game metadata");
@@ -1915,6 +2286,7 @@ impl AuroraApp {
                 if ui.button("Reload merged online metadata").clicked() {
                     self.metadata = merged.clone();
                     self.metadata_preview.clear();
+                    self.metadata_dirty = true;
                 }
             }
             ui.horizontal(|ui| { ui.label("Title"); metadata_changed |= ui.text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new)).changed(); });
@@ -1923,7 +2295,10 @@ impl AuroraApp {
             ui.horizontal(|ui| { ui.label("Release date"); metadata_changed |= ui.text_edit_singleline(self.metadata.release_date.get_or_insert_with(String::new)).changed(); });
             ui.label("Description");
             metadata_changed |= ui.text_edit_multiline(self.metadata.description.get_or_insert_with(String::new)).changed();
-            if metadata_changed { self.metadata_preview.clear(); }
+            if metadata_changed {
+                self.metadata_preview.clear();
+                self.metadata_dirty = true;
+            }
             if ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes")).clicked() {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
@@ -1947,6 +2322,7 @@ impl AuroraApp {
                                 Ok(count) => {
                                     self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
                                     self.metadata_preview.clear();
+                                    self.metadata_dirty = false;
                                     self.refresh_database_page();
                                 }
                                 Err(error) => self.db_status = format!("Database update failed. Backup remains at {}. {error}", backup_path.display()),
@@ -1984,16 +2360,14 @@ impl AuroraApp {
                 self.database_restore_pending = None;
             } else if restore {
                 self.database_restore_pending = None;
-                self.restore_database_backup(&backup_path);
+                if self.resolve_pending_changes(ctx, "restoring a database backup") {
+                    self.restore_database_backup(&backup_path);
+                }
             }
         }
     }
 
     fn restore_database_backup(&mut self, backup_path: &Path) {
-        if self.table_has_unsaved_edits() {
-            self.db_status = "Restore cancelled. Save or discard the current table edits first.".into();
-            return;
-        }
         let result = self
             .database
             .as_mut()
@@ -2692,5 +3066,67 @@ mod tests {
         );
         assert!(!source.exists(), "source should be moved");
         fs::remove_dir_all(destination.parent().expect("test directory")).expect("cleanup");
+    }
+}
+
+
+#[cfg(test)]
+mod unsaved_change_decision_tests {
+    use super::{
+        decision_allows_transition, unsaved_change_decision, AuroraApp, UnsavedChangeDecision,
+    };
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    #[test]
+    fn message_dialog_yes_no_cancel_map_to_save_discard_cancel() {
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::Yes),
+            UnsavedChangeDecision::Save
+        );
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::No),
+            UnsavedChangeDecision::Discard
+        );
+        assert_eq!(
+            unsaved_change_decision(rfd::MessageDialogResult::Cancel),
+            UnsavedChangeDecision::Cancel
+        );
+    }
+
+    #[test]
+    fn save_only_allows_transition_after_successful_save() {
+        assert!(decision_allows_transition(UnsavedChangeDecision::Save, true));
+        assert!(!decision_allows_transition(UnsavedChangeDecision::Save, false));
+    }
+
+    #[test]
+    fn discard_allows_transition_and_cancel_always_blocks_it() {
+        assert!(decision_allows_transition(UnsavedChangeDecision::Discard, true));
+        assert!(decision_allows_transition(UnsavedChangeDecision::Discard, false));
+        assert!(!decision_allows_transition(UnsavedChangeDecision::Cancel, true));
+        assert!(!decision_allows_transition(UnsavedChangeDecision::Cancel, false));
+    }
+
+    #[test]
+    fn active_batch_operation_is_cancelled_before_navigation_without_discarding_drafts() {
+        let mut app = AuroraApp::default();
+        let cancellation = Arc::new(AtomicBool::new(false));
+        app.metadata_batch_busy = true;
+        app.online_cancel = Some(Arc::clone(&cancellation));
+        app.metadata_dirty = true;
+        app.asset_dirty = true;
+
+        let allowed =
+            app.resolve_pending_changes(&egui::Context::default(), "switching tabs");
+
+        assert!(!allowed);
+        assert!(cancellation.load(Ordering::Acquire));
+        assert!(app.metadata_batch_busy);
+        assert!(app.metadata_dirty);
+        assert!(app.asset_dirty);
+        assert!(app.online_cancel.is_some());
     }
 }
