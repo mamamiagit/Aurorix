@@ -240,6 +240,8 @@ public sealed partial class MainForm
             {
                 Name = $"CoverThumbnail_{index + 1}",
                 AccessibleName = $"Cover thumbnail {index + 1}",
+                AccessibleRole = AccessibleRole.PushButton,
+                TabStop = true,
                 Width = 84,
                 Height = 108,
                 SizeMode = PictureBoxSizeMode.Zoom,
