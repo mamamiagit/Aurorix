@@ -21,9 +21,7 @@ impl ArtworkSlot {
             Self::Banner => Some(1),
             Self::Cover => Some(2),
             Self::Background => Some(4),
-            Self::Screenshot(number) if number >= 1 && number <= 20 => {
-                Some(4 + number as usize)
-            }
+            Self::Screenshot(number) if number >= 1 && number <= 20 => Some(4 + number as usize),
             Self::Screenshot(_) => None,
         }
     }
