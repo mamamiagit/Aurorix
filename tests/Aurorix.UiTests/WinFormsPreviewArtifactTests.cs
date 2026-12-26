@@ -145,8 +145,26 @@ public sealed class WinFormsPreviewArtifactTests
             Assert.InRange(Math.Abs(pathBox.BoundingRectangle.Height - titleIdBox.BoundingRectangle.Height), 0, 2);
             Assert.InRange(Math.Abs(pathBox.BoundingRectangle.Height - gameSelectorBox.BoundingRectangle.Height), 0, 2);
             pathBox.Patterns.Value.Pattern.SetValue(gameData);
-            var scanButton = window.FindFirstDescendant(cf => cf.ByName("Scan For Games"))
+            var scanButton = window.FindFirstDescendant(cf =>
+                cf.ByName("Scan For Games").And(cf.ByControlType(ControlType.Button)))
                 ?? throw new InvalidOperationException("Scan For Games button was not found.");
+            var checkArtworkButton = window.FindFirstDescendant(cf =>
+                cf.ByName("Check Missing Artwork").And(cf.ByControlType(ControlType.Button)))
+                ?? throw new InvalidOperationException("Check Missing Artwork button was not found.");
+            var batchArtworkButton = window.FindFirstDescendant(cf =>
+                cf.ByName("Batch Download All Artwork").And(cf.ByControlType(ControlType.Button)))
+                ?? throw new InvalidOperationException("Batch Download All Artwork button was not found.");
+
+            var scanBounds = scanButton.BoundingRectangle;
+            var checkBounds = checkArtworkButton.BoundingRectangle;
+            var batchBounds = batchArtworkButton.BoundingRectangle;
+            Assert.InRange(Math.Abs(scanBounds.Top - checkBounds.Top), 0, 2);
+            Assert.InRange(Math.Abs(scanBounds.Top - batchBounds.Top), 0, 2);
+            Assert.True(scanBounds.Right <= checkBounds.Left);
+            Assert.True(checkBounds.Right <= batchBounds.Left);
+            Assert.True(batchBounds.Right <= window.BoundingRectangle.Right,
+                "The artwork action row must fit inside the main window.");
+
             scanButton.Click();
 
             var scanStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("GameScanStatus"))
@@ -165,6 +183,47 @@ public sealed class WinFormsPreviewArtifactTests
             Keyboard.Press(VirtualKeyShort.ENTER);
             Thread.Sleep(300);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "08-game-selected.png"));
+
+            Assert.Equal("00000002", titleIdBox.Patterns.Value.Pattern.Value);
+            var coverStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("CoverStatus"))
+                ?? throw new InvalidOperationException("Cover status was not found.");
+            Assert.Contains("Loaded", coverStatus.Name);
+
+            var iconBannerTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Icon/Banner").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Icon/Banner tab was not found.");
+            iconBannerTab.Click();
+            Thread.Sleep(250);
+            var iconBannerStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("IconBannerStatus"))
+                ?? throw new InvalidOperationException("Icon/Banner status was not found.");
+            Assert.Contains("Loaded", iconBannerStatus.Name);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "09-icon-banner-game2.png"));
+
+            var backgroundTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Background").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Background tab was not found.");
+            backgroundTab.Click();
+            Thread.Sleep(250);
+            var backgroundStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("BackgroundStatus"))
+                ?? throw new InvalidOperationException("Background status was not found.");
+            Assert.Contains("Loaded", backgroundStatus.Name);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "10-background-game2.png"));
+
+            var screenshotsTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Screenshots").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Screenshots tab was not found.");
+            screenshotsTab.Click();
+            Thread.Sleep(250);
+            var screenshotStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("ScreenshotStatus"))
+                ?? throw new InvalidOperationException("Screenshot status was not found.");
+            Assert.Contains("Loaded", screenshotStatus.Name);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "11-screenshots-game2.png"));
+
+            var artworkTabForScan = window.FindFirstDescendant(cf =>
+                cf.ByName("Boxart/Cover").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Boxart/Cover tab was not found after artwork checks.");
+            artworkTabForScan.Click();
+            Thread.Sleep(200);
 
             // Exercise a large local library after capturing the compact three-game visual.
             // Folder creation is test setup; discovery and ComboBox population are measured
@@ -235,7 +294,42 @@ public sealed class WinFormsPreviewArtifactTests
 
         AssetFile asset = AssetFile.CreateNew();
         asset.ReplaceImage(AssetType.Icon, icon, useCompression: false);
+
+        using (var banner = new Bitmap(128, 64))
+        using (Graphics graphics = Graphics.FromImage(banner))
+        {
+            graphics.Clear(secondary);
+            using var accent = new SolidBrush(primary);
+            graphics.FillRectangle(accent, 8, 8, 112, 48);
+            asset.ReplaceImage(AssetType.Banner, banner, useCompression: false);
+        }
         asset.Save(Path.Combine(folder, $"GL{titleId}.asset"));
+
+        CreateArtworkAsset(
+            Path.Combine(folder, $"GC{titleId}.asset"), AssetType.Boxart,
+            new Size(64, 96), primary, secondary);
+        CreateArtworkAsset(
+            Path.Combine(folder, $"BK{titleId}.asset"), AssetType.Background,
+            new Size(160, 90), secondary, primary);
+        CreateArtworkAsset(
+            Path.Combine(folder, $"SS{titleId}.asset"), AssetType.Screenshot1,
+            new Size(160, 90), primary, Color.FromArgb(38, 44, 54));
+    }
+
+    private static void CreateArtworkAsset(string path, AssetType type, Size size, Color primary, Color secondary)
+    {
+        using var image = new Bitmap(size.Width, size.Height);
+        using (Graphics graphics = Graphics.FromImage(image))
+        {
+            graphics.Clear(primary);
+            using var accent = new SolidBrush(secondary);
+            graphics.FillRectangle(accent, size.Width / 8, size.Height / 4,
+                size.Width * 3 / 4, size.Height / 2);
+        }
+
+        AssetFile asset = AssetFile.CreateNew();
+        asset.ReplaceImage(type, image, useCompression: false);
+        asset.Save(path);
     }
 
     private static void CaptureWindow(IntPtr windowHandle, string path)
