@@ -832,18 +832,13 @@ impl AuroraApp {
     }
 
     fn save_metadata_edits(&mut self) -> bool {
-        if !self.metadata_dirty {
-            return true;
-        }
         let Some(database) = self.database.as_ref() else {
-            self.db_status =
-                "Open content.db before saving the metadata edits. Your edits were kept.".into();
             return false;
         };
         let preview = match database.preview_metadata(&self.title_id, &self.metadata) {
-            Ok(preview) => preview,
+            Ok(changes) => changes,
             Err(error) => {
-                self.db_status = format!("Metadata preview failed. Your edits were kept: {error}");
+                self.db_status = error.to_string();
                 return false;
             }
         };
@@ -854,65 +849,45 @@ impl AuroraApp {
             self.db_status = "No database metadata changes were needed.".into();
             return true;
         }
-        let summary = preview
-            .iter()
-            .take(12)
-            .map(|change| format!("{} row {}: {}", change.table, change.row_id, change.field))
-            .collect::<Vec<_>>()
-            .join("\n");
+
         let confirmation = rfd::MessageDialog::new()
             .set_title("Apply metadata changes")
-            .set_description(format!(
-                "Apply {} reviewed metadata field change(s) to Title ID {}?\n\n{}{}",
-                preview.len(),
-                self.title_id,
-                summary,
-                if preview.len() > 12 { "\n…" } else { "" }
+            .set_description(&format!(
+                "Apply {} metadata row update(s) to the open database? Aurorix will create a verified recovery backup first.",
+                preview.len()
             ))
             .set_buttons(rfd::MessageButtons::YesNo)
             .show();
         if confirmation != rfd::MessageDialogResult::Yes {
-            self.db_status = "Metadata save was cancelled. Your edits were kept.".into();
             return false;
         }
 
-        let Some(path) = self.database_path.clone() else {
-            self.db_status =
-                "The database path is unavailable. Your metadata edits were kept.".into();
-            return false;
-        };
-        let backup_path = unique_database_backup_path(&path);
-        if let Err(error) = self
-            .database
-            .as_ref()
-            .expect("database is open")
-            .backup_to(&backup_path)
-        {
-            self.db_status = format!("Backup failed. Metadata was not applied: {error}");
-            return false;
-        }
-        match self
+        self.metadata_preview = preview;
+        let result = self
             .database
             .as_mut()
-            .expect("database is open")
-            .apply_preview_changes(&self.title_id, &preview)
-        {
+            .expect("database remains open while applying metadata")
+            .apply_preview_changes(&self.title_id, &self.metadata_preview);
+        let backup_status = self
+            .database
+            .as_ref()
+            .and_then(ContentDatabase::last_recovery_backup_path)
+            .map_or_else(
+                || " No recovery backup was created.".to_owned(),
+                |path| format!(" Recovery backup: {}.", path.display()),
+            );
+        match result {
             Ok(count) => {
+                self.db_status = format!("Applied {count} metadata row update(s).{backup_status}");
                 self.metadata_preview.clear();
                 self.metadata_dirty = false;
                 self.metadata_original = self.metadata.clone();
                 self.refresh_database_page();
-                self.db_status = format!(
-                    "Applied {count} metadata row update(s). Backup: {}.",
-                    backup_path.display()
-                );
                 true
             }
             Err(error) => {
-                self.db_status = format!(
-                    "Metadata apply failed. Backup remains at {}. Your draft was kept: {error}",
-                    backup_path.display()
-                );
+                self.db_status =
+                    format!("Metadata apply failed.{backup_status} Your draft was kept: {error}");
                 false
             }
         }
@@ -1946,6 +1921,7 @@ impl eframe::App for AuroraApp {
                     && self.resolve_pending_changes(ctx, "changing the GameData folder")
                 {
                     self.cancel_current_online_request();
+                    self.cancel_game_data_name_lookup();
                     self.discover_game_data();
                 }
                 if ui.button("Scan").clicked()
@@ -2015,6 +1991,7 @@ impl eframe::App for AuroraApp {
         if requested_tab != self.active_tab {
             if self.resolve_pending_changes(ctx, "switching tabs") {
                 self.cancel_current_online_request();
+                self.cancel_game_data_name_lookup();
                 self.active_tab = requested_tab;
             } else {
                 self.status = "Tab switch cancelled. Your unsaved changes were kept.".into();
