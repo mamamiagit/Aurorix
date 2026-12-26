@@ -9,6 +9,9 @@ namespace AuroraAssetTool.Forms;
 
 public sealed partial class MainForm
 {
+    private string? _selectedGameTitleId;
+    private bool _suppressGameSelectionChanged;
+
     private Control BuildSharedHeader()
     {
         var container = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(12, 8, 12, 8), Margin = Padding.Empty };
@@ -46,11 +49,23 @@ public sealed partial class MainForm
 
         gamesRow.Controls.Add(new Label { Text = "Games:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
         _gameSelector.DropDownStyle = ComboBoxStyle.DropDownList;
-        _gameSelector.Width = 320;
+        _gameSelector.Width = 220;
         _gameSelector.SelectedIndexChanged += (_, _) =>
         {
-            if (_gameSelector.SelectedItem is GameEntry entry)
-                _titleIdBox.Text = entry.TitleId;
+            if (_suppressGameSelectionChanged || _gameSelector.SelectedItem is not GameEntry entry)
+                return;
+
+            if (_selectedGameTitleId is not null &&
+                _selectedGameTitleId.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (!ConfirmDatabaseTableTransition())
+            {
+                RestoreGameSelectorSelection();
+                return;
+            }
+
+            ApplySelectedGame(entry, requireConfirmation: false);
         };
         gamesRow.Controls.Add(_gameSelector);
         _scanGamesButton.Text = "Scan For Games";
@@ -533,13 +548,108 @@ public sealed partial class MainForm
 
         AssetFile asset = AssetFile.Load(iconPath);
         using Bitmap? original = asset.GetImage(AssetType.Icon);
-        return original is null ? null : ImageIO.ResizeToFit(original, 18, 18);
+        return original is null ? null : ImageIO.ResizeToFit(original, 24, 24);
     }
 
     private int _gameArtworkLoadGeneration;
 
+    private void RestoreGameSelectorSelection()
+    {
+        _suppressGameSelectionChanged = true;
+        try
+        {
+            if (_selectedGameTitleId is null)
+                _gameSelector.SelectedIndex = -1;
+            else
+                _gameSelector.SelectedItem = _gameSelector.Items.Cast<object>()
+                    .OfType<GameEntry>()
+                    .FirstOrDefault(entry => entry.TitleId.Equals(_selectedGameTitleId, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            _suppressGameSelectionChanged = false;
+        }
+    }
+
+    private void ApplySelectedGame(GameEntry entry, bool requireConfirmation, bool forceRefresh = false)
+    {
+        if (requireConfirmation && !ConfirmDatabaseTableTransition())
+        {
+            RestoreGameSelectorSelection();
+            return;
+        }
+
+        bool changed = !_selectedGameTitleId?.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase) ?? true;
+        if (!changed && !forceRefresh)
+        {
+            _titleIdBox.Text = entry.TitleId;
+            return;
+        }
+
+        _selectedGameTitleId = entry.TitleId;
+        _titleIdBox.Text = entry.TitleId;
+        InvalidateSelectedGameArtwork();
+        ResetOnlineAssetsForGameChange();
+        _metadataStatusLabel.Text = $"Ready for metadata lookup: {entry.DisplayName} ({entry.TitleId}).";
+        RefreshSelectedGameTab();
+    }
+
+    private void InvalidateSelectedGameArtwork()
+    {
+        _loadedCoverFile = null;
+        _loadedCoverPath = null;
+        SetPreviewImage(_coverPreview, null);
+        _coverStatusLabel.Text = "Select a game to view its cover.";
+
+        _loadedBackgroundFile = null;
+        _loadedBackgroundPath = null;
+        SetPreviewImage(_backgroundPreview, null);
+        _backgroundStatusLabel.Text = "Select a game to view its background.";
+
+        _loadedIconBannerFile = null;
+        _loadedIconBannerPath = null;
+        SetPreviewImage(_iconPreview, null);
+        SetPreviewImage(_bannerPreview, null);
+        _iconBannerStatusLabel.Text = "Select a game to view its icon and banner.";
+
+        _loadedScreenshotsFile = null;
+        _loadedScreenshotsPath = null;
+        SetPreviewImage(_screenshotPreview, null);
+        _screenshotStatusLabel.Text = "Select a game to view its screenshots.";
+    }
+
+    private void RefreshSelectedGameTab()
+    {
+        string titleId = _titleIdBox.Text.Trim();
+        if (!IsHex8(titleId))
+            return;
+
+        switch (_tabs.SelectedTab?.Text)
+        {
+            case "Boxart/Cover":
+                LoadCoverAsset(createIfMissing: false);
+                break;
+            case "Background":
+                LoadBackgroundAsset(createIfMissing: false);
+                break;
+            case "Icon/Banner":
+                LoadIconBannerAsset(createIfMissing: false);
+                break;
+            case "Screenshots":
+                LoadScreenshotsAsset(createIfMissing: false);
+                break;
+            case "Advanced" when _advancedTabs.SelectedTab?.Text == "Metadata":
+                _metadataStatusLabel.Text = $"Ready for metadata lookup: {titleId}.";
+                break;
+        }
+    }
+
     private async Task ScanGamesAsync()
     {
+        if (!ConfirmDatabaseTableTransition())
+            return;
+
+        string previousTitleId = _selectedGameTitleId ?? _titleIdBox.Text.Trim();
         string gameData = _gameDataPathBox.Text.Trim();
         if (string.IsNullOrEmpty(gameData))
         {
@@ -549,6 +659,7 @@ public sealed partial class MainForm
 
         _scanGamesButton.Enabled = false;
         _gameArtworkLoadGeneration++;
+        _suppressGameSelectionChanged = true;
         _gameSelector.BeginUpdate();
         try
         {
@@ -558,6 +669,7 @@ public sealed partial class MainForm
         finally
         {
             _gameSelector.EndUpdate();
+            _suppressGameSelectionChanged = false;
         }
         _gameScanStatusLabel.Text = "Scanning folders...";
 
@@ -589,6 +701,27 @@ public sealed partial class MainForm
             finally
             {
                 _gameSelector.EndUpdate();
+            }
+
+            GameEntry? selectedEntry = entries.FirstOrDefault(entry =>
+                entry.TitleId.Equals(previousTitleId, StringComparison.OrdinalIgnoreCase)) ?? entries.FirstOrDefault();
+            _suppressGameSelectionChanged = true;
+            try
+            {
+                _gameSelector.SelectedItem = selectedEntry;
+            }
+            finally
+            {
+                _suppressGameSelectionChanged = false;
+            }
+
+            if (selectedEntry is not null)
+                ApplySelectedGame(selectedEntry, requireConfirmation: false, forceRefresh: true);
+            else
+            {
+                _selectedGameTitleId = null;
+                InvalidateSelectedGameArtwork();
+                ResetOnlineAssetsForGameChange();
             }
 
             _gameScanStatusLabel.Text = entries.Count == 0
@@ -666,15 +799,20 @@ public sealed partial class MainForm
                             .ThenBy(current => current.TitleId, StringComparer.OrdinalIgnoreCase)
                             .ToArray();
 
+                        string? selectedTitleId = _selectedGameTitleId;
+                        _suppressGameSelectionChanged = true;
                         _gameSelector.BeginUpdate();
                         try
                         {
                             _gameSelector.Items.Clear();
                             _gameSelector.Items.AddRange(currentEntries);
+                            _gameSelector.SelectedItem = currentEntries.FirstOrDefault(current =>
+                                current.TitleId.Equals(selectedTitleId, StringComparison.OrdinalIgnoreCase));
                         }
                         finally
                         {
                             _gameSelector.EndUpdate();
+                            _suppressGameSelectionChanged = false;
                         }
                     }));
                 }
