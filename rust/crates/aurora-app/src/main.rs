@@ -963,7 +963,7 @@ impl AuroraApp {
         }
 
         let canonical_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        self.cancel_background_work();
+        self.cancel_current_online_request();
         self.asset = Some(asset);
         self.asset_path = Some(canonical_path.clone());
         self.asset_saved_path = Some(canonical_path);
@@ -1095,7 +1095,7 @@ impl AuroraApp {
             return;
         }
 
-        self.cancel_background_work();
+        self.cancel_current_online_request();
         self.clear_metadata_preview();
         self.metadata_batch_preview.clear();
         self.metadata_batch_results.clear();
@@ -1750,7 +1750,7 @@ impl eframe::App for AuroraApp {
                 if ui.button("Browse…").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         if self.resolve_pending_changes(ctx, "changing the GameData folder") {
-                            self.cancel_background_work();
+                            self.cancel_current_online_request();
                             self.set_game_data_path(path);
                         }
                     }
@@ -1758,7 +1758,7 @@ impl eframe::App for AuroraApp {
                 if ui.button("Auto-detect USB").clicked()
                     && self.resolve_pending_changes(ctx, "changing the GameData folder")
                 {
-                    self.cancel_background_work();
+                    self.cancel_current_online_request();
                     self.discover_game_data();
                 }
                 if ui.button("Scan").clicked()
@@ -1789,7 +1789,7 @@ impl eframe::App for AuroraApp {
 
         if requested_tab != self.active_tab {
             if self.resolve_pending_changes(ctx, "switching tabs") {
-                self.cancel_background_work();
+                self.cancel_current_online_request();
                 self.active_tab = requested_tab;
             } else {
                 self.status = "Tab switch cancelled. Your unsaved changes were kept.".into();
