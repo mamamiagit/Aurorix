@@ -1149,7 +1149,7 @@ mod tests {
                         LiveRating REAL
                     );
                     INSERT INTO ContentItems VALUES (
-                        1397039115,
+                        1397032971,
                         'Old title',
                         'Old description',
                         NULL
@@ -1170,7 +1170,7 @@ mod tests {
             assert!(preview
                 .iter()
                 .any(|change| { change.field == "LiveRating" && change.new_value == "4.7" }));
-            assert!(preview.iter().all(|change| change.title_id == 1397039115));
+            assert!(preview.iter().all(|change| change.title_id == 1397032971));
 
             assert_eq!(
                 database
