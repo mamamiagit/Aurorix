@@ -1925,7 +1925,11 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod game_data_app_tests {
     use super::AuroraApp;
-    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     fn test_directory() -> PathBuf {
         let unique = SystemTime::now()
