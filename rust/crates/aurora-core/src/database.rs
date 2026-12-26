@@ -601,35 +601,7 @@ impl ContentDatabase {
         Ok(ids.into_iter().map(|id| format!("{id:08X}")).collect())
     }
 
-    pub fn all_title_ids_hex(&self) -> Result<Vec<String>> {
-        let mut ids = BTreeSet::<u32>::new();
-        let tables = self.table_names()?;
-        for table in ["ContentItems", "DvdCache"] {
-            if !tables.iter().any(|name| name == table) {
-                continue;
-            }
-            let columns = self.columns(table)?;
-            if !columns.iter().any(|column| column.name == "TitleId") {
-                continue;
-            }
-            let sql = format!(
-                "SELECT DISTINCT \"TitleId\" FROM {} WHERE \"TitleId\" IS NOT NULL ORDER BY \"TitleId\"",
-                quote_identifier(table)
-            );
-            let mut statement = self.connection.prepare(&sql).map_err(db_error)?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, i64>(0))
-                .map_err(db_error)?;
-            for row in rows {
-                let value = row.map_err(db_error)?;
-                if value <= 0 || value > i64::from(u32::MAX) {
-                    continue;
-                }
-                ids.insert(value as u32);
-            }
-        }
-        Ok(ids.into_iter().map(|id| format!("{id:08X}")).collect())
-    }
+
 
     pub fn preview_metadata(
         &self,
@@ -639,19 +611,7 @@ impl ContentDatabase {
         self.preview_metadata_selected(title_id_hex, metadata, MetadataFieldSelection::all())
     }
 
-    pub fn preview_metadata_selected(
-        &self,
-        title_id_hex: &str,
-        metadata: &GameMetadata,
-        selection: MetadataFieldSelection,
-    ) -> Result<Vec<MetadataChange>> {
-        if !selection.any() {
-            return Err(AssetError::Database(
-                "select at least one metadata field before creating a preview".into(),
-            ));
-        }
-        self.preview_metadata_selected(title_id_hex, metadata, MetadataFieldSelection::all())
-    }
+
 
     pub fn preview_metadata_selected(
         &self,
@@ -1222,7 +1182,6 @@ fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
             .live_rating
             .filter(|value| value.is_finite() && (0.0..=5.0).contains(value))
             .map(|value| value.to_string()),
-        "LiveRaters" => None,
         "LiveRaters" => None,
         _ => None,
     }
