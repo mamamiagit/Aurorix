@@ -1067,14 +1067,12 @@ impl AuroraApp {
         // still pending in the UI, and those decisions would be silently deferred.
         if batch_decision == Some(UnsavedChangeDecision::Save) {
             self.start_metadata_batch_apply();
-            if !self.metadata_batch_busy {
-                return false;
+            if self.metadata_batch_busy {
+                self.metadata_batch_status =
+                    "Batch apply started. Navigation will be available after its per-title results are reported.".into();
             }
-            self.metadata_batch_status =
-                "Batch apply started. Navigation will be available after its per-title results are reported.".into();
-            return false;
         }
-        true
+        batch_decision != Some(UnsavedChangeDecision::Save)
     }
 
     fn cancel_background_work(&mut self) {
