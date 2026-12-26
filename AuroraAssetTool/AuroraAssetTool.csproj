@@ -14,7 +14,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
-    <PackageReference Include="FluentIcons.WinForms" Version="2.1.345" />
+    <PackageReference Include="FluentIcons.WinForms" Version="2.1.344" />
   </ItemGroup>
 
 </Project>
