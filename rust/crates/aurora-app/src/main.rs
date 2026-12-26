@@ -3681,7 +3681,7 @@ mod pending_change_state_tests {
         assert_eq!(app.metadata_original.title_name, None);
         assert!(app.online_metadata.is_some());
         assert!(!app.metadata_dirty);
-        assert!(app.online_status.contains("Look up metadata again"));
+        assert!(app.online_status.contains("Reload merged online metadata"));
     }
 
     #[test]
