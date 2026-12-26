@@ -276,7 +276,10 @@ impl CredentialBackend for OsCredentialBackend {
     }
 
     fn store(&self, secret: &str) -> Result<(), CredentialStoreError> {
-        if secret.is_empty() || secret.len() > MAX_SECRET_BYTES {
+        if secret.is_empty()
+            || secret.len() > MAX_SECRET_BYTES
+            || secret.contains(['\\r', '\\n'])
+        {
             return Err(CredentialStoreError::InvalidSecret);
         }
         platform::store_secret(secret)
@@ -796,6 +799,12 @@ mod platform {
         if status != ERR_SEC_SUCCESS {
             return Err(CredentialStoreError::Unavailable);
         }
+        if length > 0 && data.is_null() {
+            if !item.is_null() {
+                unsafe { CFRelease(item) };
+            }
+            return Err(CredentialStoreError::Unavailable);
+        }
         let bytes = if length == 0 {
             Vec::new()
         } else {
@@ -927,7 +936,10 @@ mod platform {
             .map_err(|_| CredentialStoreError::Unavailable)?;
         if !output.status.success() {
             let error = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-            if error.contains("no such secret") || error.contains("no matching secret") {
+            if error.trim().is_empty()
+                || error.contains("no such secret")
+                || error.contains("no matching secret")
+            {
                 return Ok(None);
             }
             return Err(CredentialStoreError::Unavailable);
@@ -970,7 +982,10 @@ mod platform {
             return Ok(true);
         }
         let error = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-        if error.contains("no such secret") || error.contains("no matching secret") {
+        if error.trim().is_empty()
+            || error.contains("no such secret")
+            || error.contains("no matching secret")
+        {
             Ok(false)
         } else {
             Err(CredentialStoreError::Unavailable)
