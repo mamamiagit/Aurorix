@@ -3286,3 +3286,389 @@ mod unsaved_change_decision_tests {
         assert!(app.online_cancel.is_some());
     }
 }
+
+
+#[cfg(test)]
+mod desktop_ui_automation_tests {
+    use super::{AppTab, AuroraApp, ImageCompression, UnsavedChangeDecision};
+    use aurora_core::{
+        database::{ContentDatabase, GameMetadata, MetadataBatchItem, MetadataFieldSelection, MetadataBatchApplyState},
+        AssetFile,
+    };
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use rusqlite::Connection;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        sync::{Arc, Mutex},
+        thread,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    struct UiHarness {
+        app: AuroraApp,
+        context: egui::Context,
+    }
+
+    impl UiHarness {
+        fn new(mut app: AuroraApp) -> Self {
+            app.automation_widgets = Arc::new(Mutex::new(Default::default()));
+            let mut harness = Self {
+                app,
+                context: egui::Context::default(),
+            };
+            harness.frame(Vec::new());
+            harness
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(1600.0, 1600.0),
+                )),
+                events,
+                ..RawInput::default()
+            };
+            let app = &mut self.app;
+            let _ = self.context.run(input, |context| app.render_ui(context));
+        }
+
+        fn widget(&self, name: &str) -> Rect {
+            self.app
+                .automation_widgets
+                .lock()
+                .unwrap()
+                .get(name)
+                .copied()
+                .unwrap_or_else(|| panic!("UI widget '{name}' was not rendered"))
+        }
+
+        fn click(&mut self, name: &str) {
+            let position = self.widget(name).center();
+            self.frame(vec![Event::PointerMoved(position)]);
+            self.frame(vec![Event::PointerButton {
+                pos: position,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            self.frame(vec![Event::PointerButton {
+                pos: position,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+
+        fn type_text(&mut self, name: &str, value: &str) {
+            let position = self.widget(name).center();
+            self.frame(vec![Event::PointerMoved(position)]);
+            self.frame(vec![Event::PointerButton {
+                pos: position,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            self.frame(vec![Event::PointerButton {
+                pos: position,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            let select_all = Event::Key {
+                key: egui::Key::A,
+                physical_key: Some(egui::Key::A),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::CTRL,
+            };
+            let release = Event::Key {
+                key: egui::Key::A,
+                physical_key: Some(egui::Key::A),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::CTRL,
+            };
+            self.frame(vec![
+                select_all,
+                release,
+                Event::Text(value.to_owned()),
+            ]);
+        }
+
+        fn wait_for_batch(&mut self) {
+            for _ in 0..300 {
+                self.frame(Vec::new());
+                if !self.app.metadata_batch_busy && !self.app.metadata_batch_results.is_empty() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("batch metadata apply did not report a result");
+        }
+    }
+
+    fn test_directory(label: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "aurorix-ui-{label}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn write_empty_asset(path: &Path) {
+        let mut bytes = vec![0u8; 2048];
+        bytes[0..4].copy_from_slice(&0x5258_4541u32.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        let asset = AssetFile::read(bytes.as_slice()).unwrap();
+        let mut file = fs::File::create(path).unwrap();
+        asset.write(&mut file).unwrap();
+    }
+
+    fn write_database(path: &Path) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE ContentItems (
+                    TitleId INTEGER,
+                    TitleName TEXT,
+                    Description TEXT,
+                    LiveRating REAL
+                );
+                INSERT INTO ContentItems VALUES (
+                    1397032971,
+                    'Fixture title',
+                    'Fixture description',
+                    NULL
+                );",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn launch_renders_primary_tabs_and_scanning_real_gamedata_controls_updates_games() {
+        let root = test_directory("gamedata");
+        fs::create_dir(root.join("4D5307E6_00000001")).unwrap();
+
+        let mut app = AuroraApp::default();
+        app.game_data_path = root.display().to_string();
+        let mut ui = UiHarness::new(app);
+
+        assert!(ui.widget("tab-assets").is_positive());
+        assert!(ui.widget("tab-database").is_positive());
+        assert!(ui.widget("gamedata-path").is_positive());
+        ui.click("gamedata-scan");
+
+        assert_eq!(ui.app.game_data_entries.len(), 1);
+        assert_eq!(ui.app.game_data_entries[0].title_id, "4D5307E6");
+        assert!(ui.app.game_data_status.contains("1 game(s) found"));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn asset_open_import_preview_and_save_copy_work_through_rendered_controls() {
+        let root = test_directory("asset");
+        let source = root.join("source.asset");
+        let image_path = root.join("cover.png");
+        let copy = root.join("saved-copy.asset");
+        write_empty_asset(&source);
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([32, 160, 224, 255]))
+            .save(&image_path)
+            .unwrap();
+        let original_bytes = fs::read(&source).unwrap();
+
+        let mut app = AuroraApp::default();
+        app.selected_slot = 2;
+        app.compression = ImageCompression::Argb;
+        app.settings.auto_resize_cover_art = true;
+        app.automation_asset_path = Some(source.clone());
+        let mut ui = UiHarness::new(app);
+
+        ui.click("asset-open");
+        assert_eq!(ui.app.asset_path.as_deref(), Some(source.as_path()));
+        assert!(ui.app.asset.is_some());
+
+        ui.app.automation_image_path = Some(image_path);
+        ui.click("asset-import-image");
+        assert!(ui.app.asset_dirty);
+        assert!(ui.app.preview.is_some());
+        assert!(ui.app.status.contains("Resized and encoded cover"));
+
+        ui.app.automation_save_copy_path = Some(copy.clone());
+        ui.click("asset-save-copy");
+        assert!(copy.exists());
+        assert!(!ui.app.asset_dirty);
+        assert_eq!(ui.app.asset_saved_path.as_deref(), Some(copy.as_path()));
+        assert_eq!(fs::read(&source).unwrap(), original_bytes);
+        let saved = AssetFile::read(fs::File::open(&copy).unwrap()).unwrap();
+        assert!(saved.slots()[2].has_image);
+        assert_eq!(saved.preview_image(2).unwrap().unwrap().dimensions(), (900, 600));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preferences_checkbox_persists_user_choice_to_the_settings_file() {
+        let root = test_directory("settings");
+        let settings_path = root.join("settings.conf");
+        let mut app = AuroraApp::default();
+        app.settings_path = Some(settings_path.clone());
+        let mut ui = UiHarness::new(app);
+
+        ui.click("settings-preferences-header");
+        ui.frame(Vec::new());
+        ui.click("settings-dark-mode");
+
+        assert!(ui.app.settings.dark_mode);
+        let saved = fs::read_to_string(&settings_path).unwrap();
+        assert!(saved.contains("dark_mode=true"));
+        assert!(!saved.contains("igdb_client_secret"));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn database_edit_metadata_preview_and_batch_apply_persist_through_real_ui_controls() {
+        let root = test_directory("database");
+        let database_path = root.join("content.db");
+        write_database(&database_path);
+
+        let mut app = AuroraApp::default();
+        app.title_id = "5345080B".into();
+        app.automation_database_path = Some(database_path.clone());
+        let mut ui = UiHarness::new(app);
+
+        ui.click("tab-database");
+        assert_eq!(ui.app.active_tab, AppTab::Database);
+        ui.click("database-open");
+        assert!(ui.app.database.is_some());
+
+        ui.type_text("database-cell-0-1", "Edited through grid");
+        ui.click("database-save-table");
+        let connection = Connection::open(&database_path).unwrap();
+        let title: String = connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(title, "Edited through grid");
+        assert!(fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains(".backup-")));
+
+        ui.app.metadata = GameMetadata {
+            title_name: Some("Metadata UI title".into()),
+            description: Some("Metadata UI description".into()),
+            ..GameMetadata::default()
+        };
+        ui.app.metadata_dirty = true;
+        ui.frame(Vec::new());
+        ui.click("metadata-preview");
+        assert!(!ui.app.metadata_preview.is_empty());
+        ui.click("metadata-apply");
+
+        let connection = Connection::open(&database_path).unwrap();
+        let title: String = connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(title, "Metadata UI title");
+        assert!(!ui.app.metadata_dirty);
+
+        ui.app.metadata_batch_items = vec![MetadataBatchItem {
+            title_id: "5345080B".into(),
+            metadata: GameMetadata {
+                title_name: Some("Batch UI title".into()),
+                ..GameMetadata::default()
+            },
+            source: "Automation fixture".into(),
+        }];
+        ui.app.metadata_batch_selection = MetadataFieldSelection {
+            title_name: true,
+            description: false,
+            publisher: false,
+            developer: false,
+            release_date: false,
+            live_rating: false,
+            live_raters: false,
+        };
+        ui.frame(Vec::new());
+        ui.click("metadata-batch-preview");
+        assert_eq!(ui.app.metadata_batch_preview.len(), 1);
+        ui.click("metadata-batch-apply");
+        ui.wait_for_batch();
+        assert_eq!(
+            ui.app.metadata_batch_results[0].state,
+            MetadataBatchApplyState::Applied
+        );
+
+        let connection = Connection::open(&database_path).unwrap();
+        let title: String = connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(title, "Batch UI title");
+
+        drop(connection);
+        drop(ui);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unsaved_asset_navigation_uses_cancel_then_discard_without_losing_the_file() {
+        let root = test_directory("unsaved-nav");
+        let source = root.join("source.asset");
+        write_empty_asset(&source);
+        let source_bytes = fs::read(&source).unwrap();
+
+        let mut app = AuroraApp::default();
+        app.asset = Some(AssetFile::read(fs::File::open(&source).unwrap()).unwrap());
+        app.asset_path = Some(source.clone());
+        app.asset_saved_path = Some(source.clone());
+        app.asset_dirty = true;
+        let mut ui = UiHarness::new(app);
+
+        ui.app
+            .automation_decisions
+            .push(UnsavedChangeDecision::Cancel);
+        ui.click("tab-database");
+        assert_eq!(ui.app.active_tab, AppTab::Assets);
+        assert!(ui.app.asset_dirty);
+        assert_eq!(fs::read(&source).unwrap(), source_bytes);
+
+        ui.app
+            .automation_decisions
+            .push(UnsavedChangeDecision::Discard);
+        ui.click("tab-database");
+        assert_eq!(ui.app.active_tab, AppTab::Database);
+        assert!(!ui.app.asset_dirty);
+        assert_eq!(fs::read(&source).unwrap(), source_bytes);
+
+        drop(ui);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn igdb_search_button_reports_missing_credentials_without_network_access() {
+        let app = AuroraApp::default();
+        let mut ui = UiHarness::new(app);
+        ui.click("igdb-search");
+
+        for _ in 0..100 {
+            ui.frame(Vec::new());
+            if ui.app.online_rx.is_none() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            ui.app.online_status.contains("IGDB requires a Twitch Client ID and Client Secret"),
+            "unexpected provider status: {}",
+            ui.app.online_status
+        );
+    }
+}
