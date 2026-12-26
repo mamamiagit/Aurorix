@@ -1283,6 +1283,253 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+
+    #[test]
+    fn all_title_ids_enumerates_unique_ids_from_both_metadata_tables() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES
+                        (1297287142, 'A'), (1297287142, 'A duplicate'), (0, 'Zero'),
+                        (-1, 'Negative'), (4294967296, 'Out of range');
+                     INSERT INTO DvdCache VALUES
+                        (1397032971, 'B'), (1297287142, 'A cache duplicate');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            assert_eq!(
+                database.all_title_ids_hex().unwrap(),
+                vec!["4D5307E6".to_owned(), "5345080B".to_owned()]
+            );
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_preview_respects_field_selection_and_keeps_per_title_context() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     INSERT INTO ContentItems VALUES
+                        (1297287142, 'Old A', 'Description A'),
+                        (1297287142, 'Old A duplicate', 'Description A duplicate');
+                     INSERT INTO DvdCache VALUES (1397032971, 'Old B', 'Description B');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let items = vec![
+                MetadataBatchItem {
+                    title_id: "4D5307E6".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("New A".into()),
+                        description: Some("New description A".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Original Xbox + x360db".into(),
+                },
+                MetadataBatchItem {
+                    title_id: "5345080B".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("New B".into()),
+                        description: Some("New description B".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Original Xbox".into(),
+                },
+            ];
+            let selection = MetadataFieldSelection {
+                title_name: true,
+                description: false,
+                publisher: false,
+                developer: false,
+                release_date: false,
+                live_rating: false,
+                live_raters: false,
+            };
+
+            let previews = database.preview_metadata_batch(&items, selection).unwrap();
+
+            assert_eq!(previews.len(), 2);
+            assert_eq!(previews[0].title_id, "4D5307E6");
+            assert_eq!(previews[0].current_title_name.as_deref(), Some("Old A"));
+            assert_eq!(previews[0].source, "Original Xbox + x360db");
+            assert_eq!(previews[0].changes.len(), 2);
+            assert!(previews[0].changes.iter().all(|change| change.field == "TitleName"));
+            assert_eq!(previews[1].title_id, "5345080B");
+            assert_eq!(previews[1].changes.len(), 1);
+            assert!(previews[1].changes.iter().all(|change| change.field == "TitleName"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_apply_is_atomic_per_title_and_reports_partial_failures() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     CREATE TABLE DvdCache (TitleId INTEGER, TitleName TEXT, Description TEXT);
+                     INSERT INTO ContentItems VALUES
+                        (1297287142, 'A row 1', 'A desc 1'),
+                        (1297287142, 'A row 2', 'A desc 2'),
+                        (1397032971, 'B row 1', 'B desc 1');
+                     INSERT INTO DvdCache VALUES
+                        (1297287142, 'A cache row', 'A cache desc'),
+                        (1397032971, 'B cache row', 'B cache desc');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let items = vec![
+                MetadataBatchItem {
+                    title_id: "4D5307E6".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("Updated A".into()),
+                        description: Some("Updated A description".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Original Xbox".into(),
+                },
+                MetadataBatchItem {
+                    title_id: "5345080B".into(),
+                    metadata: GameMetadata {
+                        title_name: Some("Updated B".into()),
+                        description: Some("Updated B description".into()),
+                        ..GameMetadata::default()
+                    },
+                    source: "Xbox 360".into(),
+                },
+            ];
+            let selection = MetadataFieldSelection {
+                title_name: true,
+                description: true,
+                publisher: false,
+                developer: false,
+                release_date: false,
+                live_rating: false,
+                live_raters: false,
+            };
+            let previews = database.preview_metadata_batch(&items, selection).unwrap();
+            assert_eq!(previews.len(), 2);
+            assert_eq!(previews[0].changes.len(), 6);
+            assert_eq!(previews[1].changes.len(), 4);
+
+            let external = Connection::open(&path).unwrap();
+            external
+                .execute(
+                    "UPDATE ContentItems SET TitleName='External edit' WHERE rowid=2",
+                    [],
+                )
+                .unwrap();
+            drop(external);
+
+            let results =
+                database.apply_preview_batch(&previews, &AtomicBool::new(false));
+
+            assert_eq!(results.len(), 2);
+            assert_eq!(results[0].state, MetadataBatchApplyState::Failed);
+            assert_eq!(results[0].updated_rows, 0);
+            assert!(results[0].message.contains("changed after preview"));
+            assert_eq!(results[1].state, MetadataBatchApplyState::Applied);
+            assert_eq!(results[1].updated_rows, 2);
+
+            let a_rows = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(a_rows.rows[0][1].as_deref(), Some("A row 1"));
+            assert_eq!(a_rows.rows[0][2].as_deref(), Some("A desc 1"));
+            assert_eq!(a_rows.rows[1][1].as_deref(), Some("External edit"));
+            assert_eq!(a_rows.rows[1][2].as_deref(), Some("A desc 2"));
+            let b_rows = database.page("ContentItems", 10, 0).unwrap();
+            assert_eq!(b_rows.rows[2][1].as_deref(), Some("Updated B"));
+            assert_eq!(b_rows.rows[2][2].as_deref(), Some("Updated B description"));
+            let b_cache = database.page("DvdCache", 10, 0).unwrap();
+            assert_eq!(b_cache.rows[1][1].as_deref(), Some("Updated B"));
+            assert_eq!(b_cache.rows[1][2].as_deref(), Some("Updated B description"));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_apply_honors_cancellation_before_writing_any_title() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1297287142, 'Original');",
+                )
+                .unwrap();
+        }
+        {
+            let mut database = ContentDatabase::open(&path).unwrap();
+            let items = vec![MetadataBatchItem {
+                title_id: "4D5307E6".into(),
+                metadata: GameMetadata {
+                    title_name: Some("Updated".into()),
+                    ..GameMetadata::default()
+                },
+                source: "Test".into(),
+            }];
+            let previews = database
+                .preview_metadata_batch(&items, MetadataFieldSelection::all())
+                .unwrap();
+            let cancelled = AtomicBool::new(true);
+
+            let results = database.apply_preview_batch(&previews, &cancelled);
+
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].state, MetadataBatchApplyState::Cancelled);
+            assert_eq!(
+                database.page("ContentItems", 10, 0).unwrap().rows[0][1].as_deref(),
+                Some("Original")
+            );
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_preview_rejects_duplicate_title_ids_and_empty_field_selection() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1297287142, 'Original');",
+                )
+                .unwrap();
+        }
+        {
+            let database = ContentDatabase::open(&path).unwrap();
+            let item = MetadataBatchItem {
+                title_id: "4D5307E6".into(),
+                metadata: GameMetadata {
+                    title_name: Some("Updated".into()),
+                    ..GameMetadata::default()
+                },
+                source: "Test".into(),
+            };
+            assert!(database.preview_metadata_batch(&[item.clone(), item], MetadataFieldSelection::all()).is_err());
+            assert!(database.preview_metadata_batch(&[], MetadataFieldSelection::default()).is_err());
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn table_save_rejects_external_changes_to_other_columns_in_the_row() {
         let path = fixture_path();
