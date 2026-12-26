@@ -179,10 +179,8 @@ fn game_data_scan_and_title_selection_work_through_the_ui() {
     fs::create_dir_all(game_data.join("4D5307E6_00000001"))
         .expect("create recognized GameData install");
 
-    let mut app = AuroraApp {
-        game_data_path: game_data.display().to_string(),
-        ..AuroraApp::default()
-    };
+    let mut app = AuroraApp::default();
+    app.game_data_path = game_data.display().to_string();
     let context = egui::Context::default();
     run_frame(&mut app, &context, Vec::new());
 
@@ -200,14 +198,12 @@ fn game_data_scan_and_title_selection_work_through_the_ui() {
 fn database_app(path: &Path) -> AuroraApp {
     let database = ContentDatabase::open(path).expect("open test database");
     let table_names = database.table_names().expect("list test database tables");
-    let mut app = AuroraApp {
-        active_tab: AppTab::Database,
-        database: Some(database),
-        database_path: Some(path.to_path_buf()),
-        table_names,
-        selected_table: "ContentItems".into(),
-        ..AuroraApp::default()
-    };
+    let mut app = AuroraApp::default();
+    app.active_tab = AppTab::Database;
+    app.database = Some(database);
+    app.database_path = Some(path.to_path_buf());
+    app.table_names = table_names;
+    app.selected_table = "ContentItems".into();
     app.refresh_database_page();
     app
 }
