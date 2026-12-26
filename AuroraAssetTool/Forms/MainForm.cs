@@ -33,14 +33,15 @@ public sealed partial class MainForm : Form
 
     // Top-level menu / tab tracking
     private readonly ThemedTabControl _tabs = new();
-    private readonly ImageList _tabImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
-    private readonly ImageList _buttonImages = new() { ImageSize = new Size(20, 20), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
+    private readonly ImageList _tabImages = new() { ImageSize = new Size(20, 20), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
+    private readonly ImageList _buttonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly List<Bitmap> _imageListBitmaps = new();
     private readonly List<Bitmap> _toolbarBitmaps = new();
     private readonly List<AurorixIcon> _tabIconKinds = new();
-    private readonly List<AurorixIcon> _buttonIconKinds = new();
-    private readonly List<AurorixIcon> _compactButtonIconKinds = new();
+    private readonly Dictionary<Button, (AurorixIcon Icon, ImageList Images, int Index, int Size)> _buttonIconControls = new();
+    private readonly HashSet<Button> _activeButtonIcons = new();
+    private readonly HashSet<ToolStripItem> _hoveredToolbarItems = new();
     private readonly Dictionary<ToolStripItem, AurorixIcon> _toolbarIconKinds = new();
     private ToolStrip? _mainToolbar;
 
@@ -81,6 +82,9 @@ public sealed partial class MainForm : Form
         root.Controls.Add(BuildSharedHeader(), 0, 1);
 
         _tabs.Dock = DockStyle.Fill;
+        _tabs.SizeMode = TabSizeMode.Fixed;
+        _tabs.ItemSize = new Size(128, 36);
+        _tabs.Multiline = false;
         // Owner-drawing only paints the individual tab rectangles - the leftover strip to the
         // right of the last tab (and the header bar's own native chrome) is still rendered by
         // Windows visual styles and ignores BackColor entirely. Turning theming off for just
@@ -93,7 +97,21 @@ public sealed partial class MainForm : Form
         AddTab(BuildScreenshotsTab(), AurorixIcon.Screenshot);
         AddTab(BuildOnlineAssetsTab(), AurorixIcon.Download);
         AddTab(BuildAdvancedTab(), AurorixIcon.Database);
-        _tabs.SelectedIndexChanged += (_, _) => RefreshTabIcons();
+        _tabs.Selecting += (_, e) =>
+        {
+            if (!ConfirmDatabaseTableTransition())
+                e.Cancel = true;
+        };
+        _tabs.SelectedIndexChanged += (_, _) =>
+        {
+            RefreshTabIcons();
+            RefreshSelectedGameTab();
+        };
+        FormClosing += (_, e) =>
+        {
+            if (!ConfirmDatabaseTableTransition())
+                e.Cancel = true;
+        };
         RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
 
@@ -115,16 +133,16 @@ public sealed partial class MainForm : Form
             Margin = Padding.Empty,
             GripStyle = ToolStripGripStyle.Hidden,
             LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow,
-            ImageScalingSize = new Size(16, 16),
+            ImageScalingSize = new Size(20, 20),
             AutoSize = true,
-            Padding = new Padding(4, 1, 4, 1),
+            Padding = new Padding(6, 2, 6, 2),
             ShowItemToolTips = true,
             CanOverflow = true,
         };
 
         void AddButton(string name, string tooltip, AurorixIcon icon, EventHandler action)
         {
-            Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
+            Bitmap image = AurorixIcons.CreateBitmap(icon, 20, GetIconForeground());
             _toolbarBitmaps.Add(image);
             var item = new ToolStripButton
             {
@@ -135,11 +153,23 @@ public sealed partial class MainForm : Form
                 Image = image,
                 ImageScaling = ToolStripItemImageScaling.None,
                 AutoSize = false,
-                Size = new Size(24, 23),
-                Margin = new Padding(1, 0, 1, 0),
-                Padding = new Padding(3, 2, 3, 2),
+                Size = new Size(34, 32),
+                Margin = new Padding(2, 1, 2, 1),
+                Padding = new Padding(5, 4, 5, 4),
             };
             item.Click += action;
+            item.MouseEnter += (_, _) =>
+            {
+                _hoveredToolbarItems.Add(item);
+                RefreshToolbarIcon(item, selected: true);
+            };
+            item.MouseLeave += (_, _) =>
+            {
+                _hoveredToolbarItems.Remove(item);
+                RefreshToolbarIcon(item, selected: false);
+            };
+            item.MouseDown += (_, _) => RefreshToolbarIcon(item, selected: true);
+            item.MouseUp += (_, _) => RefreshToolbarIcon(item, _hoveredToolbarItems.Contains(item));
             _toolbarIconKinds[item] = icon;
             toolbar.Items.Add(item);
         }
@@ -165,8 +195,9 @@ public sealed partial class MainForm : Form
     private void ApplyDesktopMetrics(Control.ControlCollection controls)
     {
         const int inputHeight = 26;
-        const int buttonHeight = 28;
-        var inputMargin = new Padding(2, 1, 2, 1);
+        const int buttonHeight = 30;
+        var inputMargin = new Padding(3, 2, 3, 2);
+        var buttonMargin = new Padding(3, 2, 3, 2);
 
         foreach (Control control in controls)
         {
@@ -194,6 +225,10 @@ public sealed partial class MainForm : Form
                     textBox.Height = inputHeight;
                     textBox.Margin = inputMargin;
                     break;
+                case GameSelectorComboBox gameSelector:
+                    gameSelector.Height = 30;
+                    gameSelector.Margin = buttonMargin;
+                    break;
                 case ComboBox combo:
                     combo.Height = inputHeight;
                     combo.Margin = inputMargin;
@@ -212,7 +247,9 @@ public sealed partial class MainForm : Form
                     button.AutoSize = false;
                     button.Size = new Size(width, buttonHeight);
                     button.MinimumSize = new Size(button.MinimumSize.Width, buttonHeight);
-                    button.Margin = inputMargin;
+                    button.Margin = buttonMargin;
+                    button.Padding = new Padding(7, 1, 7, 1);
+                    button.TextAlign = ContentAlignment.MiddleCenter;
                     break;
             }
 
@@ -225,39 +262,77 @@ public sealed partial class MainForm : Form
     {
         int imageIndex = _tabIconKinds.Count;
         _tabIconKinds.Add(icon);
-        Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
+        Bitmap image = AurorixIcons.CreateBitmap(icon, 20, GetIconForeground());
         _imageListBitmaps.Add(image);
         _tabImages.Images.Add(image);
         page.ImageIndex = imageIndex;
         _tabs.TabPages.Add(page);
     }
 
-    private void SetButtonIcon(Button button, AurorixIcon icon)
-    {
-        int imageIndex = _buttonIconKinds.Count;
-        _buttonIconKinds.Add(icon);
-        Bitmap image = AurorixIcons.CreateBitmap(icon, 20, GetIconForeground());
-        _imageListBitmaps.Add(image);
-        _buttonImages.Images.Add(image);
-        button.ImageList = _buttonImages;
-        button.ImageIndex = imageIndex;
-        button.ImageAlign = ContentAlignment.MiddleLeft;
-        button.TextImageRelation = TextImageRelation.ImageBeforeText;
-        button.Padding = new Padding(3, 0, 3, 0);
-    }
+    private void SetButtonIcon(Button button, AurorixIcon icon) =>
+        RegisterButtonIcon(button, _buttonImages, icon);
 
-    private void SetCompactButtonIcon(Button button, AurorixIcon icon)
+    private void SetCompactButtonIcon(Button button, AurorixIcon icon) =>
+        RegisterButtonIcon(button, _compactButtonImages, icon);
+
+    private void RegisterButtonIcon(Button button, ImageList images, AurorixIcon icon)
     {
-        int imageIndex = _compactButtonIconKinds.Count;
-        _compactButtonIconKinds.Add(icon);
+        int imageIndex = images.Images.Count;
         Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
         _imageListBitmaps.Add(image);
-        _compactButtonImages.Images.Add(image);
-        button.ImageList = _compactButtonImages;
+        images.Images.Add(image);
+
+        button.ImageList = images;
         button.ImageIndex = imageIndex;
         button.ImageAlign = ContentAlignment.MiddleLeft;
         button.TextImageRelation = TextImageRelation.ImageBeforeText;
-        button.Padding = new Padding(3, 0, 3, 0);
+        button.TextAlign = ContentAlignment.MiddleCenter;
+        button.Padding = new Padding(7, 1, 7, 1);
+        _buttonIconControls[button] = (icon, images, imageIndex, 16);
+
+        button.MouseEnter += (_, _) => RefreshButtonIcon(button, selected: true);
+        button.MouseLeave += (_, _) => RefreshButtonIcon(button, selected: button.Focused);
+        button.MouseDown += (_, _) => RefreshButtonIcon(button, selected: true);
+        button.MouseUp += (_, _) => RefreshButtonIcon(button,
+            selected: button.Focused || _activeButtonIcons.Contains(button));
+        button.GotFocus += (_, _) =>
+        {
+            _activeButtonIcons.Add(button);
+            RefreshButtonIcon(button, selected: true);
+        };
+        button.LostFocus += (_, _) =>
+        {
+            _activeButtonIcons.Remove(button);
+            RefreshButtonIcon(button, selected: false);
+        };
+    }
+
+    private void RefreshButtonIcon(Button button, bool selected)
+    {
+        if (!_buttonIconControls.TryGetValue(button, out var iconInfo))
+            return;
+
+        Bitmap image = AurorixIcons.CreateBitmap(
+            iconInfo.Icon,
+            iconInfo.Size,
+            selected ? AurorixThemeColors.SelectedIcon : GetIconForeground(),
+            filled: selected);
+        _imageListBitmaps.Add(image);
+        iconInfo.Images.Images[iconInfo.Index] = image;
+    }
+
+    private void RefreshToolbarIcon(ToolStripItem item, bool selected)
+    {
+        if (!_toolbarIconKinds.TryGetValue(item, out AurorixIcon icon))
+            return;
+
+        Bitmap image = AurorixIcons.CreateBitmap(
+            icon,
+            20,
+            selected ? AurorixThemeColors.SelectedIcon : GetIconForeground(),
+            filled: selected);
+        _toolbarBitmaps.Add(image);
+        item.Image = image;
     }
 
     private MenuStrip BuildMenuStrip()
@@ -319,15 +394,15 @@ public sealed partial class MainForm : Form
     }
 
     private Color GetIconForeground(bool selected = false) => selected
-        ? (_darkMode ? Color.FromArgb(116, 181, 235) : Color.FromArgb(0, 91, 158))
-        : (_darkMode ? Color.FromArgb(220, 225, 232) : Color.FromArgb(72, 82, 96));
+        ? AurorixThemeColors.SelectedIcon
+        : AurorixThemeColors.DefaultIcon(_darkMode);
 
     private void RefreshTabIcons()
     {
         for (int i = 0; i < _tabIconKinds.Count; i++)
         {
             bool selected = i == _tabs.SelectedIndex;
-            Bitmap image = AurorixIcons.CreateBitmap(_tabIconKinds[i], 16, GetIconForeground(selected), selected);
+            Bitmap image = AurorixIcons.CreateBitmap(_tabIconKinds[i], 20, GetIconForeground(selected), selected);
             _imageListBitmaps.Add(image);
             _tabImages.Images[i] = image;
         }
@@ -337,26 +412,20 @@ public sealed partial class MainForm : Form
     {
         RefreshTabIcons();
 
-        for (int i = 0; i < _buttonIconKinds.Count; i++)
+        foreach (var (button, iconInfo) in _buttonIconControls)
         {
-            Bitmap image = AurorixIcons.CreateBitmap(_buttonIconKinds[i], 20, GetIconForeground());
+            bool selected = _activeButtonIcons.Contains(button) || button.Focused;
+            Bitmap image = AurorixIcons.CreateBitmap(
+                iconInfo.Icon,
+                iconInfo.Size,
+                selected ? AurorixThemeColors.SelectedIcon : GetIconForeground(),
+                filled: selected);
             _imageListBitmaps.Add(image);
-            _buttonImages.Images[i] = image;
-        }
-
-        for (int i = 0; i < _compactButtonIconKinds.Count; i++)
-        {
-            Bitmap image = AurorixIcons.CreateBitmap(_compactButtonIconKinds[i], 16, GetIconForeground());
-            _imageListBitmaps.Add(image);
-            _compactButtonImages.Images[i] = image;
+            iconInfo.Images.Images[iconInfo.Index] = image;
         }
 
         foreach ((ToolStripItem item, AurorixIcon icon) in _toolbarIconKinds)
-        {
-            Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
-            _toolbarBitmaps.Add(image);
-            item.Image = image;
-        }
+            RefreshToolbarIcon(item, _hoveredToolbarItems.Contains(item));
     }
 
     /// <summary>
@@ -410,8 +479,8 @@ public sealed partial class MainForm : Form
         Color inputBack = _darkMode ? Color.FromArgb(26, 26, 30) : SystemColors.Window;
         Color previewBack = _darkMode ? Color.FromArgb(10, 10, 11) : Color.WhiteSmoke;
         Color headerBack = _darkMode ? Color.FromArgb(34, 34, 39) : SystemColors.Control;
-        Color selectedBack = _darkMode ? Color.FromArgb(34, 79, 116) : SystemColors.Highlight;
-        Color selectedFore = _darkMode ? Color.White : SystemColors.HighlightText;
+        Color selectedBack = AurorixThemeColors.SelectedSurface(_darkMode);
+        Color selectedFore = AurorixThemeColors.SelectedSurfaceForeground(_darkMode);
         Color gridLine = _darkMode ? Color.FromArgb(50, 50, 56) : SystemColors.ControlDark;
 
         BackColor = back;
@@ -509,15 +578,22 @@ public sealed partial class MainForm : Form
                     // task-focused instead of turning every action into a large visual tile.
                     button.FlatStyle = FlatStyle.Flat;
                     button.FlatAppearance.BorderSize = 1;
-                    button.FlatAppearance.BorderColor = darkMode
-                        ? Color.FromArgb(58, 58, 64)
-                        : Color.FromArgb(194, 199, 205);
-                    button.FlatAppearance.MouseOverBackColor = darkMode
-                        ? Color.FromArgb(38, 38, 44)
-                        : Color.FromArgb(232, 237, 243);
-                    button.FlatAppearance.MouseDownBackColor = darkMode
-                        ? Color.FromArgb(55, 55, 62)
-                        : Color.FromArgb(216, 226, 237);
+                    bool primarySave = button.Name == "SaveDatabaseChanges";
+                    button.FlatAppearance.BorderColor = primarySave
+                        ? AurorixThemeColors.Xbox360Green
+                        : darkMode ? Color.FromArgb(58, 58, 64) : Color.FromArgb(194, 199, 205);
+                    button.FlatAppearance.MouseOverBackColor = primarySave
+                        ? (darkMode ? Color.FromArgb(58, 92, 35) : Color.FromArgb(213, 235, 190))
+                        : (darkMode ? Color.FromArgb(38, 38, 44) : Color.FromArgb(232, 237, 243));
+                    button.FlatAppearance.MouseDownBackColor = primarySave
+                        ? (darkMode ? Color.FromArgb(40, 68, 23) : Color.FromArgb(196, 226, 160))
+                        : (darkMode ? Color.FromArgb(55, 55, 62) : Color.FromArgb(216, 226, 237));
+                    if (primarySave)
+                    {
+                        button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
+                        button.ForeColor = darkMode ? Color.White : Color.FromArgb(22, 38, 14);
+                        button.FlatAppearance.BorderSize = 2;
+                    }
                     break;
                 case Label:
                     control.ForeColor = fore;
@@ -558,8 +634,8 @@ public sealed partial class MainForm : Form
 
         Color back = _darkMode ? Color.FromArgb(26, 26, 30) : SystemColors.Window;
         Color fore = _darkMode ? Color.Gainsboro : SystemColors.WindowText;
-        Color selectedBack = _darkMode ? Color.FromArgb(34, 79, 116) : SystemColors.Highlight;
-        Color selectedFore = _darkMode ? Color.White : SystemColors.HighlightText;
+        Color selectedBack = AurorixThemeColors.SelectedSurface(_darkMode);
+        Color selectedFore = AurorixThemeColors.SelectedSurfaceForeground(_darkMode);
 
         bool isSelected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
         using (var brush = new SolidBrush(isSelected ? selectedBack : back))
@@ -608,8 +684,8 @@ public sealed partial class MainForm : Form
             // that caused the dark-mode bug in the first place. Painting everything ourselves,
             // always, means there's only ever one code path to get right.
             Color back = DarkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
-            Color selectedBack = DarkMode ? Color.FromArgb(34, 57, 80) : SystemColors.ControlLightLight;
-            Color fore = DarkMode ? Color.Gainsboro : SystemColors.ControlText;
+            Color selectedBack = AurorixThemeColors.SelectedSurface(DarkMode);
+            Color fore = AurorixThemeColors.DefaultIcon(DarkMode);
 
             var g = e.Graphics;
             // Clearing the WHOLE control every paint (not just the tab rectangles) is what
@@ -641,9 +717,7 @@ public sealed partial class MainForm : Form
 
                 if (selected)
                 {
-                    Color accentColor = DarkMode
-                        ? Color.FromArgb(76, 150, 210)
-                        : Color.FromArgb(45, 112, 178);
+                    Color accentColor = AurorixThemeColors.Xbox360Green;
                     using var accent = new Pen(accentColor, 2f);
                     g.DrawLine(accent, tabBounds.Left + 1, tabBounds.Bottom - 2, tabBounds.Right - 2, tabBounds.Bottom - 2);
                 }
@@ -674,7 +748,7 @@ public sealed partial class MainForm : Form
         private static readonly Color Back = Color.FromArgb(16, 16, 18);
         private static readonly Color BackLight = Color.FromArgb(28, 28, 32);
         private static readonly Color Border = Color.FromArgb(60, 60, 66);
-        private static readonly Color Selected = Color.FromArgb(34, 57, 80);
+        private static readonly Color Selected = AurorixThemeColors.SelectedSurface(darkMode: true);
 
         public override Color ToolStripDropDownBackground => Back;
         public override Color ImageMarginGradientBegin => Back;
