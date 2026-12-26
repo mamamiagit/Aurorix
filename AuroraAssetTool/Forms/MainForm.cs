@@ -157,6 +157,10 @@ public sealed partial class MainForm : Form
 
     private void ApplyDesktopMetrics(Control.ControlCollection controls)
     {
+        const int inputHeight = 30;
+        const int buttonHeight = 32;
+        var inputMargin = new Padding(3, 2, 3, 2);
+
         foreach (Control control in controls)
         {
             if (control is TabPage page)
@@ -174,14 +178,35 @@ public sealed partial class MainForm : Form
             if (control is FlowLayoutPanel row && row.Parent is TableLayoutPanel && row.AutoSize)
                 row.Margin = new Padding(0, 0, 0, 8);
 
-            if (control is Button button && !button.Name.StartsWith("CoverThumbnail_", StringComparison.Ordinal))
+            // Keep editable controls on one shared baseline across tabs. Width remains
+            // workflow-specific, while height and surrounding spacing stay consistent.
+            switch (control)
             {
-                Size preferred = button.GetPreferredSize(Size.Empty);
-                int width = Math.Max(button.Width, preferred.Width);
-                button.AutoSize = false;
-                button.Size = new Size(width, 32);
-                button.MinimumSize = new Size(button.MinimumSize.Width, 32);
-                button.Margin = new Padding(3, 2, 3, 2);
+                case TextBox textBox when !textBox.Multiline:
+                    textBox.AutoSize = false;
+                    textBox.Height = inputHeight;
+                    textBox.Margin = inputMargin;
+                    break;
+                case ComboBox combo:
+                    combo.Height = inputHeight;
+                    combo.Margin = inputMargin;
+                    break;
+                case NumericUpDown numeric:
+                    numeric.Height = inputHeight;
+                    numeric.Margin = inputMargin;
+                    break;
+                case DateTimePicker datePicker:
+                    datePicker.Height = inputHeight;
+                    datePicker.Margin = inputMargin;
+                    break;
+                case Button button when !button.Name.StartsWith("CoverThumbnail_", StringComparison.Ordinal):
+                    Size preferred = button.GetPreferredSize(Size.Empty);
+                    int width = Math.Max(button.Width, preferred.Width);
+                    button.AutoSize = false;
+                    button.Size = new Size(width, buttonHeight);
+                    button.MinimumSize = new Size(button.MinimumSize.Width, buttonHeight);
+                    button.Margin = inputMargin;
+                    break;
             }
 
             if (control.HasChildren)
