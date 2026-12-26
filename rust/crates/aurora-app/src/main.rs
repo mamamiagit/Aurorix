@@ -2527,4 +2527,32 @@ mod save_copy_safety_tests {
         assert_eq!(std::fs::read(&backups[0]).unwrap(), b"original destination");
     }
 
+    #[test]
+    fn destination_becoming_read_only_during_staging_is_not_overwritten() {
+        let root = TestDirectory::new();
+        let destination = root.path().join("destination.asset");
+        std::fs::write(&destination, b"original destination").unwrap();
+        let original_permissions = std::fs::metadata(&destination).unwrap().permissions();
+
+        let result = atomic_save_asset_copy(None, &destination, |file| {
+            let mut read_only = std::fs::metadata(&destination)
+                .map_err(|error| error.to_string())?
+                .permissions();
+            read_only.set_readonly(true);
+            std::fs::set_permissions(&destination, read_only)
+                .map_err(|error| error.to_string())?;
+            file.write_all(b"new asset bytes")
+                .map_err(|error| error.to_string())
+        });
+
+        std::fs::set_permissions(&destination, original_permissions).unwrap();
+
+        let error = result.unwrap_err();
+        assert!(error.contains("read-only while the copy was staged"));
+        assert_eq!(
+            std::fs::read(&destination).unwrap(),
+            b"original destination"
+        );
+    }
+
 }
