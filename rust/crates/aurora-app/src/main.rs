@@ -5,6 +5,8 @@ use aurora_core::{
     AssetFile, Compression,
 };
 use eframe::egui;
+mod game_data_ui;
+use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -81,6 +83,9 @@ where
 #[derive(Default)]
 struct AuroraApp {
     active_tab: AppTab,
+    game_data_path: String,
+    game_data_status: String,
+    game_data_entries: Vec<aurora_core::game_data::GameDataEntry>,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
     asset_dirty: bool,
@@ -145,6 +150,72 @@ impl Drop for AuroraApp {
 }
 
 impl AuroraApp {
+    fn new() -> Self {
+        let mut app = Self::default();
+        if let Some(settings_file) = game_data_ui::default_settings_file() {
+            if let Some(path) = game_data_ui::load_last_valid_game_data_path(&settings_file) {
+                app.set_game_data_path(path);
+            }
+        }
+        app
+    }
+
+    fn persist_game_data_path(path: &Path) -> Result<(), String> {
+        let Some(settings_file) = game_data_ui::default_settings_file() else {
+            return Ok(());
+        };
+        game_data_ui::save_game_data_path(&settings_file, path)
+    }
+
+    fn set_game_data_path(&mut self, path: PathBuf) {
+        match inspect_game_data_folder(&path) {
+            Ok(folder) => {
+                self.game_data_path = path.display().to_string();
+                self.game_data_entries = folder.entries;
+                self.game_data_status = match folder.state {
+                    GameDataFolderState::Empty => "Selected folder is empty.".into(),
+                    GameDataFolderState::NoRecognizedTitles => {
+                        "Folder is readable, but no TitleId_ContentId folders were found.".into()
+                    }
+                    GameDataFolderState::Ready => {
+                        format!("{} game(s) found.", self.game_data_entries.len())
+                    }
+                };
+                if !cfg!(test) {
+                    if let Err(error) = Self::persist_game_data_path(&path) {
+                        self.game_data_status =
+                            format!("{} Settings were not saved: {error}", self.game_data_status);
+                    }
+                }
+            }
+            Err(error) => {
+                self.game_data_path = path.display().to_string();
+                self.game_data_entries.clear();
+                self.game_data_status = error;
+            }
+        }
+    }
+
+    fn rescan_game_data(&mut self) {
+        if self.game_data_path.trim().is_empty() {
+            self.game_data_status = "Select a GameData folder first.".into();
+            return;
+        }
+        self.set_game_data_path(PathBuf::from(self.game_data_path.trim()));
+    }
+
+    fn discover_game_data(&mut self) {
+        let roots = game_data_ui::system_search_roots();
+        match game_data_ui::discover_game_data_in_roots(&roots) {
+            Some(path) => self.set_game_data_path(path),
+            None => {
+                self.game_data_status =
+                    "No Aurora GameData folder found on available drives. Select it manually."
+                        .into();
+            }
+        }
+    }
+
     fn clear_metadata_preview(&mut self) {
         self.metadata_preview.clear();
     }
@@ -703,6 +774,29 @@ impl eframe::App for AuroraApp {
                 ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
                 ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
             });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("GameData:");
+                ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0));
+                if ui.button("Browse…").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.set_game_data_path(path);
+                    }
+                }
+                if ui.button("Auto-detect USB").clicked() {
+                    self.discover_game_data();
+                }
+                if ui.button("Scan").clicked() {
+                    self.rescan_game_data();
+                }
+            });
+            ui.label(&self.game_data_status);
+            if !self.game_data_entries.is_empty() {
+                ui.label(format!(
+                    "{} unique Title ID(s) discovered.",
+                    self.game_data_entries.len()
+                ));
+            }
         });
 
         match self.active_tab {
@@ -1174,8 +1268,65 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Aurora Asset Tool",
         eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::<AuroraApp>::default())),
+        Box::new(|_cc| Ok(Box::new(AuroraApp::new()))),
     )
+}
+
+#[cfg(test)]
+mod game_data_app_tests {
+    use super::AuroraApp;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn test_directory() -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "aurorix-gamedata-app-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn selecting_and_rescanning_a_folder_updates_the_visible_game_state() {
+        let root = test_directory();
+        let mut app = AuroraApp::default();
+
+        app.set_game_data_path(root.clone());
+        assert_eq!(app.game_data_status, "Selected folder is empty.");
+
+        fs::create_dir(root.join("4D5307E6_00000001")).unwrap();
+        app.rescan_game_data();
+
+        assert_eq!(app.game_data_entries.len(), 1);
+        assert_eq!(app.game_data_entries[0].title_id, "4D5307E6");
+        assert_eq!(app.game_data_status, "1 game(s) found.");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_selection_clears_stale_game_entries_and_reports_the_path() {
+        let root = test_directory();
+        fs::create_dir(root.join("4D5307E6_00000001")).unwrap();
+        let mut app = AuroraApp::default();
+
+        app.set_game_data_path(root.clone());
+        assert_eq!(app.game_data_entries.len(), 1);
+
+        app.set_game_data_path(root.join("removed"));
+        assert!(app.game_data_status.contains("missing or inaccessible"));
+        assert!(app.game_data_entries.is_empty());
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]
