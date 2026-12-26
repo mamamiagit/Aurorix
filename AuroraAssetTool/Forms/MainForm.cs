@@ -33,12 +33,10 @@ public sealed partial class MainForm : Form
 
     // Top-level menu / tab tracking
     private readonly ThemedTabControl _tabs = new();
-    private readonly ImageList _tabImages = new() { ImageSize = new Size(20, 20), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _buttonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly List<Bitmap> _imageListBitmaps = new();
     private readonly List<Bitmap> _toolbarBitmaps = new();
-    private readonly List<AurorixIcon> _tabIconKinds = new();
     private readonly Dictionary<Button, (AurorixIcon Icon, ImageList Images, int Index, int Size)> _buttonIconControls = new();
     private readonly HashSet<Button> _activeButtonIcons = new();
     private readonly HashSet<ToolStripItem> _hoveredToolbarItems = new();
@@ -90,7 +88,6 @@ public sealed partial class MainForm : Form
         // Windows visual styles and ignores BackColor entirely. Turning theming off for just
         // this control is what actually lets BackColor govern that leftover area.
         _tabs.HandleCreated += (_, _) => NativeMethods.SetWindowTheme(_tabs.Handle, "", "");
-        _tabs.ImageList = _tabImages;
         AddTab(BuildBoxartTab(), AurorixIcon.CoverArt);
         AddTab(BuildBackgroundTab(), AurorixIcon.Preview);
         AddTab(BuildIconBannerTab(), AurorixIcon.GameLibrary);
@@ -260,12 +257,9 @@ public sealed partial class MainForm : Form
 
     private void AddTab(TabPage page, AurorixIcon icon)
     {
-        int imageIndex = _tabIconKinds.Count;
-        _tabIconKinds.Add(icon);
-        Bitmap image = AurorixIcons.CreateBitmap(icon, 20, GetIconForeground());
-        _imageListBitmaps.Add(image);
-        _tabImages.Images.Add(image);
-        page.ImageIndex = imageIndex;
+        // The custom tab renderer reads this tag and paints the icon for the current
+        // selection/theme directly. It avoids stale ImageList copies after rapid tab changes.
+        page.Tag = icon;
         _tabs.TabPages.Add(page);
     }
 
@@ -419,16 +413,7 @@ public sealed partial class MainForm : Form
         ? AurorixThemeColors.SelectedIcon
         : AurorixThemeColors.DefaultIcon(_darkMode);
 
-    private void RefreshTabIcons()
-    {
-        for (int i = 0; i < _tabIconKinds.Count; i++)
-        {
-            bool selected = i == _tabs.SelectedIndex;
-            Bitmap image = AurorixIcons.CreateBitmap(_tabIconKinds[i], 20, GetIconForeground(selected), selected);
-            _imageListBitmaps.Add(image);
-            _tabImages.Images[i] = image;
-        }
-    }
+    private void RefreshTabIcons() => _tabs.Invalidate();
 
     private void RefreshIconImages()
     {
@@ -723,8 +708,26 @@ public sealed partial class MainForm : Form
                     g.FillRectangle(brush, tabBounds);
 
                 Rectangle textBounds = tabBounds;
-                if (ImageList is not null && TabPages[i].ImageIndex >= 0 &&
-                    TabPages[i].ImageIndex < ImageList.Images.Count)
+                if (TabPages[i].Tag is AurorixIcon tabIcon)
+                {
+                    const int imageSize = 20;
+                    int imageX = tabBounds.Left + 7;
+                    int imageY = tabBounds.Top + (tabBounds.Height - imageSize) / 2;
+                    Color iconColor = selected
+                        ? AurorixThemeColors.SelectedIcon
+                        : AurorixThemeColors.DefaultIcon(DarkMode);
+                    using Bitmap iconImage = AurorixIcons.CreateBitmap(
+                        tabIcon, imageSize, iconColor, filled: selected);
+                    g.DrawImageUnscaled(iconImage, imageX, imageY);
+
+                    textBounds = new Rectangle(
+                        tabBounds.Left + imageSize + 10,
+                        tabBounds.Top,
+                        Math.Max(0, tabBounds.Width - imageSize - 12),
+                        tabBounds.Height);
+                }
+                else if (ImageList is not null && TabPages[i].ImageIndex >= 0 &&
+                         TabPages[i].ImageIndex < ImageList.Images.Count)
                 {
                     int imageSize = ImageList.ImageSize.Width;
                     int imageX = tabBounds.Left + 7;
@@ -821,7 +824,6 @@ public sealed partial class MainForm : Form
             _x360Db.Dispose();
             _originalXbox.Dispose();
             _tooltips.Dispose();
-            _tabImages.Dispose();
             _buttonImages.Dispose();
             _compactButtonImages.Dispose();
             foreach (Bitmap image in _imageListBitmaps)
