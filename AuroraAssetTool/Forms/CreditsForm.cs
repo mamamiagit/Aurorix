@@ -65,9 +65,10 @@ internal sealed class CreditsForm : Form
                 "Project license\r\n" +
                 "Aurorix is distributed under the MIT License. See LICENSE in the repository.\r\n\r\n" +
                 "Third-party components\r\n" +
-                "FluentIcons.WinForms 2.1.348-preview\r\n" +
-                "Microsoft Fluent System Icons\r\n" +
-                "Both are covered by the MIT notices in THIRD-PARTY-NOTICES.md.\r\n\r\n" +
+                "FluentIcons.WinForms 2.1.348-preview and Microsoft Fluent System Icons\r\n" +
+                "SkiaSharp 4.159.0\r\n" +
+                "Microsoft.Data.Sqlite 11.0.1\r\n" +
+                "The MIT-licensed dependencies are listed in THIRD-PARTY-NOTICES.md.\r\n\r\n" +
                 "GitHub toolbar mark\r\n" +
                 "The monochrome GitHub link mark is sourced from Simple Icons and is distributed under CC0 1.0. " +
                 "It is used only to open the Aurorix repository. GitHub retains its trademarks and brand rights.",
