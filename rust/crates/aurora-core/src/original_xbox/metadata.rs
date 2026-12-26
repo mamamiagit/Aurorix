@@ -182,8 +182,8 @@ pub fn merge_metadata(
         }
     }
     if let Some(info) = fallback {
-        let actual = normalize_title_id(&info.title_id)
-            .map_err(|_| OriginalXboxError::InvalidTitleId)?;
+        let actual =
+            normalize_title_id(&info.title_id).map_err(|_| OriginalXboxError::InvalidTitleId)?;
         if actual != requested {
             return Err(OriginalXboxError::InvalidData {
                 file: "x360db",
@@ -285,7 +285,10 @@ mod tests {
         let merged = merge_metadata("5345080B", Some(&original()), Some(&fallback)).unwrap();
 
         assert_eq!(merged.title_name.as_deref(), Some("Halo: Combat Evolved"));
-        assert_eq!(merged.description.as_deref(), Some("Original Xbox synopsis"));
+        assert_eq!(
+            merged.description.as_deref(),
+            Some("Original Xbox synopsis")
+        );
         assert_eq!(merged.publisher.as_deref(), Some("Microsoft"));
         assert_eq!(merged.developer.as_deref(), Some("Bungie"));
     }
