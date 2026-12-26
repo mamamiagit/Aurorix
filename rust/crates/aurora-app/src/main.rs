@@ -592,11 +592,7 @@ impl AuroraApp {
             return;
         };
         self.preview = self.asset.as_ref().and_then(|asset| {
-            asset
-                .preview_image(slot_index)
-                .ok()
-                .flatten()
-                .map(|image| {
+            asset.preview_image(slot_index).ok().flatten().map(|image| {
                     let size = [image.width() as usize, image.height() as usize];
                     let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
                     ctx.load_texture(
@@ -951,7 +947,9 @@ impl AuroraApp {
                 .map(|bytes| {
                     OnlineResult::Artwork(
                         bytes,
-                        ArtworkSlot::Icon.asset_index().expect("Icon has a valid asset index"),
+                        ArtworkSlot::Icon
+                            .asset_index()
+                            .expect("Icon has a valid asset index"),
                         asset_generation,
                         id.clone(),
                         None,
