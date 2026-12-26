@@ -3,6 +3,38 @@ using System.Windows.Forms;
 
 namespace AuroraAssetTool.Forms;
 
+public static class AurorixThemeColors
+{
+    public static readonly Color Xbox360Green = Color.FromArgb(141, 198, 63);
+
+    public static Color DefaultIcon(bool darkMode) => darkMode ? Color.White : Color.Black;
+    public static Color SelectedIcon => Xbox360Green;
+    public static Color SelectedSurface(bool darkMode) => darkMode
+        ? Color.FromArgb(43, 68, 32)
+        : Color.FromArgb(226, 240, 211);
+    public static Color SelectedSurfaceForeground(bool darkMode) => darkMode
+        ? Color.White
+        : Color.FromArgb(22, 38, 14);
+}
+
+public static class ArtworkPreviewLayout
+{
+    public static RectangleF CalculateContainBounds(Size imageSize, Rectangle bounds)
+    {
+        if (imageSize.Width <= 0 || imageSize.Height <= 0 || bounds.Width <= 0 || bounds.Height <= 0)
+            return RectangleF.Empty;
+
+        float scale = Math.Min(bounds.Width / (float)imageSize.Width, bounds.Height / (float)imageSize.Height);
+        float width = imageSize.Width * scale;
+        float height = imageSize.Height * scale;
+        return new RectangleF(
+            bounds.Left + (bounds.Width - width) / 2f,
+            bounds.Top + (bounds.Height - height) / 2f,
+            width,
+            height);
+    }
+}
+
 /// <summary>ComboBox base with a manually painted dark drop-down button.</summary>
 internal class ThemedComboBox : ComboBox
 {
@@ -64,8 +96,8 @@ internal class ThemedComboBox : ComboBox
         int width = GetArrowWidth();
         var bounds = new Rectangle(Width - width, 1, width - 1, Math.Max(1, Height - 2));
         Color fill = _arrowPressed
-            ? Color.FromArgb(43, 65, 85)
-            : _arrowHovered ? Color.FromArgb(36, 50, 64) : BackColor;
+            ? Color.FromArgb(43, 68, 32)
+            : _arrowHovered ? Color.FromArgb(32, 52, 25) : BackColor;
         Color arrow = Enabled ? ForeColor : Color.FromArgb(105, 105, 110);
 
         using Graphics graphics = Graphics.FromHwnd(Handle);
@@ -100,15 +132,38 @@ internal sealed class ThemedPreviewBox : PictureBox
     public ThemedPreviewBox()
     {
         BorderStyle = BorderStyle.None;
+        SizeMode = PictureBoxSizeMode.Zoom;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer, true);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
+        e.Graphics.Clear(BackColor);
+
+        if (Image is not null)
+        {
+            RectangleF destination = ArtworkPreviewLayout.CalculateContainBounds(Image.Size, ClientRectangle);
+            if (!destination.IsEmpty)
+            {
+                var oldInterpolation = e.Graphics.InterpolationMode;
+                var oldPixelOffset = e.Graphics.PixelOffsetMode;
+                try
+                {
+                    e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    e.Graphics.DrawImage(Image, destination);
+                }
+                finally
+                {
+                    e.Graphics.InterpolationMode = oldInterpolation;
+                    e.Graphics.PixelOffsetMode = oldPixelOffset;
+                }
+            }
+        }
+
         Color border = IsSelected
-            ? (DarkMode ? Color.FromArgb(105, 165, 225) : Color.FromArgb(42, 105, 170))
+            ? AurorixThemeColors.Xbox360Green
             : (DarkMode ? Color.FromArgb(58, 58, 64) : SystemColors.ControlDark);
         using var pen = new Pen(border, IsSelected ? 2f : 1f);
         Rectangle bounds = ClientRectangle;
