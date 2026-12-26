@@ -2482,4 +2482,32 @@ mod save_copy_safety_tests {
         assert_eq!(std::fs::read(source).unwrap(), b"source remains");
         assert!(!destination.exists());
     }
+    #[test]
+    fn destination_changed_during_staging_is_preserved_and_original_snapshot_is_retained() {
+        let root = TestDirectory::new();
+        let destination = root.path().join("destination.asset");
+        std::fs::write(&destination, b"original destination").unwrap();
+
+        let result = atomic_save_asset_copy(None, &destination, |file| {
+            std::fs::write(&destination, b"concurrent destination change")
+                .map_err(|error| error.to_string())?;
+            file.write_all(b"new asset bytes")
+                .map_err(|error| error.to_string())
+        });
+
+        let error = result.unwrap_err();
+        assert!(error.contains("destination changed while the copy was staged"));
+        assert_eq!(
+            std::fs::read(&destination).unwrap(),
+            b"concurrent destination change"
+        );
+        let backups = std::fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
+            .collect::<Vec<_>>();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(&backups[0]).unwrap(), b"original destination");
+    }
+
 }
