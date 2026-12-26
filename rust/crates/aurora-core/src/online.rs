@@ -7,6 +7,7 @@ const MAX_METADATA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_ARTWORK_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
+#[cfg(test)]
 fn read_limited<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(max_bytes.min(64 * 1024));
     reader
@@ -839,10 +840,7 @@ impl XboxUnityClient {
 
     /// Reads the Internet Archive directory and returns matching cover variants.
     pub fn get_archive_covers(&self, title_id: &str) -> Result<Vec<CoverInfo>> {
-        self.get_archive_covers_with_cancel(
-            title_id,
-            &crate::http_policy::CancellationFlag::new(),
-        )
+        self.get_archive_covers_with_cancel(title_id, &crate::http_policy::CancellationFlag::new())
     }
 
     pub fn get_archive_covers_with_cancel(
@@ -886,11 +884,7 @@ impl XboxUnityClient {
 
     /// Downloads a selected XboxUnity or Internet Archive cover image.
     pub fn download_cover(&self, cover: &CoverInfo, size: &str) -> Result<Vec<u8>> {
-        self.download_cover_with_cancel(
-            cover,
-            size,
-            &crate::http_policy::CancellationFlag::new(),
-        )
+        self.download_cover_with_cancel(cover, size, &crate::http_policy::CancellationFlag::new())
     }
 
     pub fn download_cover_with_cancel(
