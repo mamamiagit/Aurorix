@@ -511,7 +511,7 @@ impl ContentDatabase {
                     continue;
                 };
                 let sql = format!(
-                    "SELECT rowid, CAST({} AS TEXT) FROM {} WHERE \"TitleId\"=?1",
+                    "SELECT rowid, CAST({} AS TEXT) FROM {} WHERE \"TitleId\"=?1 ORDER BY rowid",
                     quote_identifier(field),
                     quote_identifier(table)
                 );
