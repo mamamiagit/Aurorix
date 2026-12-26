@@ -1199,6 +1199,11 @@ impl AuroraApp {
     }
 
     fn render_ui(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        {
+            self.ui_test_rects.clear();
+            self.ui_test_enabled.clear();
+        }
         self.poll_online(ctx);
         self.poll_game_data_name_results(ctx);
         self.poll_multi_install_artwork();
@@ -1217,7 +1222,7 @@ impl AuroraApp {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 let game_data_label = ui.label("GameData:");
-                ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0).labelled_by(game_data_label.id));
+                ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0)).labelled_by(game_data_label.id);
                 if ui.button("Browse…").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         self.set_game_data_path(path);
@@ -1434,7 +1439,7 @@ impl AuroraApp {
             });
             ui.horizontal(|ui| {
                 let client_secret_label = ui.label("Client Secret");
-                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true).labelled_by(client_secret_label.id));
+                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true)).labelled_by(client_secret_label.id);
                 if ui.button("Search IGDB").clicked() {
                     self.start_igdb_search();
                 }
