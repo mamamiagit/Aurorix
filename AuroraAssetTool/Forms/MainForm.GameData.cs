@@ -33,7 +33,7 @@ public sealed partial class MainForm
         row.Controls.Add(browseGameData);
 
         _detectGameDataButton.Text = "Auto-detect (USB)";
-        SetCompactButtonIcon(_detectGameDataButton, AurorixIcon.Search);
+        SetCompactButtonIcon(_detectGameDataButton, AurorixIcon.UsbDrive);
         _detectGameDataButton.AutoSize = true;
         _detectGameDataButton.Margin = new Padding(4, 1, 0, 1);
         _detectGameDataButton.Click += async (_, _) => await DetectGameDataFolderAsync();
