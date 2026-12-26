@@ -10,7 +10,7 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Boxart/Cover tab
-    private readonly PictureBox _coverPreview = new();
+    private readonly ThemedPreviewBox _coverPreview = new();
     private readonly Label _coverStatusLabel = new();
     private AssetFile? _loadedCoverFile;
     private string? _loadedCoverPath;
@@ -32,7 +32,6 @@ public sealed partial class MainForm
         loadRow.Controls.Add(loadButton);
         layout.Controls.Add(loadRow, 0, 0);
 
-        _coverPreview.BorderStyle = BorderStyle.FixedSingle;
         _coverPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _coverPreview.Dock = DockStyle.Fill;
         _coverPreview.BackColor = Color.WhiteSmoke;
