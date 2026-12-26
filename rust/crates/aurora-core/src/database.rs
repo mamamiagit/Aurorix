@@ -402,6 +402,7 @@ impl ContentDatabase {
         original: &DatabasePage,
         current: &DatabasePage,
     ) -> Result<usize> {
+        self.last_recovery_backup = None;
         validate_identifier(table)?;
         if table_uses_without_rowid(&self.connection, table)? {
             return Err(AssetError::Database(format!(
@@ -754,6 +755,7 @@ impl ContentDatabase {
         previews: &[MetadataBatchPreview],
         cancelled: &AtomicBool,
     ) -> Vec<MetadataBatchApplyResult> {
+        self.last_recovery_backup = None;
         let mut results = Vec::with_capacity(previews.len());
         let mut backup_created = false;
         let mut backup_error = None;
@@ -835,6 +837,9 @@ impl ContentDatabase {
         changes: &[MetadataChange],
         create_backup: bool,
     ) -> Result<usize> {
+        if create_backup {
+            self.last_recovery_backup = None;
+        }
         let title_id = parse_title_id(title_id_hex)?;
         if changes.is_empty() {
             return Ok(0);
@@ -956,6 +961,7 @@ impl ContentDatabase {
     }
 
     pub fn apply_metadata(&mut self, title_id_hex: &str, metadata: &GameMetadata) -> Result<usize> {
+        self.last_recovery_backup = None;
         let title_id = parse_title_id(title_id_hex)?;
         self.create_recovery_backup()?;
         let tx = self.connection.transaction().map_err(db_error)?;
