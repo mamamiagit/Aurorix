@@ -2048,15 +2048,20 @@ impl AuroraApp {
         }
     }
 
-    fn database_ui(&mut self, _ctx: &egui::Context) {
-        egui::CentralPanel::default().show(_ctx, |ui| {
+    fn database_ui(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Open content.db").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().add_filter("SQLite database", &["db", "sqlite", "sqlite3"]).pick_file() { self.open_database(path); }
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
+                        .pick_file()
+                    {
+                        self.open_database(path, ctx);
+                    }
                 }
                 if ui
                     .add_enabled(
-                        self.database.is_some() && !self.table_has_unsaved_edits(),
+                        self.database.is_some(),
                         egui::Button::new("Restore from backup..."),
                     )
                     .clicked()
@@ -2066,18 +2071,24 @@ impl AuroraApp {
                         .pick_file();
                 }
                 if !self.table_names.is_empty() {
-                    let previous = self.selected_table.clone();
-                    egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
-                        for table in &self.table_names { ui.selectable_value(&mut self.selected_table, table.clone(), table); }
-                    });
-                    if previous != self.selected_table {
-                        if self.table_has_unsaved_edits() {
-                            self.selected_table = previous;
-                            self.db_status = "Save the current table edits before selecting another table. Your edits were kept.".into();
-                        } else {
-                            self.table_offset = 0;
-                            self.refresh_database_page();
-                        }
+                    let mut requested_table = self.selected_table.clone();
+                    egui::ComboBox::from_id_salt("database-table")
+                        .selected_text(&self.selected_table)
+                        .show_ui(ui, |ui| {
+                            for table in &self.table_names {
+                                ui.selectable_value(
+                                    &mut requested_table,
+                                    table.clone(),
+                                    table,
+                                );
+                            }
+                        });
+                    if requested_table != self.selected_table
+                        && self.resolve_database_table_edits("changing tables")
+                    {
+                        self.selected_table = requested_table;
+                        self.table_offset = 0;
+                        self.refresh_database_page();
                     }
                 }
             });
@@ -2085,22 +2096,34 @@ impl AuroraApp {
             let page_total = self.table_page.as_ref().map(|page| page.total_rows).unwrap_or(0);
             let page_len = self.table_page.as_ref().map(|page| page.rows.len()).unwrap_or(0);
             let last_row = self.table_offset + page_len as u64;
-            let mut page_changed = false;
+            let mut requested_offset = None;
             if self.table_page.is_some() {
                 ui.horizontal(|ui| {
                     let first = if page_len == 0 { 0 } else { self.table_offset + 1 };
                     ui.label(format!("Rows {first}-{last_row} of {page_total}"));
-                    if ui.add_enabled(self.table_offset > 0 && !self.table_has_unsaved_edits(), egui::Button::new("Previous")).clicked() {
-                        self.table_offset = self.table_offset.saturating_sub(100);
-                        page_changed = true;
+                    if ui
+                        .add_enabled(
+                            self.table_offset > 0,
+                            egui::Button::new("Previous"),
+                        )
+                        .clicked()
+                    {
+                        requested_offset = Some(self.table_offset.saturating_sub(100));
                     }
-                    if ui.add_enabled(last_row < page_total && !self.table_has_unsaved_edits(), egui::Button::new("Next")).clicked() {
-                        self.table_offset = self.table_offset.saturating_add(100);
-                        page_changed = true;
+                    if ui
+                        .add_enabled(last_row < page_total, egui::Button::new("Next"))
+                        .clicked()
+                    {
+                        requested_offset = Some(self.table_offset.saturating_add(100));
                     }
                 });
             }
-            if page_changed { self.refresh_database_page(); }
+            if let Some(offset) = requested_offset {
+                if self.resolve_database_table_edits("changing database pages") {
+                    self.table_offset = offset;
+                    self.refresh_database_page();
+                }
+            }
             let has_unsaved_edits = self.table_has_unsaved_edits();
             let mut save_table_clicked = false;
             let mut discard_table_clicked = false;
@@ -2139,34 +2162,10 @@ impl AuroraApp {
                 });
             }
             if discard_table_clicked {
-                // Reset to the last loaded snapshot first so refresh_database_page does not
-                // mistake the intentional discard for another unsaved edit.
-                self.table_page = self.original_table_page.clone();
-                self.refresh_database_page();
-                self.db_status = "Unsaved table edits were discarded. The page was reloaded from the database.".into();
+                self.discard_database_table_edits();
             }
             if save_table_clicked {
-                if let (Some(original), Some(current), Some(path)) = (
-                    self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
-                ) {
-                    let backup_path = unique_database_backup_path(&path);
-                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
-                    match backup_result {
-                        Ok(()) => {
-                            let save_result = self.database.as_mut().expect("database is open")
-                                .save_changes(&self.selected_table, &original, &current);
-                            match save_result {
-                                Ok(count) => {
-                                    self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
-                                    self.original_table_page = self.table_page.clone();
-                                    self.refresh_database_page();
-                                }
-                                Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
-                            }
-                        }
-                        Err(error) => self.db_status = format!("Backup failed. No changes were saved: {error}"),
-                    }
-                }
+                self.save_database_table_edits();
             }
             ui.separator();
             ui.heading("Update game metadata");
@@ -2187,6 +2186,7 @@ impl AuroraApp {
                 if ui.button("Reload merged online metadata").clicked() {
                     self.metadata = merged.clone();
                     self.metadata_preview.clear();
+                    self.metadata_dirty = true;
                 }
             }
             ui.horizontal(|ui| { ui.label("Title"); metadata_changed |= ui.text_edit_singleline(self.metadata.title_name.get_or_insert_with(String::new)).changed(); });
@@ -2195,7 +2195,10 @@ impl AuroraApp {
             ui.horizontal(|ui| { ui.label("Release date"); metadata_changed |= ui.text_edit_singleline(self.metadata.release_date.get_or_insert_with(String::new)).changed(); });
             ui.label("Description");
             metadata_changed |= ui.text_edit_multiline(self.metadata.description.get_or_insert_with(String::new)).changed();
-            if metadata_changed { self.metadata_preview.clear(); }
+            if metadata_changed {
+                self.metadata_preview.clear();
+                self.metadata_dirty = true;
+            }
             if ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes")).clicked() {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
@@ -2219,6 +2222,7 @@ impl AuroraApp {
                                 Ok(count) => {
                                     self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
                                     self.metadata_preview.clear();
+                                    self.metadata_dirty = false;
                                     self.refresh_database_page();
                                 }
                                 Err(error) => self.db_status = format!("Database update failed. Backup remains at {}. {error}", backup_path.display()),
@@ -2256,14 +2260,14 @@ impl AuroraApp {
                 self.database_restore_pending = None;
             } else if restore {
                 self.database_restore_pending = None;
-                self.restore_database_backup(&backup_path);
+                self.restore_database_backup(&backup_path, ctx);
             }
         }
     }
 
-    fn restore_database_backup(&mut self, backup_path: &Path) {
-        if self.table_has_unsaved_edits() {
-            self.db_status = "Restore cancelled. Save or discard the current table edits first.".into();
+    fn restore_database_backup(&mut self, backup_path: &Path, ctx: &egui::Context) {
+        if !self.resolve_pending_changes(ctx, "restoring a database backup") {
+            self.db_status = "Restore cancelled. Your pending edits were kept.".into();
             return;
         }
         let result = self
