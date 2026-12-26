@@ -150,93 +150,6 @@ pub struct MetadataBatchApplyResult {
     pub message: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MetadataFieldSelection {
-    pub title_name: bool,
-    pub description: bool,
-    pub publisher: bool,
-    pub developer: bool,
-    pub release_date: bool,
-    pub live_rating: bool,
-    /// The current x360db metadata endpoint has no rater-count field. This remains selectable
-    /// for compatible future sources, but is ignored when no provider supplies a value.
-    pub live_raters: bool,
-}
-
-impl Default for MetadataFieldSelection {
-    fn default() -> Self {
-        Self::all()
-    }
-}
-
-impl MetadataFieldSelection {
-    pub const fn all() -> Self {
-        Self {
-            title_name: true,
-            description: true,
-            publisher: true,
-            developer: true,
-            release_date: true,
-            live_rating: true,
-            live_raters: true,
-        }
-    }
-
-    pub fn any(self) -> bool {
-        self.title_name
-            || self.description
-            || self.publisher
-            || self.developer
-            || self.release_date
-            || self.live_rating
-            || self.live_raters
-    }
-
-    fn includes(self, field: &str) -> bool {
-        match field {
-            "TitleName" => self.title_name,
-            "Description" => self.description,
-            "Publisher" => self.publisher,
-            "Developer" => self.developer,
-            "ReleaseDate" => self.release_date,
-            "LiveRating" => self.live_rating,
-            "LiveRaters" => self.live_raters,
-            _ => false,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct MetadataBatchItem {
-    pub title_id: String,
-    pub metadata: GameMetadata,
-    pub source: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct MetadataBatchPreview {
-    pub title_id: String,
-    pub current_title_name: Option<String>,
-    pub source: String,
-    pub changes: Vec<MetadataChange>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MetadataBatchApplyState {
-    Applied,
-    NoChanges,
-    Failed,
-    Cancelled,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MetadataBatchApplyResult {
-    pub title_id: String,
-    pub state: MetadataBatchApplyState,
-    pub updated_rows: usize,
-    pub message: String,
-}
-
 pub struct ContentDatabase {
     connection: Connection,
     path: PathBuf,
@@ -1293,10 +1206,6 @@ fn normalize_batch_title_id(value: &str) -> Result<String> {
     Ok(format!("{numeric:08X}"))
 }
 
-fn normalize_batch_title_id(value: &str) -> Result<String> {
-    let numeric = parse_title_id(value)?;
-    Ok(format!("{numeric:08X}"))
-}
 
 fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
     match field {
@@ -1524,31 +1433,6 @@ fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool
     )))
 }
 
-fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool> {
-    let mut statement = connection.prepare("PRAGMA table_list").map_err(db_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(4)? != 0,
-            ))
-        })
-        .map_err(db_error)?;
-    for row in rows {
-        let (schema, name, kind, without_rowid) = row.map_err(db_error)?;
-        if schema.eq_ignore_ascii_case("main")
-            && kind.eq_ignore_ascii_case("table")
-            && name.eq_ignore_ascii_case(table)
-        {
-            return Ok(without_rowid);
-        }
-    }
-    Err(AssetError::Database(format!(
-        "table '{table}' does not exist in the main database"
-    )))
-}
 
 fn validate_identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.contains('\0') {
