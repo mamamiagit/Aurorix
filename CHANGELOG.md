@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.4
+
+### Fixed
+- Apply the exact metadata values and database rows confirmed in the preview. Reject stale single-game and batch previews with optimistic concurrency checks instead of overwriting changes made after preview.
+- Make batch metadata updates atomic. If a row becomes stale or an update fails, roll back earlier changes in the same batch and preserve the original database values.
+- Detect SQLite `WITHOUT ROWID` tables using SQLite schema metadata and report them as unsupported instead of attempting an unsafe row update.
+- Validate Original Xbox synopsis workbook archives and decompressed worksheet XML, including ZIP entry counts and aggregate size limits, before parsing or caching.
+- Improve diagnostics for invalid Original Xbox metadata downloads and preserve previously validated cached workbook data when a refresh fails.
+- Report artwork import results accurately when no destination folder was saved, and distinguish zero, one, and multiple successful saves.
+
+### Improved
+- Return accurate row counts for confirmed metadata preview writes, including duplicate Title IDs and batch operations.
+- Expand regression coverage for stale metadata previews, transaction rollback, unsupported SQLite schemas, workbook limits, invalid provider responses, and artwork save status.
+
+### Build and testing
+- Compress the self-contained Windows executable. The measured CI artifact is approximately 58.5 MB, compared with approximately 132.5 MB for v0.9.3.
+- Document the published Windows asset as `Aurorix-win-x64.exe`.
+
 ## 0.9.3
 
 ### Fixed
