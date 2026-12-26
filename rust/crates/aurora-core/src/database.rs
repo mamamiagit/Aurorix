@@ -7,9 +7,14 @@ use rusqlite::{
 };
 use std::{
     collections::{BTreeSet, HashSet},
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    fs::{self, OpenOptions},
+    io,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+static DATABASE_COPY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn {
@@ -146,28 +151,122 @@ pub struct MetadataBatchApplyResult {
 
 pub struct ContentDatabase {
     connection: Connection,
+    path: PathBuf,
 }
 
 impl ContentDatabase {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         // Opening a missing content.db must fail instead of silently creating an empty database
         // at the selected path.
+        let path = path.as_ref();
+        let canonical_path = fs::canonicalize(path).map_err(|error| {
+            AssetError::Database(format!(
+                "could not resolve database path {}: {error}",
+                path.display()
+            ))
+        })?;
         let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(db_error)?;
         connection
             .busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            path: canonical_path,
+        })
     }
 
     /// Creates a consistent SQLite backup, including committed WAL contents.
+    ///
+    /// The destination is created exclusively. Existing backup files are never overwritten.
+    /// A failed backup is removed, and a completed backup must pass PRAGMA quick_check.
     pub fn backup_to(&self, path: impl AsRef<Path>) -> Result<()> {
-        let mut destination = Connection::open(path).map_err(db_error)?;
-        let backup =
-            rusqlite::backup::Backup::new(&self.connection, &mut destination).map_err(db_error)?;
-        backup
-            .run_to_completion(8, std::time::Duration::from_millis(100), None)
-            .map_err(db_error)
+        let path = path.as_ref();
+        if same_path(path, &self.path)? {
+            return Err(AssetError::Database(
+                "backup destination must not be the open source database".into(),
+            ));
+        }
+        backup_connection_to_path(&self.connection, path)
+    }
+
+    /// Creates a unique, verified recovery copy beside the currently open database.
+    pub fn create_recovery_backup(&self) -> Result<PathBuf> {
+        let path = unique_database_copy_path(&self.path, "backup")?;
+        self.backup_to(&path)?;
+        Ok(path)
+    }
+
+    /// Restores a validated backup into the open database using SQLite's online backup API.
+    /// A verified rollback snapshot of the current database is retained before replacement.
+    /// The source backup is read-only and is never modified.
+    pub fn restore_from_backup(&mut self, backup_path: impl AsRef<Path>) -> Result<PathBuf> {
+        let backup_path = backup_path.as_ref();
+        if same_path(backup_path, &self.path)? {
+            return Err(AssetError::Database(
+                "restore source must be a separate backup file".into(),
+            ));
+        }
+        validate_database_file(backup_path)?;
+
+        let rollback_path = self.create_recovery_backup()?;
+        let restored_temp = unique_database_copy_path(&self.path, "restore")?;
+        let restore_result = (|| -> Result<()> {
+            {
+                let source = Connection::open_with_flags(
+                    backup_path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .map_err(db_error)?;
+                source
+                    .busy_timeout(std::time::Duration::from_secs(5))
+                    .map_err(db_error)?;
+                backup_connection_to_path(&source, &restored_temp)?;
+            }
+            validate_database_file(&restored_temp)?;
+            {
+                let source = Connection::open_with_flags(
+                    &restored_temp,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .map_err(db_error)?;
+                let backup =
+                    rusqlite::backup::Backup::new(&source, &mut self.connection).map_err(db_error)?;
+                backup
+                    .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                    .map_err(db_error)?;
+            }
+            validate_connection(&self.connection)
+        })();
+
+        let _ = fs::remove_file(&restored_temp);
+        if let Err(restore_error) = restore_result {
+            let rollback_result = (|| -> Result<()> {
+                let rollback = Connection::open_with_flags(
+                    &rollback_path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .map_err(db_error)?;
+                let backup =
+                    rusqlite::backup::Backup::new(&rollback, &mut self.connection).map_err(db_error)?;
+                backup
+                    .run_to_completion(8, std::time::Duration::from_millis(100), None)
+                    .map_err(db_error)?;
+                validate_connection(&self.connection)
+            })();
+            return match rollback_result {
+                Ok(()) => Err(AssetError::Database(format!(
+                    "restore failed and the original database was recovered. Recovery copy retained at {}. Restore error: {restore_error}",
+                    rollback_path.display()
+                ))),
+                Err(rollback_error) => Err(AssetError::Database(format!(
+                    "restore failed and rollback also failed. Do not use the database until it is recovered. Original database recovery copy: {}. Restore error: {restore_error}. Rollback error: {rollback_error}",
+                    rollback_path.display()
+                ))),
+            };
+        }
+
+        Ok(rollback_path)
     }
 
     pub fn table_names(&self) -> Result<Vec<String>> {
@@ -1008,6 +1107,139 @@ fn parse_title_id(value: &str) -> Result<i64> {
     let parsed = u32::from_str_radix(value, 16).map_err(|e| AssetError::Database(e.to_string()))?;
     Ok(i64::from(parsed))
 }
+fn unique_database_copy_path(database_path: &Path, purpose: &str) -> Result<PathBuf> {
+    let parent = database_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = database_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    for _ in 0..100 {
+        let sequence = DATABASE_COPY_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!(
+            "{file_name}.{purpose}-{}-{timestamp}-{sequence}.sqlite",
+            std::process::id()
+        ));
+        if !path.exists() {
+            return Ok(path);
+        }
+    }
+    Err(AssetError::Database(
+        "could not allocate a unique SQLite recovery filename".into(),
+    ))
+}
+
+fn same_path(left: &Path, right: &Path) -> Result<bool> {
+    let left_absolute = if left.exists() {
+        fs::canonicalize(left).map_err(db_error)?
+    } else {
+        absolute_path(left)?
+    };
+    let right_absolute = fs::canonicalize(right).map_err(db_error)?;
+    Ok(left_absolute == right_absolute)
+}
+
+fn absolute_path(path: &Path) -> Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| AssetError::Database(error.to_string()))?
+            .join(path)
+    };
+    let parent = absolute.parent().unwrap_or_else(|| Path::new("."));
+    let canonical_parent = fs::canonicalize(parent).map_err(|error| {
+        AssetError::Database(format!(
+            "could not resolve backup folder {}: {error}",
+            parent.display()
+        ))
+    })?;
+    Ok(canonical_parent.join(absolute.file_name().unwrap_or_default()))
+}
+
+fn backup_connection_to_path(source: &Connection, destination_path: &Path) -> Result<()> {
+    if let Some(parent) = destination_path.parent() {
+        if !parent.is_dir() {
+            return Err(AssetError::Database(format!(
+                "backup folder does not exist: {}",
+                parent.display()
+            )));
+        }
+    }
+    let mut reservation = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination_path)
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                AssetError::Database(format!(
+                    "backup destination already exists and was not overwritten: {}",
+                    destination_path.display()
+                ))
+            } else {
+                AssetError::Database(format!(
+                    "could not create backup {}: {error}",
+                    destination_path.display()
+                ))
+            }
+        })?;
+    reservation
+        .flush()
+        .map_err(|error| AssetError::Database(error.to_string()))?;
+    drop(reservation);
+
+    let backup_result = (|| -> Result<()> {
+        let mut destination = Connection::open(destination_path).map_err(db_error)?;
+        destination
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(db_error)?;
+        let backup =
+            rusqlite::backup::Backup::new(source, &mut destination).map_err(db_error)?;
+        backup
+            .run_to_completion(8, std::time::Duration::from_millis(100), None)
+            .map_err(db_error)?;
+        validate_connection(&destination)
+    })();
+    if backup_result.is_err() {
+        let _ = fs::remove_file(destination_path);
+    }
+    backup_result
+}
+
+fn validate_database_file(path: &Path) -> Result<()> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| {
+            AssetError::Database(format!(
+                "could not open backup {}: {error}",
+                path.display()
+            ))
+        })?;
+    validate_connection(&connection).map_err(|error| {
+        AssetError::Database(format!(
+            "backup {} failed SQLite integrity validation: {error}",
+            path.display()
+        ))
+    })
+}
+
+fn validate_connection(connection: &Connection) -> Result<()> {
+    let result: String = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(db_error)?;
+    if !result.eq_ignore_ascii_case("ok") {
+        return Err(AssetError::Database(format!(
+            "SQLite quick_check reported: {result}"
+        )));
+    }
+    Ok(())
+}
+
 fn table_uses_without_rowid(connection: &Connection, table: &str) -> Result<bool> {
     let mut statement = connection.prepare("PRAGMA table_list").map_err(db_error)?;
     let rows = statement
