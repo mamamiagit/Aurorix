@@ -170,6 +170,7 @@ fn spread_error(texel: usize, mut add_error: impl FnMut(usize, f32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::RgbaImage;
 
     fn solid(texel: Texel) -> [Texel; TEXELS_PER_BLOCK] {
         [texel; TEXELS_PER_BLOCK]
@@ -195,6 +196,147 @@ mod tests {
         }
         let block = encode_bc3_block(&texels, &Bc3Options::DLL);
         assert_eq!((block[0], block[1]), (0x80, 0xff));
+    }
+
+    fn encode_decode(image: &RgbaImage) -> RgbaImage {
+        let encoded = super::super::encode(image, super::super::Compression::Dxt)
+            .expect("encode BC3 texture");
+        super::super::decode(&encoded).expect("decode BC3 texture")
+    }
+
+    fn mean_squared_rgb_error(source: &RgbaImage, decoded: &RgbaImage) -> f64 {
+        let mut total_squared_error = 0u64;
+        for (source, decoded) in source.pixels().zip(decoded.pixels()) {
+            for channel in 0..3 {
+                let difference = i32::from(source.0[channel]) - i32::from(decoded.0[channel]);
+                total_squared_error += (difference * difference) as u64;
+            }
+        }
+        total_squared_error as f64 / (source.width() * source.height() * 3) as f64
+    }
+
+    #[test]
+    fn encode_decode_solid_color_stays_within_rgb565_precision() {
+        let source = RgbaImage::from_pixel(4, 4, image::Rgba([173, 91, 218, 255]));
+        let decoded = encode_decode(&source);
+
+        for pixel in decoded.pixels() {
+            assert!(pixel.0[0].abs_diff(173) <= 8);
+            assert!(pixel.0[1].abs_diff(91) <= 4);
+            assert!(pixel.0[2].abs_diff(218) <= 8);
+            assert_eq!(pixel.0[3], 255);
+        }
+    }
+
+    #[test]
+    fn encode_decode_alpha_gradient_uses_the_full_alpha_range() {
+        let source = RgbaImage::from_fn(4, 4, |x, y| {
+            let index = y * 4 + x;
+            image::Rgba([100, 120, 140, (index * 17) as u8])
+        });
+        let decoded = encode_decode(&source);
+
+        let alphas: Vec<u8> = decoded.pixels().map(|pixel| pixel.0[3]).collect();
+        assert_eq!(alphas.iter().copied().min(), Some(0));
+        assert_eq!(alphas.iter().copied().max(), Some(255));
+        for (source, decoded) in source.pixels().zip(decoded.pixels()) {
+            assert!(source.0[3].abs_diff(decoded.0[3]) <= 18);
+        }
+    }
+
+    #[test]
+    fn encode_decode_principal_color_gradient_keeps_mean_squared_error_low() {
+        let colors = [
+            [179, 255, 97],
+            [255, 201, 134],
+            [255, 203, 129],
+            [245, 225, 115],
+            [188, 247, 105],
+            [221, 234, 110],
+            [169, 255, 99],
+            [255, 205, 129],
+            [255, 210, 128],
+            [178, 255, 98],
+            [255, 193, 133],
+            [218, 236, 112],
+            [195, 240, 103],
+            [238, 222, 112],
+            [189, 250, 104],
+            [226, 233, 114],
+        ];
+        let source = RgbaImage::from_fn(4, 4, |x, y| {
+            let [red, green, blue] = colors[(y * 4 + x) as usize];
+            image::Rgba([red, green, blue, 255])
+        });
+        let decoded = encode_decode(&source);
+
+        let error = mean_squared_rgb_error(&source, &decoded);
+        assert!(
+            error <= 400.0,
+            "expected mean squared RGB error <= 400, got {error:.2}"
+        );
+    }
+
+    #[test]
+    fn encode_decode_correlated_green_blue_gradient_keeps_error_low() {
+        let mut source = RgbaImage::new(4, 4);
+        let mut pixel = 0;
+        for red in [88u8, 168] {
+            for green_blue in [98u8, 158] {
+                for _ in 0..4 {
+                    source.put_pixel(
+                        pixel % 4,
+                        pixel / 4,
+                        image::Rgba([red, green_blue, green_blue, 255]),
+                    );
+                    pixel += 1;
+                }
+            }
+        }
+        let decoded = encode_decode(&source);
+
+        let error = mean_squared_rgb_error(&source, &decoded);
+        assert!(
+            error <= 1100.0,
+            "expected mean squared RGB error <= 1100, got {error:.2}"
+        );
+    }
+
+    #[test]
+    fn encoded_surface_uses_dxt4_gpu_layout_and_zero_padding() {
+        let source = RgbaImage::from_pixel(4, 4, image::Rgba([40, 120, 210, 255]));
+        let encoded = super::super::encode(&source, super::super::Compression::Dxt)
+            .expect("encode BC3 texture");
+
+        assert_eq!(
+            encoded.header.format(),
+            super::super::TextureFormat::LinearDxt4
+        );
+        assert_eq!(encoded.data.len(), 16_384);
+        assert!(encoded.data[BLOCK_BYTES..].iter().all(|byte| *byte == 0));
+        assert_eq!(
+            super::super::decode(&encoded)
+                .expect("decode BC3 texture")
+                .dimensions(),
+            (4, 4)
+        );
+    }
+
+    #[test]
+    fn partial_block_padding_uses_the_dll_source_map() {
+        let one_inside: Vec<_> = (0..BLOCK_SIDE)
+            .map(|position| source_position(position, 1))
+            .collect();
+        let two_inside: Vec<_> = (0..BLOCK_SIDE)
+            .map(|position| source_position(position, 2))
+            .collect();
+        let three_inside: Vec<_> = (0..BLOCK_SIDE)
+            .map(|position| source_position(position, 3))
+            .collect();
+
+        assert_eq!(one_inside, [0, 0, 0, 0]);
+        assert_eq!(two_inside, [0, 1, 0, 1]);
+        assert_eq!(three_inside, [0, 1, 2, 1]);
     }
 
     #[test]
