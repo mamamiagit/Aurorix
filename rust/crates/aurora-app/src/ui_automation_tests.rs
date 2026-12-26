@@ -5,9 +5,7 @@
 //! desktop session.
 
 use super::*;
-use egui::{
-    epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2,
-};
+use egui::{epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -45,16 +43,9 @@ impl Drop for TestDirectory {
     }
 }
 
-fn run_frame(
-    app: &mut AuroraApp,
-    context: &egui::Context,
-    events: Vec<Event>,
-) -> egui::FullOutput {
+fn run_frame(app: &mut AuroraApp, context: &egui::Context, events: Vec<Event>) -> egui::FullOutput {
     let mut input = RawInput::default();
-    input.screen_rect = Some(Rect::from_min_size(
-        Pos2::ZERO,
-        Vec2::new(1400.0, 1000.0),
-    ));
+    input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 1000.0)));
     input.events = events;
     context.run(input, |context| app.show_ui(context))
 }
@@ -103,12 +94,7 @@ fn click_text(app: &mut AuroraApp, context: &egui::Context, label: &str) {
     run_frame(app, context, Vec::new());
 }
 
-fn replace_text(
-    app: &mut AuroraApp,
-    context: &egui::Context,
-    current: &str,
-    replacement: &str,
-) {
+fn replace_text(app: &mut AuroraApp, context: &egui::Context, current: &str, replacement: &str) {
     let output = run_frame(app, context, Vec::new());
     let position = text_position(&output, current);
     let modifiers = Modifiers::default();
@@ -178,7 +164,9 @@ fn app_tabs_switch_using_visible_controls() {
     click_text(&mut app, &context, "content.db");
     assert!(app.active_tab == AppTab::Database);
     let database_view = run_frame(&mut app, &context, Vec::new());
-    assert!(text_position(&database_view, "Open content.db").x.is_finite());
+    assert!(text_position(&database_view, "Open content.db")
+        .x
+        .is_finite());
 
     click_text(&mut app, &context, "Asset editor");
     assert_eq!(app.active_tab, AppTab::Assets);
@@ -206,10 +194,7 @@ fn game_data_scan_and_title_selection_work_through_the_ui() {
     click_text(&mut app, &context, "Discovered games (1)");
     click_text(&mut app, &context, "Select");
 
-    assert_eq!(
-        app.game_data_selected_title_id.as_deref(),
-        Some("4D5307E6")
-    );
+    assert_eq!(app.game_data_selected_title_id.as_deref(), Some("4D5307E6"));
 }
 
 fn database_app(path: &Path) -> AuroraApp {
@@ -287,13 +272,11 @@ fn database_cell_edit_can_be_discarded_without_writing() {
     replace_text(&mut app, &context, "Before", "Discarded");
     assert!(app.table_has_unsaved_edits());
 
-    click_text(
-        &mut app,
-        &context,
-        "Discard edits and reload from database",
-    );
+    click_text(&mut app, &context, "Discard edits and reload from database");
 
-    assert!(app.db_status.starts_with("Unsaved table edits were discarded."));
+    assert!(app
+        .db_status
+        .starts_with("Unsaved table edits were discarded."));
     assert_eq!(
         app.table_page.as_ref().unwrap().rows[0][1].as_deref(),
         Some("Before")
