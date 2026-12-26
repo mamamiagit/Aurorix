@@ -298,19 +298,19 @@ public sealed class WinFormsPreviewArtifactTests
 
             var desktop = automation.GetDesktop();
             bool reportFound = WaitUntil(() =>
-                desktop.FindFirstChild(cf => cf.ByName("Missing Artwork Report").And(cf.ByControlType(ControlType.Window))) is not null,
+                desktop.FindFirstDescendant(cf => cf.ByName("Missing Artwork Report").And(cf.ByControlType(ControlType.Window))) is not null,
                 TimeSpan.FromSeconds(30));
 
             if (!reportFound)
             {
                 string visibleWindows = string.Join(", ",
-                    desktop.FindAllChildren(cf => cf.ByControlType(ControlType.Window))
+                    desktop.FindAllDescendants(cf => cf.ByControlType(ControlType.Window))
                         .Select(candidate => candidate.Name)
                         .Where(name => !string.IsNullOrWhiteSpace(name)));
                 Assert.Fail($"Missing Artwork Report did not appear after the background scan. Desktop windows: {visibleWindows}");
             }
 
-            var missingArtworkDialog = desktop.FindFirstChild(
+            var missingArtworkDialog = desktop.FindFirstDescendant(
                 cf => cf.ByName("Missing Artwork Report").And(cf.ByControlType(ControlType.Window)));
             Assert.NotNull(missingArtworkDialog);
             var closeMissingReport = missingArtworkDialog!.FindFirstDescendant(cf =>
