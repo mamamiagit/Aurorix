@@ -5,7 +5,11 @@ use rusqlite::{
     types::{Value, ValueRef},
     Connection, OpenFlags,
 };
-use std::{collections::{BTreeSet, HashSet}, path::Path, sync::atomic::{AtomicBool, Ordering}};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseColumn {
@@ -560,8 +564,7 @@ impl ContentDatabase {
                     "batch contains duplicate Title ID {title_id}"
                 )));
             }
-            let changes =
-                self.preview_metadata_selected(&title_id, &item.metadata, selection)?;
+            let changes = self.preview_metadata_selected(&title_id, &item.metadata, selection)?;
             if changes.is_empty() {
                 continue;
             }
@@ -1304,7 +1307,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-
     #[test]
     fn all_title_ids_enumerates_unique_ids_from_both_metadata_tables() {
         let path = fixture_path();
@@ -1387,10 +1389,16 @@ mod tests {
             assert_eq!(previews[0].current_title_name.as_deref(), Some("Old A"));
             assert_eq!(previews[0].source, "Original Xbox + x360db");
             assert_eq!(previews[0].changes.len(), 2);
-            assert!(previews[0].changes.iter().all(|change| change.field == "TitleName"));
+            assert!(previews[0]
+                .changes
+                .iter()
+                .all(|change| change.field == "TitleName"));
             assert_eq!(previews[1].title_id, "5345080B");
             assert_eq!(previews[1].changes.len(), 1);
-            assert!(previews[1].changes.iter().all(|change| change.field == "TitleName"));
+            assert!(previews[1]
+                .changes
+                .iter()
+                .all(|change| change.field == "TitleName"));
         }
         let _ = std::fs::remove_file(path);
     }
@@ -1459,8 +1467,7 @@ mod tests {
                 .unwrap();
             drop(external);
 
-            let results =
-                database.apply_preview_batch(&previews, &AtomicBool::new(false));
+            let results = database.apply_preview_batch(&previews, &AtomicBool::new(false));
 
             assert_eq!(results.len(), 2);
             assert_eq!(results[0].state, MetadataBatchApplyState::Failed);
@@ -1545,7 +1552,9 @@ mod tests {
                 },
                 source: "Test".into(),
             };
-            assert!(database.preview_metadata_batch(&[item.clone(), item], MetadataFieldSelection::all()).is_err());
+            assert!(database
+                .preview_metadata_batch(&[item.clone(), item], MetadataFieldSelection::all())
+                .is_err());
             let none_selected = MetadataFieldSelection {
                 title_name: false,
                 description: false,
