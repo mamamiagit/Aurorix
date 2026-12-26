@@ -1182,7 +1182,7 @@ mod tests {
                         LiveRating REAL
                     );
                     INSERT INTO ContentItems VALUES (
-                        1397032971,
+                        1397039115,
                         'Old title',
                         'Old description',
                         NULL
