@@ -524,8 +524,7 @@ pub fn apply_multi_install_artwork(
         });
     }
 
-    let mut committed = 0usize;
-    for (index, staged_target) in staged.iter().enumerate() {
+    for (committed, (index, staged_target)) in staged.iter().enumerate().enumerate() {
         if cancelled.load(Ordering::Acquire) {
             let rolled_back = rollback_committed(&staged[..committed]);
             cleanup_staged(&staged[committed..]);
@@ -596,7 +595,6 @@ pub fn apply_multi_install_artwork(
                 cancelled: false,
             });
         }
-        committed += 1;
     }
 
     let results = staged
