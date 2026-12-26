@@ -62,6 +62,16 @@ fn civil_from_unix_days(days_since_epoch: i64) -> (i32, u32, u32) {
 /// Normalizes workbook and x360db dates to the ISO representation accepted by content.db.
 pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
     let value = value.map(str::trim).filter(|value| !value.is_empty())?;
+    if value.len() == 4 && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        let year = value.parse::<i32>().ok()?;
+        if (1900..=2100).contains(&year) {
+            return Some(format!("{year:04}-01-01"));
+        }
+    }
+    let date_value = value
+        .get(..10)
+        .filter(|prefix| prefix.as_bytes().get(4) == Some(&b'-') && prefix.as_bytes().get(7) == Some(&b'-'))
+        .unwrap_or(value);
     if let Ok(serial) = value.parse::<f64>() {
         if serial.is_finite() && (1.0..=100_000.0).contains(&serial) {
             let unix_days = serial.floor() as i64 - 25_569;
@@ -72,7 +82,7 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
             return None;
         }
     }
-    let numeric = value
+    let numeric = date_value
         .split(|character: char| !character.is_ascii_digit())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>();
@@ -80,21 +90,29 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
 
-    let (year, month, day) = if numeric.len() == 3 && value.contains('-') {
+    let (year, month, day) = if numeric.len() == 3 && date_value.contains('-') {
         (
             numeric[0].parse::<i32>().ok()?,
             numeric[1].parse::<u32>().ok()?,
             numeric[2].parse::<u32>().ok()?,
         )
-    } else if numeric.len() == 3 && value.contains('/') {
-        // Workbook dates are commonly US month/day/year.
-        (
-            numeric[2].parse::<i32>().ok()?,
-            numeric[0].parse::<u32>().ok()?,
-            numeric[1].parse::<u32>().ok()?,
-        )
+    } else if numeric.len() == 3 && date_value.contains('/') {
+        // Support ISO year/month/day as well as workbook month/day/year.
+        if numeric[0].len() == 4 {
+            (
+                numeric[0].parse::<i32>().ok()?,
+                numeric[1].parse::<u32>().ok()?,
+                numeric[2].parse::<u32>().ok()?,
+            )
+        } else {
+            (
+                numeric[2].parse::<i32>().ok()?,
+                numeric[0].parse::<u32>().ok()?,
+                numeric[1].parse::<u32>().ok()?,
+            )
+        }
     } else if numeric.len() == 2 {
-        let month = value.split_whitespace().find_map(|part| {
+        let month = date_value.split_whitespace().find_map(|part| {
             let prefix = part
                 .trim_matches(|character: char| !character.is_ascii_alphabetic())
                 .get(..3)?;
@@ -110,7 +128,7 @@ pub fn normalize_release_date(value: Option<&str>) -> Option<String> {
         )
     } else {
         // Accept "26 Mar 2002" and "Mar 26, 2002".
-        let parts = value.split_whitespace().collect::<Vec<_>>();
+        let parts = date_value.split_whitespace().collect::<Vec<_>>();
         if parts.len() < 3 {
             return None;
         }
@@ -328,6 +346,18 @@ mod tests {
         assert_eq!(
             normalize_release_date(Some("03/26/2002")).as_deref(),
             Some("2002-03-26")
+        );
+        assert_eq!(
+            normalize_release_date(Some("2001/11/15")).as_deref(),
+            Some("2001-11-15")
+        );
+        assert_eq!(
+            normalize_release_date(Some("2001-11-15T00:00:00Z")).as_deref(),
+            Some("2001-11-15")
+        );
+        assert_eq!(
+            normalize_release_date(Some("2001")).as_deref(),
+            Some("2001-01-01")
         );
         assert!(normalize_release_date(Some("31/02/2002")).is_none());
     }
