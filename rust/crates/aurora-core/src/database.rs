@@ -1307,23 +1307,24 @@ mod tests {
     fn backup_includes_committed_wal_contents_without_checkpointing_source() {
         let path = fixture_path();
         let backup = path.with_extension("wal-backup.sqlite");
-        {
-            let connection = Connection::open(&path).unwrap();
-            let mode: String = connection
-                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
-                .unwrap();
-            assert_eq!(mode.to_ascii_lowercase(), "wal");
-            connection
-                .execute_batch(
-                    "CREATE TABLE WalValues (Id INTEGER PRIMARY KEY, Value TEXT);
-                    INSERT INTO WalValues VALUES (1, 'committed in WAL');",
-                )
-                .unwrap();
-        }
+        let wal_connection = Connection::open(&path).unwrap();
+        let mode: String = wal_connection
+            .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        wal_connection
+            .execute_batch(
+                "CREATE TABLE WalValues (Id INTEGER PRIMARY KEY, Value TEXT);
+                INSERT INTO WalValues VALUES (1, 'committed in WAL');",
+            )
+            .unwrap();
+        let wal_file = path.with_extension("sqlite-wal");
+        assert!(wal_file.exists(), "the test must keep an active WAL file");
         {
             let database = ContentDatabase::open(&path).unwrap();
             database.backup_to(&backup).unwrap();
         }
+        drop(wal_connection);
         {
             let connection = Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .unwrap();
