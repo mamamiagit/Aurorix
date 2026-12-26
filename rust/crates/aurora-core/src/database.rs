@@ -1060,10 +1060,7 @@ fn metadata_value(m: &GameMetadata, field: &str) -> Option<String> {
         "LiveRating" => m
             .live_rating
             .filter(|value| value.is_finite() && (0.0..=5.0).contains(value))
-            .map(|value| {
-                let value = format!("{value:.16}");
-                value.trim_end_matches('0').trim_end_matches('.').to_owned()
-            }),
+            .map(|value| value.to_string()),
         "LiveRaters" => None,
         _ => None,
     }
