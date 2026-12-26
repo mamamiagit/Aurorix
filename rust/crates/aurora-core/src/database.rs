@@ -2458,6 +2458,159 @@ mod tests {
     }
 
     #[test]
+    fn table_save_creates_a_verified_recovery_copy_before_writing() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleName TEXT);
+                     INSERT INTO ContentItems VALUES ('Before');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let original = database.page("ContentItems", 10, 0).unwrap();
+        let mut edited = original.clone();
+        edited.rows[0][0] = Some("After".into());
+        assert_eq!(
+            database
+                .save_changes("ContentItems", &original, &edited)
+                .unwrap(),
+            1
+        );
+        let backup = database
+            .last_recovery_backup_path()
+            .expect("table save retains its recovery backup path")
+            .to_path_buf();
+        let backup_connection =
+            Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let before: String = backup_connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        let after: String = database
+            .connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(before, "Before");
+        assert_eq!(after, "After");
+        drop(backup_connection);
+        drop(database);
+        let _ = fs::remove_file(backup);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn metadata_apply_creates_a_verified_recovery_copy_before_writing() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1397035009, 'Before');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let metadata = GameMetadata {
+            title_name: Some("After".into()),
+            ..GameMetadata::default()
+        };
+        let preview = database.preview_metadata("53450001", &metadata).unwrap();
+        assert_eq!(database.apply_preview_changes("53450001", &preview).unwrap(), 1);
+        let backup = database
+            .last_recovery_backup_path()
+            .expect("metadata apply retains its recovery backup path")
+            .to_path_buf();
+        let backup_connection =
+            Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let before: String = backup_connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        let after: String = database
+            .connection
+            .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(before, "Before");
+        assert_eq!(after, "After");
+        drop(backup_connection);
+        drop(database);
+        let _ = fs::remove_file(backup);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn batch_metadata_apply_uses_one_pre_batch_recovery_copy() {
+        let path = fixture_path();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ContentItems (TitleId INTEGER, TitleName TEXT);
+                     INSERT INTO ContentItems VALUES (1397035009, 'Before One');
+                     INSERT INTO ContentItems VALUES (1397035010, 'Before Two');",
+                )
+                .unwrap();
+        }
+        let mut database = ContentDatabase::open(&path).unwrap();
+        let first = database
+            .preview_metadata(
+                "53450001",
+                &GameMetadata {
+                    title_name: Some("After One".into()),
+                    ..GameMetadata::default()
+                },
+            )
+            .unwrap();
+        let second = database
+            .preview_metadata(
+                "53450002",
+                &GameMetadata {
+                    title_name: Some("After Two".into()),
+                    ..GameMetadata::default()
+                },
+            )
+            .unwrap();
+        let previews = vec![
+            MetadataBatchPreview {
+                title_id: "53450001".into(),
+                current_title_name: Some("Before One".into()),
+                source: "test".into(),
+                changes: first,
+            },
+            MetadataBatchPreview {
+                title_id: "53450002".into(),
+                current_title_name: Some("Before Two".into()),
+                source: "test".into(),
+                changes: second,
+            },
+        ];
+        let results = database.apply_preview_batch(&previews, &AtomicBool::new(false));
+        assert!(results
+            .iter()
+            .all(|result| result.state == MetadataBatchApplyState::Applied));
+        let backup = database
+            .last_recovery_backup_path()
+            .expect("batch apply retains its pre-batch recovery backup path")
+            .to_path_buf();
+        let backup_connection =
+            Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let before: Vec<String> = backup_connection
+            .prepare("SELECT TitleName FROM ContentItems ORDER BY TitleId")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(before, vec!["Before One", "Before Two"]);
+        drop(backup_connection);
+        drop(database);
+        let _ = fs::remove_file(backup);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn release_dates_must_be_valid_iso_dates() {
         assert!(valid_iso_date("2024-02-29"));
         assert!(!valid_iso_date("2025-02-29"));
