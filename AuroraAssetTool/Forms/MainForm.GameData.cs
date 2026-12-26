@@ -12,6 +12,7 @@ public sealed partial class MainForm
     private string? _selectedGameTitleId;
     private bool _suppressGameSelectionChanged;
     private int _missingArtworkScanRunning;
+    private int _gameScanRunning;
 
     private Control BuildSharedHeader()
     {
@@ -104,15 +105,25 @@ public sealed partial class MainForm
 
         container.Controls.Add(gamesRow, 0, 1);
 
-        var toolsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        // Keep scan and tool messages on separate lines. Long folder paths or error
+        // messages must never run into the game-count/status text beside them.
+        var toolsRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            Margin = Padding.Empty,
+        };
         _gameScanStatusLabel.Name = "GameScanStatus";
         _gameScanStatusLabel.AutoSize = true;
+        _gameScanStatusLabel.MaximumSize = new Size(860, 0);
         _gameScanStatusLabel.Margin = new Padding(2, 5, 0, 0);
         toolsRow.Controls.Add(_gameScanStatusLabel);
 
         _toolsStatusLabel.Name = "ToolsStatus";
         _toolsStatusLabel.AutoSize = true;
-        _toolsStatusLabel.Margin = new Padding(12, 5, 0, 0);
+        _toolsStatusLabel.MaximumSize = new Size(860, 0);
+        _toolsStatusLabel.Margin = new Padding(2, 2, 0, 0);
         toolsRow.Controls.Add(_toolsStatusLabel);
 
         container.Controls.Add(toolsRow, 0, 2);
@@ -151,8 +162,10 @@ public sealed partial class MainForm
             }
 
             _gameDataPathBox.Text = candidate;
-            _toolsStatusLabel.Text = $"Found GameData: {candidate}. Scanning games...";
+            _toolsStatusLabel.Text = "USB GameData detected. Scanning games...";
             await ScanGamesAsync();
+            if (!IsDisposed && !Disposing)
+                _toolsStatusLabel.Text = "USB GameData detected.";
         }
         catch (Exception ex)
         {
@@ -756,111 +769,128 @@ public sealed partial class MainForm
 
     private async Task ScanGamesAsync()
     {
-        if (!ConfirmDatabaseTableTransition())
+        // The same scan can be started from the main action row or the toolbar.
+        // A single guard prevents both entry points from enumerating and rebinding at once.
+        if (Interlocked.CompareExchange(ref _gameScanRunning, 1, 0) != 0)
             return;
-
-        string previousTitleId = _selectedGameTitleId ?? _titleIdBox.Text.Trim();
-        string gameData = _gameDataPathBox.Text.Trim();
-        if (string.IsNullOrEmpty(gameData))
-        {
-            MessageBox.Show(this, "Set a GameData folder first.", "Can't scan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        _scanGamesButton.Enabled = false;
-        _gameArtworkLoadGeneration++;
-        _suppressGameSelectionChanged = true;
-        _gameSelector.BeginUpdate();
-        try
-        {
-            _gameSelector.ClearGameImages();
-            _gameSelector.Items.Clear();
-        }
-        finally
-        {
-            _gameSelector.EndUpdate();
-            _suppressGameSelectionChanged = false;
-        }
-        InvalidateSelectedGameArtwork();
-        ResetOnlineAssetsForGameChange();
-        _selectedGameTitleId = null;
-        _titleIdBox.Clear();
-        _gameScanStatusLabel.Text = "Scanning folders...";
 
         try
         {
-            if (!Directory.Exists(gameData))
+            if (!ConfirmDatabaseTableTransition())
+                return;
+
+            string previousTitleId = _selectedGameTitleId ?? _titleIdBox.Text.Trim();
+            string gameData = _gameDataPathBox.Text.Trim();
+            if (string.IsNullOrEmpty(gameData))
             {
-                _gameScanStatusLabel.Text = $"GameData folder not found: {gameData}";
+                MessageBox.Show(this, "Set a GameData folder first.", "Can't scan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            // Directory enumeration can be slow on USB drives or large libraries, so keep it
-            // off the UI thread. Game discovery remains local and does not require a connection.
-            var entries = await Task.Run(() => Directory.GetDirectories(gameData)
-                .Select(Path.GetFileName)
-                .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-                .Select(name => name![..8])
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(titleId => titleId, StringComparer.OrdinalIgnoreCase)
-                .Select(titleId => new GameEntry(titleId, $"Unknown Title ({titleId})"))
-                .ToList());
-
+            _scanGamesButton.Enabled = false;
+            SetToolbarButtonEnabled("ToolbarScanGames", enabled: false);
+            int artworkGeneration = ++_gameArtworkLoadGeneration;
+            _suppressGameSelectionChanged = true;
             _gameSelector.BeginUpdate();
             try
             {
-                foreach (var entry in entries)
-                    _gameSelector.Items.Add(entry);
+                _gameSelector.ClearGameImages();
+                _gameSelector.Items.Clear();
             }
             finally
             {
                 _gameSelector.EndUpdate();
-            }
-
-            GameEntry? selectedEntry = entries.FirstOrDefault(entry =>
-                entry.TitleId.Equals(previousTitleId, StringComparison.OrdinalIgnoreCase)) ?? entries.FirstOrDefault();
-            _suppressGameSelectionChanged = true;
-            try
-            {
-                _gameSelector.SelectedItem = selectedEntry;
-            }
-            finally
-            {
                 _suppressGameSelectionChanged = false;
             }
+            InvalidateSelectedGameArtwork();
+            ResetOnlineAssetsForGameChange();
+            _selectedGameTitleId = null;
+            _titleIdBox.Clear();
+            _gameScanStatusLabel.Text = "Scanning folders...";
 
-            if (selectedEntry is not null)
-                ApplySelectedGame(selectedEntry, requireConfirmation: false, forceRefresh: true);
-            else
+            try
             {
-                _selectedGameTitleId = null;
-                InvalidateSelectedGameArtwork();
-                ResetOnlineAssetsForGameChange();
+                if (!Directory.Exists(gameData))
+                {
+                    _gameScanStatusLabel.Text = $"GameData folder not found: {gameData}";
+                    return;
+                }
+
+                // Directory enumeration can be slow on USB drives or large libraries, so keep it
+                // off the UI thread. Game discovery remains local and does not require a connection.
+                var entries = await Task.Run(() => Directory.GetDirectories(gameData)
+                    .Select(Path.GetFileName)
+                    .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
+                    .Select(name => name![..8])
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(titleId => titleId, StringComparer.OrdinalIgnoreCase)
+                    .Select(titleId => new GameEntry(titleId, $"Unknown Title ({titleId})"))
+                    .ToList());
+
+                if (IsDisposed || Disposing || !IsHandleCreated)
+                    return;
+
+                _gameSelector.BeginUpdate();
+                try
+                {
+                    foreach (var entry in entries)
+                        _gameSelector.Items.Add(entry);
+                }
+                finally
+                {
+                    _gameSelector.EndUpdate();
+                }
+
+                GameEntry? selectedEntry = entries.FirstOrDefault(entry =>
+                    entry.TitleId.Equals(previousTitleId, StringComparison.OrdinalIgnoreCase)) ?? entries.FirstOrDefault();
+                _suppressGameSelectionChanged = true;
+                try
+                {
+                    _gameSelector.SelectedItem = selectedEntry;
+                }
+                finally
+                {
+                    _suppressGameSelectionChanged = false;
+                }
+
+                if (selectedEntry is not null)
+                    ApplySelectedGame(selectedEntry, requireConfirmation: false, forceRefresh: true);
+                else
+                {
+                    _selectedGameTitleId = null;
+                    InvalidateSelectedGameArtwork();
+                    ResetOnlineAssetsForGameChange();
+                }
+
+                _gameScanStatusLabel.Text = entries.Count == 0
+                    ? "No game folders found (expected TitleId_ContentId names)."
+                    : $"{entries.Count} game(s) loaded. Looking up names in the background.";
+
+                if (entries.Count > 0)
+                {
+                    _ = LoadGameArtworkInBackgroundAsync(gameData, entries, artworkGeneration);
+                    if (!AppSettings.IsUiTestMode)
+                        _ = ResolveGameNamesInBackgroundAsync(entries, artworkGeneration);
+                }
             }
-
-            _gameScanStatusLabel.Text = entries.Count == 0
-                ? "No game folders found (expected TitleId_ContentId names)."
-                : $"{entries.Count} game(s) loaded. Looking up names in the background.";
-
-            if (entries.Count > 0)
+            catch (Exception ex)
             {
-                int artworkGeneration = _gameArtworkLoadGeneration;
-                _ = LoadGameArtworkInBackgroundAsync(gameData, entries, artworkGeneration);
-                if (!AppSettings.IsUiTestMode)
-                    _ = ResolveGameNamesInBackgroundAsync(entries);
+                if (!IsDisposed && !Disposing)
+                    _gameScanStatusLabel.Text = FileOperationError.Format(ex, "scan the GameData folder", gameData);
             }
-        }
-        catch (Exception ex)
-        {
-            _gameScanStatusLabel.Text = FileOperationError.Format(ex, "scan the GameData folder", gameData);
         }
         finally
         {
-            _scanGamesButton.Enabled = true;
+            Interlocked.Exchange(ref _gameScanRunning, 0);
+            if (!IsDisposed && !Disposing)
+            {
+                _scanGamesButton.Enabled = true;
+                SetToolbarButtonEnabled("ToolbarScanGames", enabled: true);
+            }
         }
     }
 
-    private async Task ResolveGameNamesInBackgroundAsync(List<GameEntry> entries)
+    private async Task ResolveGameNamesInBackgroundAsync(List<GameEntry> entries, int generation)
     {
         using var throttle = new SemaphoreSlim(5);
         int completed = 0;
@@ -899,11 +929,14 @@ public sealed partial class MainForm
                     catch { /* Local game discovery must still work offline. */ }
                 }
 
-                if (!string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
+                if (generation == _gameArtworkLoadGeneration && !string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
                 {
                     string resolvedName = name.Trim();
                     BeginInvoke((MethodInvoker)(() =>
                     {
+                        if (generation != _gameArtworkLoadGeneration || IsDisposed || Disposing)
+                            return;
+
                         var currentEntries = _gameSelector.Items.Cast<object>()
                             .OfType<GameEntry>()
                             .Select(current => current.TitleId.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase)
@@ -935,10 +968,13 @@ public sealed partial class MainForm
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (!IsDisposed && IsHandleCreated)
+                if (generation == _gameArtworkLoadGeneration && !IsDisposed && IsHandleCreated)
                 {
                     BeginInvoke((MethodInvoker)(() =>
                     {
+                        if (generation != _gameArtworkLoadGeneration || IsDisposed || Disposing)
+                            return;
+
                         if (done == entries.Count)
                         {
                             int unresolved = _gameSelector.Items.Cast<object>()

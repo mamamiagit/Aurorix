@@ -281,6 +281,17 @@ public sealed class WinFormsPreviewArtifactTests
                       scanStatus.Name.StartsWith("1 game(s) loaded", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(15)),
                 $"USB detection did not start its scan. Path: {pathBox.Patterns.Value.Pattern.Value}; status: {scanStatus.Name}");
+
+            var toolsStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("ToolsStatus"))
+                ?? throw new InvalidOperationException("Tools status was not found after USB detection.");
+            Assert.True(WaitUntil(() => toolsStatus.Name == "USB GameData detected.", TimeSpan.FromSeconds(5)),
+                $"USB detection did not finish with a concise status. Status: {toolsStatus.Name}");
+            var gameStatusBounds = scanStatus.BoundingRectangle;
+            var toolsStatusBounds = toolsStatus.BoundingRectangle;
+            Assert.True(gameStatusBounds.Bottom <= toolsStatusBounds.Top ||
+                        toolsStatusBounds.Bottom <= gameStatusBounds.Top,
+                "Game scan and tool status messages must be displayed on separate rows.");
+
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "13-usb-auto-detect.png"));
 
             pathBox.Patterns.Value.Pattern.SetValue(gameData);
