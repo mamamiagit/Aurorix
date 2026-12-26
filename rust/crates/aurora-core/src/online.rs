@@ -1088,6 +1088,7 @@ impl XboxUnityClient {
                 .map_or_else(|| "no working cover image was found".into(), |error| error.to_string())
         )))
     }
+}
 
 /// IGDB screenshot search. Requires a Twitch application Client ID and Client Secret.
 fn build_twitch_token_request(
