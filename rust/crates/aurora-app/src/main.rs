@@ -239,7 +239,9 @@ impl AuroraApp {
                                 .get_game_info(id, &cancelled)
                                 .map(|info| info.and_then(|game| game.title_name))
                                 .map_err(|error| error.to_string()),
-                            None => Err("Original Xbox/MobCat client could not be initialized".into()),
+                            None => {
+                                Err("Original Xbox/MobCat client could not be initialized".into())
+                            }
                         },
                         |id| match &xboxunity {
                             Some(client) => client
