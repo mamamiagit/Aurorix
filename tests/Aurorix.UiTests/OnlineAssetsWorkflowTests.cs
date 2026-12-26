@@ -110,26 +110,44 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.NotNull(onlineTab);
             onlineTab!.Click();
 
-            var downloadButton = WaitForElement(window, cf => cf.ByAutomationId("GetX360DbArtwork"), TimeSpan.FromSeconds(10));
             var status = WaitForElement(window, cf => cf.ByAutomationId("OnlineAssetsStatus"), TimeSpan.FromSeconds(10));
-            Assert.NotNull(downloadButton);
             Assert.NotNull(status);
-            downloadButton!.Click();
 
-            const string expectedStatus =
-                "Done for 12345678. Saved: Background (2/2 folders), Icon (2/2 folders), Banner (2/2 folders).";
-            Assert.True(WaitUntil(() => SafeName(status!) == expectedStatus, TimeSpan.FromSeconds(30)),
-                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
+            var backgroundButton = WaitForElement(window, cf => cf.ByAutomationId("GetX360DbBackground"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(backgroundButton);
+            backgroundButton!.Click();
+            const string backgroundStatus = "Saved background for 12345678 from x360db to 2/2 folder(s).";
+            Assert.True(WaitUntil(() => SafeName(status!) == backgroundStatus, TimeSpan.FromSeconds(30)),
+                $"x360db Background download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
 
             VerifySavedArtwork(Path.Combine(firstFolder, "BK12345678.asset"), AssetType.Background,
                 Color.FromArgb(255, 32, 160, 224));
+            VerifySavedArtwork(Path.Combine(secondFolder, "BK12345678.asset"), AssetType.Background,
+                Color.FromArgb(255, 32, 160, 224));
+
+            var iconButton = WaitForElement(window, cf => cf.ByAutomationId("GetX360DbIcon"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(iconButton);
+            iconButton!.Click();
+            const string iconStatus = "Saved icon for 12345678 from x360db to 2/2 folder(s).";
+            Assert.True(WaitUntil(() => SafeName(status!) == iconStatus, TimeSpan.FromSeconds(30)),
+                $"x360db Icon download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
+
+            VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Icon,
+                Color.FromArgb(255, 220, 80, 40));
+            VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Icon,
+                Color.FromArgb(255, 220, 80, 40));
+
+            var bannerButton = WaitForElement(window, cf => cf.ByAutomationId("GetX360DbBanner"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(bannerButton);
+            bannerButton!.Click();
+            const string bannerStatus = "Saved banner for 12345678 from x360db to 2/2 folder(s).";
+            Assert.True(WaitUntil(() => SafeName(status!) == bannerStatus, TimeSpan.FromSeconds(30)),
+                $"x360db Banner download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
+
             VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Icon,
                 Color.FromArgb(255, 220, 80, 40));
             VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Banner,
                 Color.FromArgb(255, 40, 190, 90));
-
-            VerifySavedArtwork(Path.Combine(secondFolder, "BK12345678.asset"), AssetType.Background,
-                Color.FromArgb(255, 32, 160, 224));
             VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Icon,
                 Color.FromArgb(255, 220, 80, 40));
             VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Banner,
@@ -138,6 +156,7 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/background.jpg", StringComparison.Ordinal));
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/icon.png", StringComparison.Ordinal));
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/banner.png", StringComparison.Ordinal));
+
         }
         finally
         {

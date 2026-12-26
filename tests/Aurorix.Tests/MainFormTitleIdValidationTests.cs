@@ -34,6 +34,55 @@ public sealed class MainFormTitleIdValidationTests
     }
 
     [Fact]
+    public void TitleIdFieldMatchesSharedInputMetrics_AndUseCoverUsesXboxGreenHoverStates()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var form = new MainForm(new AppSettings());
+                var gameDataBox = (TextBox)typeof(MainForm)
+                    .GetField("_gameDataPathBox", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(form)!;
+                var titleIdBox = (TextBox)typeof(MainForm)
+                    .GetField("_titleIdBox", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(form)!;
+                var useCoverButton = (Button)typeof(MainForm)
+                    .GetField("_useThisCoverButton", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(form)!;
+
+                Assert.Equal(gameDataBox.Font, titleIdBox.Font);
+                Assert.Equal(gameDataBox.Height, titleIdBox.Height);
+                Assert.Equal(gameDataBox.Margin, titleIdBox.Margin);
+                Assert.Equal(HorizontalAlignment.Left, titleIdBox.TextAlign);
+                Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
+                Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: false),
+                    useCoverButton.FlatAppearance.MouseOverBackColor);
+
+                typeof(MainForm).GetField("_darkMode", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .SetValue(form, true);
+                typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(form, null);
+
+                Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
+                Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: true),
+                    useCoverButton.FlatAppearance.MouseOverBackColor);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "The shared input/theme test timed out.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void FindAllGameFolders_RejectsNonHexTitleIdsBeforeUsingThemAsPaths()
     {
         Exception? failure = null;

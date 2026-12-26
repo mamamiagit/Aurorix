@@ -91,6 +91,41 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(250);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "03-metadata-light.png"));
 
+            var onlineAssetsTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Online Assets tab was not found in light mode.");
+            Assert.True(onlineAssetsTab.BoundingRectangle.Width >= 125,
+                $"Online Assets tab width is too small to display its full label: {onlineAssetsTab.BoundingRectangle.Width}.");
+            onlineAssetsTab.Click();
+            Thread.Sleep(250);
+
+            var sourceButtons = new[]
+            {
+                window.FindFirstDescendant(cf => cf.ByAutomationId("SearchCovers")) ??
+                    throw new InvalidOperationException("Search Covers source action was not found."),
+                window.FindFirstDescendant(cf => cf.ByAutomationId("GetX360DbBackground")) ??
+                    throw new InvalidOperationException("X360DB Background action was not found."),
+                window.FindFirstDescendant(cf => cf.ByAutomationId("GetX360DbIcon")) ??
+                    throw new InvalidOperationException("X360DB Icon action was not found."),
+                window.FindFirstDescendant(cf => cf.ByAutomationId("GetX360DbBanner")) ??
+                    throw new InvalidOperationException("X360DB Banner action was not found."),
+                window.FindFirstDescendant(cf => cf.ByAutomationId("GetIgdbScreenshots")) ??
+                    throw new InvalidOperationException("IGDB screenshot action was not found."),
+            };
+            var sourceBounds = sourceButtons.Select(button => button.BoundingRectangle).ToArray();
+            Assert.InRange(sourceBounds.Max(bounds => bounds.Top) - sourceBounds.Min(bounds => bounds.Top), 0, 3);
+            Assert.True(sourceBounds.All(bounds => bounds.Right <= window.BoundingRectangle.Right),
+                "The Online Assets source controls must fit inside the window.");
+
+            var useThisCover = window.FindFirstDescendant(cf => cf.ByAutomationId("UseThisCover"))
+                ?? throw new InvalidOperationException("Use this cover action was not found.");
+            var nextCover = window.FindFirstDescendant(cf => cf.ByAutomationId("NextCover"))
+                ?? throw new InvalidOperationException("Next cover action was not found.");
+            Assert.True(useThisCover.BoundingRectangle.Left > nextCover.BoundingRectangle.Left);
+            Assert.True(useThisCover.BoundingRectangle.Right <= window.BoundingRectangle.Right,
+                "Use this cover must remain inside the right edge of the cover workspace.");
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "15-online-assets-light.png"));
+
             var viewMenu = window.FindFirstDescendant(cf =>
                 cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
                 ?? throw new InvalidOperationException("View menu was not found.");
@@ -102,6 +137,13 @@ public sealed class WinFormsPreviewArtifactTests
 
             // Capture the main artwork workspace in dark mode, then the Advanced section
             // separately so the two screenshots show distinct parts of the application.
+            var darkOnlineAssetsTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Online Assets tab was not found in dark mode.");
+            darkOnlineAssetsTab.Click();
+            Thread.Sleep(250);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "16-online-assets-dark.png"));
+
             var darkArtworkTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Boxart/Cover").And(cf.ByControlType(ControlType.TabItem)))
                 ?? throw new InvalidOperationException("Boxart/Cover tab was not found in dark mode.");

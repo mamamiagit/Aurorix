@@ -52,6 +52,35 @@ public sealed class IconContactSheetTests
     }
 
     [Fact]
+    public void Database_icon_visible_pixels_are_centered_without_distorting_the_glyph()
+    {
+        using Bitmap bitmap = AurorixIcons.CreateBitmap(
+            AurorixIcon.Database, 20, AurorixThemeColors.DefaultIcon(darkMode: true));
+
+        int left = bitmap.Width;
+        int top = bitmap.Height;
+        int right = -1;
+        int bottom = -1;
+        for (int y = 0; y < bitmap.Height; y++)
+        for (int x = 0; x < bitmap.Width; x++)
+        {
+            if (bitmap.GetPixel(x, y).A <= 12)
+                continue;
+
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x);
+            bottom = Math.Max(bottom, y);
+        }
+
+        Assert.True(right >= left && bottom >= top, "The Database glyph must contain visible pixels.");
+        float visibleCenterX = (left + right) / 2f;
+        float visibleCenterY = (top + bottom) / 2f;
+        Assert.InRange(Math.Abs(visibleCenterX - (bitmap.Width - 1) / 2f), 0f, 1f);
+        Assert.InRange(Math.Abs(visibleCenterY - (bitmap.Height - 1) / 2f), 0f, 1f);
+    }
+
+    [Fact]
     public void Renders_regular_icons_and_filled_active_icons()
     {
         RunOnSta(() =>

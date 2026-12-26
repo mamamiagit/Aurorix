@@ -138,11 +138,17 @@ public sealed class MainWindowSmokeTests
                 cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)));
             Assert.NotNull(onlineAssetsTab);
             onlineAssetsTab!.Click();
-            foreach (string controlName in new[] { "Search Covers", "Get Background, Icon + Banner", "Get Screenshots" })
+            foreach (string automationId in new[]
             {
-                var control = window.FindFirstDescendant(cf => cf.ByName(controlName));
+                "SearchCovers", "GetX360DbBackground", "GetX360DbIcon", "GetX360DbBanner", "GetIgdbScreenshots"
+            })
+            {
+                var control = window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
                 Assert.NotNull(control);
             }
+
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Browse...")));
 
             foreach (string menuName in new[] { "File", "Settings", "View" })
             {

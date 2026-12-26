@@ -23,7 +23,7 @@ public sealed partial class MainForm
         row.Controls.Add(new Label { Text = "GameData folder:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
         _gameDataPathBox.Width = 320;
         row.Controls.Add(_gameDataPathBox);
-        var browseGameData = new Button { Text = "Browse...", AutoSize = true };
+        var browseGameData = new Button { Name = "BrowseGameDataFolder", Text = "Browse", AutoSize = true };
         SetCompactButtonIcon(browseGameData, AurorixIcon.Folder);
         browseGameData.Click += (_, _) =>
         {
@@ -41,9 +41,12 @@ public sealed partial class MainForm
         row.Controls.Add(_detectGameDataButton);
 
         row.Controls.Add(new Label { Text = "Title ID:", AutoSize = true, Margin = new Padding(8, 5, 4, 0) });
-        _titleIdBox.Width = 120;
+        _titleIdBox.Width = 116;
+        _titleIdBox.Font = Font;
         _titleIdBox.MaxLength = 8;
         _titleIdBox.CharacterCasing = CharacterCasing.Upper;
+        _titleIdBox.TextAlign = HorizontalAlignment.Left;
+        _titleIdBox.BorderStyle = BorderStyle.FixedSingle;
         _titleIdBox.KeyDown += (_, e) =>
         {
             if (e.KeyCode != Keys.Enter) return;

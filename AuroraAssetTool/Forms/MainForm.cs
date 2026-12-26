@@ -36,6 +36,7 @@ public sealed partial class MainForm : Form
     private readonly ThemedTabControl _tabs = new();
     private readonly ImageList _buttonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
+    private readonly ImageList _tabSizingImages = new() { ImageSize = new Size(20, 20), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly List<Bitmap> _imageListBitmaps = new();
     private readonly List<Bitmap> _toolbarBitmaps = new();
     private readonly Dictionary<Button, (AurorixIcon Icon, ImageList Images, int Index, int Size)> _buttonIconControls = new();
@@ -83,8 +84,17 @@ public sealed partial class MainForm : Form
         root.Controls.Add(BuildSharedHeader(), 0, 1);
 
         _tabs.Dock = DockStyle.Fill;
-        _tabs.SizeMode = TabSizeMode.Fixed;
-        _tabs.ItemSize = new Size(128, 36);
+        // Let each item size to its label and icon instead of forcing every tab to 128 px.
+        // The transparent image reserves the same icon column used by the custom renderer.
+        using (var sizingImage = new Bitmap(20, 20))
+        {
+            using Graphics graphics = Graphics.FromImage(sizingImage);
+            graphics.Clear(Color.Transparent);
+            _tabSizingImages.Images.Add(sizingImage);
+        }
+        _tabs.ImageList = _tabSizingImages;
+        _tabs.SizeMode = TabSizeMode.Normal;
+        _tabs.Padding = new Point(12, 8);
         _tabs.Multiline = false;
         // Owner-drawing only paints the individual tab rectangles - the leftover strip to the
         // right of the last tab (and the header bar's own native chrome) is still rendered by
@@ -135,7 +145,7 @@ public sealed partial class MainForm : Form
             LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow,
             ImageScalingSize = new Size(20, 20),
             AutoSize = true,
-            Padding = new Padding(6, 2, 6, 2),
+            Padding = new Padding(4, 1, 4, 1),
             ShowItemToolTips = true,
             CanOverflow = true,
         };
@@ -213,9 +223,9 @@ public sealed partial class MainForm : Form
     private void ApplyDesktopMetrics(Control.ControlCollection controls)
     {
         // Extra vertical room prevents Segoe UI glyphs from clipping in native single-line inputs.
-        int inputHeight = Math.Max(28, Font.Height + 10);
+        int inputHeight = Math.Max(28, Font.Height + 8);
         const int buttonHeight = 30;
-        var inputMargin = new Padding(3, 1, 3, 1);
+        var inputMargin = new Padding(3, 2, 3, 2);
         var buttonMargin = new Padding(3, 1, 3, 1);
 
         foreach (Control control in controls)
@@ -226,14 +236,17 @@ public sealed partial class MainForm : Form
                 {
                     if (child is TableLayoutPanel tabLayout)
                     {
-                        tabLayout.Padding = new Padding(9);
+                        tabLayout.Padding = new Padding(10);
                         tabLayout.Margin = Padding.Empty;
                     }
                 }
             }
 
             if (control is FlowLayoutPanel row && row.Parent is TableLayoutPanel && row.AutoSize)
-                row.Margin = new Padding(0, 0, 0, 5);
+            {
+                row.Margin = new Padding(0, 0, 0, 6);
+                row.Padding = Padding.Empty;
+            }
 
             // Keep editable controls on one shared baseline across tabs. Width remains
             // workflow-specific, while height and surrounding spacing stay consistent.
@@ -261,13 +274,16 @@ public sealed partial class MainForm : Form
                     datePicker.Margin = inputMargin;
                     break;
                 case Button button when !button.Name.StartsWith("CoverThumbnail_", StringComparison.Ordinal):
+                    bool measuredAutoWidth = button.AutoSize;
+                    int minimumWidth = button.MinimumSize.Width;
+                    button.Padding = new Padding(6, 1, 5, 1);
                     Size preferred = button.GetPreferredSize(Size.Empty);
-                    int width = Math.Max(button.Width, preferred.Width);
+                    int width = measuredAutoWidth ? preferred.Width : button.Width;
+                    width = Math.Max(minimumWidth, width);
                     button.AutoSize = false;
                     button.Size = new Size(width, buttonHeight);
-                    button.MinimumSize = new Size(button.MinimumSize.Width, buttonHeight);
+                    button.MinimumSize = new Size(minimumWidth, buttonHeight);
                     button.Margin = buttonMargin;
-                    button.Padding = new Padding(7, 1, 7, 1);
                     button.TextAlign = ContentAlignment.MiddleCenter;
                     break;
             }
@@ -282,6 +298,7 @@ public sealed partial class MainForm : Form
         // The custom tab renderer reads this tag and paints the icon for the current
         // selection/theme directly. It avoids stale ImageList copies after rapid tab changes.
         page.Tag = icon;
+        page.ImageIndex = 0; // invisible sizing image reserves the icon column in normal-size tabs
         _tabs.TabPages.Add(page);
     }
 
@@ -303,7 +320,7 @@ public sealed partial class MainForm : Form
         button.ImageAlign = ContentAlignment.MiddleLeft;
         button.TextImageRelation = TextImageRelation.ImageBeforeText;
         button.TextAlign = ContentAlignment.MiddleCenter;
-        button.Padding = new Padding(7, 1, 7, 1);
+        button.Padding = new Padding(6, 1, 5, 1);
         _buttonIconControls[button] = (icon, images, imageIndex, 16);
 
         button.MouseEnter += (_, _) =>
@@ -334,6 +351,11 @@ public sealed partial class MainForm : Form
         {
             _activeButtonIcons.Add(button);
             RefreshButtonIcon(button, selected: true);
+            if (button.Name == "UseThisCover")
+            {
+                button.BackColor = AurorixThemeColors.SelectedSurface(_darkMode);
+                button.ForeColor = AurorixThemeColors.SelectedSurfaceForeground(_darkMode);
+            }
         };
         button.LostFocus += (_, _) =>
         {
@@ -342,6 +364,11 @@ public sealed partial class MainForm : Form
             if (!pointerOver)
                 _activeButtonIcons.Remove(button);
             RefreshButtonIcon(button, selected: pointerOver);
+            if (button.Name == "UseThisCover" && !pointerOver)
+            {
+                button.BackColor = _darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
+                button.ForeColor = _darkMode ? Color.Gainsboro : SystemColors.ControlText;
+            }
         };
     }
 
@@ -581,7 +608,7 @@ public sealed partial class MainForm : Form
         {
             _mainToolbar.BackColor = back;
             _mainToolbar.ForeColor = fore;
-            _mainToolbar.Renderer = new ToolStripProfessionalRenderer(
+            _mainToolbar.Renderer = new BorderlessToolStripRenderer(
                 _darkMode ? new DarkMenuColorTable() : new ProfessionalColorTable());
             foreach (ToolStripItem item in _mainToolbar.Items)
                 item.ForeColor = fore;
@@ -640,15 +667,20 @@ public sealed partial class MainForm : Form
                     button.FlatStyle = FlatStyle.Flat;
                     button.FlatAppearance.BorderSize = 1;
                     bool primarySave = button.Name == "SaveDatabaseChanges";
-                    button.FlatAppearance.BorderColor = primarySave
+                    bool greenAction = button.Name == "UseThisCover";
+                    button.FlatAppearance.BorderColor = primarySave || greenAction
                         ? AurorixThemeColors.Xbox360Green
                         : darkMode ? Color.FromArgb(58, 58, 64) : Color.FromArgb(194, 199, 205);
                     button.FlatAppearance.MouseOverBackColor = primarySave
                         ? (darkMode ? Color.FromArgb(58, 92, 35) : Color.FromArgb(213, 235, 190))
-                        : (darkMode ? Color.FromArgb(38, 38, 44) : Color.FromArgb(232, 237, 243));
+                        : greenAction
+                            ? selectedBack
+                            : (darkMode ? Color.FromArgb(38, 38, 44) : Color.FromArgb(232, 237, 243));
                     button.FlatAppearance.MouseDownBackColor = primarySave
                         ? (darkMode ? Color.FromArgb(40, 68, 23) : Color.FromArgb(196, 226, 160))
-                        : (darkMode ? Color.FromArgb(55, 55, 62) : Color.FromArgb(216, 226, 237));
+                        : greenAction
+                            ? (darkMode ? Color.FromArgb(35, 58, 26) : Color.FromArgb(210, 230, 183))
+                            : (darkMode ? Color.FromArgb(55, 55, 62) : Color.FromArgb(216, 226, 237));
                     if (primarySave)
                     {
                         button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
@@ -765,7 +797,7 @@ public sealed partial class MainForm : Form
                 if (TabPages[i].Tag is AurorixIcon tabIcon)
                 {
                     const int imageSize = 20;
-                    int imageX = tabBounds.Left + 7;
+                    int imageX = tabBounds.Left + 8;
                     int imageY = tabBounds.Top + (tabBounds.Height - imageSize) / 2;
                     Color iconColor = selected
                         ? AurorixThemeColors.SelectedIcon
@@ -775,9 +807,9 @@ public sealed partial class MainForm : Form
                     g.DrawImageUnscaled(iconImage, imageX, imageY);
 
                     textBounds = new Rectangle(
-                        tabBounds.Left + imageSize + 10,
+                        tabBounds.Left + imageSize + 8,
                         tabBounds.Top,
-                        Math.Max(0, tabBounds.Width - imageSize - 12),
+                        Math.Max(0, tabBounds.Width - imageSize - 16),
                         tabBounds.Height);
                 }
                 else if (ImageList is not null && TabPages[i].ImageIndex >= 0 &&
@@ -788,9 +820,9 @@ public sealed partial class MainForm : Form
                     int imageY = tabBounds.Top + (tabBounds.Height - imageSize) / 2;
                     ImageList.Draw(g, imageX, imageY, TabPages[i].ImageIndex);
                     textBounds = new Rectangle(
-                        tabBounds.Left + imageSize + 10,
+                        tabBounds.Left + imageSize + 8,
                         tabBounds.Top,
-                        Math.Max(0, tabBounds.Width - imageSize - 12),
+                        Math.Max(0, tabBounds.Width - imageSize - 16),
                         tabBounds.Height);
                 }
 
@@ -803,7 +835,7 @@ public sealed partial class MainForm : Form
 
                 TextRenderer.DrawText(g, TabPages[i].Text, Font, textBounds, fore,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
         }
     }
@@ -815,6 +847,26 @@ public sealed partial class MainForm : Form
             item.ForeColor = fore;
             if (item is ToolStripDropDownItem dropDown)
                 ApplyThemeToToolStripItems(dropDown.DropDownItems, fore);
+        }
+    }
+
+    /// <summary>
+    /// The toolbar shares the window surface and has no raised edge. Suppress the one-pixel
+    /// native-looking border some Professional renderers paint around the control.
+    /// </summary>
+    private sealed class BorderlessToolStripRenderer : ToolStripProfessionalRenderer
+    {
+        public BorderlessToolStripRenderer(ProfessionalColorTable colorTable) : base(colorTable) { }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            // Intentionally no border.
+        }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using var brush = new SolidBrush(e.ToolStrip.BackColor);
+            e.Graphics.FillRectangle(brush, e.AffectedBounds);
         }
     }
 
@@ -874,6 +926,7 @@ public sealed partial class MainForm : Form
             SetPreviewImage(_screenshotPreview, null);
             SetPreviewImage(_slidePreview, null);
             ClearSidebarThumbnails();
+            _tabSizingImages.Dispose();
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _originalXbox.Dispose();

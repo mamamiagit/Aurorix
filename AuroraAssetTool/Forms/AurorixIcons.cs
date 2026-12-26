@@ -84,7 +84,50 @@ public static class AurorixIcons
         var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         glyph.DrawToBitmap(bitmap, new Rectangle(0, 0, size, size));
         ConvertMatteToAlpha(bitmap, foreground, matte);
+        if (icon == AurorixIcon.Database)
+        {
+            Bitmap centered = CenterVisibleGlyph(bitmap);
+            bitmap.Dispose();
+            return centered;
+        }
         return bitmap;
+    }
+
+    /// <summary>
+    /// The Database glyph has an asymmetric transparent inset in its font cell. Crop only
+    /// transparent pixels and center the original raster without scaling or distorting it.
+    /// </summary>
+    private static Bitmap CenterVisibleGlyph(Bitmap source)
+    {
+        int left = source.Width;
+        int top = source.Height;
+        int right = -1;
+        int bottom = -1;
+
+        for (int y = 0; y < source.Height; y++)
+        for (int x = 0; x < source.Width; x++)
+        {
+            if (source.GetPixel(x, y).A <= 12)
+                continue;
+
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x);
+            bottom = Math.Max(bottom, y);
+        }
+
+        if (right < left || bottom < top)
+            return new Bitmap(source);
+
+        var visibleBounds = Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+        using var cropped = source.Clone(visibleBounds, PixelFormat.Format32bppArgb);
+        var centered = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
+        using Graphics graphics = Graphics.FromImage(centered);
+        graphics.Clear(Color.Transparent);
+        int xOffset = (source.Width - cropped.Width) / 2;
+        int yOffset = (source.Height - cropped.Height) / 2;
+        graphics.DrawImageUnscaled(cropped, xOffset, yOffset);
+        return centered;
     }
 
     // GitHub mark path sourced from simple-icons/icons/github.svg (CC0 1.0).
