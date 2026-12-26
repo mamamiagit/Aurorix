@@ -240,8 +240,8 @@ public sealed partial class MainForm
             {
                 Name = $"CoverThumbnail_{index + 1}",
                 AccessibleName = $"Cover thumbnail {index + 1}",
-                Width = 100,
-                Height = 130,
+                Width = 84,
+                Height = 108,
                 SizeMode = PictureBoxSizeMode.Zoom,
                 BorderStyle = BorderStyle.FixedSingle,
                 Margin = new Padding(4),
