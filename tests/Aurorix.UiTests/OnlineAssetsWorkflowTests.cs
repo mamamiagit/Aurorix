@@ -358,7 +358,13 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.NotNull(thirdThumbnail);
             thirdThumbnail!.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
             Assert.False(thirdThumbnail.IsOffscreen, "The third cover thumbnail should be brought into the visible sidebar before clicking.");
-            thirdThumbnail.Click();
+
+            var thumbnailInvoke = thirdThumbnail.Patterns.Invoke.PatternOrDefault;
+            if (thumbnailInvoke is not null)
+                thumbnailInvoke.Invoke();
+            else
+                thirdThumbnail.Click();
+
             Assert.True(WaitUntil(() => SafeName(counter!) == "3 of 3", TimeSpan.FromSeconds(10)),
                 $"Selecting a sidebar thumbnail did not show result 3. Counter: {SafeName(counter!)}");
             Assert.False(nextButton.IsEnabled, "Next should be disabled on the final result.");
