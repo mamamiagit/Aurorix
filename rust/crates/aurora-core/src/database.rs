@@ -961,7 +961,9 @@ impl ContentDatabase {
                     title_id: preview.title_id.clone(),
                     state: MetadataBatchApplyState::Cancelled,
                     updated_rows: 0,
-                    message: "Cancelled after the recovery snapshot and before this title was applied.".into(),
+                    message:
+                        "Cancelled after the recovery snapshot and before this title was applied."
+                            .into(),
                 });
                 continue;
             }
