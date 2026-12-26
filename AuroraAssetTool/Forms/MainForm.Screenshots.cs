@@ -70,7 +70,7 @@ public sealed partial class MainForm
 
     private static AssetType ScreenshotTypeForIndex(int index) => (AssetType)(1u << (5 + index)); // 0-based index -> Screenshot1..20
 
-    private void LoadScreenshotsAsset()
+    private void LoadScreenshotsAsset(bool createIfMissing = true)
     {
         _loadedScreenshotsFile = null;
         _loadedScreenshotsPath = null;
@@ -81,6 +81,12 @@ public sealed partial class MainForm
 
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"SS{titleId}.asset");
+
+        if (!createIfMissing && !File.Exists(assetPath))
+        {
+            _screenshotStatusLabel.Text = "No screenshots for the selected game.";
+            return;
+        }
 
         try
         {
