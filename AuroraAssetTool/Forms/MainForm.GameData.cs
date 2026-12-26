@@ -1014,8 +1014,13 @@ public sealed partial class MainForm
         _gameScanStatusLabel.Text = $"Selected {entry.DisplayName}.";
     }
 
-    private void RestoreSelectedTitleIdText() =>
-        _titleIdBox.Text = _selectedGameTitleId ?? string.Empty;
+    private void RestoreSelectedTitleIdText()
+    {
+        // When no game is selected yet, preserve a valid manually entered ID.
+        // Existing artwork workflows use this field directly even before a library scan.
+        if (!string.IsNullOrEmpty(_selectedGameTitleId))
+            _titleIdBox.Text = _selectedGameTitleId;
+    }
 
     private static bool IsHex8(string s) => s.Length == 8 && s.All(Uri.IsHexDigit);
 
