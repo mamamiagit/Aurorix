@@ -46,7 +46,7 @@ public sealed partial class MainForm
         bool needsFallback = MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfo);
         if (needsFallback)
         {
-            _x360DbStatusLabel.Text = "Checking x360db for missing metadata and ratings...";
+            _x360DbStatusLabel.Text = "Checking x360db...";
             try { x360Info = await _x360Db.GetGameInfoAsync(titleId); }
             catch (Exception ex)
             {
@@ -305,7 +305,7 @@ public sealed partial class MainForm
             fieldLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             fieldLayout.Controls.Add(new Label
             {
-                Text = "Select the fields batch metadata is allowed to update. Unchecked fields will be left unchanged.",
+                Text = "Choose fields to update. Unchecked fields stay unchanged.",
                 AutoSize = true,
                 MaximumSize = new Size(340, 0),
                 Margin = new Padding(0, 0, 0, 10),
@@ -355,7 +355,7 @@ public sealed partial class MainForm
             }
             if (fieldDialog.ShowDialog(this) != DialogResult.OK)
             {
-                _metadataStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                _metadataStatusLabel.Text = "Cancelled. No changes made.";
                 return;
             }
             if (!titleNameCheck.Checked && !descriptionCheck.Checked && !publisherCheck.Checked &&
@@ -363,7 +363,7 @@ public sealed partial class MainForm
             {
                 MessageBox.Show(this, "Select at least one metadata field to continue.", "No fields selected",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
-                _metadataStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                _metadataStatusLabel.Text = "Cancelled. No changes made.";
                 return;
             }
 
@@ -414,7 +414,7 @@ public sealed partial class MainForm
 
             if (!ConfirmReportDialog("Apply metadata to all games", report.ToString(), $"Apply to {changes.Count} game(s)"))
             {
-                _metadataStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                _metadataStatusLabel.Text = "Cancelled. No changes made.";
                 return;
             }
 
@@ -511,7 +511,7 @@ public sealed partial class MainForm
         string? dbPath = LocateContentDb();
         if (dbPath is null) return;
 
-        _x360DbStatusLabel.Text = "Fetching Original Xbox metadata (first run downloads the source databases)...";
+        _x360DbStatusLabel.Text = "Fetching Original Xbox metadata...";
         OriginalXboxGameInfo? info;
         try
         {
