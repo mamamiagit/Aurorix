@@ -35,6 +35,7 @@ public sealed partial class MainForm : Form
     private readonly ThemedTabControl _tabs = new();
     private readonly ImageList _tabImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _buttonImages = new() { ImageSize = new Size(24, 24), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
+    private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly List<Bitmap> _imageListBitmaps = new();
 
     public MainForm(
@@ -109,6 +110,19 @@ public sealed partial class MainForm : Form
         _imageListBitmaps.Add(image);
         _buttonImages.Images.Add(image);
         button.ImageList = _buttonImages;
+        button.ImageIndex = imageIndex;
+        button.ImageAlign = ContentAlignment.MiddleLeft;
+        button.TextImageRelation = TextImageRelation.ImageBeforeText;
+        button.Padding = new Padding(4, 0, 4, 0);
+    }
+
+    private void SetCompactButtonIcon(Button button, AurorixIcon icon)
+    {
+        int imageIndex = _compactButtonImages.Images.Count;
+        Bitmap image = AurorixIcons.CreateBitmap(icon, 16);
+        _imageListBitmaps.Add(image);
+        _compactButtonImages.Images.Add(image);
+        button.ImageList = _compactButtonImages;
         button.ImageIndex = imageIndex;
         button.ImageAlign = ContentAlignment.MiddleLeft;
         button.TextImageRelation = TextImageRelation.ImageBeforeText;
@@ -478,6 +492,7 @@ public sealed partial class MainForm : Form
             _tooltips.Dispose();
             _tabImages.Dispose();
             _buttonImages.Dispose();
+            _compactButtonImages.Dispose();
             foreach (Bitmap image in _imageListBitmaps)
                 image.Dispose();
             _imageListBitmaps.Clear();
