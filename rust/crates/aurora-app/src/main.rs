@@ -1159,8 +1159,8 @@ impl AuroraApp {
                         return false;
                     }
                     rfd::MessageDialogResult::No => discard_database = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
+                    rfd::MessageDialogResult::Cancel => return false,
+                    _ => return false,
                 }
             }
 
@@ -1178,8 +1178,8 @@ impl AuroraApp {
                         }
                     }
                     rfd::MessageDialogResult::No => discard_asset = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
+                    rfd::MessageDialogResult::Cancel => return false,
+                    _ => return false,
                 }
             }
 
@@ -1192,9 +1192,7 @@ impl AuroraApp {
             }
 
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-
-        false
+            false
         } else {
             true
         }
