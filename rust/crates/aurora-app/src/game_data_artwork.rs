@@ -184,10 +184,7 @@ pub fn plan_multi_install_artwork(
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
             Err(error) => {
-                return Err(format!(
-                    "Cannot inspect {}: {error}",
-                    asset_path.display()
-                ));
+                return Err(format!("Cannot inspect {}: {error}", asset_path.display()));
             }
         };
         let mut occupied_slots = Vec::new();
@@ -505,7 +502,10 @@ pub fn apply_multi_install_artwork(
         let target_asset_result = if let Some(backup) = &backup_path {
             (|| -> Result<AssetFile, String> {
                 let file = File::open(backup).map_err(|error| {
-                    format!("Cannot read recovery snapshot {}: {error}", backup.display())
+                    format!(
+                        "Cannot read recovery snapshot {}: {error}",
+                        backup.display()
+                    )
                 })?;
                 AssetFile::read(file).map_err(|error| {
                     format!(
@@ -859,12 +859,8 @@ mod tests {
         fs::write(&external, empty_asset_bytes()).unwrap();
         symlink(&external, install_directory.join("GC4D5307E6.asset")).unwrap();
 
-        let result = plan_multi_install_artwork(
-            root.path(),
-            "4D5307E6",
-            ArtworkAssetKind::Cover,
-            &[2],
-        );
+        let result =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2]);
 
         assert!(matches!(result, Err(error) if error.contains("not a regular file")));
         assert_eq!(fs::read(external).unwrap(), empty_asset_bytes());
