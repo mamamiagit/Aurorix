@@ -763,10 +763,9 @@ impl AuroraApp {
         if !self.table_has_unsaved_edits() {
             return true;
         }
-        let (Some(original), Some(current)) = (
-            self.original_table_page.clone(),
-            self.table_page.clone(),
-        ) else {
+        let (Some(original), Some(current)) =
+            (self.original_table_page.clone(), self.table_page.clone())
+        else {
             self.db_status =
                 "The current database page cannot be saved. Reload it before continuing.".into();
             return false;
@@ -799,10 +798,9 @@ impl AuroraApp {
                     .database
                     .as_ref()
                     .and_then(ContentDatabase::last_recovery_backup_path)
-                    .map_or_else(
-                        " No recovery backup was created.".to_owned(),
-                        |path| format!(" Recovery backup retained at {}.", path.display()),
-                    );
+                    .map_or_else(" No recovery backup was created.".to_owned(), |path| {
+                        format!(" Recovery backup retained at {}.", path.display())
+                    });
                 self.db_status = format!("Save failed.{backup_status} {error}");
                 false
             }
@@ -921,11 +919,7 @@ impl AuroraApp {
         }
     }
 
-    fn resolve_database_table_edits(
-        &mut self,
-        ctx: &egui::Context,
-        context: &str,
-    ) -> bool {
+    fn resolve_database_table_edits(&mut self, ctx: &egui::Context, context: &str) -> bool {
         self.resolve_pending_changes(ctx, context)
     }
 
@@ -2472,27 +2466,38 @@ impl AuroraApp {
                 self.discard_database_table_edits();
             }
             if save_table_clicked {
-                if let (Some(original), Some(current)) = (
-                    self.original_table_page.clone(),
-                    self.table_page.clone(),
-                ) {
-                    let save_result = self.database.as_mut().expect("database is open")
+                if let (Some(original), Some(current)) =
+                    (self.original_table_page.clone(), self.table_page.clone())
+                {
+                    let save_result = self
+                        .database
+                        .as_mut()
+                        .expect("database is open")
                         .save_changes(&self.selected_table, &original, &current);
                     match save_result {
                         Ok(count) => {
-                            let backup_status = self.database.as_ref()
+                            let backup_status = self
+                                .database
+                                .as_ref()
                                 .and_then(ContentDatabase::last_recovery_backup_path)
-                                .map_or_else(String::new, |path| format!(" Recovery backup: {}.", path.display()));
-                            self.db_status = format!("Saved {count} changed row(s).{backup_status}");
+                                .map_or_else(String::new, |path| {
+                                    format!(" Recovery backup: {}.", path.display())
+                                });
+                            self.db_status =
+                                format!("Saved {count} changed row(s).{backup_status}");
                             self.original_table_page = self.table_page.clone();
                             self.refresh_database_page();
                         }
                         Err(error) => {
-                            let backup_status = self.database.as_ref()
+                            let backup_status = self
+                                .database
+                                .as_ref()
                                 .and_then(ContentDatabase::last_recovery_backup_path)
                                 .map_or_else(
                                     || " No recovery backup was created.".to_owned(),
-                                    |path| format!(" Recovery backup retained at {}.", path.display()),
+                                    |path| {
+                                        format!(" Recovery backup retained at {}.", path.display())
+                                    },
                                 );
                             self.db_status = format!("Save failed.{backup_status} {error}");
                         }
@@ -2606,13 +2611,20 @@ impl AuroraApp {
                 )
                 .clicked()
             {
-                let update_result = self.database.as_mut().expect("database is open")
+                let update_result = self
+                    .database
+                    .as_mut()
+                    .expect("database is open")
                     .apply_preview_changes(&self.title_id, &self.metadata_preview);
                 match update_result {
                     Ok(count) => {
-                        let backup_status = self.database.as_ref()
+                        let backup_status = self
+                            .database
+                            .as_ref()
                             .and_then(ContentDatabase::last_recovery_backup_path)
-                            .map_or_else(String::new, |path| format!(" Recovery backup: {}.", path.display()));
+                            .map_or_else(String::new, |path| {
+                                format!(" Recovery backup: {}.", path.display())
+                            });
                         self.db_status = format!("Updated {count} row(s).{backup_status}");
                         self.metadata_preview.clear();
                         self.metadata_dirty = false;
@@ -2620,7 +2632,9 @@ impl AuroraApp {
                         self.refresh_database_page();
                     }
                     Err(error) => {
-                        let backup_status = self.database.as_ref()
+                        let backup_status = self
+                            .database
+                            .as_ref()
                             .and_then(ContentDatabase::last_recovery_backup_path)
                             .map_or_else(
                                 || " No recovery backup was created.".to_owned(),
@@ -3434,14 +3448,15 @@ mod unsaved_change_decision_tests {
         assert!(app.has_pending_changes());
         app.metadata_dirty = false;
 
-        app.metadata_batch_preview.push(aurora_core::database::MetadataChange {
-            table: "ContentItems".into(),
-            row_id: 1,
-            title_id: 0x53450001,
-            field: "TitleName".into(),
-            old_value: Some("Old".into()),
-            new_value: Some("New".into()),
-        });
+        app.metadata_batch_preview
+            .push(aurora_core::database::MetadataChange {
+                table: "ContentItems".into(),
+                row_id: 1,
+                title_id: 0x53450001,
+                field: "TitleName".into(),
+                old_value: Some("Old".into()),
+                new_value: Some("New".into()),
+            });
         assert!(app.has_pending_changes());
     }
 
@@ -3471,8 +3486,7 @@ mod pending_change_state_tests {
     use super::{AuroraApp, GameMetadata, UnsavedChangeDecision};
     use std::sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc,
-        Arc,
+        mpsc, Arc,
     };
 
     #[test]
@@ -3553,4 +3567,3 @@ mod pending_change_state_tests {
         assert!(artwork.load(Ordering::Acquire));
     }
 }
-
