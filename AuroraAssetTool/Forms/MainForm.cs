@@ -334,7 +334,7 @@ public sealed partial class MainForm : Form
         Color inputBack = _darkMode ? Color.FromArgb(26, 26, 30) : SystemColors.Window;
         Color previewBack = _darkMode ? Color.FromArgb(10, 10, 11) : Color.WhiteSmoke;
         Color headerBack = _darkMode ? Color.FromArgb(34, 34, 39) : SystemColors.Control;
-        Color selectedBack = _darkMode ? Color.FromArgb(55, 55, 92) : SystemColors.Highlight;
+        Color selectedBack = _darkMode ? Color.FromArgb(34, 79, 116) : SystemColors.Highlight;
         Color selectedFore = _darkMode ? Color.White : SystemColors.HighlightText;
         Color gridLine = _darkMode ? Color.FromArgb(50, 50, 56) : SystemColors.ControlDark;
 
@@ -483,7 +483,7 @@ public sealed partial class MainForm : Form
 
         Color back = _darkMode ? Color.FromArgb(26, 26, 30) : SystemColors.Window;
         Color fore = _darkMode ? Color.Gainsboro : SystemColors.WindowText;
-        Color selectedBack = _darkMode ? Color.FromArgb(55, 55, 92) : SystemColors.Highlight;
+        Color selectedBack = _darkMode ? Color.FromArgb(34, 79, 116) : SystemColors.Highlight;
         Color selectedFore = _darkMode ? Color.White : SystemColors.HighlightText;
 
         bool isSelected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
