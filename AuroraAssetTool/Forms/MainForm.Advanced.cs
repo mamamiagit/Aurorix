@@ -33,7 +33,7 @@ public sealed partial class MainForm
         };
         layout.Controls.Add(description, 0, 0);
 
-        var singleGameGroup = new GroupBox
+        var singleGameGroup = new ThemedGroupBox
         {
             Text = "Single-game metadata",
             Dock = DockStyle.Top,
@@ -61,7 +61,7 @@ public sealed partial class MainForm
         singleGameGroup.Controls.Add(singleGameRow);
         layout.Controls.Add(singleGameGroup, 0, 1);
 
-        var batchGroup = new GroupBox
+        var batchGroup = new ThemedGroupBox
         {
             Text = "Batch metadata",
             Dock = DockStyle.Top,
