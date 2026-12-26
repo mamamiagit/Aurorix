@@ -90,10 +90,7 @@ where
     }
 
     let result = operation(cancelled);
-    let keep_batch_report = matches!(
-        &result,
-        Ok(OnlineResult::MetadataBatchApplied(_, _))
-    );
+    let keep_batch_report = matches!(&result, Ok(OnlineResult::MetadataBatchApplied(_, _)));
     if cancelled.load(Ordering::Acquire) && !keep_batch_report {
         return Err("Online request cancelled. The active network operation has finished.".into());
     }
@@ -695,7 +692,8 @@ impl AuroraApp {
         let title_ids = match database.all_title_ids_hex() {
             Ok(ids) => ids,
             Err(error) => {
-                self.metadata_batch_status = format!("Could not enumerate content.db Title IDs: {error}");
+                self.metadata_batch_status =
+                    format!("Could not enumerate content.db Title IDs: {error}");
                 return;
             }
         };
@@ -741,7 +739,8 @@ impl AuroraApp {
                         if index >= title_ids.len() {
                             break;
                         }
-                        let result = client.map(|client| client.get_game_info(&title_ids[index], cancelled));
+                        let result =
+                            client.map(|client| client.get_game_info(&title_ids[index], cancelled));
                         let mut record = records[index]
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -759,7 +758,9 @@ impl AuroraApp {
                 }
             });
             if cancelled.load(Ordering::Acquire) {
-                return Err("Batch metadata lookup cancelled during Original Xbox requests.".into());
+                return Err(
+                    "Batch metadata lookup cancelled during Original Xbox requests.".into(),
+                );
             }
 
             let xbox360_next = std::sync::atomic::AtomicUsize::new(0);
@@ -809,7 +810,9 @@ impl AuroraApp {
                 if record
                     .xbox360
                     .as_ref()
-                    .and_then(|info| aurora_core::original_xbox::parse_live_rating(info.user_rating.as_deref()))
+                    .and_then(|info| {
+                        aurora_core::original_xbox::parse_live_rating(info.user_rating.as_deref())
+                    })
                     .is_some()
                 {
                     summary.live_rated += 1;
@@ -832,7 +835,9 @@ impl AuroraApp {
                     record.original.as_ref(),
                     record.xbox360.as_ref(),
                 )
-                .map_err(|error| format!("Could not merge metadata for {}: {error}", title_ids[index]))?;
+                .map_err(|error| {
+                    format!("Could not merge metadata for {}: {error}", title_ids[index])
+                })?;
                 let source = match (record.original.is_some(), record.xbox360.is_some()) {
                     (true, true) => "Original Xbox + x360db",
                     (true, false) => "Original Xbox",
@@ -865,13 +870,14 @@ impl AuroraApp {
         };
         let previews = self.metadata_batch_preview.clone();
         self.metadata_batch_busy = true;
-        self.metadata_batch_status = "Creating a consistent backup and applying reviewed title previews...".into();
+        self.metadata_batch_status =
+            "Creating a consistent backup and applying reviewed title previews...".into();
         let (rx, cancel) = spawn_online_worker(move |cancelled| {
             let mut database = ContentDatabase::open(&path).map_err(|error| error.to_string())?;
             let backup_path = unique_database_backup_path(&path);
-            database
-                .backup_to(&backup_path)
-                .map_err(|error| format!("Could not back up content.db. No changes were applied: {error}"))?;
+            database.backup_to(&backup_path).map_err(|error| {
+                format!("Could not back up content.db. No changes were applied: {error}")
+            })?;
             let results = database.apply_preview_batch(&previews, cancelled);
             Ok(OnlineResult::MetadataBatchApplied(results, backup_path))
         });
@@ -1012,10 +1018,8 @@ impl AuroraApp {
             .online_cancel
             .as_ref()
             .is_some_and(|cancel| cancel.load(Ordering::Acquire));
-        let batch_apply_report = matches!(
-            &received,
-            Ok(Ok(OnlineResult::MetadataBatchApplied(_, _)))
-        );
+        let batch_apply_report =
+            matches!(&received, Ok(Ok(OnlineResult::MetadataBatchApplied(_, _))));
         if cancellation_requested
             && !batch_apply_report
             && !matches!(&received, Err(mpsc::TryRecvError::Empty))
@@ -1090,7 +1094,8 @@ impl AuroraApp {
                         result.title_id.eq_ignore_ascii_case(&preview.title_id)
                             && matches!(
                                 result.state,
-                                MetadataBatchApplyState::Failed | MetadataBatchApplyState::Cancelled
+                                MetadataBatchApplyState::Failed
+                                    | MetadataBatchApplyState::Cancelled
                             )
                     })
                 });
@@ -1580,28 +1585,30 @@ impl AuroraApp {
                         .sum::<usize>()
                 ),
                 |ui| {
-                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                        for preview in &self.metadata_batch_preview {
-                            ui.strong(format!(
-                                "{} ({}) · {}",
-                                preview
-                                    .current_title_name
-                                    .as_deref()
-                                    .unwrap_or("(no current title name)"),
-                                preview.title_id,
-                                preview.source
-                            ));
-                            for change in &preview.changes {
-                                ui.label(format!(
-                                    "{}: {} → {}",
-                                    change.field,
-                                    truncate_metadata_preview(change.old_value.as_deref(), 60),
-                                    truncate_metadata_preview(Some(&change.new_value), 60)
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            for preview in &self.metadata_batch_preview {
+                                ui.strong(format!(
+                                    "{} ({}) · {}",
+                                    preview
+                                        .current_title_name
+                                        .as_deref()
+                                        .unwrap_or("(no current title name)"),
+                                    preview.title_id,
+                                    preview.source
                                 ));
+                                for change in &preview.changes {
+                                    ui.label(format!(
+                                        "{}: {} → {}",
+                                        change.field,
+                                        truncate_metadata_preview(change.old_value.as_deref(), 60),
+                                        truncate_metadata_preview(Some(&change.new_value), 60)
+                                    ));
+                                }
+                                ui.separator();
                             }
-                            ui.separator();
-                        }
-                    });
+                        });
                 },
             );
         }
