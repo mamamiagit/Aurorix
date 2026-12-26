@@ -174,6 +174,18 @@ struct AuroraApp {
     compression: ImageCompression,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
     online_cancel: Option<Arc<AtomicBool>>,
+    #[cfg(test)]
+    automation_widgets: Arc<Mutex<BTreeMap<String, egui::Rect>>>,
+    #[cfg(test)]
+    automation_decisions: VecDeque<UnsavedChangeDecision>,
+    #[cfg(test)]
+    automation_asset_path: Option<PathBuf>,
+    #[cfg(test)]
+    automation_image_path: Option<PathBuf>,
+    #[cfg(test)]
+    automation_save_copy_path: Option<PathBuf>,
+    #[cfg(test)]
+    automation_database_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -1714,6 +1726,18 @@ impl AuroraApp {
     }
 }
 
+#[cfg(test)]
+fn record_ui_widget(
+    registry: &Arc<Mutex<BTreeMap<String, egui::Rect>>>,
+    name: &str,
+    response: &egui::Response,
+) {
+    registry
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(name.to_owned(), response.rect);
+}
+
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.applied_dark_mode != Some(self.settings.dark_mode) {
@@ -1724,6 +1748,13 @@ impl eframe::App for AuroraApp {
             });
             self.applied_dark_mode = Some(self.settings.dark_mode);
         }
+        self.handle_close_request(ctx);
+        self.render_ui(ctx);
+    }
+}
+
+impl AuroraApp {
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
         if ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.resolve_pending_changes(ctx, "closing Aurorix") {
@@ -1731,22 +1762,38 @@ impl eframe::App for AuroraApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+    }
 
+    fn render_ui(&mut self, ctx: &egui::Context) {
         self.poll_online(ctx);
         self.poll_game_data_name_results(ctx);
         let game_data_titles = self.sorted_game_data_titles();
         let mut requested_tab = self.active_tab;
+        #[cfg(test)]
+        let automation_widgets = Arc::clone(&self.automation_widgets);
+        #[cfg(test)]
+        automation_widgets.lock().unwrap().clear();
+
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Aurora Asset Tool");
                 ui.separator();
-                ui.selectable_value(&mut requested_tab, AppTab::Assets, "Asset editor");
-                ui.selectable_value(&mut requested_tab, AppTab::Database, "content.db");
+                let assets_tab =
+                    ui.selectable_value(&mut requested_tab, AppTab::Assets, "Asset editor");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "tab-assets", &assets_tab);
+                let database_tab =
+                    ui.selectable_value(&mut requested_tab, AppTab::Database, "content.db");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "tab-database", &database_tab);
             });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.label("GameData:");
-                ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0));
+                let game_data_path =
+                    ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0));
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "gamedata-path", &game_data_path);
                 if ui.button("Browse…").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         if self.resolve_pending_changes(ctx, "changing the GameData folder") {
@@ -1761,7 +1808,10 @@ impl eframe::App for AuroraApp {
                     self.cancel_current_online_request();
                     self.discover_game_data();
                 }
-                if ui.button("Scan").clicked()
+                let scan = ui.button("Scan");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "gamedata-scan", &scan);
+                if scan.clicked()
                     && self.resolve_pending_changes(ctx, "rescanning the GameData folder")
                 {
                     self.cancel_game_data_name_lookup();
