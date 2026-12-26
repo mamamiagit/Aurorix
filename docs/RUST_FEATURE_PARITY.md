@@ -9,11 +9,11 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Aurora asset parsing and writing | Complete | Complete | Maintain shared-format regression fixtures and malformed-file tests. |
 | BC3 encode/decode and Xbox 360 endian/pitch handling | Complete | Partial | Keep cross-implementation fixtures and validate Rust-generated output on physical Xbox 360 hardware. The recorded six-image hardware test used the C# production build. |
 | Single-file asset editing | Complete | Complete | Verify save-copy behavior and source preservation. |
-| GameData folder discovery and scanning | Complete | Partial | Rust now supports folder selection, two-layout drive discovery, path validation, empty/unrecognized-folder states, persisted last valid location, and offline Title ID scanning. Remaining: UI automation, online title-name resolution, and multi-install artwork operations. See #169 and #170. |
-| Multi-folder artwork updates | Complete | Missing | Apply changes to every matching install with preflight and accurate partial-failure reporting. |
+| GameData discovery and title resolution | Complete | Partial | #169 adds folder browsing, two-layout drive discovery, validation, path persistence, and offline scanning. #170 adds bounded background lookup, x360db → MobCat → XboxUnity fallback, Unknown Title fallback, and deterministic sorting. Multi-install artwork operations are tracked by #171, with UI automation still outstanding. |
+| Multi-folder artwork updates | Complete | Partial | #171 adds a selectable per-install target list and confirmation summary, per-install outcomes, all-target staging, recovery snapshots, destination conflict checks, cooperative cancellation, and rollback. Full desktop UI automation remains in #185. |
 | Cover, Background, Icon/Banner, Screenshots | Complete | Partial | Implement all workflows, slot selection, preview invalidation, and save behavior. |
 | Online artwork providers | Complete | Partial | Match provider coverage, redirect validation, response limits, cancellation, and fallback behavior. |
-| Original Xbox metadata | Complete | Partial | Core lookup, workbook validation/cache and exact-title matching are implemented (#178, see below). Metadata preview/merge into `content.db` and UI wiring remain (#179). |
+| Original Xbox metadata | Complete | Partial | #178 implements MobCat lookup, synopsis workbook acquisition/validation/cache, and exact-title matching. #179 still needs metadata preview/apply and the content.db merge workflow. |
 | Metadata preview and batch apply | Complete | Partial | Match preview semantics, batch behavior, conflict detection, and backup guarantees. |
 | SQLite table browsing and editing | Complete | Partial | Match type preservation, row targeting, optimistic concurrency, and unsupported-schema handling. |
 | Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
@@ -24,11 +24,14 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
 
-## Release readiness gate
+## Issue #171 verification record
 
-Do not promote Rust to the production release path until all required user-facing workflows are complete or explicitly approved as intentional differences, core tests pass on every supported platform, desktop UI automation covers critical workflows, shared asset/database fixtures pass, release packaging and update behavior are verified, and the project owner approves the transition.
-
-The C# application remains the supported release while this checklist is incomplete.
+- C# reference: `AuroraAssetTool/Forms/MainForm.cs` on `main`. `FindAllGameFolders` (around lines 1082-1117) finds every install for a Title ID. `SaveToAllGameFolders` and `SaveImagesToFolders` (around lines 1120-1188) save changed slots to every matching folder. `UseCurrentSlideAsync`, `FetchIgdbScreenshotsAsync`, and `FetchAllX360DbArtworkAsync` (around lines 2019-2378) capture target directories before network awaits and report individual write failures.
+- Rust implementation: `rust/crates/aurora-app/src/game_data_artwork.rs` plans all matching targets, lets users include or exclude individual installs, rejects symlink destinations, validates existing assets, snapshots existing files before deriving staged output, copies only requested encoded slots, stages every output, rechecks destination contents, atomically commits, and rolls back committed installs after cancellation or a commit failure.
+- Rust UI: the GameData title list lets the user select a title, review every target directory and occupied slot, apply the selected asset slot to all installs, request cancellation, and inspect per-install outcomes.
+- Focused tests: duplicate-install planning and occupied-slot reporting; selected-target-only updates with byte-exact preservation of excluded installs; no-target selection rejection; symlink destination rejection; preserving unrelated target slots; preserving the source asset and unrelated files; rejecting damaged destinations; detecting target-list changes and removed installs; cancellation before writes; rollback of both existing and newly created targets; and C# filename-prefix mapping for Cover, Background, Icon/Banner, and Screenshots.
+- Safety behavior: the operation does not copy one install's full asset over another. Each install's existing asset is loaded independently, and only the requested encoded texture slot is replaced. All outputs and backups are staged before the first destination change. A destination changed after preflight is not overwritten.
+- Remaining verification: CI on the stacked branch and review of the complete GameData workflow. Hardware validation is not required for this filesystem-only issue.
 
 ## Original Xbox metadata ingestion (#178)
 
@@ -60,3 +63,9 @@ Limitations:
 - The real MobCat database was unreachable from the development environment, so its schema follows the C# reader and has not been exercised against the live file.
 - The workbook also has a `titleid` column. Neither implementation uses it.
 - `release_date` is returned as stored (for example `26 Mar 2002`); C# normalizes it when applying, which belongs to #179.
+
+## Release readiness gate
+
+Do not promote Rust to the production release path until all required user-facing workflows are complete or explicitly approved as intentional differences, core tests pass on every supported platform, desktop UI automation covers critical workflows, shared asset/database fixtures pass, release packaging and update behavior are verified, and the project owner approves the transition.
+
+The C# application remains the supported release while this checklist is incomplete.
