@@ -30,7 +30,7 @@ public sealed partial class MainForm
         var description = new Label
         {
             AutoSize = true,
-            Text = "Use the selected Title ID to update content.db. Both workflows show a preview and ask before writing changes.",
+            Text = "Preview changes before updating content.db.",
             Margin = new Padding(0, 0, 0, 12),
         };
         layout.Controls.Add(description, 0, 0);
@@ -92,7 +92,7 @@ public sealed partial class MainForm
         _metadataStatusLabel.AutoSize = true;
         _metadataStatusLabel.Dock = DockStyle.Fill;
         _metadataStatusLabel.Margin = new Padding(0, 10, 0, 0);
-        _metadataStatusLabel.Text = "Select a game in the GameData header, then choose a metadata workflow.";
+        _metadataStatusLabel.Text = "Select a game to begin.";
         layout.Controls.Add(_metadataStatusLabel, 0, 3);
 
         metadataPage.Controls.Add(layout);
