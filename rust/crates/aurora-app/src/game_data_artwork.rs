@@ -172,17 +172,26 @@ pub fn plan_multi_install_artwork(
         }
 
         let asset_path = canonical_install.join(&file_name);
-        let existed_before = asset_path.exists();
-        let mut occupied_slots = Vec::new();
-        if existed_before {
-            let metadata = fs::metadata(&asset_path)
-                .map_err(|error| format!("Cannot inspect {}: {error}", asset_path.display()))?;
-            if !metadata.is_file() {
+        let existed_before = match fs::symlink_metadata(&asset_path) {
+            Ok(metadata) => {
+                if !metadata.file_type().is_file() {
+                    return Err(format!(
+                        "Artwork destination is not a regular file: {}",
+                        asset_path.display()
+                    ));
+                }
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => {
                 return Err(format!(
-                    "Artwork destination is not a regular file: {}",
+                    "Cannot inspect {}: {error}",
                     asset_path.display()
                 ));
             }
+        };
+        let mut occupied_slots = Vec::new();
+        if existed_before {
             let target_asset = AssetFile::read(
                 File::open(&asset_path)
                     .map_err(|error| format!("Cannot read {}: {error}", asset_path.display()))?,
@@ -457,52 +466,14 @@ pub fn apply_multi_install_artwork(
             return Ok(report);
         }
 
-        let mut target_asset = if target.existed_before {
-            AssetFile::read(File::open(&target.asset_path).map_err(|error| {
-                format!("Cannot reopen {}: {error}", target.asset_path.display())
-            })?)
-            .map_err(|error| {
-                format!(
-                    "Cannot safely update {}: {error}",
-                    target.asset_path.display()
-                )
-            })?
-        } else {
-            empty_asset()?
-        };
-        copy_slots(source, &mut target_asset, &fresh_plan.slots)?;
-
-        let (staged_path, mut staged_file) = match create_unique_temp(&target.asset_path, "stage") {
-            Ok(value) => value,
-            Err(error) => {
-                cleanup_staged(&staged);
-                return Err(format!(
-                    "Cannot stage {}: {error}",
-                    target.asset_path.display()
-                ));
-            }
-        };
-        let write_result = target_asset
-            .write(&mut staged_file)
-            .map_err(|error| error.to_string())
-            .and_then(|()| staged_file.flush().map_err(|error| error.to_string()))
-            .and_then(|()| staged_file.sync_all().map_err(|error| error.to_string()));
-        drop(staged_file);
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&staged_path);
-            cleanup_staged(&staged);
-            return Err(format!(
-                "Cannot prepare {}: {error}",
-                target.asset_path.display()
-            ));
-        }
-
+        // Capture the recovery snapshot before deriving the replacement. The staged asset is
+        // built from these exact bytes, so a concurrent edit cannot slip between the read and
+        // backup phases and then be overwritten as though it were unchanged.
         let backup_path = if target.existed_before {
             let (backup_path, backup_file) = match create_unique_temp(&target.asset_path, "backup")
             {
                 Ok(value) => value,
                 Err(error) => {
-                    let _ = fs::remove_file(&staged_path);
                     cleanup_staged(&staged);
                     return Err(format!(
                         "Cannot reserve a recovery copy for {}: {error}",
@@ -520,7 +491,6 @@ pub fn apply_multi_install_artwork(
             drop(backup_file);
             if let Err(error) = backup_result {
                 let _ = fs::remove_file(&backup_path);
-                let _ = fs::remove_file(&staged_path);
                 cleanup_staged(&staged);
                 return Err(format!(
                     "Cannot back up {}: {error}",
@@ -531,6 +501,69 @@ pub fn apply_multi_install_artwork(
         } else {
             None
         };
+
+        let target_asset_result = if let Some(backup) = &backup_path {
+            AssetFile::read(File::open(backup).map_err(|error| {
+                format!("Cannot read recovery snapshot {}: {error}", backup.display())
+            })?)
+            .map_err(|error| {
+                format!(
+                    "Cannot safely update {}: {error}",
+                    target.asset_path.display()
+                )
+            })
+        } else {
+            empty_asset()
+        };
+        let mut target_asset = match target_asset_result {
+            Ok(asset) => asset,
+            Err(error) => {
+                if let Some(backup) = &backup_path {
+                    let _ = fs::remove_file(backup);
+                }
+                cleanup_staged(&staged);
+                return Err(error);
+            }
+        };
+        if let Err(error) = copy_slots(source, &mut target_asset, &fresh_plan.slots) {
+            if let Some(backup) = &backup_path {
+                let _ = fs::remove_file(backup);
+            }
+            cleanup_staged(&staged);
+            return Err(error);
+        }
+
+        let (staged_path, mut staged_file) = match create_unique_temp(&target.asset_path, "stage") {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(backup) = &backup_path {
+                    let _ = fs::remove_file(backup);
+                }
+                cleanup_staged(&staged);
+                return Err(format!(
+                    "Cannot stage {}: {error}",
+                    target.asset_path.display()
+                ));
+            }
+        };
+        let write_result = target_asset
+            .write(&mut staged_file)
+            .map_err(|error| error.to_string())
+            .and_then(|()| staged_file.flush().map_err(|error| error.to_string()))
+            .and_then(|()| staged_file.sync_all().map_err(|error| error.to_string()));
+        drop(staged_file);
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&staged_path);
+            if let Some(backup) = &backup_path {
+                let _ = fs::remove_file(backup);
+            }
+            cleanup_staged(&staged);
+            return Err(format!(
+                "Cannot prepare {}: {error}",
+                target.asset_path.display()
+            ));
+        }
+
         staged.push(StagedTarget {
             target: target.clone(),
             staged_path,
