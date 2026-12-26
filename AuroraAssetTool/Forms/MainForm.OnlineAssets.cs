@@ -12,7 +12,7 @@ public sealed partial class MainForm
     // Online Assets tab (slideshow cover browser)
     private readonly PictureBox _slidePreview = new();
     private readonly FlowLayoutPanel _coverSidebar = new();
-    private readonly List<PictureBox> _sidebarThumbnails = new();
+    private readonly List<Button> _sidebarThumbnails = new();
     private readonly Label _slideCaptionLabel = new();
     private readonly Label _slideCounterLabel = new();
     private readonly Button _slidePrevButton = new();
@@ -236,20 +236,24 @@ public sealed partial class MainForm
             int index = i; // capture for the click handler
             var cover = _searchResults[i];
 
-            var thumb = new PictureBox
+            var thumb = new Button
             {
                 Name = $"CoverThumbnail_{index + 1}",
                 AccessibleName = $"Cover thumbnail {index + 1}",
-                AccessibleRole = AccessibleRole.PushButton,
-                TabStop = true,
+                AccessibleDescription = $"Select cover {index + 1}",
                 Width = 84,
                 Height = 108,
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BorderStyle = BorderStyle.FixedSingle,
+                Text = "",
+                Padding = Padding.Empty,
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+                BackgroundImageLayout = ImageLayout.Zoom,
                 Margin = new Padding(4),
                 Cursor = Cursors.Hand,
                 BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke,
             };
+            thumb.FlatAppearance.BorderSize = 1;
+            thumb.FlatAppearance.BorderColor = _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
             var tip = new ToolTip();
             thumb.Disposed += (_, _) => tip.Dispose();
             tip.SetToolTip(thumb, cover.IsArchive ? "Internet Archive backup cover" :
@@ -266,10 +270,10 @@ public sealed partial class MainForm
     /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
     private void ClearSidebarThumbnails()
     {
-        foreach (PictureBox thumbnail in _sidebarThumbnails)
+        foreach (Button thumbnail in _sidebarThumbnails)
         {
-            Image? image = thumbnail.Image;
-            thumbnail.Image = null;
+            Image? image = thumbnail.BackgroundImage;
+            thumbnail.BackgroundImage = null;
             image?.Dispose();
             thumbnail.Dispose();
         }
@@ -278,7 +282,7 @@ public sealed partial class MainForm
         _coverSidebar.Controls.Clear();
     }
 
-    private async Task LoadSidebarThumbnailAsync(PictureBox box, CoverInfo cover)
+    private async Task LoadSidebarThumbnailAsync(Button box, CoverInfo cover)
     {
         if (IsDisposed || box.IsDisposed) return;
 
@@ -296,8 +300,8 @@ public sealed partial class MainForm
                 image.Dispose();
                 return;
             }
-            var previous = box.Image;
-            box.Image = image;
+            var previous = box.BackgroundImage;
+            box.BackgroundImage = image;
             previous?.Dispose();
         }
         catch (Exception ex)
@@ -327,7 +331,14 @@ public sealed partial class MainForm
         // Highlight the matching sidebar thumbnail and make sure it's scrolled into view -
         // keeps the sidebar in sync whether you got here via a thumbnail click or Prev/Next.
         for (int i = 0; i < _sidebarThumbnails.Count; i++)
-            _sidebarThumbnails[i].BorderStyle = i == index ? BorderStyle.Fixed3D : BorderStyle.FixedSingle;
+        {
+            Button thumbnail = _sidebarThumbnails[i];
+            bool selected = i == index;
+            thumbnail.FlatAppearance.BorderSize = selected ? 2 : 1;
+            thumbnail.FlatAppearance.BorderColor = selected
+                ? SystemColors.Highlight
+                : _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
+        }
         if (index < _sidebarThumbnails.Count)
             _coverSidebar.ScrollControlIntoView(_sidebarThumbnails[index]);
 
