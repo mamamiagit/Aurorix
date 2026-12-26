@@ -783,7 +783,9 @@ impl ContentDatabase {
                     title_id: preview.title_id.clone(),
                     state: MetadataBatchApplyState::Failed,
                     updated_rows: 0,
-                    message: format!("Batch was not applied because its recovery backup failed: {error}"),
+                    message: format!(
+                        "Batch was not applied because its recovery backup failed: {error}"
+                    ),
                 });
                 continue;
             }
@@ -2524,7 +2526,12 @@ mod tests {
             ..GameMetadata::default()
         };
         let preview = database.preview_metadata("53450001", &metadata).unwrap();
-        assert_eq!(database.apply_preview_changes("53450001", &preview).unwrap(), 1);
+        assert_eq!(
+            database
+                .apply_preview_changes("53450001", &preview)
+                .unwrap(),
+            1
+        );
         let backup = database
             .last_recovery_backup_path()
             .expect("metadata apply retains its recovery backup path")
