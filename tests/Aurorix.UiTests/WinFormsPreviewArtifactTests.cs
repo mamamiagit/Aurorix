@@ -353,6 +353,7 @@ public sealed class WinFormsPreviewArtifactTests
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the splash preview.");
+        int processId = process.Id;
 
         try
         {
@@ -369,20 +370,36 @@ public sealed class WinFormsPreviewArtifactTests
                 cf.ByName("Continue").And(cf.ByControlType(ControlType.Button)));
             Assert.NotNull(continueButton);
             continueButton!.Click();
-            Assert.True(process.WaitForExit(5000), "The splash preview did not close after Continue was clicked.");
+            Assert.True(WaitUntil(() => !IsProcessRunning(processId), TimeSpan.FromSeconds(5)),
+                "The splash preview did not close after Continue was clicked.");
         }
         finally
         {
             try
             {
-                if (!process.HasExited)
-                    process.Kill(entireProcessTree: true);
+                using var runningProcess = Process.GetProcessById(processId);
+                if (!runningProcess.HasExited)
+                    runningProcess.Kill(entireProcessTree: true);
             }
+            catch (ArgumentException) { }
             catch (InvalidOperationException) { }
 
             try { Directory.Delete(appData, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static bool IsProcessRunning(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
         }
     }
 
