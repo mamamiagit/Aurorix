@@ -3540,7 +3540,13 @@ mod desktop_ui_automation_tests {
         assert_eq!(fs::read(&source).unwrap(), original_bytes);
         let saved = AssetFile::read(fs::File::open(&copy).unwrap()).unwrap();
         assert!(saved.slots()[2].has_image);
-        assert_eq!(saved.preview_image(2).unwrap().unwrap().dimensions(), (900, 600));
+        assert_eq!(
+            (
+                saved.slots()[2].texture.width,
+                saved.slots()[2].texture.height
+            ),
+            (900, 600)
+        );
 
         fs::remove_dir_all(root).unwrap();
     }
@@ -3588,6 +3594,7 @@ mod desktop_ui_automation_tests {
             .query_row("SELECT TitleName FROM ContentItems", [], |row| row.get(0))
             .unwrap();
         assert_eq!(title, "Edited through grid");
+        drop(connection);
         assert!(fs::read_dir(&root)
             .unwrap()
             .filter_map(|entry| entry.ok())
@@ -3611,6 +3618,7 @@ mod desktop_ui_automation_tests {
             .unwrap();
         assert_eq!(title, "Metadata UI title");
         assert!(!ui.app.metadata_dirty);
+        drop(connection);
 
         ui.app.metadata_batch_items = vec![MetadataBatchItem {
             title_id: "5345080B".into(),
