@@ -7,8 +7,7 @@ on:
     tags:
       - "rust-v*"
     paths:
-      - "rust/Cargo.lock"
-      - "rust/crates/aurora-app/Cargo.toml"
+      - "rust/**"
       - "README.md"
       - "LICENSE"
       - "docs/RUST_FEATURE_PARITY.md"
@@ -18,8 +17,7 @@ on:
     branches:
       - rust-rewrite
     paths:
-      - "rust/Cargo.lock"
-      - "rust/crates/aurora-app/Cargo.toml"
+      - "rust/**"
       - "README.md"
       - "LICENSE"
       - "docs/RUST_FEATURE_PARITY.md"
