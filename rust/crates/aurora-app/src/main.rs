@@ -2,17 +2,21 @@ use aurora_core::{
     database::{ContentDatabase, GameMetadata},
     image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
+    original_xbox::OriginalXboxClient,
     AssetFile, Compression,
 };
 use eframe::egui;
+mod game_data_artwork;
 mod game_data_ui;
+use game_data_artwork::{ArtworkAssetKind, MultiInstallArtworkPlan, MultiInstallArtworkReport};
 use game_data_ui::{inspect_game_data_folder, GameDataFolderState};
 use std::{
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::{SystemTime, UNIX_EPOCH},
@@ -39,6 +43,12 @@ enum OnlineResult {
     Info(Box<Option<GameInfo>>, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
+}
+
+struct GameDataTitleLookupResult {
+    generation: u64,
+    title_id: String,
+    name: Option<String>,
 }
 
 /// Runs one provider operation with cooperative cancellation. A blocking HTTP call cannot be
@@ -86,6 +96,17 @@ struct AuroraApp {
     game_data_path: String,
     game_data_status: String,
     game_data_entries: Vec<aurora_core::game_data::GameDataEntry>,
+    game_data_names: BTreeMap<String, String>,
+    game_data_lookup_rx: Option<Receiver<GameDataTitleLookupResult>>,
+    game_data_lookup_cancel: Option<Arc<AtomicBool>>,
+    game_data_lookup_generation: u64,
+    game_data_lookup_remaining: usize,
+    game_data_selected_title_id: Option<String>,
+    game_data_artwork_pending: Option<MultiInstallArtworkPlan>,
+    game_data_artwork_rx: Option<Receiver<std::result::Result<MultiInstallArtworkReport, String>>>,
+    game_data_artwork_cancel: Option<Arc<AtomicBool>>,
+    game_data_artwork_status: String,
+    game_data_artwork_last_report: Option<MultiInstallArtworkReport>,
     asset: Option<AssetFile>,
     asset_path: Option<PathBuf>,
     asset_dirty: bool,
@@ -146,6 +167,12 @@ impl Drop for AuroraApp {
         if let Some(cancel) = self.online_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
+        if let Some(cancel) = self.game_data_lookup_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        if let Some(cancel) = self.game_data_artwork_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -160,14 +187,164 @@ impl AuroraApp {
         app
     }
 
-    fn persist_game_data_path(path: &Path) -> Result<(), String> {
-        let Some(settings_file) = game_data_ui::default_settings_file() else {
-            return Ok(());
+    fn cancel_game_data_name_lookup(&mut self) {
+        if let Some(cancel) = self.game_data_lookup_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.game_data_lookup_rx = None;
+        self.game_data_lookup_remaining = 0;
+        self.game_data_names.clear();
+        self.game_data_lookup_generation = self.game_data_lookup_generation.wrapping_add(1);
+    }
+
+    fn start_game_data_name_resolution(&mut self) {
+        if self.game_data_entries.is_empty() {
+            return;
+        }
+
+        let generation = self.game_data_lookup_generation;
+        let title_ids = self
+            .game_data_entries
+            .iter()
+            .map(|entry| entry.title_id.clone())
+            .collect::<VecDeque<_>>();
+        let count = title_ids.len();
+        let jobs = Arc::new(Mutex::new(title_ids));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::channel();
+        self.game_data_lookup_rx = Some(receiver);
+        self.game_data_lookup_cancel = Some(Arc::clone(&cancelled));
+        self.game_data_lookup_remaining = count;
+        self.game_data_status =
+            format!("{count} game(s) loaded. Looking up names in the background.");
+
+        for _ in 0..count.min(5) {
+            let jobs = Arc::clone(&jobs);
+            let sender = sender.clone();
+            let cancelled = Arc::clone(&cancelled);
+            thread::spawn(move || {
+                let x360db = X360DbClient::new().ok();
+                let original_xbox = OriginalXboxClient::new().ok();
+                let xboxunity = XboxUnityClient::new().ok();
+
+                loop {
+                    if cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let title_id = jobs.lock().ok().and_then(|mut queue| queue.pop_front());
+                    let Some(title_id) = title_id else {
+                        break;
+                    };
+
+                    let name = game_data_ui::resolve_title_name_with(
+                        &title_id,
+                        |id| match &x360db {
+                            Some(client) => client
+                                .get_game_info(id)
+                                .map(|info| info.and_then(|game| game.title))
+                                .map_err(|error| error.to_string()),
+                            None => Err("x360db client could not be initialized".into()),
+                        },
+                        |id| match &original_xbox {
+                            Some(client) => client
+                                .get_game_info(id, &cancelled)
+                                .map(|info| info.and_then(|game| game.title_name))
+                                .map_err(|error| error.to_string()),
+                            None => {
+                                Err("Original Xbox/MobCat client could not be initialized".into())
+                            }
+                        },
+                        |id| match &xboxunity {
+                            Some(client) => client
+                                .lookup_title_name(id)
+                                .map_err(|error| error.to_string()),
+                            None => Err("XboxUnity client could not be initialized".into()),
+                        },
+                    );
+
+                    if cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if sender
+                        .send(GameDataTitleLookupResult {
+                            generation,
+                            title_id,
+                            name,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+    }
+
+    fn poll_game_data_name_results(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.game_data_lookup_rx.as_ref() else {
+            return;
         };
-        game_data_ui::save_game_data_path(&settings_file, path)
+        let results = receiver.try_iter().collect::<Vec<_>>();
+        for result in results {
+            if result.generation != self.game_data_lookup_generation {
+                continue;
+            }
+            if let Some(name) = result.name {
+                self.game_data_names.insert(result.title_id, name);
+            }
+            self.game_data_lookup_remaining = self.game_data_lookup_remaining.saturating_sub(1);
+        }
+
+        if self.game_data_lookup_remaining == 0 {
+            self.game_data_lookup_rx = None;
+            self.game_data_lookup_cancel = None;
+            let unresolved = self
+                .game_data_entries
+                .len()
+                .saturating_sub(self.game_data_names.len());
+            self.game_data_status = if unresolved == 0 {
+                format!(
+                    "{} game(s) loaded and sorted by title.",
+                    self.game_data_entries.len()
+                )
+            } else {
+                format!(
+                    "{} game(s) loaded and sorted. {unresolved} title name(s) could not be resolved.",
+                    self.game_data_entries.len()
+                )
+            };
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+
+    fn sorted_game_data_titles(&self) -> Vec<(String, String, usize)> {
+        let mut titles = self
+            .game_data_entries
+            .iter()
+            .map(|entry| {
+                (
+                    self.game_data_names
+                        .get(&entry.title_id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Unknown Title ({})", entry.title_id)),
+                    entry.title_id.clone(),
+                    entry.install_directories.len(),
+                )
+            })
+            .collect::<Vec<_>>();
+        titles.sort_by(|left, right| {
+            left.0
+                .to_lowercase()
+                .cmp(&right.0.to_lowercase())
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        titles
     }
 
     fn set_game_data_path(&mut self, path: PathBuf) {
+        self.cancel_game_data_name_lookup();
         match inspect_game_data_folder(&path) {
             Ok(folder) => {
                 self.game_data_path = path.display().to_string();
@@ -182,10 +359,16 @@ impl AuroraApp {
                     }
                 };
                 if !cfg!(test) {
-                    if let Err(error) = Self::persist_game_data_path(&path) {
-                        self.game_data_status =
-                            format!("{} Settings were not saved: {error}", self.game_data_status);
+                    if let Some(settings_file) = game_data_ui::default_settings_file() {
+                        if let Err(error) = game_data_ui::save_game_data_path(&settings_file, &path)
+                        {
+                            self.game_data_status = format!(
+                                "{} Settings were not saved: {error}",
+                                self.game_data_status
+                            );
+                        }
                     }
+                    self.start_game_data_name_resolution();
                 }
             }
             Err(error) => {
@@ -212,6 +395,172 @@ impl AuroraApp {
                 self.game_data_status =
                     "No Aurora GameData folder found on available drives. Select it manually."
                         .into();
+            }
+        }
+    }
+
+    fn poll_multi_install_artwork(&mut self) {
+        let received =
+            self.game_data_artwork_rx
+                .as_ref()
+                .and_then(|receiver| match receiver.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(
+                        "The multi-install artwork worker stopped unexpectedly.".into(),
+                    )),
+                });
+        if let Some(result) = received {
+            self.game_data_artwork_rx = None;
+            self.game_data_artwork_cancel = None;
+            match result {
+                Ok(report) => {
+                    let applied = report.applied_count();
+                    let total = report.results.len();
+                    let rolled_back = report
+                        .results
+                        .iter()
+                        .filter(|item| {
+                            item.state == game_data_artwork::InstallUpdateState::RolledBack
+                        })
+                        .count();
+                    let rollback_failed = report
+                        .results
+                        .iter()
+                        .filter(|item| {
+                            item.state == game_data_artwork::InstallUpdateState::RollbackFailed
+                        })
+                        .count();
+                    self.game_data_artwork_status = if report.succeeded() {
+                        format!(
+                            "Applied artwork to all {total} installs for {}.",
+                            report.title_id
+                        )
+                    } else {
+                        format!("Applied to {applied}/{total} installs. Rolled back: {rolled_back}. Rollback failures: {rollback_failed}. Cancellation: {}.", report.cancelled)
+                    };
+                    self.game_data_artwork_last_report = Some(report);
+                }
+                Err(error) => {
+                    self.game_data_artwork_status = format!(
+                        "Artwork update was not started or could not be completed: {error}"
+                    );
+                    self.game_data_artwork_last_report = None;
+                }
+            }
+        }
+    }
+
+    fn prepare_multi_install_artwork(&mut self) {
+        let Some(title_id) = self.game_data_selected_title_id.clone() else {
+            self.game_data_artwork_status = "Select a GameData title first.".into();
+            return;
+        };
+        let Some(kind) = artwork_kind_for_slot(self.selected_slot) else {
+            self.game_data_artwork_status =
+                "The selected slot cannot be applied to GameData.".into();
+            return;
+        };
+        if self.asset.is_none() {
+            self.game_data_artwork_status =
+                "Open an asset file with an image in the selected slot first.".into();
+            return;
+        }
+        match game_data_artwork::plan_multi_install_artwork(
+            Path::new(&self.game_data_path),
+            &title_id,
+            kind,
+            &[self.selected_slot],
+        ) {
+            Ok(plan) => {
+                self.game_data_artwork_pending = Some(plan);
+                self.game_data_artwork_last_report = None;
+                self.game_data_artwork_status =
+                    "Review the target installs before applying.".into();
+            }
+            Err(error) => self.game_data_artwork_status = error,
+        }
+    }
+
+    fn start_multi_install_artwork(&mut self) {
+        let Some(plan) = self.game_data_artwork_pending.take() else {
+            return;
+        };
+        let Some(source) = self.asset.clone() else {
+            self.game_data_artwork_status = "No source asset is open.".into();
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let result =
+                game_data_artwork::apply_multi_install_artwork(&plan, &source, &worker_cancelled);
+            let _ = sender.send(result);
+        });
+        self.game_data_artwork_rx = Some(receiver);
+        self.game_data_artwork_cancel = Some(cancelled);
+        self.game_data_artwork_status =
+            "Applying artwork to every matching install. You can request cancellation.".into();
+        self.game_data_artwork_last_report = None;
+    }
+
+    fn multi_install_artwork_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut plan) = self.game_data_artwork_pending.clone() else {
+            return;
+        };
+        let mut apply = false;
+        let mut dismiss = false;
+        egui::Window::new(format!("Confirm artwork update for {}", plan.title_id))
+            .collapsible(false)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Aurorix will update {} in {} matching install folders. Existing artwork in this slot will be replaced. Each install's other slots will be preserved.",
+                    plan.kind.file_name(&plan.title_id),
+                    plan.targets.len()
+                ));
+                ui.separator();
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    for target in &mut plan.targets {
+                        ui.checkbox(&mut target.selected, "Include");
+                        let occupied = if target.occupied_slots.is_empty() {
+                            "selected slot is empty".to_string()
+                        } else {
+                            format!("will replace slot(s) {:?}", target.occupied_slots)
+                        };
+                        ui.label(format!(
+                            "{} · {}",
+                            target.install_directory.display(),
+                            occupied
+                        ));
+                    }
+                });
+                ui.separator();
+                ui.label("All destinations are checked and staged before the first file is replaced. A commit failure or cancellation rolls back installs already updated.");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        dismiss = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            plan.targets.iter().any(|target| target.selected),
+                            egui::Button::new("Apply to selected installs"),
+                        )
+                        .clicked()
+                    {
+                        apply = true;
+                    }
+                });
+            });
+        if dismiss {
+            self.game_data_artwork_pending = None;
+            self.game_data_artwork_status =
+                "Artwork update cancelled. No files were changed.".into();
+        } else {
+            self.game_data_artwork_pending = Some(plan);
+            if apply {
+                self.start_multi_install_artwork();
             }
         }
     }
@@ -767,6 +1116,9 @@ impl eframe::App for AuroraApp {
         }
 
         self.poll_online(ctx);
+        self.poll_game_data_name_results(ctx);
+        self.poll_multi_install_artwork();
+        let game_data_titles = self.sorted_game_data_titles();
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Aurora Asset Tool");
@@ -792,10 +1144,58 @@ impl eframe::App for AuroraApp {
             });
             ui.label(&self.game_data_status);
             if !self.game_data_entries.is_empty() {
-                ui.label(format!(
-                    "{} unique Title ID(s) discovered.",
-                    self.game_data_entries.len()
-                ));
+                ui.collapsing(
+                    format!("Discovered games ({})", self.game_data_entries.len()),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(120.0)
+                            .show(ui, |ui| {
+                                for (name, title_id, installs) in &game_data_titles {
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!(
+                                            "{name} ({title_id}) · {installs} install(s)"
+                                        ));
+                                        let selected = self.game_data_selected_title_id.as_deref() == Some(title_id.as_str());
+                                        if ui.small_button(if selected { "Selected" } else { "Select" }).clicked() {
+                                            self.game_data_selected_title_id = Some(title_id.clone());
+                                            self.game_data_artwork_last_report = None;
+                                            self.game_data_artwork_status.clear();
+                                        }
+                                    });
+                                }
+                            });
+                    },
+                );
+            }
+            if let Some(title_id) = self.game_data_selected_title_id.clone() {
+                if let Some(entry) = self.game_data_entries.iter().find(|entry| entry.title_id == title_id) {
+                    ui.separator();
+                    ui.label(format!("Selected title {title_id}: {} install folder(s)", entry.install_directories.len()));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add_enabled(self.asset.is_some() && self.game_data_artwork_rx.is_none(), egui::Button::new("Apply selected artwork slot to all installs")).clicked() {
+                            self.prepare_multi_install_artwork();
+                        }
+                        if self.game_data_artwork_rx.is_some() && ui.button("Request cancellation").clicked() {
+                            if let Some(cancel) = &self.game_data_artwork_cancel {
+                                cancel.store(true, Ordering::Release);
+                            }
+                            self.game_data_artwork_status = "Cancellation requested. Any committed installs will be rolled back before the operation stops.".into();
+                        }
+                    });
+                    if !self.game_data_artwork_status.is_empty() {
+                        ui.label(&self.game_data_artwork_status);
+                    }
+                    if let Some(report) = &self.game_data_artwork_last_report {
+                        ui.collapsing("Per-install results", |ui| {
+                            for result in &report.results {
+                                ui.label(format!("{:?}: {} · {}", result.state, result.install_directory.display(), result.message));
+                                if let Some(backup) = &result.recovery_backup {
+                                    ui.label(format!("Recovery backup retained at {}", backup.display()));
+                                }
+                            }
+                        });
+                    }
+                }
             }
         });
 
@@ -803,6 +1203,7 @@ impl eframe::App for AuroraApp {
             AppTab::Assets => self.asset_ui(ctx),
             AppTab::Database => self.database_ui(ctx),
         }
+        self.multi_install_artwork_dialog(ctx);
     }
 }
 
@@ -1155,6 +1556,16 @@ fn artwork_result_is_current(
             .is_none_or(|name| name.trim().eq_ignore_ascii_case(current_game_name.trim()))
 }
 
+fn artwork_kind_for_slot(index: usize) -> Option<ArtworkAssetKind> {
+    match index {
+        0 | 1 => Some(ArtworkAssetKind::IconBanner),
+        2 => Some(ArtworkAssetKind::Cover),
+        4 => Some(ArtworkAssetKind::Background),
+        5..=24 => Some(ArtworkAssetKind::Screenshots),
+        _ => None,
+    }
+}
+
 fn slot_name(index: usize) -> &'static str {
     match index {
         0 => "Icon",
@@ -1326,6 +1737,36 @@ mod game_data_app_tests {
         assert!(app.game_data_entries.is_empty());
 
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn resolved_game_titles_sort_case_insensitively_with_title_id_tiebreaking() {
+        let mut app = AuroraApp::default();
+        app.game_data_entries = vec![
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000002".into(),
+                install_directories: vec![PathBuf::from("second")],
+            },
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000001".into(),
+                install_directories: vec![PathBuf::from("first")],
+            },
+            aurora_core::game_data::GameDataEntry {
+                title_id: "00000003".into(),
+                install_directories: Vec::new(),
+            },
+        ];
+        app.game_data_names.insert("00000002".into(), "halo".into());
+        app.game_data_names.insert("00000001".into(), "Halo".into());
+
+        let sorted = app.sorted_game_data_titles();
+        assert_eq!(
+            sorted
+                .iter()
+                .map(|entry| entry.1.as_str())
+                .collect::<Vec<_>>(),
+            vec!["00000001", "00000002", "00000003"]
+        );
+        assert_eq!(sorted[2].0, "Unknown Title (00000003)");
     }
 }
 
