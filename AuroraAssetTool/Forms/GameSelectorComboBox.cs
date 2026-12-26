@@ -22,7 +22,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     {
         DrawMode = DrawMode.OwnerDrawFixed;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = 20;
+        ItemHeight = 32;
         DropDownHeight = 420;
         IntegralHeight = false;
         DrawItem += DrawGameItem;
@@ -50,11 +50,11 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     {
         bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
         Color background = selected
-            ? (DarkMode ? Color.FromArgb(34, 79, 116) : SystemColors.Highlight)
+            ? AurorixThemeColors.SelectedSurface(DarkMode)
             : (DarkMode ? Color.FromArgb(26, 26, 30) : SystemColors.Window);
         Color foreground = selected
-            ? Color.White
-            : (DarkMode ? Color.Gainsboro : SystemColors.WindowText);
+            ? AurorixThemeColors.SelectedSurfaceForeground(DarkMode)
+            : AurorixThemeColors.DefaultIcon(DarkMode);
         using (var brush = new SolidBrush(background))
             e.Graphics.FillRectangle(brush, e.Bounds);
 
@@ -67,11 +67,11 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         object item = Items[e.Index]!;
         string title = item is IGameSelectorEntry entry ? entry.DisplayName : item.ToString() ?? "";
         string titleId = item is IGameSelectorEntry game ? game.TitleId : "";
-        var imageBounds = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + (e.Bounds.Height - 20) / 2, 20, 20);
+        var imageBounds = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + (e.Bounds.Height - 26) / 2, 26, 26);
 
         if (_images.TryGetValue(titleId, out Bitmap? image))
         {
-            // Keep the decoded image at its cached pixel size. Center it in the 20px slot
+            // Keep the decoded image at its cached pixel size. Center it in the 26px slot
             // instead of stretching it to fill the whole bounds.
             var imageLocation = new Point(
                 imageBounds.Left + (imageBounds.Width - image.Width) / 2,
@@ -109,7 +109,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         Rectangle bounds = e.Bounds;
         bounds.Width = Math.Max(0, bounds.Width - 2);
         bounds.Height = Math.Max(0, bounds.Height - 2);
-        using var pen = new Pen(Color.FromArgb(105, 165, 225)) { DashStyle = DashStyle.Dot };
+        using var pen = new Pen(AurorixThemeColors.Xbox360Green) { DashStyle = DashStyle.Dot };
         e.Graphics.DrawRectangle(pen, bounds);
     }
 
