@@ -1843,9 +1843,15 @@ impl AuroraApp {
                             .max_height(120.0)
                             .show(ui, |ui| {
                                 for (name, title_id, installs) in &game_data_titles {
-                                    ui.label(format!(
+                                    let title = ui.label(format!(
                                         "{name} ({title_id}) · {installs} install(s)"
                                     ));
+                                    #[cfg(test)]
+                                    record_ui_widget(
+                                        &automation_widgets,
+                                        &format!("gamedata-title-{title_id}"),
+                                        &title,
+                                    );
                                 }
                             });
                     },
@@ -2428,7 +2434,10 @@ impl AuroraApp {
                 if let Some(rating) = merged.live_rating {
                     ui.label(format!("x360db LiveRating: {rating:.2}"));
                 }
-                if ui.button("Reload merged online metadata").clicked() {
+                let reload_online = ui.button("Reload merged online metadata");
+                #[cfg(test)]
+                record_ui_widget(&automation_widgets, "metadata-reload-online", &reload_online);
+                if reload_online.clicked() {
                     self.metadata = merged.clone();
                     self.metadata_preview.clear();
                     self.metadata_dirty = true;
@@ -3292,7 +3301,7 @@ mod unsaved_change_decision_tests {
 mod desktop_ui_automation_tests {
     use super::{AppTab, AuroraApp, ImageCompression, UnsavedChangeDecision};
     use aurora_core::{
-        database::{ContentDatabase, GameMetadata, MetadataBatchItem, MetadataFieldSelection, MetadataBatchApplyState},
+        database::{GameMetadata, MetadataBatchItem, MetadataFieldSelection, MetadataBatchApplyState},
         AssetFile,
     };
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
@@ -3562,13 +3571,14 @@ mod desktop_ui_automation_tests {
             .filter_map(|entry| entry.ok())
             .any(|entry| entry.file_name().to_string_lossy().contains(".backup-")));
 
-        ui.app.metadata = GameMetadata {
+        ui.app.online_metadata = Some(GameMetadata {
             title_name: Some("Metadata UI title".into()),
             description: Some("Metadata UI description".into()),
             ..GameMetadata::default()
-        };
-        ui.app.metadata_dirty = true;
+        });
         ui.frame(Vec::new());
+        ui.click("metadata-reload-online");
+        assert!(ui.app.metadata_dirty);
         ui.click("metadata-preview");
         assert!(!ui.app.metadata_preview.is_empty());
         ui.click("metadata-apply");
