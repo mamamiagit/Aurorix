@@ -290,11 +290,30 @@ public sealed partial class MainForm : Form
         button.Padding = new Padding(7, 1, 7, 1);
         _buttonIconControls[button] = (icon, images, imageIndex, 16);
 
-        button.MouseEnter += (_, _) => RefreshButtonIcon(button, selected: true);
-        button.MouseLeave += (_, _) => RefreshButtonIcon(button, selected: button.Focused);
-        button.MouseDown += (_, _) => RefreshButtonIcon(button, selected: true);
-        button.MouseUp += (_, _) => RefreshButtonIcon(button,
-            selected: button.Focused || _activeButtonIcons.Contains(button));
+        button.MouseEnter += (_, _) =>
+        {
+            _activeButtonIcons.Add(button);
+            RefreshButtonIcon(button, selected: true);
+        };
+        button.MouseLeave += (_, _) =>
+        {
+            if (!button.Focused)
+                _activeButtonIcons.Remove(button);
+            RefreshButtonIcon(button, selected: button.Focused);
+        };
+        button.MouseDown += (_, _) =>
+        {
+            _activeButtonIcons.Add(button);
+            RefreshButtonIcon(button, selected: true);
+        };
+        button.MouseUp += (_, _) =>
+        {
+            bool pointerOver = button.IsHandleCreated &&
+                button.ClientRectangle.Contains(button.PointToClient(Cursor.Position));
+            if (!button.Focused && !pointerOver)
+                _activeButtonIcons.Remove(button);
+            RefreshButtonIcon(button, selected: button.Focused || pointerOver);
+        };
         button.GotFocus += (_, _) =>
         {
             _activeButtonIcons.Add(button);
@@ -302,8 +321,11 @@ public sealed partial class MainForm : Form
         };
         button.LostFocus += (_, _) =>
         {
-            _activeButtonIcons.Remove(button);
-            RefreshButtonIcon(button, selected: false);
+            bool pointerOver = button.IsHandleCreated &&
+                button.ClientRectangle.Contains(button.PointToClient(Cursor.Position));
+            if (!pointerOver)
+                _activeButtonIcons.Remove(button);
+            RefreshButtonIcon(button, selected: pointerOver);
         };
     }
 
@@ -425,7 +447,7 @@ public sealed partial class MainForm : Form
         }
 
         foreach ((ToolStripItem item, AurorixIcon icon) in _toolbarIconKinds)
-            RefreshToolbarIcon(item, _hoveredToolbarItems.Contains(item));
+            RefreshToolbarIcon(item, _hoveredToolbarItems.Contains(item) || item.Selected);
     }
 
     /// <summary>
