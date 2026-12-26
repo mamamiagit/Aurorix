@@ -50,11 +50,15 @@ public sealed partial class MainForm : Form
     public MainForm(
         AppSettings settings,
         XboxUnityClient? xboxUnityClient = null,
-        X360DbClient? x360DbClient = null)
+        X360DbClient? x360DbClient = null,
+        OriginalXboxMetadataClient? originalXboxMetadataClient = null,
+        OriginalXboxArtworkClient? originalXboxArtworkClient = null)
     {
         _settings = settings;
         _xboxUnity = xboxUnityClient ?? new XboxUnityClient();
         _x360Db = x360DbClient ?? new X360DbClient();
+        _originalXbox = originalXboxMetadataClient ?? new OriginalXboxMetadataClient();
+        _originalXboxArtwork = originalXboxArtworkClient ?? new OriginalXboxArtworkClient();
         _darkMode = settings.DarkMode;
         _autoResizeCoverArt = settings.AutoResizeCoverArt;
         _useCompression = settings.UseCompression;
@@ -934,6 +938,7 @@ public sealed partial class MainForm : Form
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _originalXbox.Dispose();
+            _originalXboxArtwork.Dispose();
             _tooltips.Dispose();
             _buttonImages.Dispose();
             _compactButtonImages.Dispose();
