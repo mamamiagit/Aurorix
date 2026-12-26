@@ -2429,17 +2429,16 @@ mod save_copy_safety_tests {
         let root = TestDirectory::new();
         let destination = root.path().join("readonly.asset");
         std::fs::write(&destination, b"keep read-only file").unwrap();
-        let mut permissions = std::fs::metadata(&destination).unwrap().permissions();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&destination, permissions).unwrap();
+        let original_permissions = std::fs::metadata(&destination).unwrap().permissions();
+        let mut read_only_permissions = original_permissions.clone();
+        read_only_permissions.set_readonly(true);
+        std::fs::set_permissions(&destination, read_only_permissions).unwrap();
 
         let result = atomic_save_asset_copy(None, &destination, |file| {
             file.write_all(b"new").map_err(|error| error.to_string())
         });
 
-        let mut permissions = std::fs::metadata(&destination).unwrap().permissions();
-        permissions.set_readonly(false);
-        std::fs::set_permissions(&destination, permissions).unwrap();
+        std::fs::set_permissions(&destination, original_permissions).unwrap();
 
         assert!(result.unwrap_err().contains("read-only"));
         assert_eq!(std::fs::read(destination).unwrap(), b"keep read-only file");
