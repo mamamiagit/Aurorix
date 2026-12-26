@@ -3,13 +3,15 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
+#[cfg(target_os = "linux")]
+use std::process::{Command, Stdio};
 
 const SETTINGS_VERSION: u32 = 1;
+#[cfg(target_os = "linux")]
 const SERVICE_NAME: &str = "Aurorix";
 const IGDB_SECRET_ACCOUNT: &str = "provider/igdb/client-secret";
-const MAX_SECRET_BYTES: usize = 32 * 1024;
+const MAX_SECRET_BYTES: usize = 2 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSettings {
@@ -322,7 +324,6 @@ pub fn load_with_legacy<B: CredentialBackend>(
         AppSettings::default()
     };
 
-    let mut legacy_json = None;
     if let Some(legacy_path) = legacy_path.filter(|legacy_path| legacy_path.is_file()) {
         let source = fs::read_to_string(legacy_path)
             .map_err(|error| format!("could not read legacy settings: {error}"))?;
@@ -333,7 +334,6 @@ pub fn load_with_legacy<B: CredentialBackend>(
         let protected_secret = json_string(&root, "ProtectedIgdbClientSecret")
             .or_else(|| json_string(&root, "protectedIgdbClientSecret"));
         if plaintext_secret.is_some() || protected_secret.is_some() {
-            legacy_json = Some((legacy_path.to_path_buf(), root.clone()));
             let existing_secret = credentials
                 .load_igdb_secret()
                 .map_err(|error| format!("could not access saved IGDB credentials: {error}"))?;
@@ -375,7 +375,6 @@ pub fn load_with_legacy<B: CredentialBackend>(
     let secret = credentials
         .load_igdb_secret()
         .map_err(|error| format!("could not load saved IGDB credentials: {error}"))?;
-    let _ = legacy_json;
     Ok((settings, secret))
 }
 
@@ -608,6 +607,10 @@ mod platform {
         fn CredReadW(target: *const u16, credential_type: u32, flags: u32, output: *mut *mut CredentialW) -> i32;
         fn CredDeleteW(target: *const u16, credential_type: u32, flags: u32) -> i32;
         fn CredFree(buffer: *mut std::ffi::c_void);
+    }
+
+    #[link(name = "Kernel32")]
+    unsafe extern "system" {
         fn GetLastError() -> u32;
     }
 
@@ -695,7 +698,7 @@ mod platform {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
-    use std::{ffi::c_void, ptr::{null, null_mut}};
+    use std::{ffi::c_void, ptr::null_mut};
 
     type Status = i32;
     type KeychainRef = *mut c_void;
@@ -727,6 +730,12 @@ mod platform {
             item_ref: *mut KeychainItemRef,
         ) -> Status;
         fn SecKeychainItemDelete(item_ref: KeychainItemRef) -> Status;
+        fn SecKeychainItemModifyAttributesAndData(
+            item_ref: KeychainItemRef,
+            attributes: *const c_void,
+            password_length: u32,
+            password_data: *const c_void,
+        ) -> Status;
         fn SecKeychainItemFreeContent(attributes: *mut c_void, data: *mut c_void) -> Status;
     }
 
@@ -767,26 +776,61 @@ mod platform {
         if status != ERR_SEC_SUCCESS {
             return Err(CredentialStoreError::Unavailable);
         }
-        let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), length as usize) };
-        let secret = String::from_utf8(bytes.to_vec())
-            .map_err(|_| CredentialStoreError::Unavailable)?;
+        let bytes = if length == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(data.cast::<u8>(), length as usize) }.to_vec()
+        };
         unsafe {
             SecKeychainItemFreeContent(null_mut(), data);
             if !item.is_null() {
                 CFRelease(item);
             }
         }
+        let secret = String::from_utf8(bytes).map_err(|_| CredentialStoreError::Unavailable)?;
         Ok(Some(secret))
     }
 
     pub fn store_secret(secret: &str) -> Result<(), CredentialStoreError> {
-        match delete_secret() {
-            Ok(_) => {}
-            Err(error) => return Err(error),
-        }
         let service = service();
         let account = account();
         let mut item = null_mut();
+        let find_status = unsafe {
+            SecKeychainFindGenericPassword(
+                null_mut(),
+                (service.len() - 1) as u32,
+                service.as_ptr().cast(),
+                account.len() as u32,
+                account.as_ptr().cast(),
+                null_mut(),
+                null_mut(),
+                &mut item,
+            )
+        };
+        if find_status == ERR_SEC_SUCCESS {
+            let status = unsafe {
+                SecKeychainItemModifyAttributesAndData(
+                    item,
+                    null_mut(),
+                    secret.len() as u32,
+                    secret.as_ptr().cast(),
+                )
+            };
+            unsafe {
+                if !item.is_null() {
+                    CFRelease(item);
+                }
+            }
+            return if status == ERR_SEC_SUCCESS {
+                Ok(())
+            } else {
+                Err(CredentialStoreError::Unavailable)
+            };
+        }
+        if find_status != ERR_SEC_ITEM_NOT_FOUND {
+            return Err(CredentialStoreError::Unavailable);
+        }
+
         let status = unsafe {
             SecKeychainAddGenericPassword(
                 null_mut(),
