@@ -401,9 +401,10 @@ public sealed partial class MainForm : Form
                         combo.DrawItem += ComboBoxOnDrawItem;
                     }
                     break;
-                case TextBox:
-                    control.BackColor = inputBack;
-                    control.ForeColor = fore;
+                case TextBox textBox:
+                    textBox.BackColor = inputBack;
+                    textBox.ForeColor = fore;
+                    ApplyNativeControlTheme(textBox);
                     break;
                 case Button button:
                     button.BackColor = back;
