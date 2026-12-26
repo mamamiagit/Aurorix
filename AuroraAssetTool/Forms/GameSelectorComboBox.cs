@@ -62,7 +62,12 @@ internal sealed class GameSelectorComboBox : ComboBox
 
         if (_images.TryGetValue(titleId, out Bitmap? image))
         {
-            e.Graphics.DrawImage(image, imageBounds);
+            // Keep the decoded image at its cached pixel size. Center it in the 32px slot
+            // instead of stretching a 28px bitmap to fill the whole bounds.
+            var imageLocation = new Point(
+                imageBounds.Left + (imageBounds.Width - image.Width) / 2,
+                imageBounds.Top + (imageBounds.Height - image.Height) / 2);
+            e.Graphics.DrawImageUnscaled(image, imageLocation);
         }
         else
         {
@@ -83,23 +88,30 @@ internal sealed class GameSelectorComboBox : ComboBox
 
     private static void DrawFallbackIcon(Graphics graphics, Rectangle bounds)
     {
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        int inset = Math.Max(2, bounds.Width / 8);
-        var body = new Rectangle(bounds.Left + inset, bounds.Top + bounds.Height / 3, bounds.Width - inset * 2, bounds.Height / 2);
-        using var outline = new Pen(Color.FromArgb(55, 62, 72), 1.4f);
-        using var shell = new SolidBrush(Color.FromArgb(205, 214, 224));
-        using var highlight = new Pen(Color.White, 1f);
-        using var dark = new SolidBrush(Color.FromArgb(65, 78, 94));
-        using var accent = new SolidBrush(Color.FromArgb(190, 55, 48));
+        SmoothingMode previousSmoothingMode = graphics.SmoothingMode;
+        try
+        {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            int inset = Math.Max(2, bounds.Width / 8);
+            var body = new Rectangle(bounds.Left + inset, bounds.Top + bounds.Height / 3, bounds.Width - inset * 2, bounds.Height / 2);
+            using var outline = new Pen(Color.FromArgb(55, 62, 72), 1.4f);
+            using var shell = new SolidBrush(Color.FromArgb(205, 214, 224));
+            using var highlight = new Pen(Color.White, 1f);
+            using var dark = new SolidBrush(Color.FromArgb(65, 78, 94));
+            using var accent = new SolidBrush(Color.FromArgb(190, 55, 48));
 
-        graphics.FillRoundedRectangle(shell, body, 5);
-        graphics.DrawRoundedRectangle(outline, body, 5);
-        graphics.DrawLine(highlight, body.Left + 3, body.Top + 2, body.Right - 3, body.Top + 2);
-        graphics.FillRectangle(dark, body.Left + 4, body.Top + body.Height / 2 - 1, 7, 2);
-        graphics.FillRectangle(dark, body.Left + 6, body.Top + body.Height / 2 - 4, 2, 8);
-        graphics.FillEllipse(accent, body.Right - 9, body.Top + 5, 4, 4);
-        graphics.FillEllipse(dark, body.Right - 15, body.Top + 9, 3, 3);
-        graphics.SmoothingMode = SmoothingMode.None;
+            graphics.FillRoundedRectangle(shell, body, 5);
+            graphics.DrawRoundedRectangle(outline, body, 5);
+            graphics.DrawLine(highlight, body.Left + 3, body.Top + 2, body.Right - 3, body.Top + 2);
+            graphics.FillRectangle(dark, body.Left + 4, body.Top + body.Height / 2 - 1, 7, 2);
+            graphics.FillRectangle(dark, body.Left + 6, body.Top + body.Height / 2 - 4, 2, 8);
+            graphics.FillEllipse(accent, body.Right - 9, body.Top + 5, 4, 4);
+            graphics.FillEllipse(dark, body.Right - 15, body.Top + 9, 3, 3);
+        }
+        finally
+        {
+            graphics.SmoothingMode = previousSmoothingMode;
+        }
     }
 
     protected override void Dispose(bool disposing)
