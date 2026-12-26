@@ -38,6 +38,10 @@ public sealed partial class MainForm : Form
     private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly List<Bitmap> _imageListBitmaps = new();
     private readonly List<Bitmap> _toolbarBitmaps = new();
+    private readonly List<AurorixIcon> _tabIconKinds = new();
+    private readonly List<AurorixIcon> _buttonIconKinds = new();
+    private readonly List<AurorixIcon> _compactButtonIconKinds = new();
+    private readonly Dictionary<ToolStripItem, AurorixIcon> _toolbarIconKinds = new();
     private ToolStrip? _mainToolbar;
 
 
@@ -54,9 +58,9 @@ public sealed partial class MainForm : Form
         _useCompression = settings.UseCompression;
 
         Text = "Aurorix";
-        Width = 950;
-        Height = 750;
-        MinimumSize = new Size(860, 640);
+        Width = 920;
+        Height = 700;
+        MinimumSize = new Size(820, 580);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9F);
 
@@ -89,6 +93,8 @@ public sealed partial class MainForm : Form
         AddTab(BuildScreenshotsTab(), AurorixIcon.Screenshot);
         AddTab(BuildOnlineAssetsTab(), AurorixIcon.Download);
         AddTab(BuildAdvancedTab(), AurorixIcon.Database);
+        _tabs.SelectedIndexChanged += (_, _) => RefreshTabIcons();
+        RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
 
         // Dock=Fill content is added first, then the Dock=Top menu strip - this order is what
@@ -111,14 +117,14 @@ public sealed partial class MainForm : Form
             LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow,
             ImageScalingSize = new Size(16, 16),
             AutoSize = true,
-            Padding = new Padding(5, 2, 5, 2),
+            Padding = new Padding(4, 1, 4, 1),
             ShowItemToolTips = true,
             CanOverflow = true,
         };
 
         void AddButton(string name, string tooltip, AurorixIcon icon, EventHandler action)
         {
-            Bitmap image = AurorixIcons.CreateBitmap(icon, 16);
+            Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
             _toolbarBitmaps.Add(image);
             var item = new ToolStripButton
             {
@@ -129,11 +135,12 @@ public sealed partial class MainForm : Form
                 Image = image,
                 ImageScaling = ToolStripItemImageScaling.None,
                 AutoSize = false,
-                Size = new Size(26, 25),
+                Size = new Size(24, 23),
                 Margin = new Padding(1, 0, 1, 0),
-                Padding = new Padding(4, 3, 4, 3),
+                Padding = new Padding(3, 2, 3, 2),
             };
             item.Click += action;
+            _toolbarIconKinds[item] = icon;
             toolbar.Items.Add(item);
         }
 
@@ -157,9 +164,9 @@ public sealed partial class MainForm : Form
 
     private void ApplyDesktopMetrics(Control.ControlCollection controls)
     {
-        const int inputHeight = 30;
-        const int buttonHeight = 32;
-        var inputMargin = new Padding(3, 2, 3, 2);
+        const int inputHeight = 26;
+        const int buttonHeight = 28;
+        var inputMargin = new Padding(2, 1, 2, 1);
 
         foreach (Control control in controls)
         {
@@ -169,14 +176,14 @@ public sealed partial class MainForm : Form
                 {
                     if (child is TableLayoutPanel tabLayout)
                     {
-                        tabLayout.Padding = new Padding(12);
+                        tabLayout.Padding = new Padding(9);
                         tabLayout.Margin = Padding.Empty;
                     }
                 }
             }
 
             if (control is FlowLayoutPanel row && row.Parent is TableLayoutPanel && row.AutoSize)
-                row.Margin = new Padding(0, 0, 0, 8);
+                row.Margin = new Padding(0, 0, 0, 5);
 
             // Keep editable controls on one shared baseline across tabs. Width remains
             // workflow-specific, while height and surrounding spacing stay consistent.
@@ -216,8 +223,9 @@ public sealed partial class MainForm : Form
 
     private void AddTab(TabPage page, AurorixIcon icon)
     {
-        int imageIndex = _tabImages.Images.Count;
-        Bitmap image = AurorixIcons.CreateBitmap(icon, 16);
+        int imageIndex = _tabIconKinds.Count;
+        _tabIconKinds.Add(icon);
+        Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
         _imageListBitmaps.Add(image);
         _tabImages.Images.Add(image);
         page.ImageIndex = imageIndex;
@@ -226,21 +234,23 @@ public sealed partial class MainForm : Form
 
     private void SetButtonIcon(Button button, AurorixIcon icon)
     {
-        int imageIndex = _buttonImages.Images.Count;
-        Bitmap image = AurorixIcons.CreateBitmap(icon, 24);
+        int imageIndex = _buttonIconKinds.Count;
+        _buttonIconKinds.Add(icon);
+        Bitmap image = AurorixIcons.CreateBitmap(icon, 20, GetIconForeground());
         _imageListBitmaps.Add(image);
         _buttonImages.Images.Add(image);
         button.ImageList = _buttonImages;
         button.ImageIndex = imageIndex;
         button.ImageAlign = ContentAlignment.MiddleLeft;
         button.TextImageRelation = TextImageRelation.ImageBeforeText;
-        button.Padding = new Padding(4, 0, 4, 0);
+        button.Padding = new Padding(3, 0, 3, 0);
     }
 
     private void SetCompactButtonIcon(Button button, AurorixIcon icon)
     {
-        int imageIndex = _compactButtonImages.Images.Count;
-        Bitmap image = AurorixIcons.CreateBitmap(icon, 16);
+        int imageIndex = _compactButtonIconKinds.Count;
+        _compactButtonIconKinds.Add(icon);
+        Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
         _imageListBitmaps.Add(image);
         _compactButtonImages.Images.Add(image);
         button.ImageList = _compactButtonImages;
@@ -306,6 +316,47 @@ public sealed partial class MainForm : Form
         menuStrip.Items.Add(viewMenu);
 
         return menuStrip;
+    }
+
+    private Color GetIconForeground(bool selected = false) => selected
+        ? (_darkMode ? Color.FromArgb(116, 181, 235) : Color.FromArgb(0, 91, 158))
+        : (_darkMode ? Color.FromArgb(220, 225, 232) : Color.FromArgb(72, 82, 96));
+
+    private void RefreshTabIcons()
+    {
+        for (int i = 0; i < _tabIconKinds.Count; i++)
+        {
+            bool selected = i == _tabs.SelectedIndex;
+            Bitmap image = AurorixIcons.CreateBitmap(_tabIconKinds[i], 16, GetIconForeground(selected), selected);
+            _imageListBitmaps.Add(image);
+            _tabImages.Images[i] = image;
+        }
+    }
+
+    private void RefreshIconImages()
+    {
+        RefreshTabIcons();
+
+        for (int i = 0; i < _buttonIconKinds.Count; i++)
+        {
+            Bitmap image = AurorixIcons.CreateBitmap(_buttonIconKinds[i], 20, GetIconForeground());
+            _imageListBitmaps.Add(image);
+            _buttonImages.Images[i] = image;
+        }
+
+        for (int i = 0; i < _compactButtonIconKinds.Count; i++)
+        {
+            Bitmap image = AurorixIcons.CreateBitmap(_compactButtonIconKinds[i], 16, GetIconForeground());
+            _imageListBitmaps.Add(image);
+            _compactButtonImages.Images[i] = image;
+        }
+
+        foreach ((ToolStripItem item, AurorixIcon icon) in _toolbarIconKinds)
+        {
+            Bitmap image = AurorixIcons.CreateBitmap(icon, 16, GetIconForeground());
+            _toolbarBitmaps.Add(image);
+            item.Image = image;
+        }
     }
 
     /// <summary>
@@ -393,6 +444,7 @@ public sealed partial class MainForm : Form
             ApplyThemeToToolStripItems(MainMenuStrip.Items, fore);
 
         _tabs.DarkMode = _darkMode;
+        RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
 
         if (_mainToolbar is not null)

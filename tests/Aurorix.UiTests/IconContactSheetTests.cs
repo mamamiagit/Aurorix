@@ -7,7 +7,7 @@ namespace Aurorix.UiTests;
 public sealed class IconContactSheetTests
 {
     [Fact]
-    public void Writes_the_complete_original_icon_contact_sheet()
+    public void Writes_the_complete_fluent_icon_contact_sheet()
     {
         string workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
         string outputDirectory = Path.Combine(workspace, "TestResults");

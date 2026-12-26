@@ -139,9 +139,9 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("Title ID field was not found.");
             var gameSelectorBox = window.FindFirstDescendant(cf => cf.ByAutomationId("GameSelector"))
                 ?? throw new InvalidOperationException("Game selector was not found.");
-            Assert.InRange(pathBox.BoundingRectangle.Height, 28, 34);
-            Assert.InRange(titleIdBox.BoundingRectangle.Height, 28, 34);
-            Assert.InRange(gameSelectorBox.BoundingRectangle.Height, 28, 34);
+            Assert.InRange(pathBox.BoundingRectangle.Height, 24, 29);
+            Assert.InRange(titleIdBox.BoundingRectangle.Height, 24, 29);
+            Assert.InRange(gameSelectorBox.BoundingRectangle.Height, 24, 29);
             Assert.InRange(Math.Abs(pathBox.BoundingRectangle.Height - titleIdBox.BoundingRectangle.Height), 0, 2);
             Assert.InRange(Math.Abs(pathBox.BoundingRectangle.Height - gameSelectorBox.BoundingRectangle.Height), 0, 2);
             pathBox.Patterns.Value.Pattern.SetValue(gameData);
