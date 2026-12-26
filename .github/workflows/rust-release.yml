@@ -1,0 +1,212 @@
+name: Rust release
+
+on:
+  push:
+    branches:
+      - rust-rewrite
+    tags:
+      - "rust-v*"
+    paths:
+      - "rust/Cargo.lock"
+      - "rust/crates/aurora-app/Cargo.toml"
+      - "README.md"
+      - "LICENSE"
+      - "docs/RUST_FEATURE_PARITY.md"
+      - ".github/workflows/rust.yml"
+      - ".github/workflows/rust-release.yml"
+  pull_request:
+    branches:
+      - rust-rewrite
+    paths:
+      - "rust/Cargo.lock"
+      - "rust/crates/aurora-app/Cargo.toml"
+      - "README.md"
+      - "LICENSE"
+      - "docs/RUST_FEATURE_PARITY.md"
+      - ".github/workflows/rust.yml"
+      - ".github/workflows/rust-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-26-intel
+            target: x86_64-apple-darwin
+          - os: macos-26
+            target: aarch64-apple-darwin
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.101.0
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
+        with:
+          workspaces: rust
+
+      - name: Run workspace tests
+        working-directory: rust
+        run: cargo test --workspace --locked
+
+      - name: Build release binary
+        working-directory: rust
+        run: cargo build --release --locked --target ${{ matrix.target }} -p aurora-app
+
+      - name: Stage package (Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#rust-v}"
+          if [[ "$version" == "$GITHUB_REF_NAME" ]]; then
+            version="0.0.0-${GITHUB_SHA:0:7}"
+          fi
+          package_name="Aurorix-Rust-${version}-${{ matrix.target }}"
+          package_root="dist/${package_name}"
+          mkdir -p "$package_root"
+          cp "rust/target/${{ matrix.target }}/release/aurora-app" "$package_root/"
+          cp rust/README.md "$package_root/README.md"
+          cp LICENSE docs/RUST_FEATURE_PARITY.md "$package_root/"
+          echo "PACKAGE_NAME=$package_name" >> "$GITHUB_ENV"
+          echo "PACKAGE_ROOT=$package_root" >> "$GITHUB_ENV"
+
+      - name: Create archive (Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="${PACKAGE_NAME}.tar.gz"
+          tar -czf "dist/${archive}" -C "$PACKAGE_ROOT" .
+          test -s "dist/${archive}"
+          (
+            cd dist
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$archive" > "${archive}.sha256"
+            else
+              shasum -a 256 "$archive" > "${archive}.sha256"
+            fi
+          )
+          tar -tzf "dist/$archive" | grep -Fq "aurora-app"
+          tar -tzf "dist/$archive" | grep -Fq "README.md"
+          tar -tzf "dist/$archive" | grep -Fq "LICENSE"
+          tar -tzf "dist/$archive" | grep -Fq "RUST_FEATURE_PARITY.md"
+          test -s "$package_root/aurora-app"
+          test -x "$package_root/aurora-app"
+          (cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum --check "${archive}.sha256"; else shasum -a 256 --check "${archive}.sha256"; fi)
+
+      - name: Stage package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^rust-v', ''
+          if ($version -eq $env:GITHUB_REF_NAME) {
+            $version = "0.0.0-$($env:GITHUB_SHA.Substring(0, 7))"
+          }
+          $packageName = "Aurorix-Rust-$version-${{ matrix.target }}"
+          $packageRoot = "dist/$packageName"
+          New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+          Copy-Item "rust/target/${{ matrix.target }}/release/aurora-app.exe" $packageRoot
+          Copy-Item "rust/README.md" "$packageRoot/README.md"
+          Copy-Item "LICENSE", "docs/RUST_FEATURE_PARITY.md" $packageRoot
+          "PACKAGE_NAME=$packageName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PACKAGE_ROOT=$packageRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Create archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = "$env:PACKAGE_NAME.zip"
+          Compress-Archive -Path "$env:PACKAGE_ROOT\*" -DestinationPath "dist\$archive" -Force
+          $hash = (Get-FileHash "dist\$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumLine = "$hash  $archive"
+          [System.IO.File]::WriteAllText("dist\$archive.sha256", "$checksumLine`n", [System.Text.Encoding]::ASCII)
+          $verify = (Get-FileHash "dist\$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = (Get-Content "dist\$archive.sha256").Split(' ')[0]
+          if ($verify -ne $expected) { throw "Archive checksum verification failed" }
+          $verifyRoot = "dist\verify"
+          Expand-Archive -Path "dist\$archive" -DestinationPath $verifyRoot -Force
+          foreach ($required in @("aurora-app.exe", "README.md", "LICENSE", "RUST_FEATURE_PARITY.md")) {
+            if (-not (Test-Path (Join-Path $verifyRoot $required))) { throw "Missing package file: $required" }
+          }
+          if ((Get-Item (Join-Path $verifyRoot "aurora-app.exe")).Length -le 0) { throw "Packaged binary is empty" }
+
+      - name: Upload release package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/rust-v') && !endsWith(github.ref_name, '-smoke')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag belongs to rust-rewrite
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin +refs/heads/rust-rewrite:refs/remotes/origin/rust-rewrite
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/rust-rewrite
+
+      - name: Download release packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          for checksum in *.sha256; do
+            sha256sum --check "$checksum"
+          done
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="${tag#rust-v}"
+          gh release create "$tag" dist/* \
+            --title "Aurorix Rust v${version}" \
+            --generate-notes
