@@ -3577,6 +3577,7 @@ mod pending_change_state_tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn batch_apply_waits_until_other_pending_decisions_are_resolved() {
         let mut app = AuroraApp::default();
         app.metadata_original = GameMetadata {
