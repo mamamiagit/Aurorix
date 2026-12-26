@@ -66,6 +66,12 @@ pub struct MetadataFieldSelection {
     pub live_raters: bool,
 }
 
+impl Default for MetadataFieldSelection {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
 impl MetadataFieldSelection {
     pub const fn all() -> Self {
         Self {
@@ -1540,7 +1546,16 @@ mod tests {
                 source: "Test".into(),
             };
             assert!(database.preview_metadata_batch(&[item.clone(), item], MetadataFieldSelection::all()).is_err());
-            assert!(database.preview_metadata_batch(&[], MetadataFieldSelection::default()).is_err());
+            let none_selected = MetadataFieldSelection {
+                title_name: false,
+                description: false,
+                publisher: false,
+                developer: false,
+                release_date: false,
+                live_rating: false,
+                live_raters: false,
+            };
+            assert!(database.preview_metadata_batch(&[], none_selected).is_err());
         }
         let _ = std::fs::remove_file(path);
     }
