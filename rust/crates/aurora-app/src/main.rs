@@ -3323,11 +3323,7 @@ mod artwork_result_tests {
 #[cfg(test)]
 mod tests {
     use crate::{create_temp_asset_file, replace_file};
-    use std::{
-        fs,
-        io::Write,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::{fs, io::Write};
 
     fn test_paths() -> (std::path::PathBuf, std::path::PathBuf) {
         static NEXT_TEST_DIRECTORY: std::sync::atomic::AtomicU64 =
