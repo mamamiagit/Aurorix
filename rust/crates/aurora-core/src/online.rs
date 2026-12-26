@@ -1,7 +1,9 @@
 use crate::{AssetError, Result};
 use reqwest::blocking::Client;
 use serde_json::Value;
-use std::{io::Read, time::Duration};
+use std::time::Duration;
+#[cfg(test)]
+use std::io::Read;
 
 const MAX_METADATA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
@@ -408,6 +410,7 @@ pub(crate) fn normalize_title_id(value: &str) -> Result<String> {
     Ok(id)
 }
 
+#[cfg(test)]
 fn exact_title_name(items: &[Value], title_id: &str) -> Option<String> {
     items
         .iter()
@@ -1812,7 +1815,10 @@ mod tests {
 
     #[test]
     fn xboxunity_resource_urls_use_https() {
-        let url = reqwest::Url::parse(&xboxunity_resource_url("Icon.php?tid=4D5307E6"))
+        let client = XboxUnityClient::new().expect("valid XboxUnity client");
+        let url = client
+            .base_url
+            .join("Icon.php?tid=4D5307E6")
             .expect("valid XboxUnity URL");
 
         assert_eq!(url.scheme(), "https");
