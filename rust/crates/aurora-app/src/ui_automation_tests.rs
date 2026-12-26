@@ -44,9 +44,11 @@ impl Drop for TestDirectory {
 }
 
 fn run_frame(app: &mut AuroraApp, context: &egui::Context, events: Vec<Event>) -> egui::FullOutput {
-    let mut input = RawInput::default();
-    input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 1000.0)));
-    input.events = events;
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 1000.0))),
+        events,
+        ..RawInput::default()
+    };
     context.run(input, |context| app.show_ui(context))
 }
 
