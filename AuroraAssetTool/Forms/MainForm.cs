@@ -674,7 +674,7 @@ public sealed partial class MainForm : Form
                     button.FlatStyle = FlatStyle.Flat;
                     button.FlatAppearance.BorderSize = 1;
                     bool primarySave = button.Name == "SaveDatabaseChanges";
-                    bool greenAction = button.Name == "UseThisCover";
+                    bool greenAction = button.Name is "UseThisCover" or "DownloadAllArtwork";
                     button.FlatAppearance.BorderColor = primarySave || greenAction
                         ? AurorixThemeColors.Xbox360Green
                         : darkMode ? Color.FromArgb(58, 58, 64) : Color.FromArgb(194, 199, 205);
@@ -688,7 +688,7 @@ public sealed partial class MainForm : Form
                         : greenAction
                             ? (darkMode ? Color.FromArgb(35, 58, 26) : Color.FromArgb(210, 230, 183))
                             : (darkMode ? Color.FromArgb(55, 55, 62) : Color.FromArgb(216, 226, 237));
-                    if (primarySave)
+                    if (primarySave || button.Name == "DownloadAllArtwork")
                     {
                         button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
                         button.ForeColor = darkMode ? Color.White : Color.FromArgb(22, 38, 14);
