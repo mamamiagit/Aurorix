@@ -38,6 +38,7 @@ internal sealed class ThemedBorderPanel : Panel
     public ThemedBorderPanel()
     {
         BorderStyle = BorderStyle.None;
+        Padding = new Padding(1);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer, true);
     }
