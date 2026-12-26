@@ -141,6 +141,7 @@ struct AuroraApp {
     table_offset: u64,
     table_page: Option<aurora_core::database::DatabasePage>,
     original_table_page: Option<aurora_core::database::DatabasePage>,
+    database_restore_pending: Option<PathBuf>,
     db_status: String,
     title_id: String,
     metadata: GameMetadata,
@@ -1630,6 +1631,17 @@ impl AuroraApp {
                 if ui.button("Open content.db").clicked() {
                     if let Some(path) = rfd::FileDialog::new().add_filter("SQLite database", &["db", "sqlite", "sqlite3"]).pick_file() { self.open_database(path); }
                 }
+                if ui
+                    .add_enabled(
+                        self.database.is_some() && !self.table_has_unsaved_edits(),
+                        egui::Button::new("Restore from backup..."),
+                    )
+                    .clicked()
+                {
+                    self.database_restore_pending = rfd::FileDialog::new()
+                        .add_filter("SQLite backup", &["db", "sqlite", "sqlite3", "bak"])
+                        .pick_file();
+                }
                 if !self.table_names.is_empty() {
                     let previous = self.selected_table.clone();
                     egui::ComboBox::from_id_salt("database-table").selected_text(&self.selected_table).show_ui(ui, |ui| {
@@ -1795,6 +1807,87 @@ impl AuroraApp {
             }
             self.metadata_batch_ui(ui);
         });
+
+        if let Some(backup_path) = self.database_restore_pending.clone() {
+            let mut open = true;
+            let mut restore = false;
+            let mut cancel = false;
+            egui::Window::new("Confirm database restore")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(_ctx, |ui| {
+                    ui.label("Restoring will replace the currently open content.db with the selected backup.");
+                    ui.label(format!("Backup: {}", backup_path.display()));
+                    ui.label("Aurorix will first create a verified recovery backup of the current database. This operation should only proceed when the current editor page has no unsaved changes.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui.button("Restore database").clicked() {
+                            restore = true;
+                        }
+                    });
+                });
+            if cancel || !open {
+                self.database_restore_pending = None;
+            } else if restore {
+                self.database_restore_pending = None;
+                self.restore_database_backup(&backup_path);
+            }
+        }
+    }
+
+    fn restore_database_backup(&mut self, backup_path: &Path) {
+        if self.table_has_unsaved_edits() {
+            self.db_status = "Restore cancelled. Save or discard the current table edits first.".into();
+            return;
+        }
+        let result = self
+            .database
+            .as_mut()
+            .ok_or_else(|| "No database is open.".to_owned())
+            .and_then(|database| {
+                database
+                    .restore_from_backup(backup_path)
+                    .map_err(|error| error.to_string())
+            });
+        match result {
+            Ok(rollback_path) => {
+                let table_names = self
+                    .database
+                    .as_ref()
+                    .map(ContentDatabase::table_names)
+                    .unwrap_or_else(|| Err(aurora_core::AssetError::Database("No database is open.".into())));
+                match table_names {
+                    Ok(names) => {
+                        self.table_names = names;
+                        if !self.table_names.contains(&self.selected_table) {
+                            self.selected_table =
+                                self.table_names.first().cloned().unwrap_or_default();
+                        }
+                        self.table_offset = 0;
+                        self.refresh_database_page();
+                        self.db_status = format!(
+                            "Database restored and verified. Previous database retained at {}.",
+                            rollback_path.display()
+                        );
+                    }
+                    Err(error) => {
+                        self.db_status = format!(
+                            "Database restored, but table refresh failed. Recovery copy: {}. {error}",
+                            rollback_path.display()
+                        );
+                    }
+                }
+                self.metadata_preview.clear();
+                self.metadata_batch_preview.clear();
+                self.metadata_batch_results.clear();
+            }
+            Err(error) => {
+                self.db_status = format!("Database restore failed: {error}");
+            }
+        }
     }
 }
 
