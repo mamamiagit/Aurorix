@@ -307,6 +307,268 @@ impl<B: CredentialBackend> CredentialManager<B> {
     }
 }
 
+/// Imports the legacy C# AppSettings JSON into the Rust settings file. Any stored
+/// client secret is moved to the OS credential vault before the legacy file is sanitized.
+pub fn load_with_legacy<B: CredentialBackend>(
+    path: &Path,
+    legacy_path: Option<&Path>,
+    credentials: &CredentialManager<B>,
+) -> Result<(AppSettings, Option<String>), String> {
+    let mut settings = if path.exists() {
+        AppSettings::load_from_path(path)?
+    } else if let Some(legacy_path) = legacy_path.filter(|path| path.is_file()) {
+        import_legacy_preferences(legacy_path)?
+    } else {
+        AppSettings::default()
+    };
+
+    let mut legacy_json = None;
+    if let Some(legacy_path) = legacy_path.filter(|legacy_path| legacy_path.is_file()) {
+        let source = fs::read_to_string(legacy_path)
+            .map_err(|error| format!("could not read legacy settings: {error}"))?;
+        let mut root: serde_json::Value = serde_json::from_str(&source)
+            .map_err(|error| format!("legacy settings are not valid JSON: {error}"))?;
+        let plaintext_secret = json_string(&root, "IgdbClientSecret")
+            .or_else(|| json_string(&root, "igdbClientSecret"));
+        let protected_secret = json_string(&root, "ProtectedIgdbClientSecret")
+            .or_else(|| json_string(&root, "protectedIgdbClientSecret"));
+        if plaintext_secret.is_some() || protected_secret.is_some() {
+            legacy_json = Some((legacy_path.to_path_buf(), root.clone()));
+            let existing_secret = credentials
+                .load_igdb_secret()
+                .map_err(|error| format!("could not access saved IGDB credentials: {error}"))?;
+            if existing_secret.is_none() {
+                let imported_secret = if let Some(secret) = plaintext_secret
+                    .filter(|secret| !secret.is_empty())
+                {
+                    Some(secret)
+                } else if let Some(protected) = protected_secret.filter(|secret| !secret.is_empty()) {
+                    Some(unprotect_legacy_secret(&protected)?)
+                } else {
+                    None
+                };
+                if let Some(secret) = imported_secret {
+                    credentials
+                        .save_igdb_secret(&secret)
+                        .map_err(|error| {
+                            format!(
+                                "could not move the legacy IGDB secret into the operating-system credential store. The legacy file was left unchanged: {error}"
+                            )
+                        })?;
+                }
+            }
+            if let Some(object) = root.as_object_mut() {
+                object.remove("IgdbClientSecret");
+                object.remove("igdbClientSecret");
+                object.remove("ProtectedIgdbClientSecret");
+                object.remove("protectedIgdbClientSecret");
+            }
+            let sanitized = serde_json::to_vec_pretty(&root)
+                .map_err(|error| format!("could not sanitize legacy settings: {error}"))?;
+            atomic_replace_bytes(legacy_path, &sanitized)?;
+        }
+    }
+
+    if !path.exists() {
+        settings.save_to_path(path)?;
+    }
+    let secret = credentials
+        .load_igdb_secret()
+        .map_err(|error| format!("could not load saved IGDB credentials: {error}"))?;
+    let _ = legacy_json;
+    Ok((settings, secret))
+}
+
+fn import_legacy_preferences(path: &Path) -> Result<AppSettings, String> {
+    let source = fs::read_to_string(path)
+        .map_err(|error| format!("could not read legacy settings: {error}"))?;
+    let root: serde_json::Value = serde_json::from_str(&source)
+        .map_err(|error| format!("legacy settings are not valid JSON: {error}"))?;
+    let mut settings = AppSettings::default();
+    if let Some(value) = json_bool(&root, "DarkMode").or_else(|| json_bool(&root, "darkMode")) {
+        settings.dark_mode = value;
+    }
+    if let Some(value) =
+        json_bool(&root, "AutoResizeCoverArt").or_else(|| json_bool(&root, "autoResizeCoverArt"))
+    {
+        settings.auto_resize_cover_art = value;
+    }
+    if let Some(value) = json_bool(&root, "UseCompression").or_else(|| json_bool(&root, "useCompression")) {
+        settings.use_compression = value;
+    }
+    if let Some(value) = json_string(&root, "IgdbClientId")
+        .or_else(|| json_string(&root, "igdbClientId"))
+    {
+        settings.igdb_client_id = value;
+    }
+    Ok(settings)
+}
+
+fn json_string(root: &serde_json::Value, name: &str) -> Option<String> {
+    root.get(name)
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+}
+
+fn json_bool(root: &serde_json::Value, name: &str) -> Option<bool> {
+    root.get(name).and_then(serde_json::Value::as_bool)
+}
+
+fn atomic_replace_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp = None;
+    for attempt in 0..100u32 {
+        let candidate = parent.join(format!(
+            ".aurorix-legacy-settings-{}-{attempt}.tmp",
+            std::process::id()
+        ));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(mut file) => {
+                file.write_all(bytes)
+                    .and_then(|()| file.flush())
+                    .and_then(|()| file.sync_all())
+                    .map_err(|error| {
+                        let _ = fs::remove_file(&candidate);
+                        format!("could not write sanitized legacy settings: {error}")
+                    })?;
+                temp = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "could not create sanitized legacy settings: {error}"
+                ));
+            }
+        }
+    }
+    let temp = temp.ok_or_else(|| {
+        "could not allocate a sanitized legacy settings filename".to_owned()
+    })?;
+    crate::replace_file(&temp, path)
+        .map_err(|error| {
+            let _ = fs::remove_file(&temp);
+            format!("could not replace legacy settings: {error}")
+        })
+}
+
+fn unprotect_legacy_secret(encoded: &str) -> Result<String, String> {
+    let encrypted = decode_base64(encoded)
+        .ok_or_else(|| "legacy protected IGDB credential is not valid Base64".to_owned())?;
+    #[cfg(windows)]
+    {
+        use std::{ffi::c_void, ptr::null_mut};
+
+        #[repr(C)]
+        struct DataBlob {
+            size: u32,
+            data: *mut u8,
+        }
+
+        #[link(name = "Crypt32")]
+        unsafe extern "system" {
+            fn CryptUnprotectData(
+                input: *const DataBlob,
+                description: *mut *mut u16,
+                entropy: *const DataBlob,
+                reserved: *mut c_void,
+                prompt: *mut c_void,
+                flags: u32,
+                output: *mut DataBlob,
+            ) -> i32;
+        }
+        #[link(name = "Kernel32")]
+        unsafe extern "system" {
+            fn LocalFree(memory: *mut c_void) -> *mut c_void;
+        }
+
+        let mut input = encrypted;
+        let input_blob = DataBlob {
+            size: input.len() as u32,
+            data: input.as_mut_ptr(),
+        };
+        let mut output = DataBlob {
+            size: 0,
+            data: null_mut(),
+        };
+        let success = unsafe {
+            CryptUnprotectData(
+                &input_blob,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                1,
+                &mut output,
+            )
+        };
+        if success == 0 || output.data.is_null() {
+            return Err("Windows could not decrypt the legacy DPAPI credential for this user.".into());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(output.data, output.size as usize) }.to_vec();
+        unsafe {
+            LocalFree(output.data.cast());
+        }
+        String::from_utf8(bytes)
+            .map_err(|_| "legacy DPAPI credential is not valid UTF-8".into())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = encrypted;
+        Err(
+            "the legacy C# DPAPI credential can only be migrated on its original Windows user account"
+                .into(),
+        )
+    }
+}
+
+fn decode_base64(value: &str) -> Option<Vec<u8>> {
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+
+    let bytes = value.trim().as_bytes();
+    if bytes.len() % 4 != 0 {
+        return None;
+    }
+    let mut decoded = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks_exact(4) {
+        let a = digit(chunk[0])? as u32;
+        let b = digit(chunk[1])? as u32;
+        let c = if chunk[2] == b'=' { 0 } else { digit(chunk[2])? as u32 };
+        let d = if chunk[3] == b'=' { 0 } else { digit(chunk[3])? as u32 };
+        let word = (a << 18) | (b << 12) | (c << 6) | d;
+        decoded.push((word >> 16) as u8);
+        if chunk[2] != b'=' {
+            decoded.push((word >> 8) as u8);
+        }
+        if chunk[3] != b'=' {
+            decoded.push(word as u8);
+        }
+        if chunk[2] == b'=' && chunk[3] != b'=' {
+            return None;
+        }
+    }
+    Some(decoded)
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
