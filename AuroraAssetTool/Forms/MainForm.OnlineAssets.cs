@@ -161,6 +161,24 @@ public sealed partial class MainForm
         return page;
     }
 
+    private void ResetOnlineAssetsForGameChange()
+    {
+        _coverSearchGeneration++;
+        _searchResults.Clear();
+        _searchTitleId = null;
+        _currentCoverIndex = -1;
+        SetPreviewImage(_slidePreview, null);
+        ClearSidebarThumbnails();
+        _slideCounterLabel.Text = "No covers loaded";
+        _slideCaptionLabel.Text = string.Empty;
+        _slidePrevButton.Enabled = false;
+        _slideNextButton.Enabled = false;
+        _useThisCoverButton.Enabled = false;
+        _onlineStatusLabel.Text = IsHex8(_titleIdBox.Text.Trim())
+            ? "Search again to find covers for the selected game."
+            : "Select a game to search.";
+    }
+
     private async Task SearchCoversAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
