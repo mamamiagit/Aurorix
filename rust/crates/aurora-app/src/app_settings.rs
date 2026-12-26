@@ -315,7 +315,7 @@ pub fn load_with_legacy<B: CredentialBackend>(
     path: &Path,
     legacy_path: Option<&Path>,
     credentials: &CredentialManager<B>,
-) -> Result<(AppSettings, Option<String>), String> {
+) -> Result<(AppSettings, Option<String>, Option<String>), String> {
     let mut settings = if path.exists() {
         AppSettings::load_from_path(path)?
     } else if let Some(legacy_path) = legacy_path.filter(|path| path.is_file()) {
@@ -323,6 +323,7 @@ pub fn load_with_legacy<B: CredentialBackend>(
     } else {
         AppSettings::default()
     };
+    let mut credential_warning = None;
 
     if let Some(legacy_path) = legacy_path.filter(|legacy_path| legacy_path.is_file()) {
         let source = fs::read_to_string(legacy_path)
@@ -334,48 +335,67 @@ pub fn load_with_legacy<B: CredentialBackend>(
         let protected_secret = json_string(&root, "ProtectedIgdbClientSecret")
             .or_else(|| json_string(&root, "protectedIgdbClientSecret"));
         if plaintext_secret.is_some() || protected_secret.is_some() {
-            let existing_secret = credentials
-                .load_igdb_secret()
-                .map_err(|error| format!("could not access saved IGDB credentials: {error}"))?;
-            if existing_secret.is_none() {
-                let imported_secret = if let Some(secret) = plaintext_secret
-                    .filter(|secret| !secret.is_empty())
-                {
-                    Some(secret)
-                } else if let Some(protected) = protected_secret.filter(|secret| !secret.is_empty()) {
-                    Some(unprotect_legacy_secret(&protected)?)
-                } else {
-                    None
-                };
-                if let Some(secret) = imported_secret {
-                    credentials
-                        .save_igdb_secret(&secret)
-                        .map_err(|error| {
+            let existing_secret = credentials.load_igdb_secret();
+            let import_result = match existing_secret {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => {
+                    let imported_secret = if let Some(secret) =
+                        plaintext_secret.filter(|secret| !secret.is_empty())
+                    {
+                        Some(secret)
+                    } else if let Some(protected) =
+                        protected_secret.filter(|secret| !secret.is_empty())
+                    {
+                        Some(unprotect_legacy_secret(&protected)?)
+                    } else {
+                        None
+                    };
+                    if let Some(secret) = imported_secret {
+                        credentials.save_igdb_secret(&secret).map_err(|error| {
                             format!(
-                                "could not move the legacy IGDB secret into the operating-system credential store. The legacy file was left unchanged: {error}"
+                                "could not move the legacy IGDB secret into the operating-system credential store: {error}"
                             )
-                        })?;
+                        })
+                    } else {
+                        Ok(())
+                    }
+                }
+                Err(error) => Err(format!(
+                    "could not access the operating-system credential store: {error}"
+                )),
+            };
+            match import_result {
+                Ok(()) => {
+                    if let Some(object) = root.as_object_mut() {
+                        object.remove("IgdbClientSecret");
+                        object.remove("igdbClientSecret");
+                        object.remove("ProtectedIgdbClientSecret");
+                        object.remove("protectedIgdbClientSecret");
+                    }
+                    let sanitized = serde_json::to_vec_pretty(&root)
+                        .map_err(|error| format!("could not sanitize legacy settings: {error}"))?;
+                    atomic_replace_bytes(legacy_path, &sanitized)?;
+                }
+                Err(error) => {
+                    credential_warning = Some(format!(
+                        "{error}. The old settings file was left unchanged so its legacy credential is not lost."
+                    ));
                 }
             }
-            if let Some(object) = root.as_object_mut() {
-                object.remove("IgdbClientSecret");
-                object.remove("igdbClientSecret");
-                object.remove("ProtectedIgdbClientSecret");
-                object.remove("protectedIgdbClientSecret");
-            }
-            let sanitized = serde_json::to_vec_pretty(&root)
-                .map_err(|error| format!("could not sanitize legacy settings: {error}"))?;
-            atomic_replace_bytes(legacy_path, &sanitized)?;
         }
     }
 
     if !path.exists() {
         settings.save_to_path(path)?;
     }
-    let secret = credentials
-        .load_igdb_secret()
-        .map_err(|error| format!("could not load saved IGDB credentials: {error}"))?;
-    Ok((settings, secret))
+    let secret = match credentials.load_igdb_secret() {
+        Ok(secret) => secret,
+        Err(error) => {
+            credential_warning.get_or_insert_with(|| error.to_string());
+            None
+        }
+    };
+    Ok((settings, secret, credential_warning))
 }
 
 fn import_legacy_preferences(path: &Path) -> Result<AppSettings, String> {
@@ -1123,8 +1143,9 @@ mod tests {
 
         let backend = MemoryCredentialBackend::default();
         let manager = CredentialManager::new(backend);
-        let (settings, loaded_secret) =
+        let (settings, loaded_secret, warning) =
             AppSettings::load_with_legacy(&current, Some(&legacy), &manager).unwrap();
+        assert!(warning.is_none());
 
         assert!(settings.dark_mode);
         assert!(!settings.auto_resize_cover_art);
@@ -1137,8 +1158,9 @@ mod tests {
         assert!(!sanitized_legacy.contains("IgdbClientSecret"));
         assert!(!sanitized_legacy.contains("ProtectedIgdbClientSecret"));
 
-        let (reloaded, saved_secret) =
+        let (reloaded, saved_secret, warning) =
             AppSettings::load_with_legacy(&current, Some(&legacy), &manager).unwrap();
+        assert!(warning.is_none());
         assert_eq!(reloaded, settings);
         assert_eq!(saved_secret.as_deref(), Some(secret));
 
@@ -1169,11 +1191,16 @@ mod tests {
         *backend.fail.lock().unwrap() = true;
         let manager = CredentialManager::new(backend);
 
-        let error = AppSettings::load_with_legacy(&current, Some(&legacy), &manager).unwrap_err();
+        let (settings, loaded_secret, warning) =
+            AppSettings::load_with_legacy(&current, Some(&legacy), &manager).unwrap();
 
-        assert!(error.contains("legacy file was left unchanged"));
+        assert_eq!(settings, AppSettings::default());
+        assert_eq!(loaded_secret, None);
+        assert!(warning
+            .as_deref()
+            .is_some_and(|warning| warning.contains("left unchanged")));
         assert!(fs::read_to_string(&legacy).unwrap().contains(secret));
-        assert!(!current.exists());
+        assert!(current.exists());
         fs::remove_dir_all(root).unwrap();
     }
 
