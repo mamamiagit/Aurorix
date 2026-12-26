@@ -4,13 +4,59 @@ use std::{
     path::Path,
 };
 
-use image::{DynamicImage, ImageReader};
+use image::{imageops::FilterType, DynamicImage, ImageReader, Rgba, RgbaImage};
 
 use crate::{AssetError, Result};
 
 pub const MAX_ARTWORK_IMAGE_DIMENSION: u32 = 8192;
 pub const MAX_ARTWORK_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
 pub const MAX_ARTWORK_IMAGE_BYTES: u64 = 128 * 1024 * 1024;
+
+pub const AURORA_COVER_WIDTH: u32 = 900;
+pub const AURORA_COVER_HEIGHT: u32 = 600;
+
+const SUPPORTED_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "webp", "gif"];
+
+/// Mirrors C# ImageIO.IsSupportedImageFile. Decoding itself is based on file content,
+/// not the extension, so this should be used for file-picker/drop validation only.
+pub fn is_supported_image_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            SUPPORTED_IMAGE_EXTENSIONS
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
+}
+
+/// Resizes a cover image to the requested canvas while preserving its aspect ratio.
+/// The source is centered on a transparent background, matching C# ImageIO.ResizeToFit.
+/// Catmull-Rom is used as the Rust image crate's high-quality bicubic-style filter.
+pub fn resize_cover_to_fit(
+    source: &RgbaImage,
+    target_width: u32,
+    target_height: u32,
+) -> Result<RgbaImage> {
+    if source.width() == 0 || source.height() == 0 || target_width == 0 || target_height == 0 {
+        return Err(AssetError::ImageDecode(
+            "cover resize requires non-zero source and target dimensions".into(),
+        ));
+    }
+    let scale = (f64::from(target_width) / f64::from(source.width()))
+        .min(f64::from(target_height) / f64::from(source.height()));
+    let new_width = (f64::from(source.width()) * scale)
+        .round()
+        .clamp(1.0, f64::from(target_width)) as u32;
+    let new_height = (f64::from(source.height()) * scale)
+        .round()
+        .clamp(1.0, f64::from(target_height)) as u32;
+    let resized = image::imageops::resize(source, new_width, new_height, FilterType::CatmullRom);
+    let mut canvas = RgbaImage::from_pixel(target_width, target_height, Rgba([0, 0, 0, 0]));
+    let x = i64::from((target_width - new_width) / 2);
+    let y = i64::from((target_height - new_height) / 2);
+    image::imageops::overlay(&mut canvas, &resized, x, y);
+    Ok(canvas)
+}
 
 /// Reads image dimensions from the file header before decoding pixel data.
 pub fn decode_image_path(path: &Path) -> Result<DynamicImage> {
@@ -77,7 +123,7 @@ fn validate_dimensions(width: u32, height: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{ImageFormat, RgbaImage};
+    use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn png_bytes(width: u32, height: u32) -> Vec<u8> {

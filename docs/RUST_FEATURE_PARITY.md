@@ -9,6 +9,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Aurora asset parsing and writing | Complete | Complete | Maintain shared-format regression fixtures and malformed-file tests. |
 | BC3 encode/decode and Xbox 360 endian/pitch handling | Complete | Partial | Keep cross-implementation fixtures and validate Rust-generated output on physical Xbox 360 hardware. The recorded six-image hardware test used the C# production build. |
 | Single-file asset editing | Complete | Complete | Verify save-copy behavior and source preservation. |
+| Image import validation and conversion | Complete | Partial | Rust validates the C# 128 MiB encoded-size, 8192-pixel side, and 32 MiB pixel-count limits before full decode; supports PNG/JPEG/BMP/GIF/WebP; adds centered 900×600 transparent-canvas cover resize and BC3/ARGB selection. CI and cross-implementation pixel fixtures remain. |
 | GameData discovery and title resolution | Complete | Partial | #169 adds folder browsing, two-layout drive discovery, validation, path persistence, and offline scanning. #170 adds bounded background lookup, x360db → MobCat → XboxUnity fallback, Unknown Title fallback, and deterministic sorting. Multi-install artwork operations are tracked by #171, with UI automation still outstanding. |
 | Multi-folder artwork updates | Complete | Partial | #171 adds a selectable per-install target list and confirmation summary, per-install outcomes, all-target staging, recovery snapshots, destination conflict checks, cooperative cancellation, and rollback. Full desktop UI automation remains in #185. |
 | Cover, Background, Icon/Banner, Screenshots | Complete | Partial | Implement all workflows, slot selection, preview invalidation, and save behavior. |
@@ -23,6 +24,24 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
 | Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
+
+## Issue #171 verification record
+
+- C# reference: `AuroraAssetTool/Forms/MainForm.cs` on `main`. `FindAllGameFolders` (around lines 1082-1117) finds every install for a Title ID. `SaveToAllGameFolders` and `SaveImagesToFolders` (around lines 1120-1188) save changed slots to every matching folder. `UseCurrentSlideAsync`, `FetchIgdbScreenshotsAsync`, and `FetchAllX360DbArtworkAsync` (around lines 2019-2378) capture target directories before network awaits and report individual write failures.
+- Rust implementation: `rust/crates/aurora-app/src/game_data_artwork.rs` plans all matching targets, lets users include or exclude individual installs, rejects symlink destinations, validates existing assets, snapshots existing files before deriving staged output, copies only requested encoded slots, stages every output, rechecks destination contents, atomically commits, and rolls back committed installs after cancellation or a commit failure.
+- Rust UI: the GameData title list lets the user select a title, review every target directory and occupied slot, apply the selected asset slot to all installs, request cancellation, and inspect per-install outcomes.
+- Focused tests: duplicate-install planning and occupied-slot reporting; selected-target-only updates with byte-exact preservation of excluded installs; no-target selection rejection; symlink destination rejection; preserving unrelated target slots; preserving the source asset and unrelated files; rejecting damaged destinations; detecting target-list changes and removed installs; cancellation before writes; rollback of both existing and newly created targets; and C# filename-prefix mapping for Cover, Background, Icon/Banner, and Screenshots.
+- Safety behavior: the operation does not copy one install's full asset over another. Each install's existing asset is loaded independently, and only the requested encoded texture slot is replaced. All outputs and backups are staged before the first destination change. A destination changed after preflight is not overwritten.
+- Remaining verification: CI on the stacked branch and review of the complete GameData workflow. Hardware validation is not required for this filesystem-only issue.
+
+## Image import validation and conversion (#173)
+
+- C# reference: `AuroraAssetTool/AssetFormat/ImageIO.cs` on `main`. It accepts PNG, JPG/JPEG, BMP, WebP and GIF; checks the 128 MiB encoded-size, 8192-pixel per-side and 32 Mi-pixel limits before decode; inspects bytes with SkiaSharp; and uses `ResizeToFit` for the 900×600 cover canvas.
+- Rust implementation: `rust/crates/aurora-core/src/image_input.rs` now explicitly enables the same five decoder families (six filename extensions), validates encoded size and header dimensions before pixel decode, exposes the same extension allow-list, and implements transparent centered cover resizing.
+- The app exposes an Auto-resize cover art option and applies it to imported slot 2 images. BC3 and uncompressed ARGB remain selectable and route into the same asset encoder.
+- Tests cover all supported encoded formats, case-insensitive extension validation, corrupted image bytes, forged dimensions, encoded-size overflow, exact dimension/pixel-count boundaries, and wide/tall cover-resize geometry and transparency.
+- Intentional difference for owner review: the C# implementation uses SkiaSharp for decoding and GDI+ HighQualityBicubic for resizing. Rust uses the `image` crate and its Catmull-Rom bicubic-style filter. The geometry, dimensions, alpha padding, and size limits match, but codec output and resampled pixels are not guaranteed byte-identical. Import does not claim pixel-identical conversion.
+- Remaining verification: run CI on supported platforms and add differential fixtures generated by the C# build for pixel-level regression.
 
 ## Issue #171 verification record
 

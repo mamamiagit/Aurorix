@@ -1,6 +1,6 @@
 use aurora_core::{
     database::{ContentDatabase, GameMetadata},
-    image_input::{decode_image_bytes, decode_image_path},
+    image_input::{decode_image_bytes, decode_image_path, resize_cover_to_fit, AURORA_COVER_HEIGHT, AURORA_COVER_WIDTH},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     original_xbox::OriginalXboxClient,
     AssetFile, Compression,
@@ -135,6 +135,7 @@ struct AuroraApp {
     igdb_result_title_id: Option<String>,
     igdb_selected: usize,
     compression: ImageCompression,
+    auto_resize_cover: bool,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
     online_cancel: Option<Arc<AtomicBool>>,
 }
@@ -695,24 +696,43 @@ impl AuroraApp {
         else {
             return;
         };
-        let image = match decode_image_path(&path).map(|image| image.to_rgba8()) {
+        let mut image = match decode_image_path(&path).map(|image| image.to_rgba8()) {
             Ok(image) => image,
             Err(error) => {
                 self.status = format!("Image import failed: {error}");
                 return;
             }
         };
+        let was_resized = self.selected_slot == 2 && self.auto_resize_cover;
+        if was_resized {
+            image = match resize_cover_to_fit(&image, AURORA_COVER_WIDTH, AURORA_COVER_HEIGHT) {
+                Ok(image) => image,
+                Err(error) => {
+                    self.status = format!("Cover resize failed: {error}");
+                    return;
+                }
+            };
+        }
         let Some(asset) = &mut self.asset else { return };
         match asset.replace_image(self.selected_slot, &image, self.compression.texture_mode()) {
             Ok(()) => {
                 self.asset_dirty = true;
                 self.asset_generation = self.asset_generation.wrapping_add(1);
-                self.status = format!(
-                    "Encoded {}x{} image into slot {}",
-                    image.width(),
-                    image.height(),
-                    self.selected_slot
-                );
+                self.status = if was_resized {
+                    format!(
+                        "Resized and encoded cover to {}x{} in slot {}.",
+                        image.width(),
+                        image.height(),
+                        self.selected_slot
+                    )
+                } else {
+                    format!(
+                        "Encoded {}x{} image into slot {}",
+                        image.width(),
+                        image.height(),
+                        self.selected_slot
+                    )
+                };
                 self.refresh_preview(ctx);
             }
             Err(error) => self.status = format!("Image replacement failed: {error}"),
@@ -1261,6 +1281,10 @@ impl AuroraApp {
                     "Uncompressed ARGB",
                 );
             });
+            ui.checkbox(
+                &mut self.auto_resize_cover,
+                "Auto-resize cover art to 900×600",
+            );
             ui.label(&self.status);
             ui.separator();
             if let Some(preview) = &self.preview {
