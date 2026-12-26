@@ -119,6 +119,27 @@ public sealed class WinFormsPreviewArtifactTests
             Keyboard.Press(VirtualKeyShort.ENTER);
             Thread.Sleep(300);
             CaptureScreen(Path.Combine(output, "05-game-selected.png"));
+
+            // Exercise a large local library after capturing the compact three-game visual.
+            // Folder creation is test setup; discovery and ComboBox population are measured
+            // separately to ensure the application does not enumerate GameData on the UI thread.
+            for (int i = 4; i < 1004; i++)
+            {
+                string titleId = i.ToString("X8");
+                Directory.CreateDirectory(Path.Combine(gameData, $"{titleId}_{titleId}"));
+            }
+
+            var scanTimer = Stopwatch.StartNew();
+            scanButton.Click();
+            Assert.True(scanTimer.Elapsed < TimeSpan.FromSeconds(2),
+                $"Starting a 1,003-game scan blocked the UI thread for {scanTimer.Elapsed}.");
+
+            Assert.True(WaitUntil(() => scanStatus.Name.StartsWith("1003 game(s) loaded", StringComparison.Ordinal),
+                    TimeSpan.FromSeconds(20)),
+                $"The large local GameData fixture did not load 1,003 entries. Status: {scanStatus.Name}");
+            Assert.True(WaitUntil(() => scanButton.IsEnabled, TimeSpan.FromSeconds(5)),
+                "The scan button did not become available after the large GameData scan.");
+            Thread.Sleep(500);
         }
         finally
         {
