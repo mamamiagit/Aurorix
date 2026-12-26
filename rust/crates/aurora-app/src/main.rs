@@ -2305,7 +2305,6 @@ mod tests {
     use std::{
         fs,
         io::Write,
-        time::{SystemTime, UNIX_EPOCH},
     };
 
     fn test_paths() -> (std::path::PathBuf, std::path::PathBuf) {
