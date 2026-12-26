@@ -226,8 +226,8 @@ public sealed partial class MainForm : Form
                     textBox.Margin = inputMargin;
                     break;
                 case GameSelectorComboBox gameSelector:
-                    gameSelector.Height = 30;
-                    gameSelector.Margin = buttonMargin;
+                    gameSelector.Height = inputHeight;
+                    gameSelector.Margin = inputMargin;
                     break;
                 case ComboBox combo:
                     combo.Height = inputHeight;
