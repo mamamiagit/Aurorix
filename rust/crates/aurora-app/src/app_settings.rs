@@ -246,7 +246,7 @@ fn decode_hex(value: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut output = Vec::with_capacity(value.len() / 2);
-    for pair in value.as_bytes().chunks_exact(2) {
+    for pair in value.as_bytes().as_chunks::<2>().0 {
         let digit = |byte: u8| match byte {
             b'0'..=b'9' => Some(byte - b'0'),
             b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -602,7 +602,7 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut decoded = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks_exact(4) {
+    for chunk in bytes.as_chunks::<4>().0 {
         let a = digit(chunk[0])? as u32;
         let b = digit(chunk[1])? as u32;
         let c = if chunk[2] == b'=' {
