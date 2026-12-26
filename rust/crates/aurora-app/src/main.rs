@@ -145,6 +145,10 @@ struct AuroraApp {
     auto_resize_cover: bool,
     online_rx: Option<Receiver<std::result::Result<OnlineResult, String>>>,
     online_cancel: Option<Arc<AtomicBool>>,
+    #[cfg(test)]
+    ui_test_rects: BTreeMap<&'static str, egui::Rect>,
+    #[cfg(test)]
+    ui_test_enabled: BTreeMap<&'static str, bool>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -185,6 +189,12 @@ impl Drop for AuroraApp {
 }
 
 impl AuroraApp {
+    #[cfg(test)]
+    fn record_ui_test_response(&mut self, key: &'static str, response: &egui::Response) {
+        self.ui_test_rects.insert(key, response.rect);
+        self.ui_test_enabled.insert(key, response.enabled());
+    }
+
     fn new() -> Self {
         let mut app = Self::default();
         if let Some(settings_file) = game_data_ui::default_settings_file() {
@@ -1118,12 +1128,14 @@ impl AuroraApp {
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.show_ui(ctx);
+        if self.handle_close_request(ctx) {
+            self.render_ui(ctx);
+        }
     }
 }
 
 impl AuroraApp {
-    fn show_ui(&mut self, ctx: &egui::Context) {
+    fn handle_close_request(&mut self, ctx: &egui::Context) -> bool {
         if ctx.input(|input| input.viewport().close_requested())
             && (self.asset_dirty || self.table_has_unsaved_edits())
         {
@@ -1144,11 +1156,11 @@ impl AuroraApp {
                     rfd::MessageDialogResult::Yes => {
                         self.db_status =
                             "Save the database table edits before closing Aurorix.".into();
-                        return;
+                        return false;
                     }
                     rfd::MessageDialogResult::No => discard_database = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
+                    rfd::MessageDialogResult::Cancel => return false,
+                    _ => return false,
                 }
             }
 
@@ -1162,12 +1174,12 @@ impl AuroraApp {
                     rfd::MessageDialogResult::Yes => {
                         self.save_asset_copy();
                         if self.asset_dirty {
-                            return;
+                            return false;
                         }
                     }
                     rfd::MessageDialogResult::No => discard_asset = true,
-                    rfd::MessageDialogResult::Cancel => return,
-                    _ => return,
+                    rfd::MessageDialogResult::Cancel => return false,
+                    _ => return false,
                 }
             }
 
@@ -1180,8 +1192,18 @@ impl AuroraApp {
             }
 
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            false
+        } else {
+            true
         }
+    }
 
+    fn render_ui(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        {
+            self.ui_test_rects.clear();
+            self.ui_test_enabled.clear();
+        }
         self.poll_online(ctx);
         self.poll_game_data_name_results(ctx);
         self.poll_multi_install_artwork();
@@ -1190,22 +1212,32 @@ impl AuroraApp {
             ui.horizontal(|ui| {
                 ui.heading("Aurora Asset Tool");
                 ui.separator();
-                ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
-                ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
+                let _assets_tab = ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
+                #[cfg(test)]
+                self.record_ui_test_response("tab.assets", &_assets_tab);
+                let _database_tab = ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
+                #[cfg(test)]
+                self.record_ui_test_response("tab.database", &_database_tab);
             });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                ui.label("GameData:");
-                ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0));
+                let game_data_label = ui.label("GameData:");
+                ui.add(egui::TextEdit::singleline(&mut self.game_data_path).desired_width(260.0)).labelled_by(game_data_label.id);
                 if ui.button("Browse…").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         self.set_game_data_path(path);
                     }
                 }
-                if ui.button("Auto-detect USB").clicked() {
+                let auto_detect = ui.button("Auto-detect USB");
+                #[cfg(test)]
+                self.record_ui_test_response("game_data.auto_detect", &auto_detect);
+                if auto_detect.clicked() {
                     self.discover_game_data();
                 }
-                if ui.button("Scan").clicked() {
+                let scan = ui.button("Scan");
+                #[cfg(test)]
+                self.record_ui_test_response("game_data.scan", &scan);
+                if scan.clicked() {
                     self.rescan_game_data();
                 }
             });
@@ -1272,11 +1304,16 @@ impl AuroraApp {
         }
         self.multi_install_artwork_dialog(ctx);
     }
+}
 
+impl AuroraApp {
     fn asset_ui(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Open .asset").clicked() {
+                let open_asset = ui.button("Open .asset");
+                #[cfg(test)]
+                self.record_ui_test_response("asset.open", &open_asset);
+                if open_asset.clicked() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Aurora asset", &["asset"])
                         .pick_file()
@@ -1284,35 +1321,43 @@ impl AuroraApp {
                         self.open_asset(path, ctx);
                     }
                 }
-                if ui
-                    .add_enabled(self.asset.is_some(), egui::Button::new("Import image"))
-                    .clicked()
-                {
+                let import_image =
+                    ui.add_enabled(self.asset.is_some(), egui::Button::new("Import image"));
+                #[cfg(test)]
+                self.record_ui_test_response("asset.import", &import_image);
+                if import_image.clicked() {
                     self.import_image(ctx);
                 }
-                if ui
-                    .add_enabled(self.asset.is_some(), egui::Button::new("Save copy"))
-                    .clicked()
-                {
+                let save_copy =
+                    ui.add_enabled(self.asset.is_some(), egui::Button::new("Save copy"));
+                #[cfg(test)]
+                self.record_ui_test_response("asset.save_copy", &save_copy);
+                if save_copy.clicked() {
                     self.save_asset_copy();
                 }
             });
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label("Artwork slot:");
-                egui::ComboBox::from_id_salt("asset-slot")
+                let slot_label = ui.label("Artwork slot:");
+                let slot_combo = egui::ComboBox::from_id_salt("asset-slot")
                     .selected_text(self.selected_slot.label())
                     .show_ui(ui, |ui| {
                         for slot in ArtworkSlot::all() {
-                            if ui
-                                .selectable_value(&mut self.selected_slot, slot, slot.label())
-                                .changed()
-                            {
+                            let response =
+                                ui.selectable_value(&mut self.selected_slot, slot, slot.label());
+                            #[cfg(test)]
+                            if slot == ArtworkSlot::Background {
+                                self.record_ui_test_response("asset.slot.background", &response);
+                            }
+                            if response.changed() {
                                 self.asset_generation = self.asset_generation.wrapping_add(1);
                                 self.refresh_preview(ctx);
                             }
                         }
                     });
+                let _slot_combo_response = slot_combo.response.labelled_by(slot_label.id);
+                #[cfg(test)]
+                self.record_ui_test_response("asset.slot.combo", &_slot_combo_response);
             });
             ui.horizontal(|ui| {
                 ui.label("Encoding:");
@@ -1348,9 +1393,13 @@ impl AuroraApp {
             ui.separator();
             ui.heading("Online artwork");
             ui.horizontal(|ui| {
-                ui.label("Title ID");
-                ui.text_edit_singleline(&mut self.title_id);
-                if ui.button("Look up x360db").clicked() {
+                let title_id_label = ui.label("Title ID");
+                ui.text_edit_singleline(&mut self.title_id)
+                    .labelled_by(title_id_label.id);
+                let x360db_lookup = ui.button("Look up x360db");
+                #[cfg(test)]
+                self.record_ui_test_response("asset.x360db_lookup", &x360db_lookup);
+                if x360db_lookup.clicked() {
                     self.start_online_lookup();
                 }
             });
@@ -1385,16 +1434,19 @@ impl AuroraApp {
             ui.separator();
             ui.heading("IGDB screenshots");
             ui.horizontal(|ui| {
-                ui.label("Game name");
-                ui.text_edit_singleline(&mut self.igdb_game_name);
+                let game_name_label = ui.label("Game name");
+                ui.text_edit_singleline(&mut self.igdb_game_name)
+                    .labelled_by(game_name_label.id);
             });
             ui.horizontal(|ui| {
-                ui.label("Twitch Client ID");
-                ui.text_edit_singleline(&mut self.igdb_client_id);
+                let client_id_label = ui.label("Twitch Client ID");
+                ui.text_edit_singleline(&mut self.igdb_client_id)
+                    .labelled_by(client_id_label.id);
             });
             ui.horizontal(|ui| {
-                ui.label("Client Secret");
-                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true));
+                let client_secret_label = ui.label("Client Secret");
+                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true))
+                    .labelled_by(client_secret_label.id);
                 if ui.button("Search IGDB").clicked() {
                     self.start_igdb_search();
                 }
@@ -1441,7 +1493,10 @@ impl AuroraApp {
     fn database_ui(&mut self, _ctx: &egui::Context) {
         egui::CentralPanel::default().show(_ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Open content.db").clicked() {
+                let open_database = ui.button("Open content.db");
+                #[cfg(test)]
+                self.record_ui_test_response("database.open", &open_database);
+                if open_database.clicked() {
                     if let Some(path) = rfd::FileDialog::new().add_filter("SQLite database", &["db", "sqlite", "sqlite3"]).pick_file() { self.open_database(path); }
                 }
                 if !self.table_names.is_empty() {
@@ -1574,7 +1629,10 @@ impl AuroraApp {
             ui.label("Description");
             metadata_changed |= ui.text_edit_multiline(self.metadata.description.get_or_insert_with(String::new)).changed();
             if metadata_changed { self.metadata_preview.clear(); }
-            if ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes")).clicked() {
+            let preview_database = ui.add_enabled(self.database.is_some(), egui::Button::new("Preview database changes"));
+            #[cfg(test)]
+            self.record_ui_test_response("database.preview", &preview_database);
+            if preview_database.clicked() {
                 if let Some(database) = &self.database {
                     match database.preview_metadata(&self.title_id, &self.metadata) {
                         Ok(changes) => {
@@ -1585,7 +1643,10 @@ impl AuroraApp {
                     }
                 }
             }
-            if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
+            let apply_metadata = ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes"));
+            #[cfg(test)]
+            self.record_ui_test_response("database.apply_metadata", &apply_metadata);
+            if apply_metadata.clicked() {
                 if let Some(path) = self.database_path.clone() {
                     let backup_path = unique_database_backup_path(&path);
                     let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
@@ -2015,18 +2076,20 @@ mod game_data_app_tests {
 #[cfg(test)]
 mod save_copy_path_tests {
     use super::same_existing_file;
-    use std::fs;
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
     fn test_directory() -> std::path::PathBuf {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let unique = NEXT_TEST_DIRECTORY.fetch_add(1, Ordering::Relaxed);
         let directory = std::env::temp_dir().join(format!(
             "aurorix-save-copy-path-{}-{unique}",
             std::process::id()
         ));
-        fs::create_dir_all(&directory).unwrap();
+        fs::create_dir(&directory).unwrap();
         directory
     }
 
@@ -2601,6 +2664,145 @@ mod save_copy_safety_tests {
             std::fs::read(&destination).unwrap(),
             b"original destination"
         );
+    }
+}
+
+#[cfg(test)]
+mod ui_automation_tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct UiHarness {
+        context: egui::Context,
+        app: AuroraApp,
+    }
+
+    impl UiHarness {
+        fn new() -> Self {
+            let mut harness = Self {
+                context: egui::Context::default(),
+                app: AuroraApp::default(),
+            };
+            harness.frame(Vec::new());
+            harness
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = self
+                .context
+                .run(input, |context| self.app.render_ui(context));
+        }
+
+        fn click(&mut self, key: &'static str) {
+            let rect = *self
+                .app
+                .ui_test_rects
+                .get(key)
+                .unwrap_or_else(|| panic!("UI control '{key}' was not rendered"));
+            let position = rect.center();
+            let modifiers = egui::Modifiers::default();
+            self.frame(vec![
+                Event::PointerMoved(position),
+                Event::PointerButton {
+                    pos: position,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers,
+                },
+                Event::PointerButton {
+                    pos: position,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                },
+            ]);
+        }
+
+        fn is_enabled(&self, key: &'static str) -> bool {
+            *self
+                .app
+                .ui_test_enabled
+                .get(key)
+                .unwrap_or_else(|| panic!("UI control '{key}' was not recorded"))
+        }
+    }
+
+    fn unique_temp_directory(label: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("aurorix-ui-{label}-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("create UI test directory");
+        path
+    }
+
+    #[test]
+    fn primary_tabs_switch_and_asset_actions_require_an_open_asset() {
+        let mut harness = UiHarness::new();
+
+        assert_eq!(harness.app.active_tab, AppTab::Assets);
+        assert!(harness.is_enabled("asset.open"));
+        assert!(!harness.is_enabled("asset.import"));
+        assert!(!harness.is_enabled("asset.save_copy"));
+
+        harness.click("tab.database");
+        assert_eq!(harness.app.active_tab, AppTab::Database);
+        assert!(harness.is_enabled("database.open"));
+        assert!(!harness.is_enabled("database.preview"));
+        assert!(!harness.is_enabled("database.apply_metadata"));
+
+        harness.click("tab.assets");
+        assert_eq!(harness.app.active_tab, AppTab::Assets);
+    }
+
+    #[test]
+    fn scanning_a_selected_gamedata_folder_updates_the_visible_game_list() {
+        let root = unique_temp_directory("gamedata");
+        std::fs::create_dir(root.join("4D5307E6_00000001"))
+            .expect("create recognized GameData install folder");
+
+        let mut harness = UiHarness::new();
+        harness.app.game_data_path = root.display().to_string();
+        harness.frame(Vec::new());
+        harness.click("game_data.scan");
+
+        assert_eq!(harness.app.game_data_entries.len(), 1);
+        assert!(harness.app.game_data_status.contains("1 game(s) found"));
+        assert!(harness.app.game_data_entries[0]
+            .title_id
+            .eq_ignore_ascii_case("4D5307E6"));
+
+        std::fs::remove_dir_all(root).expect("remove GameData UI test directory");
+    }
+
+    #[test]
+    fn changing_the_artwork_slot_updates_selection_and_invalidates_preview_generation() {
+        let mut harness = UiHarness::new();
+        let initial_generation = harness.app.asset_generation;
+
+        harness.click("asset.slot.combo");
+        harness.frame(Vec::new());
+        assert!(harness
+            .app
+            .ui_test_rects
+            .contains_key("asset.slot.background"));
+
+        harness.click("asset.slot.background");
+
+        assert_eq!(harness.app.selected_slot, ArtworkSlot::Background);
+        assert_eq!(
+            harness.app.asset_generation,
+            initial_generation.wrapping_add(1)
+        );
+        assert!(harness.app.preview.is_none());
     }
 }
 

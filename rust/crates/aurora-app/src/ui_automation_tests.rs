@@ -49,7 +49,7 @@ fn run_frame(app: &mut AuroraApp, context: &egui::Context, events: Vec<Event>) -
         events,
         ..RawInput::default()
     };
-    context.run(input, |context| app.show_ui(context))
+    context.run(input, |context| app.render_ui(context))
 }
 
 fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
