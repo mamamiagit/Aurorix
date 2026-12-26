@@ -167,7 +167,7 @@ impl ImageCompression {
     }
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum AppTab {
     #[default]
     Assets,
@@ -1321,13 +1321,15 @@ impl AuroraApp {
                         self.open_asset(path, ctx);
                     }
                 }
-                let import_image = ui.add_enabled(self.asset.is_some(), egui::Button::new("Import image"));
+                let import_image =
+                    ui.add_enabled(self.asset.is_some(), egui::Button::new("Import image"));
                 #[cfg(test)]
                 self.record_ui_test_response("asset.import", &import_image);
                 if import_image.clicked() {
                     self.import_image(ctx);
                 }
-                let save_copy = ui.add_enabled(self.asset.is_some(), egui::Button::new("Save copy"));
+                let save_copy =
+                    ui.add_enabled(self.asset.is_some(), egui::Button::new("Save copy"));
                 #[cfg(test)]
                 self.record_ui_test_response("asset.save_copy", &save_copy);
                 if save_copy.clicked() {
@@ -1341,7 +1343,8 @@ impl AuroraApp {
                     .selected_text(self.selected_slot.label())
                     .show_ui(ui, |ui| {
                         for slot in ArtworkSlot::all() {
-                            let response = ui.selectable_value(&mut self.selected_slot, slot, slot.label());
+                            let response =
+                                ui.selectable_value(&mut self.selected_slot, slot, slot.label());
                             #[cfg(test)]
                             if slot == ArtworkSlot::Background {
                                 self.record_ui_test_response("asset.slot.background", &response);
@@ -1391,7 +1394,8 @@ impl AuroraApp {
             ui.heading("Online artwork");
             ui.horizontal(|ui| {
                 let title_id_label = ui.label("Title ID");
-                ui.text_edit_singleline(&mut self.title_id).labelled_by(title_id_label.id);
+                ui.text_edit_singleline(&mut self.title_id)
+                    .labelled_by(title_id_label.id);
                 let x360db_lookup = ui.button("Look up x360db");
                 #[cfg(test)]
                 self.record_ui_test_response("asset.x360db_lookup", &x360db_lookup);
@@ -1431,15 +1435,18 @@ impl AuroraApp {
             ui.heading("IGDB screenshots");
             ui.horizontal(|ui| {
                 let game_name_label = ui.label("Game name");
-                ui.text_edit_singleline(&mut self.igdb_game_name).labelled_by(game_name_label.id);
+                ui.text_edit_singleline(&mut self.igdb_game_name)
+                    .labelled_by(game_name_label.id);
             });
             ui.horizontal(|ui| {
                 let client_id_label = ui.label("Twitch Client ID");
-                ui.text_edit_singleline(&mut self.igdb_client_id).labelled_by(client_id_label.id);
+                ui.text_edit_singleline(&mut self.igdb_client_id)
+                    .labelled_by(client_id_label.id);
             });
             ui.horizontal(|ui| {
                 let client_secret_label = ui.label("Client Secret");
-                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true)).labelled_by(client_secret_label.id);
+                ui.add(egui::TextEdit::singleline(&mut self.igdb_client_secret).password(true))
+                    .labelled_by(client_secret_label.id);
                 if ui.button("Search IGDB").clicked() {
                     self.start_igdb_search();
                 }
@@ -2687,7 +2694,9 @@ mod ui_automation_tests {
                 events,
                 ..Default::default()
             };
-            let _ = self.context.run(input, |context| self.app.render_ui(context));
+            let _ = self
+                .context
+                .run(input, |context| self.app.render_ui(context));
         }
 
         fn click(&mut self, key: &'static str) {
@@ -2729,10 +2738,8 @@ mod ui_automation_tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be after the Unix epoch")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "aurorix-ui-{label}-{}-{nonce}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("aurorix-ui-{label}-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create UI test directory");
         path
     }
@@ -2783,12 +2790,18 @@ mod ui_automation_tests {
 
         harness.click("asset.slot.combo");
         harness.frame(Vec::new());
-        assert!(harness.app.ui_test_rects.contains_key("asset.slot.background"));
+        assert!(harness
+            .app
+            .ui_test_rects
+            .contains_key("asset.slot.background"));
 
         harness.click("asset.slot.background");
 
         assert_eq!(harness.app.selected_slot, ArtworkSlot::Background);
-        assert_eq!(harness.app.asset_generation, initial_generation.wrapping_add(1));
+        assert_eq!(
+            harness.app.asset_generation,
+            initial_generation.wrapping_add(1)
+        );
         assert!(harness.app.preview.is_none());
     }
 }
