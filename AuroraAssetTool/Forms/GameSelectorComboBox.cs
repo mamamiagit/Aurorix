@@ -83,7 +83,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
             DrawFallbackIcon(e.Graphics, imageBounds);
         }
 
-        var textBounds = new Rectangle(imageBounds.Right + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 36), e.Bounds.Height);
+        var textBounds = new Rectangle(imageBounds.Right + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 42), e.Bounds.Height);
         TextRenderer.DrawText(
             e.Graphics,
             title,
