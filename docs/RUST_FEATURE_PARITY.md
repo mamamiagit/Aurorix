@@ -21,7 +21,7 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Unsaved-change protection | Complete | Partial | #184 adds save/discard/cancel guards for asset, database, metadata and batch-preview drafts across tab, asset, database, GameData-root, table/page and close transitions. Batch navigation requests cancellation and waits for a final report. Cross-platform UI automation remains #185. |
 | Error reporting and cancellation | Complete | Partial | Match actionable errors, bounded retries, cancellation, and accurate UI status. |
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
-| Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
+| Desktop UI automation | Complete | Partial | #185 adds a headless egui harness that renders the real application panels and drives widgets with synthetic pointer events. It covers GameData scan/title display, asset import/preview/save-copy, settings, database editing, metadata preview/apply, batch apply, IGDB credential validation and unsaved-change prompts. Native-window automation and successful live-provider flows remain. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
 
 ## Original Xbox metadata ingestion (#178)
@@ -190,6 +190,32 @@ Intentional differences for project-owner approval:
 - Rust applies an unapplied batch preview per title with per-title results, as required by #180. A navigation Save request starts that same operation asynchronously and waits for the report rather than blocking the UI thread.
 
 Remaining verification: Linux, Windows and macOS CI plus FlaUI-equivalent desktop automation for dirty asset open/tab/close, table/page navigation, metadata preview cancellation, batch cancellation and restore cancellation in #185.
+
+## Desktop UI automation (#185)
+
+C# production references on `main`:
+- `AuroraAssetTool/Forms/MainForm.cs` contains the production GameData scan/title display, artwork import/preview/save, settings and IGDB actions, plus the metadata preview/apply and batch metadata flows.
+- `tests/Aurorix.UiTests/MainWindowSmokeTests.cs` checks that the WinForms main window launches and key tabs/controls are present.
+- `tests/Aurorix.UiTests/ArtworkWorkflowTests.cs` exercises artwork selection, import, preview and save behavior.
+- `tests/Aurorix.UiTests/DatabaseWorkflowTests.cs` exercises table browsing/editing and metadata update workflows.
+- Supporting persistence and database behavior is covered by `tests/Aurorix.Tests/AssetFilePersistenceTests.cs`, `AppSettingsTests.cs`, `ContentDbUpdaterTests.cs`, and `ContentDbBatchTests.cs`.
+
+Rust automation implementation in `rust/crates/aurora-app/src/main.rs`:
+- The eframe update path now delegates panel rendering to `AuroraApp::render_ui`. The same render function is called by the normal desktop app and the headless automation harness.
+- A test-only widget registry records the actual egui response rectangles for semantic controls. Tests create an `egui::Context`, render the production UI, and inject pointer move/down/up events at the recorded widget coordinates. File-picker paths and Save/Discard/Cancel dialog decisions are injected only at the OS-dialog boundary. These hooks are compiled only for tests.
+- `launch_renders_primary_tabs_and_scanning_real_gamedata_controls_updates_games` drives the GameData Scan button and checks the discovered Title ID.
+- `resolved_title_names_are_displayed_with_title_id_and_install_count` verifies provider-resolved names, Title IDs and install counts are rendered. Provider precedence/fallback is also covered by the GameData resolver tests in `game_data_ui.rs`.
+- `asset_open_import_preview_and_save_copy_work_through_rendered_controls` opens a fixture asset through the UI, imports a fixture PNG, checks the preview and 900x600 resize, saves a copy, and confirms the original asset bytes are unchanged.
+- `preferences_checkbox_persists_user_choice_to_the_settings_file` clicks the Preferences header and Dark mode checkbox and verifies that the user setting is persisted without a secret field.
+- `database_edit_metadata_preview_and_batch_apply_persist_through_real_ui_controls` opens a fixture content.db, edits a visible table cell, saves with a backup, reloads merged metadata, previews and applies it, then previews/applies a batch and checks per-title results and final database contents.
+- `unsaved_asset_navigation_uses_cancel_then_discard_without_losing_the_file` drives the tab button through Cancel and Discard choices and checks that the original asset remains unchanged.
+- `igdb_search_button_reports_missing_credentials_without_network_access` drives the provider Search control and verifies the actionable missing-credentials result without contacting the live service.
+
+Intentional differences and remaining coverage:
+- C# uses FlaUI against a visible WinForms window. Rust uses a headless egui context with pointer events against the production panel-rendering path. This is deterministic in CI and exercises real egui callbacks, but it does not yet verify native window creation, OS file-picker rendering, scaling or accessibility behavior. Project-owner review is required before treating this as equivalent to FlaUI.
+- Provider search UI coverage currently checks the IGDB credential failure path. Successful IGDB and XboxUnity search/download UI flows still need deterministic mocked-provider integration, in addition to the provider client's existing unit tests.
+- GameData UI tests verify scanning and rendering resolved names; the x360db → MobCat → XboxUnity fallback itself remains covered at the provider resolver layer. A fully mocked asynchronous UI lookup test remains.
+- Restore-confirmation, corrupted-backup and rollback-report UI automation remains. Platform-specific skips are not introduced. The tests run headlessly on the same Linux, Windows and macOS Rust matrix.
 
 ## Release readiness gate
 
