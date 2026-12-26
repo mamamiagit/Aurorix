@@ -400,6 +400,18 @@ impl ContentDatabase {
         }
         let quoted = quote_identifier(table);
         if table_uses_without_rowid(&self.connection, table)? {
+            return Err(AssetError::Database(format!(
+                "table '{table}' uses WITHOUT ROWID; the current editor requires rowid-based tables and cannot safely edit it"
+            )));
+        }
+        let total_rows: i64 = self
+            .connection
+            .query_row(&format!("SELECT COUNT(*) FROM {quoted}"), [], |row| {
+                row.get(0)
+            })
+            .map_err(db_error)?;
+        let total_rows = u64::try_from(total_rows)
+            .map_err(|_| AssetError::Database("negative SQLite row count".into()))?;
         let offset = i64::try_from(offset)
             .map_err(|_| AssetError::Database("row offset is too large".into()))?;
         let names = columns
