@@ -724,6 +724,44 @@ mod tests {
     }
 
     #[test]
+    fn applies_only_selected_install_folders() {
+        let root = TestDirectory::new();
+        let first = install(root.path(), "4D5307E6_00000001");
+        let second = install(root.path(), "4D5307E6_00000002");
+        let source = source_asset();
+        let mut plan =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
+                .unwrap();
+        let selected_path = plan.targets[1].asset_path.clone();
+        let unselected_path = plan.targets[0].asset_path.clone();
+        plan.targets[0].selected = false;
+
+        let report = apply_multi_install_artwork(&plan, &source, &AtomicBool::new(false)).unwrap();
+
+        assert_eq!(report.results.len(), 1);
+        assert!(report.succeeded());
+        assert!(selected_path.exists());
+        assert!(!unselected_path.exists());
+        assert!(first.exists());
+        assert!(second.exists());
+    }
+
+    #[test]
+    fn rejects_multi_install_apply_when_no_targets_are_selected() {
+        let root = TestDirectory::new();
+        install(root.path(), "4D5307E6_00000001");
+        let source = source_asset();
+        let mut plan =
+            plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
+                .unwrap();
+        plan.targets[0].selected = false;
+
+        let result = apply_multi_install_artwork(&plan, &source, &AtomicBool::new(false));
+
+        assert!(matches!(result, Err(error) if error.contains("Select at least one install")));
+    }
+
+    #[test]
     fn applies_selected_slot_to_every_install_and_preserves_other_slots_and_source() {
         let root = TestDirectory::new();
         let first = install(root.path(), "4D5307E6_00000001");
