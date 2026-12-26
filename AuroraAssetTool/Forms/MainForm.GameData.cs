@@ -265,7 +265,7 @@ public sealed partial class MainForm
 
         var info = new Label
         {
-            Text = "Free at dev.twitch.tv/console/apps - self-service, no approval needed.",
+            Text = "Get a free key at dev.twitch.tv/console/apps.",
             AutoSize = true,
             Location = new Point(12, 12),
         };
