@@ -22,7 +22,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     {
         DrawMode = DrawMode.OwnerDrawFixed;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = 34;
+        ItemHeight = 20;
         DropDownHeight = 420;
         IntegralHeight = false;
         DrawItem += DrawGameItem;
@@ -67,12 +67,12 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         object item = Items[e.Index]!;
         string title = item is IGameSelectorEntry entry ? entry.DisplayName : item.ToString() ?? "";
         string titleId = item is IGameSelectorEntry game ? game.TitleId : "";
-        var imageBounds = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + (e.Bounds.Height - 32) / 2, 32, 32);
+        var imageBounds = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + (e.Bounds.Height - 20) / 2, 20, 20);
 
         if (_images.TryGetValue(titleId, out Bitmap? image))
         {
-            // Keep the decoded image at its cached pixel size. Center it in the 32px slot
-            // instead of stretching a 28px bitmap to fill the whole bounds.
+            // Keep the decoded image at its cached pixel size. Center it in the 20px slot
+            // instead of stretching it to fill the whole bounds.
             var imageLocation = new Point(
                 imageBounds.Left + (imageBounds.Width - image.Width) / 2,
                 imageBounds.Top + (imageBounds.Height - image.Height) / 2);
@@ -83,7 +83,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
             DrawFallbackIcon(e.Graphics, imageBounds);
         }
 
-        var textBounds = new Rectangle(imageBounds.Right + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 48), e.Bounds.Height);
+        var textBounds = new Rectangle(imageBounds.Right + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 36), e.Bounds.Height);
         TextRenderer.DrawText(
             e.Graphics,
             title,
