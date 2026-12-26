@@ -1053,7 +1053,8 @@ impl AuroraApp {
                                 ) {
                                     Ok(()) => {
                                         self.asset_dirty = true;
-                                        self.asset_generation = self.asset_generation.wrapping_add(1);
+                                        self.asset_generation =
+                                            self.asset_generation.wrapping_add(1);
                                         if let Some(slot) =
                                             ArtworkSlot::from_asset_index(destination_slot)
                                         {
