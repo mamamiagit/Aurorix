@@ -1212,12 +1212,12 @@ impl AuroraApp {
             ui.horizontal(|ui| {
                 ui.heading("Aurora Asset Tool");
                 ui.separator();
-                let assets_tab = ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
+                let _assets_tab = ui.selectable_value(&mut self.active_tab, AppTab::Assets, "Asset editor");
                 #[cfg(test)]
-                self.record_ui_test_response("tab.assets", &assets_tab);
-                let database_tab = ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
+                self.record_ui_test_response("tab.assets", &_assets_tab);
+                let _database_tab = ui.selectable_value(&mut self.active_tab, AppTab::Database, "content.db");
                 #[cfg(test)]
-                self.record_ui_test_response("tab.database", &database_tab);
+                self.record_ui_test_response("tab.database", &_database_tab);
             });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
@@ -1355,9 +1355,9 @@ impl AuroraApp {
                             }
                         }
                     });
-                let slot_combo_response = slot_combo.response.labelled_by(slot_label.id);
+                let _slot_combo_response = slot_combo.response.labelled_by(slot_label.id);
                 #[cfg(test)]
-                self.record_ui_test_response("asset.slot.combo", &slot_combo_response);
+                self.record_ui_test_response("asset.slot.combo", &_slot_combo_response);
             });
             ui.horizontal(|ui| {
                 ui.label("Encoding:");
