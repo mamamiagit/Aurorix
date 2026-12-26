@@ -764,11 +764,13 @@ mod tests {
         let first = install(root.path(), "4D5307E6_00000001");
         let second = install(root.path(), "4D5307E6_00000002");
         let source = source_asset();
+        let unselected_original = empty_asset_bytes();
+        let unselected_path = first.join("GC4D5307E6.asset");
+        fs::write(&unselected_path, &unselected_original).unwrap();
         let mut plan =
             plan_multi_install_artwork(root.path(), "4D5307E6", ArtworkAssetKind::Cover, &[2])
                 .unwrap();
         let selected_path = plan.targets[1].asset_path.clone();
-        let unselected_path = plan.targets[0].asset_path.clone();
         plan.targets[0].selected = false;
 
         let report = apply_multi_install_artwork(&plan, &source, &AtomicBool::new(false)).unwrap();
@@ -776,7 +778,7 @@ mod tests {
         assert_eq!(report.results.len(), 1);
         assert!(report.succeeded());
         assert!(selected_path.exists());
-        assert!(!unselected_path.exists());
+        assert_eq!(fs::read(&unselected_path).unwrap(), unselected_original);
         assert!(first.exists());
         assert!(second.exists());
     }
@@ -844,6 +846,28 @@ mod tests {
         let mut source_after = Vec::new();
         source.write(&mut source_after).unwrap();
         assert_eq!(source_before, source_after);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_artwork_destinations() {
+        use std::os::unix::fs::symlink;
+
+        let root = TestDirectory::new();
+        let install_directory = install(root.path(), "4D5307E6_00000001");
+        let external = root.path().join("external.asset");
+        fs::write(&external, empty_asset_bytes()).unwrap();
+        symlink(&external, install_directory.join("GC4D5307E6.asset")).unwrap();
+
+        let result = plan_multi_install_artwork(
+            root.path(),
+            "4D5307E6",
+            ArtworkAssetKind::Cover,
+            &[2],
+        );
+
+        assert!(matches!(result, Err(error) if error.contains("not a regular file")));
+        assert_eq!(fs::read(external).unwrap(), empty_asset_bytes());
     }
 
     #[test]
