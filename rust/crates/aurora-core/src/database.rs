@@ -805,6 +805,15 @@ impl ContentDatabase {
                     }
                 }
             }
+            if cancelled.load(Ordering::Acquire) {
+                results.push(MetadataBatchApplyResult {
+                    title_id: preview.title_id.clone(),
+                    state: MetadataBatchApplyState::Cancelled,
+                    updated_rows: 0,
+                    message: "Cancelled after the recovery snapshot and before this title was applied.".into(),
+                });
+                continue;
+            }
             match self.apply_preview_changes_internal(&preview.title_id, &preview.changes, false) {
                 Ok(updated_rows) => results.push(MetadataBatchApplyResult {
                     title_id: preview.title_id.clone(),
