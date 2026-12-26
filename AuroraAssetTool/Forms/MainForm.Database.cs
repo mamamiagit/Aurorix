@@ -44,7 +44,7 @@ public sealed partial class MainForm
         var noteLabel = new Label
         {
             AutoSize = true,
-            Text = "Edits apply to cells directly in the grid. Nothing is written to content.db until you click Save Changes.",
+            Text = "Edit cells, then select Save Changes.",
             Margin = new Padding(0, 0, 0, 4),
         };
         layout.Controls.Add(noteLabel, 0, 1);
@@ -107,7 +107,7 @@ public sealed partial class MainForm
 
         _dbStatusLabel.AutoSize = true;
         _dbStatusLabel.Margin = new Padding(12, 8, 0, 0);
-        _dbStatusLabel.Text = "content.db lives at GameData's sibling folder: {AuroraRoot}\\Data\\Databases\\content.db.";
+        _dbStatusLabel.Text = "Not loaded.";
         bottomRow.Controls.Add(_dbStatusLabel);
 
         layout.Controls.Add(bottomRow, 0, 3);
@@ -276,7 +276,7 @@ public sealed partial class MainForm
             }
 
             previousEditor?.Dispose();
-            _dbStatusLabel.Text = $"Loaded {dbPath}";
+            _dbStatusLabel.Text = "Loaded.";
             if (_dbTableSelector.SelectedIndex >= 0)
                 LoadSelectedTable();
         }
