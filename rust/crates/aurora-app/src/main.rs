@@ -25,29 +25,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-/// Creates a new backup filename for each database write instead of overwriting one
-/// fixed .bak file and silently discarding the previous recovery point.
-fn unique_database_backup_path(path: &Path) -> PathBuf {
-    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let sequence = BACKUP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(format!(
-        "{file_name}.backup-{}-{timestamp}-{sequence}.bak",
-        std::process::id()
-    ))
-}
-
 enum OnlineResult {
     Info(Box<Option<GameInfo>>, GameMetadata, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
     MetadataBatch(Vec<MetadataBatchItem>, MetadataBatchLookupSummary),
-    MetadataBatchApplied(Vec<MetadataBatchApplyResult>, PathBuf),
+    MetadataBatchApplied(Vec<MetadataBatchApplyResult>, Option<PathBuf>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1052,11 +1035,8 @@ impl AuroraApp {
             "Creating a consistent backup and applying reviewed title previews...".into();
         let (rx, cancel) = spawn_online_worker(move |cancelled| {
             let mut database = ContentDatabase::open(&path).map_err(|error| error.to_string())?;
-            let backup_path = unique_database_backup_path(&path);
-            database.backup_to(&backup_path).map_err(|error| {
-                format!("Could not back up content.db. No changes were applied: {error}")
-            })?;
             let results = database.apply_preview_batch(&previews, cancelled);
+            let backup_path = database.last_recovery_backup_path().map(Path::to_path_buf);
             Ok(OnlineResult::MetadataBatchApplied(results, backup_path))
         });
         self.online_rx = Some(rx);
@@ -1277,9 +1257,12 @@ impl AuroraApp {
                             )
                     })
                 });
+                let backup_status = backup_path.map_or_else(
+                    || " No recovery backup was needed or created.".to_owned(),
+                    |path| format!(" Recovery backup: {}.", path.display()),
+                );
                 self.metadata_batch_status = format!(
-                    "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled. Backup: {}.",
-                    backup_path.display()
+                    "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled.{backup_status}"
                 );
                 self.refresh_database_page();
             }
@@ -1944,22 +1927,23 @@ impl AuroraApp {
                 if let (Some(original), Some(current), Some(path)) = (
                     self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
                 ) {
-                    let backup_path = unique_database_backup_path(&path);
-                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
-                    match backup_result {
-                        Ok(()) => {
-                            let save_result = self.database.as_mut().expect("database is open")
-                                .save_changes(&self.selected_table, &original, &current);
-                            match save_result {
-                                Ok(count) => {
-                                    self.db_status = format!("Saved {count} changed row(s). Backup: {}.", backup_path.display());
-                                    self.original_table_page = self.table_page.clone();
-                                    self.refresh_database_page();
-                                }
-                                Err(error) => self.db_status = format!("Save failed. Backup remains at {}. {error}", backup_path.display()),
-                            }
+                    let save_result = self.database.as_mut().expect("database is open")
+                        .save_changes(&self.selected_table, &original, &current);
+                    match save_result {
+                        Ok(count) => {
+                            let backup_status = self.database.as_ref()
+                                .and_then(ContentDatabase::last_recovery_backup_path)
+                                .map_or_else(String::new, |path| format!(" Recovery backup: {}.", path.display()));
+                            self.db_status = format!("Saved {count} changed row(s).{backup_status}");
+                            self.original_table_page = self.table_page.clone();
+                            self.refresh_database_page();
                         }
-                        Err(error) => self.db_status = format!("Backup failed. No changes were saved: {error}"),
+                        Err(error) => {
+                            let backup_status = self.database.as_ref()
+                                .and_then(ContentDatabase::last_recovery_backup_path)
+                                .map_or_else(" No recovery backup was created.".to_owned(), |path| format!(" Recovery backup retained at {}.", path.display()));
+                            self.db_status = format!("Save failed.{backup_status} {error}");
+                        }
                     }
                 }
             }
@@ -2003,23 +1987,22 @@ impl AuroraApp {
                 }
             }
             if ui.add_enabled(self.database.is_some() && !self.metadata_preview.is_empty(), egui::Button::new("Back up and apply changes")).clicked() {
-                if let Some(path) = self.database_path.clone() {
-                    let backup_path = unique_database_backup_path(&path);
-                    let backup_result = self.database.as_ref().expect("database is open").backup_to(&backup_path);
-                    match backup_result {
-                        Ok(()) => {
-                            let update_result = self.database.as_mut().expect("database is open")
-                                .apply_preview_changes(&self.title_id, &self.metadata_preview);
-                            match update_result {
-                                Ok(count) => {
-                                    self.db_status = format!("Updated {count} row(s). Backup saved to {}.", backup_path.display());
-                                    self.metadata_preview.clear();
-                                    self.refresh_database_page();
-                                }
-                                Err(error) => self.db_status = format!("Database update failed. Backup remains at {}. {error}", backup_path.display()),
-                            }
-                        }
-                        Err(error) => self.db_status = format!("Backup failed. No database changes were made: {error}"),
+                let update_result = self.database.as_mut().expect("database is open")
+                    .apply_preview_changes(&self.title_id, &self.metadata_preview);
+                match update_result {
+                    Ok(count) => {
+                        let backup_status = self.database.as_ref()
+                            .and_then(ContentDatabase::last_recovery_backup_path)
+                            .map_or_else(String::new, |path| format!(" Recovery backup: {}.", path.display()));
+                        self.db_status = format!("Updated {count} row(s).{backup_status}");
+                        self.metadata_preview.clear();
+                        self.refresh_database_page();
+                    }
+                    Err(error) => {
+                        let backup_status = self.database.as_ref()
+                            .and_then(ContentDatabase::last_recovery_backup_path)
+                            .map_or_else(" No recovery backup was created.".to_owned(), |path| format!(" Recovery backup retained at {}.", path.display()));
+                        self.db_status = format!("Database update failed.{backup_status} {error}");
                     }
                 }
             }
