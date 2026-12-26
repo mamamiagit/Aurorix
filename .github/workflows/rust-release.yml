@@ -16,6 +16,7 @@ on:
   pull_request:
     branches:
       - rust-rewrite
+      - "rust/**"
     paths:
       - "rust/**"
       - "README.md"
