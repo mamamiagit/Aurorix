@@ -2,7 +2,7 @@
 
 ## FluentIcons.WinForms
 
-Aurorix uses FluentIcons.WinForms 2.1.345 to render Microsoft Fluent System Icons in its WinForms interface. The package bundles its icon font resources, so no network access is required at runtime.
+Aurorix uses FluentIcons.WinForms 2.1.348-preview to render Microsoft Fluent System Icons in its WinForms interface. The package bundles its icon font resources, so no network access is required at runtime.
 
 Source: https://github.com/davidxuang/FluentIcons
 License: MIT
@@ -53,3 +53,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+ 
+## GitHub toolbar mark
+
+The monochrome GitHub mark used by the repository-link toolbar action is sourced from the GitHub icon path in Simple Icons.
+
+Source: https://github.com/simple-icons/simple-icons/blob/develop/icons/github.svg
+License: CC0 1.0 Universal
+
+The mark is used only as a link to the Aurorix repository. GitHub's name, logos, and related marks remain trademarks of GitHub, Inc. Aurorix is not affiliated with or endorsed by GitHub.
