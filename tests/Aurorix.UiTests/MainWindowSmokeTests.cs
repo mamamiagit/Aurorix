@@ -156,11 +156,11 @@ public sealed class MainWindowSmokeTests
 
             var desktop = automation.GetDesktop();
             Assert.True(WaitUntil(() =>
-                desktop.FindFirstChild(cf => cf.ByName("About Aurorix").And(cf.ByControlType(ControlType.Window))) is not null,
+                desktop.FindFirstDescendant(cf => cf.ByName("About Aurorix").And(cf.ByControlType(ControlType.Window))) is not null,
                 TimeSpan.FromSeconds(5)),
                 "The Credits window did not appear in the desktop window tree after its toolbar action.");
 
-            var creditsWindow = desktop.FindFirstChild(
+            var creditsWindow = desktop.FindFirstDescendant(
                 cf => cf.ByName("About Aurorix").And(cf.ByControlType(ControlType.Window)));
             Assert.NotNull(creditsWindow);
             Assert.NotNull(creditsWindow!.FindFirstDescendant(cf => cf.ByAutomationId("CreditsDetails")));
