@@ -2803,4 +2803,5 @@ mod ui_automation_tests {
 }
 
 #[cfg(test)]
-mod ui_automation_tests;
+#[path = "ui_automation_tests.rs"]
+mod ui_automation_integration_tests;
