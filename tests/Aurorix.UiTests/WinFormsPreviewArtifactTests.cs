@@ -69,14 +69,14 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("Aurorix main window did not appear.");
 
             Thread.Sleep(500);
-            CaptureScreen(Path.Combine(output, "01-main-light.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "01-main-light.png"));
 
             var advancedTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Advanced").And(cf.ByControlType(ControlType.TabItem)))
                 ?? throw new InvalidOperationException("Advanced tab was not found.");
             advancedTab.Click();
             Thread.Sleep(300);
-            CaptureScreen(Path.Combine(output, "02-advanced-light.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "02-advanced-light.png"));
 
             var viewMenu = window.FindFirstDescendant(cf =>
                 cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
@@ -86,7 +86,7 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("Dark Mode menu item was not found.");
             darkMode.Click();
             Thread.Sleep(300);
-            CaptureScreen(Path.Combine(output, "03-main-dark.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "03-main-dark.png"));
 
             viewMenu = window.FindFirstDescendant(cf =>
                 cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
@@ -113,12 +113,12 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(1200); // allow local GL asset decoding and resized-image caching to finish
             selectorElement.Click();
             Thread.Sleep(400);
-            CaptureScreen(Path.Combine(output, "04-game-dropdown.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "04-game-dropdown.png"));
 
             Keyboard.Press(VirtualKeyShort.DOWN);
             Keyboard.Press(VirtualKeyShort.ENTER);
             Thread.Sleep(300);
-            CaptureScreen(Path.Combine(output, "05-game-selected.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "05-game-selected.png"));
 
             // Exercise a large local library after capturing the compact three-game visual.
             // Folder creation is test setup; discovery and ComboBox population are measured
@@ -192,19 +192,32 @@ public sealed class WinFormsPreviewArtifactTests
         asset.Save(Path.Combine(folder, $"GL{titleId}.asset"));
     }
 
-    private static void CaptureScreen(string path)
+    private static void CaptureWindow(IntPtr windowHandle, string path)
     {
-        int width = GetSystemMetrics(0);
-        int height = GetSystemMetrics(1);
+        if (windowHandle == IntPtr.Zero || !GetWindowRect(windowHandle, out WindowRect bounds))
+            throw new InvalidOperationException("Could not determine the Aurorix window bounds.");
+
+        int width = bounds.Right - bounds.Left;
+        int height = bounds.Bottom - bounds.Top;
         if (width <= 0 || height <= 0)
-            throw new InvalidOperationException("Could not determine the Windows desktop dimensions.");
+            throw new InvalidOperationException("The Aurorix window has invalid dimensions.");
 
         using var bitmap = new Bitmap(width, height);
         using (Graphics graphics = Graphics.FromImage(bitmap))
-            graphics.CopyFromScreen(0, 0, 0, 0, new Size(width, height));
+            graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(width, height));
         bitmap.Save(path, ImageFormat.Png);
     }
 
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out WindowRect lpRect);
 }
