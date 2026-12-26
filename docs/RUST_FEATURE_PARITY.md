@@ -12,14 +12,14 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | GameData discovery and title resolution | Complete | Partial | #169 adds folder browsing, two-layout drive discovery, validation, path persistence, and offline scanning. #170 adds bounded background lookup, x360db → MobCat → XboxUnity fallback, Unknown Title fallback, and deterministic sorting. Multi-install artwork operations are tracked by #171, with UI automation still outstanding. |
 | Multi-folder artwork updates | Complete | Partial | #171 adds a selectable per-install target list and confirmation summary, per-install outcomes, all-target staging, recovery snapshots, destination conflict checks, cooperative cancellation, and rollback. Full desktop UI automation remains in #185. |
 | Cover/Boxart, Background, Icon, Banner, and Screenshots | Complete | Partial (slot model and preview targeting implemented; full workflow parity remains incomplete) | Preserve C# slot indices, hide the reserved slot, map each provider to its intended slot, and invalidate previews/download results when the asset or selection changes. `production_mapping_fixture_covers_every_selectable_slot`, `screenshot_slots_are_exactly_indices_five_through_twenty_four`, and `preview_stamp_rejects_stale_asset_generations_and_slot_switches`, and app test `rejects_result_after_artwork_slot_selection_invalidates_generation`; fixture: `rust/crates/aurora-core/tests/fixtures/artwork_slot_mapping.json`. C# reference: `AuroraAssetTool/AssetFormat/AssetEnums.cs`, `AuroraAssetTool/AssetFormat/AssetFile.cs` (`IndexForType` and screenshot index conversion), and `AuroraAssetTool/Forms/MainForm.cs` on `main`. Rust still uses one asset editor rather than separate C# artwork tabs; desktop UI automation remains outstanding. |
-| Online artwork providers | Complete | Partial | #175 adds XboxUnity cover search/download, redirect validation, archive fallback and image probing. #176 adds x360db field parity and IGDB image-size/download validation. Shared retries/cancellation remain #177. |
+| Online artwork providers | Complete | Partial | #175 adds XboxUnity cover search/download, redirect validation, archive fallback and image probing. #176 adds x360db field parity and IGDB image-size/download validation. #177 adds shared bounded retries, response limits, and cooperative cancellation. |
 | Original Xbox metadata | Complete | Partial | #178 implements MobCat lookup, synopsis workbook acquisition/validation/cache, and exact-title matching. #179 still needs metadata preview/apply and the content.db merge workflow. |
 | Metadata preview and batch apply | Complete | Partial | Match preview semantics, batch behavior, conflict detection, and backup guarantees. |
 | SQLite table browsing and editing | Complete | Partial | Match type preservation, row targeting, optimistic concurrency, and unsupported-schema handling. |
 | Database backup and recovery | Complete | Partial | Verify consistent backups including committed WAL content and safe restore behavior. |
 | Persistent application settings | Complete | Partial | Persist preferences safely and protect credentials with platform-appropriate secure storage. |
 | Unsaved-change protection | Complete | Partial | Cover asset, database, and application close/navigation transitions. |
-| Error reporting and cancellation | Complete | Partial | Match actionable errors, bounded retries, cancellation, and accurate UI status. |
+| Error reporting and cancellation | Complete | Partial | #177 adds bounded GET retries, Retry-After handling, strict HTTPS/loopback URL validation, response byte caps, finite timeouts, and cancellation-aware backoff/provider workers. Blocking HTTP cannot interrupt an in-flight socket immediately. |
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
 | Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
@@ -32,6 +32,16 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 - Focused tests: duplicate-install planning and occupied-slot reporting; selected-target-only updates with byte-exact preservation of excluded installs; no-target selection rejection; symlink destination rejection; preserving unrelated target slots; preserving the source asset and unrelated files; rejecting damaged destinations; detecting target-list changes and removed installs; cancellation before writes; rollback of both existing and newly created targets; and C# filename-prefix mapping for Cover, Background, Icon/Banner, and Screenshots.
 - Safety behavior: the operation does not copy one install's full asset over another. Each install's existing asset is loaded independently, and only the requested encoded texture slot is replaced. All outputs and backups are staged before the first destination change. A destination changed after preflight is not overwritten.
 - Remaining verification: CI on the stacked branch and review of the complete GameData workflow. Hardware validation is not required for this filesystem-only issue.
+
+## XboxUnity provider parity (#175)
+
+- C# reference: `AuroraAssetTool/AssetFormat/XboxUnityClient.cs` on `main`. `GetCoversAsync` queries `CoverInfo.php`, validates string/numeric cover IDs, parses rating/official/uploader/size/date, and caps results at 100. `GetCoversWithFallbackAsync` probes the first XboxUnity image before falling back to the Internet Archive dump and moves the first working archive image to the top. `GetArchiveCoversAsync` validates title directory links and caps archive variants at 100.
+- C# download and redirect behavior: `DownloadCoverAsync`, `DownloadIconAsync`, `SendGetFollowingRedirectsAsync`, `NormalizeRedirectLocation`, and `IsAllowedRedirect` validate cover IDs and sizes, reject HTML/JSON/empty image responses, repair malformed one-slash HTTP redirects, limit redirect count to five, and restrict redirects to the originating provider or the trusted `archive.org` subdomain family. `HttpContentReader.ReadLimitedAsync` enforces the 4 MiB JSON and 32 MiB artwork limits.
+- Rust implementation: `rust/crates/aurora-core/src/online.rs` exposes `CoverInfo`, `get_covers`, `get_archive_covers`, `download_cover`, `download_cover_by_id`, `download_icon`, `lookup_title_name`, and `get_covers_with_fallback`. Requests use HTTPS production endpoints, bounded responses, explicit redirect handling, strict provider/archive host checks, and image decoding before accepting a fallback cover.
+- Automated mock-server and unit tests cover capped results, numeric/string cover IDs, invalid ID rejection before network access, malformed archive directory entries, archive result limits, content-type rejection, cover request construction, untrusted redirects, malformed redirect normalization, and fallback to a verified archive image.
+- Intentional implementation difference: the Rust client is synchronous and relies on its bounded request timeout. UI cancellation currently discards stale worker results rather than aborting an in-flight blocking socket operation. Shared cancellation/retry behavior is tracked by #177.
+- Remaining: run cross-platform CI, add opt-in live smoke tests, and finish parity review with the UI integration in the Rust artwork tab.
+
 
 ## x360db and IGDB provider parity (#176)
 
@@ -84,6 +94,18 @@ Limitations:
 - Slot changes increment the artwork generation and clear/reload the preview. In-flight artwork results are accepted only for the same asset generation, Title ID, game name (when applicable), and selected destination slot.
 - Automated mapping and preview-token tests are listed above. CI run links are pending the branch workflow.
 - Intentional difference: this change implements slot and preview correctness only. The Rust app still lacks the C# multi-tab/GameData folder workflow and desktop UI automation.
+
+## Shared HTTP policy and cancellation (#177)
+
+- Shared implementation: `rust/crates/aurora-core/src/http_policy.rs`. It builds blocking clients with explicit connect and total request timeouts, disables automatic redirects, validates URLs before network access, and applies a bounded retry policy to GET requests.
+- Retry classification includes connection/timeout errors and HTTP 408, 425, 429, 500, 502, 503, and 504. Retries are capped at five attempts, use exponential backoff with a configurable maximum, and honor numeric `Retry-After` values only up to that same cap. Non-transient 4xx responses are not retried.
+- Response reading checks Content-Length and also streams at most limit+1 bytes, so a missing or incorrect length header cannot bypass the cap. Provider metadata and artwork use their existing 4 MiB / 32 MiB limits.
+- Provider URLs must be HTTPS. HTTP and custom ports are only accepted for loopback test fixtures. Embedded credentials are rejected. Automatic redirects remain disabled so each provider has to validate redirect targets with its own allow-list.
+- `CancellationFlag` can wrap the same atomic state used by the app worker. x360db JSON/artwork retrieval, IGDB image GETs, and XboxUnity icon/title GETs check cancellation before each attempt and during retry waits. IGDB token/search POSTs check cancellation before and after the bounded request.
+- Tests cover transient status classification, retry attempt caps, exponential backoff, cancellation during backoff, response-size overflow without relying on Content-Length, redirect non-following, HTTPS/loopback URL validation, and ensuring transport errors do not leak query-string secrets.
+- Intentional transport limitation: these clients use `reqwest::blocking`. Cancellation is immediate before a request and during backoff, and is checked immediately after an in-flight request completes. It cannot abort a socket already in progress. The request has a finite timeout, which bounds this delay. Replacing the blocking transport with an async cancellable client remains required for strict mid-flight cancellation parity.
+- Provider-specific redirect allow-lists remain in each provider client. #175 contains the XboxUnity cover/archive redirect checks. Retrying POST operations is deliberately excluded to avoid replaying non-idempotent requests.
+
 
 ## Release readiness gate
 
