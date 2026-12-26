@@ -51,7 +51,7 @@ public sealed partial class MainForm
 
         page.Controls.Add(layout);
         return page;
-    }    private void LoadCoverAsset()
+    }    private void LoadCoverAsset(bool createIfMissing = true)
     {
         _loadedCoverFile = null;
         _loadedCoverPath = null;
@@ -62,6 +62,12 @@ public sealed partial class MainForm
 
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"GC{titleId}.asset");
+
+        if (!createIfMissing && !File.Exists(assetPath))
+        {
+            _coverStatusLabel.Text = "No cover artwork for the selected game.";
+            return;
+        }
 
         try
         {
