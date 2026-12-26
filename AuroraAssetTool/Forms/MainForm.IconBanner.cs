@@ -85,7 +85,7 @@ public sealed partial class MainForm
         _iconBannerStatusLabel.Text = $"{(type == AssetType.Icon ? "Icon" : "Banner")} selected.";
     }
 
-    private void LoadIconBannerAsset()
+    private void LoadIconBannerAsset(bool createIfMissing = true)
     {
         _loadedIconBannerFile = null;
         _loadedIconBannerPath = null;
@@ -97,6 +97,12 @@ public sealed partial class MainForm
 
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"GL{titleId}.asset");
+
+        if (!createIfMissing && !File.Exists(assetPath))
+        {
+            _iconBannerStatusLabel.Text = "No icon or banner artwork for the selected game.";
+            return;
+        }
 
         try
         {
