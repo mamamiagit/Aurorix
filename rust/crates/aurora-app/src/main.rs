@@ -1375,8 +1375,7 @@ impl AuroraApp {
                 });
                 let backup_status = match backup_path {
                     Some(path) => format!(" Recovery backup: {}.", path.display()),
-                    None if backup_failed =>
-                    {
+                    None if backup_failed => {
                         " Recovery backup failed, so no database writes were attempted.".into()
                     }
                     None => " No recovery backup was needed.".into(),
