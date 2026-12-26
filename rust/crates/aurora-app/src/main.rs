@@ -1,5 +1,8 @@
 use aurora_core::{
-    database::{ContentDatabase, GameMetadata},
+    database::{
+        ContentDatabase, GameMetadata, MetadataBatchApplyResult, MetadataBatchApplyState,
+        MetadataBatchItem, MetadataBatchPreview, MetadataFieldSelection,
+    },
     image_input::{decode_image_bytes, decode_image_path},
     online::{ArtworkKind, GameInfo, IgdbClient, X360DbClient, XboxUnityClient},
     original_xbox::OriginalXboxClient,
@@ -43,6 +46,30 @@ enum OnlineResult {
     Info(Box<Option<GameInfo>>, GameMetadata, String),
     Artwork(Option<Vec<u8>>, usize, u64, String, Option<String>),
     IgdbScreenshots(Vec<String>, String, String),
+    MetadataBatch(Vec<MetadataBatchItem>, MetadataBatchLookupSummary),
+    MetadataBatchApplied(Vec<MetadataBatchApplyResult>, PathBuf),
+}
+
+#[derive(Clone, Debug, Default)]
+struct MetadataBatchLookupSummary {
+    total: usize,
+    original_found: usize,
+    xbox360_only: usize,
+    xbox360_supplemented: usize,
+    live_rated: usize,
+    original_errors: usize,
+    xbox360_errors: usize,
+    lookup_error_games: usize,
+    unresolved_error_games: usize,
+    not_found: usize,
+}
+
+#[derive(Default)]
+struct MetadataBatchLookupRecord {
+    original: Option<aurora_core::original_xbox::OriginalXboxGameInfo>,
+    xbox360: Option<GameInfo>,
+    original_error: bool,
+    xbox360_error: bool,
 }
 
 struct GameDataTitleLookupResult {
@@ -65,7 +92,8 @@ where
     }
 
     let result = operation(cancelled);
-    if cancelled.load(Ordering::Acquire) {
+    let keep_batch_report = matches!(&result, Ok(OnlineResult::MetadataBatchApplied(_, _)));
+    if cancelled.load(Ordering::Acquire) && !keep_batch_report {
         return Err("Online request cancelled. The active network operation has finished.".into());
     }
     result
@@ -128,6 +156,13 @@ struct AuroraApp {
     game_info: Option<GameInfo>,
     online_metadata: Option<GameMetadata>,
     online_status: String,
+    metadata_batch_items: Vec<MetadataBatchItem>,
+    metadata_batch_selection: MetadataFieldSelection,
+    metadata_batch_preview: Vec<MetadataBatchPreview>,
+    metadata_batch_results: Vec<MetadataBatchApplyResult>,
+    metadata_batch_summary: Option<MetadataBatchLookupSummary>,
+    metadata_batch_status: String,
+    metadata_batch_busy: bool,
     igdb_client_id: String,
     igdb_client_secret: String,
     igdb_game_name: String,
@@ -822,6 +857,211 @@ impl AuroraApp {
         self.online_status = "Searching MobCat and the synopsis workbook, then supplementing missing fields and LiveRating from x360db...".into();
     }
 
+    fn start_metadata_batch_lookup(&mut self) {
+        self.cancel_current_online_request();
+        if self.block_if_online_request_running() {
+            return;
+        }
+        let Some(database) = self.database.as_ref() else {
+            self.metadata_batch_status = "Open content.db before starting a batch lookup.".into();
+            return;
+        };
+        let title_ids = match database.all_title_ids_hex() {
+            Ok(ids) => ids,
+            Err(error) => {
+                self.metadata_batch_status =
+                    format!("Could not enumerate content.db Title IDs: {error}");
+                return;
+            }
+        };
+        if title_ids.is_empty() {
+            self.metadata_batch_status =
+                "No valid Title IDs were found in ContentItems or DvdCache.".into();
+            self.metadata_batch_items.clear();
+            self.metadata_batch_preview.clear();
+            self.metadata_batch_results.clear();
+            self.metadata_batch_summary = None;
+            return;
+        }
+
+        self.metadata_batch_items.clear();
+        self.metadata_batch_preview.clear();
+        self.metadata_batch_results.clear();
+        self.metadata_batch_summary = None;
+        self.metadata_batch_busy = true;
+        self.metadata_batch_status = format!(
+            "Looking up Original Xbox and x360db metadata for {} titles...",
+            title_ids.len()
+        );
+
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
+            let original_client = OriginalXboxClient::new().ok();
+            let xbox360_client = X360DbClient::new().ok();
+            let records = (0..title_ids.len())
+                .map(|_| Mutex::new(MetadataBatchLookupRecord::default()))
+                .collect::<Vec<_>>();
+
+            let original_next = std::sync::atomic::AtomicUsize::new(0);
+            thread::scope(|scope| {
+                for _ in 0..3 {
+                    let records = &records;
+                    let title_ids = &title_ids;
+                    let next = &original_next;
+                    let client = original_client.as_ref();
+                    scope.spawn(move || loop {
+                        if cancelled.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= title_ids.len() {
+                            break;
+                        }
+                        let result =
+                            client.map(|client| client.get_game_info(&title_ids[index], cancelled));
+                        let mut record = records[index]
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        match result {
+                            Some(Ok(info)) => record.original = info,
+                            Some(Err(error)) => {
+                                record.original_error = true;
+                                if error.to_string().to_ascii_lowercase().contains("cancelled") {
+                                    break;
+                                }
+                            }
+                            None => record.original_error = true,
+                        }
+                    });
+                }
+            });
+            if cancelled.load(Ordering::Acquire) {
+                return Err(
+                    "Batch metadata lookup cancelled during Original Xbox requests.".into(),
+                );
+            }
+
+            let xbox360_next = std::sync::atomic::AtomicUsize::new(0);
+            thread::scope(|scope| {
+                for _ in 0..5 {
+                    let records = &records;
+                    let title_ids = &title_ids;
+                    let next = &xbox360_next;
+                    let client = xbox360_client.as_ref();
+                    scope.spawn(move || loop {
+                        if cancelled.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= title_ids.len() {
+                            break;
+                        }
+                        let result = client.map(|client| client.get_game_info(&title_ids[index]));
+                        let mut record = records[index]
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        match result {
+                            Some(Ok(info)) => record.xbox360 = info,
+                            Some(Err(_)) | None => record.xbox360_error = true,
+                        }
+                    });
+                }
+            });
+
+            let mut items = Vec::new();
+            let mut summary = MetadataBatchLookupSummary {
+                total: title_ids.len(),
+                ..MetadataBatchLookupSummary::default()
+            };
+            for (index, record) in records.into_iter().enumerate() {
+                let record = record
+                    .into_inner()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if record.original.is_some() {
+                    summary.original_found += 1;
+                }
+                if record.original.is_some() && record.xbox360.is_some() {
+                    summary.xbox360_supplemented += 1;
+                } else if record.original.is_none() && record.xbox360.is_some() {
+                    summary.xbox360_only += 1;
+                }
+                if record
+                    .xbox360
+                    .as_ref()
+                    .and_then(|info| {
+                        aurora_core::original_xbox::parse_live_rating(info.user_rating.as_deref())
+                    })
+                    .is_some()
+                {
+                    summary.live_rated += 1;
+                }
+                summary.original_errors += usize::from(record.original_error);
+                summary.xbox360_errors += usize::from(record.xbox360_error);
+                let lookup_failed = record.original_error || record.xbox360_error;
+                summary.lookup_error_games += usize::from(lookup_failed);
+
+                if record.original.is_none() && record.xbox360.is_none() {
+                    if lookup_failed {
+                        summary.unresolved_error_games += 1;
+                    } else {
+                        summary.not_found += 1;
+                    }
+                    continue;
+                }
+                let metadata = aurora_core::original_xbox::merge_metadata(
+                    &title_ids[index],
+                    record.original.as_ref(),
+                    record.xbox360.as_ref(),
+                )
+                .map_err(|error| {
+                    format!("Could not merge metadata for {}: {error}", title_ids[index])
+                })?;
+                let source = match (record.original.is_some(), record.xbox360.is_some()) {
+                    (true, true) => "Original Xbox + x360db",
+                    (true, false) => "Original Xbox",
+                    (false, true) => "Xbox 360",
+                    (false, false) => unreachable!(),
+                };
+                items.push(MetadataBatchItem {
+                    title_id: title_ids[index].clone(),
+                    metadata,
+                    source: source.into(),
+                });
+            }
+            Ok(OnlineResult::MetadataBatch(items, summary))
+        });
+        self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
+    }
+
+    fn start_metadata_batch_apply(&mut self) {
+        if self.metadata_batch_preview.is_empty() {
+            self.metadata_batch_status = "Create a batch preview before applying changes.".into();
+            return;
+        }
+        if self.block_if_online_request_running() {
+            return;
+        }
+        let Some(path) = self.database_path.clone() else {
+            self.metadata_batch_status = "Database path is unavailable. Reopen content.db.".into();
+            return;
+        };
+        let previews = self.metadata_batch_preview.clone();
+        self.metadata_batch_busy = true;
+        self.metadata_batch_status =
+            "Creating a consistent backup and applying reviewed title previews...".into();
+        let (rx, cancel) = spawn_online_worker(move |cancelled| {
+            let mut database = ContentDatabase::open(&path).map_err(|error| error.to_string())?;
+            let backup_path = unique_database_backup_path(&path);
+            database.backup_to(&backup_path).map_err(|error| {
+                format!("Could not back up content.db. No changes were applied: {error}")
+            })?;
+            let results = database.apply_preview_batch(&previews, cancelled);
+            Ok(OnlineResult::MetadataBatchApplied(results, backup_path))
+        });
+        self.online_rx = Some(rx);
+        self.online_cancel = Some(cancel);
+    }
+
     fn start_artwork_download(&mut self, kind: ArtworkKind) {
         self.cancel_current_online_request();
         if self.block_if_online_request_running() {
@@ -955,11 +1195,18 @@ impl AuroraApp {
             .online_cancel
             .as_ref()
             .is_some_and(|cancel| cancel.load(Ordering::Acquire));
-        if cancellation_requested && !matches!(&received, Err(mpsc::TryRecvError::Empty)) {
+        let batch_apply_report =
+            matches!(&received, Ok(Ok(OnlineResult::MetadataBatchApplied(_, _))));
+        if cancellation_requested
+            && !batch_apply_report
+            && !matches!(&received, Err(mpsc::TryRecvError::Empty))
+        {
             self.online_rx = None;
             self.online_cancel = None;
+            self.metadata_batch_busy = false;
             self.online_status =
                 "Online request cancelled. The active network operation has finished.".into();
+            self.metadata_batch_status = self.online_status.clone();
             return;
         }
         match received {
@@ -980,6 +1227,60 @@ impl AuroraApp {
                 } else {
                     format!("Found Original Xbox metadata for {title}. No valid x360db LiveRating was available.")
                 };
+            }
+            Ok(Ok(OnlineResult::MetadataBatch(items, summary))) => {
+                self.online_rx = None;
+                self.online_cancel = None;
+                self.metadata_batch_busy = false;
+                self.metadata_batch_items = items;
+                self.metadata_batch_preview.clear();
+                self.metadata_batch_results.clear();
+                self.metadata_batch_summary = Some(summary.clone());
+                self.metadata_batch_status = format!(
+                    "Lookup complete: {} titles scanned, {} Original Xbox matches, {} x360db-only matches, {} supplemented, {} with LiveRating, {} not found, {} unresolved with provider errors. Original Xbox errors: {}. x360db errors: {}.",
+                    summary.total,
+                    summary.original_found,
+                    summary.xbox360_only,
+                    summary.xbox360_supplemented,
+                    summary.live_rated,
+                    summary.not_found,
+                    summary.unresolved_error_games,
+                    summary.original_errors,
+                    summary.xbox360_errors
+                );
+            }
+            Ok(Ok(OnlineResult::MetadataBatchApplied(results, backup_path))) => {
+                self.online_rx = None;
+                self.online_cancel = None;
+                self.metadata_batch_busy = false;
+                let applied = results
+                    .iter()
+                    .filter(|result| result.state == MetadataBatchApplyState::Applied)
+                    .count();
+                let failed = results
+                    .iter()
+                    .filter(|result| result.state == MetadataBatchApplyState::Failed)
+                    .count();
+                let cancelled = results
+                    .iter()
+                    .filter(|result| result.state == MetadataBatchApplyState::Cancelled)
+                    .count();
+                self.metadata_batch_results = results;
+                self.metadata_batch_preview.retain(|preview| {
+                    self.metadata_batch_results.iter().any(|result| {
+                        result.title_id.eq_ignore_ascii_case(&preview.title_id)
+                            && matches!(
+                                result.state,
+                                MetadataBatchApplyState::Failed
+                                    | MetadataBatchApplyState::Cancelled
+                            )
+                    })
+                });
+                self.metadata_batch_status = format!(
+                    "Batch apply finished: {applied} title(s) updated, {failed} failed, {cancelled} cancelled. Backup: {}.",
+                    backup_path.display()
+                );
+                self.refresh_database_page();
             }
             Ok(Ok(OnlineResult::IgdbScreenshots(ids, request_game_name, request_title_id))) => {
                 self.online_rx = None;
@@ -1056,12 +1357,16 @@ impl AuroraApp {
                 }
             }
             Ok(Err(error)) => {
-                self.online_status = error;
+                self.online_status = error.clone();
+                self.metadata_batch_status = error;
+                self.metadata_batch_busy = false;
                 self.online_rx = None;
                 self.online_cancel = None;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.online_status = "Online request stopped unexpectedly.".into();
+                self.metadata_batch_status = self.online_status.clone();
+                self.metadata_batch_busy = false;
                 self.online_rx = None;
                 self.online_cancel = None;
             }
@@ -1387,6 +1692,156 @@ impl AuroraApp {
         });
     }
 
+    fn metadata_batch_ui(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading("Batch metadata update");
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    self.database.is_some() && self.online_rx.is_none(),
+                    egui::Button::new("Look up metadata for every title in content.db"),
+                )
+                .clicked()
+            {
+                self.start_metadata_batch_lookup();
+            }
+            if self.online_rx.is_some()
+                && self.metadata_batch_busy
+                && ui.button("Cancel batch operation").clicked()
+            {
+                if let Some(cancel) = &self.online_cancel {
+                    cancel.store(true, Ordering::Release);
+                }
+                self.metadata_batch_status =
+                    "Cancellation requested. Completed title updates will be retained and remaining titles will be skipped.".into();
+            }
+        });
+        if !self.metadata_batch_status.is_empty() {
+            ui.label(&self.metadata_batch_status);
+        }
+        if let Some(summary) = &self.metadata_batch_summary {
+            ui.label(format!(
+                "Provider results: {} original Xbox, {} x360db-only, {} supplemented, {} rated, {} unresolved.",
+                summary.original_found,
+                summary.xbox360_only,
+                summary.xbox360_supplemented,
+                summary.live_rated,
+                summary.not_found
+            ));
+        }
+        if !self.metadata_batch_items.is_empty() {
+            ui.separator();
+            ui.strong(format!(
+                "Select fields to preview for {} matching title(s)",
+                self.metadata_batch_items.len()
+            ));
+            let mut selection = self.metadata_batch_selection;
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut selection.title_name, "Title name");
+                ui.checkbox(&mut selection.description, "Description");
+                ui.checkbox(&mut selection.publisher, "Publisher");
+                ui.checkbox(&mut selection.developer, "Developer");
+                ui.checkbox(&mut selection.release_date, "Release date");
+                ui.checkbox(&mut selection.live_rating, "Live rating");
+                let mut live_raters_unavailable = false;
+                ui.add_enabled(
+                    false,
+                    egui::Checkbox::new(&mut live_raters_unavailable, "Live raters unavailable"),
+                );
+            });
+            selection.live_raters = false;
+            self.metadata_batch_selection = selection;
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        selection.any() && self.online_rx.is_none(),
+                        egui::Button::new("Preview selected fields"),
+                    )
+                    .clicked()
+                {
+                    match self.database.as_ref().map(|database| {
+                        database.preview_metadata_batch(&self.metadata_batch_items, selection)
+                    }) {
+                        Some(Ok(previews)) => {
+                            self.metadata_batch_status = format!(
+                                "{} title(s) have changes across {} field(s). Review before applying.",
+                                previews.len(),
+                                previews.iter().map(|preview| preview.changes.len()).sum::<usize>()
+                            );
+                            self.metadata_batch_preview = previews;
+                            self.metadata_batch_results.clear();
+                        }
+                        Some(Err(error)) => {
+                            self.metadata_batch_preview.clear();
+                            self.metadata_batch_status = error.to_string();
+                        }
+                        None => {
+                            self.metadata_batch_status =
+                                "Open content.db before creating a batch preview.".into();
+                        }
+                    }
+                }
+                if ui
+                    .add_enabled(
+                        !self.metadata_batch_preview.is_empty() && self.online_rx.is_none(),
+                        egui::Button::new("Back up and apply reviewed batch"),
+                    )
+                    .clicked()
+                {
+                    self.start_metadata_batch_apply();
+                }
+            });
+        }
+        if !self.metadata_batch_preview.is_empty() {
+            ui.collapsing(
+                format!(
+                    "Review {} title(s) and {} field change(s)",
+                    self.metadata_batch_preview.len(),
+                    self.metadata_batch_preview
+                        .iter()
+                        .map(|preview| preview.changes.len())
+                        .sum::<usize>()
+                ),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            for preview in &self.metadata_batch_preview {
+                                ui.strong(format!(
+                                    "{} ({}) · {}",
+                                    preview
+                                        .current_title_name
+                                        .as_deref()
+                                        .unwrap_or("(no current title name)"),
+                                    preview.title_id,
+                                    preview.source
+                                ));
+                                for change in &preview.changes {
+                                    ui.label(format!(
+                                        "{}: {} → {}",
+                                        change.field,
+                                        truncate_metadata_preview(change.old_value.as_deref(), 60),
+                                        truncate_metadata_preview(Some(&change.new_value), 60)
+                                    ));
+                                }
+                                ui.separator();
+                            }
+                        });
+                },
+            );
+        }
+        if !self.metadata_batch_results.is_empty() {
+            ui.collapsing("Per-title apply results", |ui| {
+                for result in &self.metadata_batch_results {
+                    ui.label(format!(
+                        "{}: {:?}, {} row(s) · {}",
+                        result.title_id, result.state, result.updated_rows, result.message
+                    ));
+                }
+            });
+        }
+    }
+
     fn database_ui(&mut self, _ctx: &egui::Context) {
         egui::CentralPanel::default().show(_ctx, |ui| {
             ui.horizontal(|ui| {
@@ -1556,8 +2011,20 @@ impl AuroraApp {
                     }
                 }
             }
+            self.metadata_batch_ui(ui);
         });
     }
+}
+
+fn truncate_metadata_preview(value: Option<&str>, max_chars: usize) -> String {
+    let Some(value) = value else {
+        return "(NULL)".into();
+    };
+    let mut value = value.to_owned();
+    if value.chars().count() > max_chars {
+        value = value.chars().take(max_chars).collect::<String>() + "…";
+    }
+    value
 }
 
 fn artwork_result_is_current(
