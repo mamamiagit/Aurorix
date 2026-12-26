@@ -41,6 +41,7 @@ pub struct GameInfo {
     pub developer: Option<String>,
     pub publisher: Option<String>,
     pub release_date: Option<String>,
+    pub user_rating: Option<String>,
     pub genre: Vec<String>,
     pub background_url: Option<String>,
     pub banner_url: Option<String>,
@@ -224,6 +225,10 @@ impl X360DbClient {
                 .get("release_date")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            user_rating: json
+                .get("user_rating")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             genre,
             background_url: art("background"),
             banner_url: art("banner"),
@@ -313,6 +318,7 @@ fn is_valid_x360db_metadata(json: &Value) -> bool {
         && valid_text("developer")
         && valid_text("publisher")
         && valid_text("release_date")
+        && valid_text("user_rating")
         && json.get("genre").is_none_or(|value| {
             value.is_null()
                 || value

@@ -8,6 +8,7 @@
 //! file outside its own cache directory.
 
 mod cache;
+mod metadata;
 mod mobcat;
 mod titles;
 mod workbook;
@@ -26,6 +27,10 @@ const MOBCAT_URL: &str = "https://mobcat.zip/XboxIDs/titleIDs.db";
 const SYNOPSIS_URL: &str = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
 const MOBCAT_FILE: &str = "MobCatsOGXboxTitleIDs-v2.db";
 const SYNOPSIS_FILE: &str = "XboxWorldwideGameInfo.xlsx";
+
+pub use metadata::{
+    merge_metadata, normalize_release_date, parse_live_rating, should_query_x360db_fallback,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OriginalXboxGameInfo {
