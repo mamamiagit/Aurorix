@@ -173,10 +173,10 @@ fn app_tabs_switch_using_visible_controls() {
 
     let initial = run_frame(&mut app, &context, Vec::new());
     assert!(text_position(&initial, "Asset editor").x.is_finite());
-    assert_eq!(app.active_tab, AppTab::Assets);
+    assert!(app.active_tab == AppTab::Assets);
 
     click_text(&mut app, &context, "content.db");
-    assert_eq!(app.active_tab, AppTab::Database);
+    assert!(app.active_tab == AppTab::Database);
     let database_view = run_frame(&mut app, &context, Vec::new());
     assert!(text_position(&database_view, "Open content.db").x.is_finite());
 
