@@ -3622,8 +3622,8 @@ mod pending_change_state_tests {
             ..GameMetadata::default()
         };
         app.metadata_dirty = true;
-        app.metadata_batch_preview.push(
-            aurora_core::database::MetadataBatchPreview {
+        app.metadata_batch_preview
+            .push(aurora_core::database::MetadataBatchPreview {
                 title_id: "53450001".into(),
                 current_title_name: Some("Old".into()),
                 source: "test".into(),
@@ -3635,8 +3635,7 @@ mod pending_change_state_tests {
                     old_value: Some("Old".into()),
                     new_value: "New".into(),
                 }],
-            },
-        );
+            });
         app.ui_test_unsaved_decisions = [UnsavedChangeDecision::Discard].into();
 
         assert!(app.resolve_pending_changes_with_batch(
@@ -3666,7 +3665,7 @@ mod pending_change_state_tests {
         app.online_cancel = Some(Arc::new(AtomicBool::new(false)));
         app.metadata_batch_busy = true;
 
-        sender
+        assert!(sender
             .send(Ok(OnlineResult::MetadataBatchApplied(
                 vec![MetadataBatchApplyResult {
                     title_id: "53450001".into(),
@@ -3676,7 +3675,7 @@ mod pending_change_state_tests {
                 }],
                 Some(std::path::PathBuf::from("backup.db")),
             )))
-            .unwrap();
+            .is_ok());
 
         app.poll_online(&egui::Context::default());
 
