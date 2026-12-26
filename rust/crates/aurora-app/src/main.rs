@@ -1780,10 +1780,8 @@ impl AuroraApp {
                     self.metadata = GameMetadata::default();
                     self.metadata_original = GameMetadata::default();
                     self.metadata_dirty = false;
-                    self.online_metadata = None;
-                    self.game_info = None;
                     self.online_status =
-                        "The selected Title ID was updated by the batch apply. Look up metadata again before editing.".into();
+                        "The selected Title ID was updated by the batch apply. Reload merged online metadata before editing it again.".into();
                 }
                 self.refresh_database_page();
             }
@@ -3681,8 +3679,7 @@ mod pending_change_state_tests {
 
         assert_eq!(app.metadata.title_name, None);
         assert_eq!(app.metadata_original.title_name, None);
-        assert!(app.online_metadata.is_none());
-        assert!(app.game_info.is_none());
+        assert!(app.online_metadata.is_some());
         assert!(!app.metadata_dirty);
         assert!(app.online_status.contains("Look up metadata again"));
     }
