@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using FluentIcons.Common;
 using FluentIcons.WinForms;
@@ -55,14 +56,17 @@ public static class AurorixIcons
         if (size is not (16 or 20 or 24 or 32))
             throw new ArgumentOutOfRangeException(nameof(size), "Fluent icons are rendered at 16, 20, 24, or 32 pixels.");
 
+        Color foreground = color ?? Color.FromArgb(72, 82, 96);
+        Color matte = Color.FromArgb(240, 240, 240);
+
         using var glyph = new FluentIcon
         {
             Icon = Glyphs[icon],
             IconSize = FluentIconSize.Resizable,
             IconVariant = filled ? FluentIconVariant.Filled : FluentIconVariant.Regular,
             FontSize = size,
-            ForeColor = color ?? Color.FromArgb(72, 82, 96),
-            BackColor = Color.Transparent,
+            ForeColor = foreground,
+            BackColor = matte,
             Size = new Size(size, size),
             Padding = Padding.Empty,
             Margin = Padding.Empty,
@@ -71,7 +75,72 @@ public static class AurorixIcons
         glyph.CreateControl();
         var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         glyph.DrawToBitmap(bitmap, new Rectangle(0, 0, size, size));
+        ConvertMatteToAlpha(bitmap, foreground, matte);
         return bitmap;
+    }
+
+    /// <summary>
+    /// DrawToBitmap flattens the WinForms icon control onto its control background.
+    /// Reconstruct a proper alpha channel so icons stay transparent on both light and dark UI surfaces.
+    /// </summary>
+    private static void ConvertMatteToAlpha(Bitmap bitmap, Color foreground, Color matte)
+    {
+        double redDelta = matte.R - foreground.R;
+        double greenDelta = matte.G - foreground.G;
+        double blueDelta = matte.B - foreground.B;
+        double denominator = redDelta * redDelta + greenDelta * greenDelta + blueDelta * blueDelta;
+        if (denominator <= 0)
+            throw new ArgumentException("The icon foreground must differ from its rendering matte.", nameof(foreground));
+
+        BitmapData data = bitmap.LockBits(
+            new Rectangle(0, 0, bitmap.Width, bitmap.Height),
+            ImageLockMode.ReadWrite,
+            PixelFormat.Format32bppArgb);
+
+        try
+        {
+            byte[] row = new byte[bitmap.Width * 4];
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                IntPtr rowAddress = IntPtr.Add(data.Scan0, y * data.Stride);
+                Marshal.Copy(rowAddress, row, 0, row.Length);
+
+                for (int x = 0; x < bitmap.Width; x++)
+                {
+                    int offset = x * 4;
+                    double red = row[offset + 2];
+                    double green = row[offset + 1];
+                    double blue = row[offset];
+
+                    double alpha = (
+                        (matte.R - red) * redDelta +
+                        (matte.G - green) * greenDelta +
+                        (matte.B - blue) * blueDelta) / denominator;
+                    byte alphaByte = (byte)Math.Round(Math.Clamp(alpha, 0d, 1d) * 255d);
+
+                    if (alphaByte == 0)
+                    {
+                        row[offset] = 0;
+                        row[offset + 1] = 0;
+                        row[offset + 2] = 0;
+                    }
+                    else
+                    {
+                        row[offset] = foreground.B;
+                        row[offset + 1] = foreground.G;
+                        row[offset + 2] = foreground.R;
+                    }
+
+                    row[offset + 3] = alphaByte;
+                }
+
+                Marshal.Copy(row, 0, rowAddress, row.Length);
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
     }
 
     public static Bitmap CreateContactSheet()
