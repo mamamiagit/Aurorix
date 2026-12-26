@@ -307,6 +307,12 @@ impl<B: CredentialBackend> CredentialManager<B> {
     }
 
     pub fn save_igdb_secret(&self, secret: &str) -> Result<(), CredentialStoreError> {
+        if secret.is_empty()
+            || secret.len() > MAX_SECRET_BYTES
+            || secret.bytes().any(|byte| byte == 10 || byte == 13)
+        {
+            return Err(CredentialStoreError::InvalidSecret);
+        }
         self.backend.store(secret)
     }
 
@@ -1051,14 +1057,16 @@ mod tests {
 
     #[test]
     fn settings_round_trip_without_any_secret_field() {
-        let path = std::env::temp_dir().join(format!(
-            "aurorix-app-settings-{}-{}.conf",
+        let root = std::env::temp_dir().join(format!(
+            "aurorix-app-settings-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.conf");
         let settings = AppSettings {
             dark_mode: false,
             auto_resize_cover_art: false,
@@ -1073,7 +1081,7 @@ mod tests {
         assert!(!saved.contains("secret-value"));
         assert_eq!(AppSettings::load_from_path(&path).unwrap(), settings);
 
-        let _ = fs::remove_file(path);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
