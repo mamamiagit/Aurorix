@@ -2971,9 +2971,7 @@ public sealed partial class MainForm : Form
         {
             // Use SQLite's backup API so the copy remains consistent if the database is
             // using a journal/WAL file, and so repeated backups never overwrite each other.
-            string backupPath = ContentDbUpdater.BackupDatabase(dbPath);
-
-            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, createBackup: false);
+            int updated = ContentDbUpdater.ApplyPreviewChanges(dbPath, changes, out string? backupPath);
             _x360DbStatusLabel.Text = $"Updated {updated} content.db row(s). Backup: {Path.GetFileName(backupPath)}";
         }
         catch (Exception ex)
