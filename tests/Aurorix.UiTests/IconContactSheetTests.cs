@@ -34,6 +34,7 @@ public sealed class IconContactSheetTests
             {
                 using Bitmap bitmap = AurorixIcons.CreateBitmap(icon, 16, Color.FromArgb(50, 60, 70));
                 Assert.True(HasVisiblePixels(bitmap), $"The regular {icon} icon rendered blank.");
+                AssertTransparentBackground(bitmap, icon, "regular");
             }
 
             AurorixIcon[] activeIcons =
@@ -47,8 +48,17 @@ public sealed class IconContactSheetTests
             {
                 using Bitmap bitmap = AurorixIcons.CreateBitmap(icon, 16, Color.FromArgb(0, 91, 158), filled: true);
                 Assert.True(HasVisiblePixels(bitmap), $"The filled {icon} icon rendered blank.");
+                AssertTransparentBackground(bitmap, icon, "filled");
             }
         });
+    }
+
+    private static void AssertTransparentBackground(Bitmap bitmap, AurorixIcon icon, string variant)
+    {
+        Assert.Equal(0, bitmap.GetPixel(0, 0).A);
+        Assert.Equal(0, bitmap.GetPixel(bitmap.Width - 1, 0).A);
+        Assert.Equal(0, bitmap.GetPixel(0, bitmap.Height - 1).A);
+        Assert.Equal(0, bitmap.GetPixel(bitmap.Width - 1, bitmap.Height - 1).A);
     }
 
     private static bool HasVisiblePixels(Bitmap bitmap)
