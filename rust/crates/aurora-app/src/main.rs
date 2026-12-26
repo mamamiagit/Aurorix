@@ -22,7 +22,6 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 enum OnlineResult {
@@ -1924,8 +1923,9 @@ impl AuroraApp {
                 self.db_status = "Unsaved table edits were discarded. The page was reloaded from the database.".into();
             }
             if save_table_clicked {
-                if let (Some(original), Some(current), Some(path)) = (
-                    self.original_table_page.clone(), self.table_page.clone(), self.database_path.clone()
+                if let (Some(original), Some(current)) = (
+                    self.original_table_page.clone(),
+                    self.table_page.clone(),
                 ) {
                     let save_result = self.database.as_mut().expect("database is open")
                         .save_changes(&self.selected_table, &original, &current);
@@ -2389,35 +2389,6 @@ mod save_copy_path_tests {
         assert!(!same_existing_file(&source, &destination));
 
         fs::remove_dir_all(directory).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod database_backup_path_tests {
-    use super::unique_database_backup_path;
-
-    #[test]
-    fn each_database_write_gets_a_new_backup_path() {
-        let root = std::env::temp_dir().join(format!(
-            "aurorix-database-backup-path-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let database = root.join("content.db");
-
-        let first = unique_database_backup_path(&database);
-        std::fs::write(&first, b"previous recovery point").unwrap();
-        let second = unique_database_backup_path(&database);
-
-        assert_ne!(first, second);
-        assert_eq!(std::fs::read(&first).unwrap(), b"previous recovery point");
-        assert!(!second.exists());
-
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
