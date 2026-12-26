@@ -1015,15 +1015,6 @@ impl AuroraApp {
             return false;
         }
 
-        // A batch apply is asynchronous and must finish before navigation. Starting it is
-        // equivalent to choosing Save, but the current view remains open until the report arrives.
-        if batch_decision == Some(UnsavedChangeDecision::Save) {
-            self.start_metadata_batch_apply();
-            self.metadata_batch_status =
-                "Batch apply started. Navigation will be available after its per-title results are reported.".into();
-            return false;
-        }
-
         if let Some(decision) = database_decision {
             let save_succeeded = if decision == UnsavedChangeDecision::Save {
                 self.save_database_table_edits()
@@ -1068,6 +1059,19 @@ impl AuroraApp {
         if asset_decision == Some(UnsavedChangeDecision::Discard)
             && !self.discard_asset_changes(ctx)
         {
+            return false;
+        }
+
+        // Start the asynchronous batch only after all other accepted decisions have
+        // completed. Otherwise the worker could update content.db while table edits are
+        // still pending in the UI, and those decisions would be silently deferred.
+        if batch_decision == Some(UnsavedChangeDecision::Save) {
+            self.start_metadata_batch_apply();
+            if !self.metadata_batch_busy {
+                return false;
+            }
+            self.metadata_batch_status =
+                "Batch apply started. Navigation will be available after its per-title results are reported.".into();
             return false;
         }
         true
@@ -3572,4 +3576,51 @@ mod pending_change_state_tests {
         assert!(names.load(Ordering::Acquire));
         assert!(artwork.load(Ordering::Acquire));
     }
+
+    #[test]
+    fn batch_apply_waits_until_other_pending_decisions_are_resolved() {
+        let mut app = AuroraApp::default();
+        app.metadata_original = GameMetadata {
+            title_name: Some("Saved title".into()),
+            ..GameMetadata::default()
+        };
+        app.metadata = GameMetadata {
+            title_name: Some("Draft title".into()),
+            ..GameMetadata::default()
+        };
+        app.metadata_dirty = true;
+        app.metadata_batch_preview.push(
+            aurora_core::database::MetadataBatchPreview {
+                title_id: "53450001".into(),
+                current_title_name: Some("Old".into()),
+                source: "test".into(),
+                changes: vec![aurora_core::database::MetadataChange {
+                    table: "ContentItems".into(),
+                    row_id: 1,
+                    title_id: 0x53450001,
+                    field: "TitleName".into(),
+                    old_value: Some("Old".into()),
+                    new_value: "New".into(),
+                }],
+            },
+        );
+        app.ui_test_unsaved_decisions = [
+            UnsavedChangeDecision::Discard,
+            UnsavedChangeDecision::Save,
+        ]
+        .into();
+
+        assert!(!app.resolve_pending_changes(
+            &egui::Context::default(),
+            "switching tabs"
+        ));
+        assert!(!app.metadata_dirty);
+        assert_eq!(app.metadata.title_name.as_deref(), Some("Saved title"));
+        assert!(!app.metadata_batch_busy);
+        assert_eq!(
+            app.metadata_batch_status,
+            "Database path is unavailable. Reopen content.db."
+        );
+    }
+
 }
