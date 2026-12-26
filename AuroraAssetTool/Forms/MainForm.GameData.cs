@@ -11,9 +11,9 @@ public sealed partial class MainForm
 {
     private Control BuildSharedHeader()
     {
-        var container = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(10, 10, 10, 4) };
+        var container = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(12, 8, 12, 8) };
 
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
 
         row.Controls.Add(new Label { Text = "GameData folder:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
         _gameDataPathBox.Width = 320;
@@ -42,7 +42,7 @@ public sealed partial class MainForm
 
         container.Controls.Add(row, 0, 0);
 
-        var gamesRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var gamesRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
 
         gamesRow.Controls.Add(new Label { Text = "Games:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
         _gameSelector.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -68,7 +68,7 @@ public sealed partial class MainForm
 
         container.Controls.Add(gamesRow, 0, 1);
 
-        var toolsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var toolsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
 
         _checkMissingArtworkButton.Text = "Check Missing Artwork";
         SetCompactButtonIcon(_checkMissingArtworkButton, AurorixIcon.Warning);
