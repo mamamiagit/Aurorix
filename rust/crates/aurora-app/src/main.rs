@@ -1854,27 +1854,30 @@ impl AuroraApp {
             });
         match result {
             Ok(rollback_path) => {
-                if let Some(database) = &self.database {
-                    match database.table_names() {
-                        Ok(names) => {
-                            self.table_names = names;
-                            if !self.table_names.contains(&self.selected_table) {
-                                self.selected_table =
-                                    self.table_names.first().cloned().unwrap_or_default();
-                            }
-                            self.table_offset = 0;
-                            self.refresh_database_page();
-                            self.db_status = format!(
-                                "Database restored and verified. Previous database retained at {}.",
-                                rollback_path.display()
-                            );
+                let table_names = self
+                    .database
+                    .as_ref()
+                    .map(ContentDatabase::table_names)
+                    .unwrap_or_else(|| Err(aurora_core::AssetError::Database("No database is open.".into())));
+                match table_names {
+                    Ok(names) => {
+                        self.table_names = names;
+                        if !self.table_names.contains(&self.selected_table) {
+                            self.selected_table =
+                                self.table_names.first().cloned().unwrap_or_default();
                         }
-                        Err(error) => {
-                            self.db_status = format!(
-                                "Database restored, but table refresh failed. Recovery copy: {}. {error}",
-                                rollback_path.display()
-                            );
-                        }
+                        self.table_offset = 0;
+                        self.refresh_database_page();
+                        self.db_status = format!(
+                            "Database restored and verified. Previous database retained at {}.",
+                            rollback_path.display()
+                        );
+                    }
+                    Err(error) => {
+                        self.db_status = format!(
+                            "Database restored, but table refresh failed. Recovery copy: {}. {error}",
+                            rollback_path.display()
+                        );
                     }
                 }
                 self.metadata_preview.clear();
