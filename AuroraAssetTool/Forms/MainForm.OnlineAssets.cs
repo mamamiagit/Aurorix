@@ -69,45 +69,29 @@ public sealed partial class MainForm
         {
             Name = "OnlineSourceActions",
             AutoSize = true,
-            WrapContents = true,
+            WrapContents = false,
             FlowDirection = FlowDirection.LeftToRight,
             Margin = new Padding(0, 0, 0, 6),
             Padding = Padding.Empty,
         };
 
-        FlowLayoutPanel AddSourceGroup(string name, string title)
-        {
-            var group = new FlowLayoutPanel
-            {
-                Name = name,
-                AutoSize = true,
-                WrapContents = false,
-                FlowDirection = FlowDirection.LeftToRight,
-                Margin = new Padding(0, 0, 12, 3),
-                Padding = Padding.Empty,
-            };
-            group.Controls.Add(Heading(title));
-            sourceRow.Controls.Add(group);
-            return group;
-        }
+        // Use one compact, non-wrapping row so every source control shares the same
+        // horizontal baseline at the default window size and when resized wider.
+        sourceRow.Controls.Add(Heading("Artwork Sources"));
 
-        // Keep every artwork source action together at the top of the workspace.
-        // Each X360DB slot remains independently fetchable and preserves the other GL slots.
-        var coversGroup = AddSourceGroup("XboxUnitySourceGroup", "Covers (XboxUnity)");
         var searchButton = new Button { Name = "SearchCovers", Text = "Search Covers", AutoSize = true };
         SetCompactButtonIcon(searchButton, AurorixIcon.Search);
         searchButton.Click += async (_, _) => await SearchCoversAsync();
-        tips.SetToolTip(searchButton, "Finds covers for the Title ID above. Browse them below, then click Use this cover.");
-        coversGroup.Controls.Add(searchButton);
+        tips.SetToolTip(searchButton, "Search XboxUnity for covers for the selected Title ID.");
+        sourceRow.Controls.Add(searchButton);
 
-        var x360DbGroup = AddSourceGroup("X360DbSourceGroup", "x360db");
         _getBackgroundButton.Name = "GetX360DbBackground";
         _getBackgroundButton.Text = "Background";
         _getBackgroundButton.AutoSize = true;
         SetCompactButtonIcon(_getBackgroundButton, AurorixIcon.Preview);
         _getBackgroundButton.Click += async (_, _) => await FetchX360DbArtworkAsync(AssetType.Background);
         tips.SetToolTip(_getBackgroundButton, "Fetch and save the Background slot for the selected Title ID from x360db.");
-        x360DbGroup.Controls.Add(_getBackgroundButton);
+        sourceRow.Controls.Add(_getBackgroundButton);
 
         _getIconButton.Name = "GetX360DbIcon";
         _getIconButton.Text = "Icon";
@@ -115,7 +99,7 @@ public sealed partial class MainForm
         SetCompactButtonIcon(_getIconButton, AurorixIcon.GameLibrary);
         _getIconButton.Click += async (_, _) => await FetchX360DbArtworkAsync(AssetType.Icon);
         tips.SetToolTip(_getIconButton, "Fetch and save the Icon slot for the selected Title ID from x360db. XboxUnity is used if x360db has no icon.");
-        x360DbGroup.Controls.Add(_getIconButton);
+        sourceRow.Controls.Add(_getIconButton);
 
         _getBannerButton.Name = "GetX360DbBanner";
         _getBannerButton.Text = "Banner";
@@ -123,16 +107,15 @@ public sealed partial class MainForm
         SetCompactButtonIcon(_getBannerButton, AurorixIcon.IconBanner);
         _getBannerButton.Click += async (_, _) => await FetchX360DbArtworkAsync(AssetType.Banner);
         tips.SetToolTip(_getBannerButton, "Fetch and save the Banner slot for the selected Title ID from x360db.");
-        x360DbGroup.Controls.Add(_getBannerButton);
+        sourceRow.Controls.Add(_getBannerButton);
 
-        var igdbGroup = AddSourceGroup("IgdbSourceGroup", "Screenshots (IGDB)");
         _getScreenshotsButton.Name = "GetIgdbScreenshots";
         _getScreenshotsButton.Text = "Get Screenshots";
         _getScreenshotsButton.AutoSize = true;
         SetCompactButtonIcon(_getScreenshotsButton, AurorixIcon.Screenshot);
         _getScreenshotsButton.Click += async (_, _) => await FetchIgdbScreenshotsAsync();
         tips.SetToolTip(_getScreenshotsButton, "Downloads screenshots from IGDB. Needs a free Twitch Client ID/Secret (Settings > IGDB API Credentials...) and works best after Scan For Games.");
-        igdbGroup.Controls.Add(_getScreenshotsButton);
+        sourceRow.Controls.Add(_getScreenshotsButton);
 
         layout.Controls.Add(sourceRow, 0, 0);
 
