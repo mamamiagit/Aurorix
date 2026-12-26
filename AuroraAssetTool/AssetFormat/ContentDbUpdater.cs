@@ -109,14 +109,20 @@ public static class ContentDbUpdater
     /// </summary>
     public static int ApplyPreviewChanges(
         string databasePath,
+        IReadOnlyCollection<ContentDbFieldChange> previewChanges) =>
+        ApplyPreviewChanges(databasePath, previewChanges, out _);
+
+    /// <summary>Applies a metadata preview after creating a backup and returns its path.</summary>
+    public static int ApplyPreviewChanges(
+        string databasePath,
         IReadOnlyCollection<ContentDbFieldChange> previewChanges,
-        bool createBackup = true)
+        out string? backupPath)
     {
+        backupPath = null;
         if (previewChanges.Count == 0)
             return 0;
 
-        if (createBackup)
-            BackupDatabase(databasePath);
+        backupPath = BackupDatabase(databasePath);
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
@@ -317,15 +323,21 @@ public static class ContentDbUpdater
     /// <summary>Applies the exact per-game preview shown to the user for a batch update.</summary>
     public static int ApplyPreviewBatch(
         string databasePath,
+        IReadOnlyCollection<ContentDbBatchChange> previewChanges) =>
+        ApplyPreviewBatch(databasePath, previewChanges, out _);
+
+    /// <summary>Applies a batch preview after creating a backup and returns its path.</summary>
+    public static int ApplyPreviewBatch(
+        string databasePath,
         IReadOnlyCollection<ContentDbBatchChange> previewChanges,
-        bool createBackup = true)
+        out string? backupPath)
     {
+        backupPath = null;
         var fieldChanges = previewChanges.SelectMany(item => item.Changes).ToList();
         if (fieldChanges.Count == 0)
             return 0;
 
-        if (createBackup)
-            BackupDatabase(databasePath);
+        backupPath = BackupDatabase(databasePath);
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
