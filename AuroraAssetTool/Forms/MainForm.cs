@@ -414,8 +414,24 @@ public sealed partial class MainForm : Form
                 using (var brush = new SolidBrush(selected ? selectedBack : back))
                     g.FillRectangle(brush, tabBounds);
 
-                TextRenderer.DrawText(g, TabPages[i].Text, Font, tabBounds, fore,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Rectangle textBounds = tabBounds;
+                if (ImageList is not null && TabPages[i].ImageIndex >= 0 &&
+                    TabPages[i].ImageIndex < ImageList.Images.Count)
+                {
+                    int imageSize = ImageList.ImageSize.Width;
+                    int imageX = tabBounds.Left + 7;
+                    int imageY = tabBounds.Top + (tabBounds.Height - imageSize) / 2;
+                    ImageList.Draw(g, imageX, imageY, TabPages[i].ImageIndex);
+                    textBounds = new Rectangle(
+                        tabBounds.Left + imageSize + 10,
+                        tabBounds.Top,
+                        Math.Max(0, tabBounds.Width - imageSize - 12),
+                        tabBounds.Height);
+                }
+
+                TextRenderer.DrawText(g, TabPages[i].Text, Font, textBounds, fore,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
     }
