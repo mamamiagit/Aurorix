@@ -86,6 +86,14 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("Dark Mode menu item was not found.");
             darkMode.Click();
             Thread.Sleep(300);
+
+            // Capture the main artwork workspace in dark mode, then the Advanced section
+            // separately so the two screenshots show distinct parts of the application.
+            var darkArtworkTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Boxart/Cover").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Boxart/Cover tab was not found in dark mode.");
+            darkArtworkTab.Click();
+            Thread.Sleep(300);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "03-main-dark.png"));
 
             advancedTab = window.FindFirstDescendant(cf =>
