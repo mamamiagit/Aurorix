@@ -23,8 +23,15 @@ Status values: **Complete**, **Partial**, **Missing**, or **Not verified**.
 | Unsaved-change protection | Complete | Partial | Cover asset, database, and application close/navigation transitions. |
 | Error reporting and cancellation | Complete | Partial | #177 adds bounded GET retries, Retry-After delta-seconds and HTTP-date handling, strict HTTPS/loopback URL validation, response byte caps, finite timeouts, and cancellation-aware backoff/provider workers. Blocking HTTP cannot interrupt an in-flight socket immediately. |
 | Automated core tests | Complete | Complete | Maintain regression coverage for every implemented parity item across supported CI platforms. |
-| Desktop UI automation | Complete | Missing | Add automated UI interaction tests for critical Rust workflows. |
+| Desktop UI automation | Complete | Partial | #185 adds a headless egui interaction harness for tab navigation, asset slot switching, preview invalidation, disabled actions, and GameData scanning. Provider search, image import/save, database editing and metadata apply, settings, multi-install workflows, and unsaved-change prompts still need end-to-end coverage. |
 | Release packaging and upgrade safety | Complete | Not verified | Define Rust package identity, versioning, release workflow, and prevent legacy C# publishing from this branch. |
+
+## Desktop UI automation (#185)
+
+- C# references: `tests/Aurorix.UiTests/MainWindowSmokeTests.cs`, `ArtworkWorkflowTests.cs`, `DatabaseWorkflowTests.cs`, `OnlineAssetsWorkflowTests.cs`, and `RemainingArtworkWorkflowTests.cs` on `main`. These cover launch/navigation, artwork import and save, database edits, provider search, and the remaining artwork slots.
+- Rust harness: `rust/crates/aurora-app/src/main.rs` renders the production egui UI through a headless `egui::Context`, records real widget response rectangles in test builds, and sends pointer events through the same widgets.
+- Current automated interactions: switching between Asset editor and content.db; verifying import/save and metadata actions are disabled without their prerequisites; selecting Background and checking preview-generation invalidation; scanning a temporary GameData folder and checking the visible title list.
+- Remaining coverage: provider search against a local fixture server; image import, preview, and save-copy workflows; database table edits and metadata preview/apply with recovery backup; persistent settings; multi-install artwork confirmation/cancellation; and unsaved-change navigation/close prompts. Keep this issue open until these workflows have passing UI-level tests and the results are reviewed.
 
 ## Issue #171 verification record
 
