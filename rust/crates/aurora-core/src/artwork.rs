@@ -109,7 +109,7 @@ mod tests {
         }
         assert!(
             ArtworkSlot::from_asset_index(3).is_none(),
-            "reserved slot must not be selectable"
+            "internal Slot entry must not be selectable"
         );
     }
 
