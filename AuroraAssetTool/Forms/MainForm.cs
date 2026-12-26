@@ -37,6 +37,9 @@ public sealed partial class MainForm : Form
     private readonly ImageList _buttonImages = new() { ImageSize = new Size(24, 24), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly ImageList _compactButtonImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit, TransparentColor = Color.Transparent };
     private readonly List<Bitmap> _imageListBitmaps = new();
+    private readonly List<Bitmap> _toolbarBitmaps = new();
+    private ToolStrip? _mainToolbar;
+
 
     public MainForm(
         AppSettings settings,
@@ -58,16 +61,20 @@ public sealed partial class MainForm : Form
         Font = new Font("Segoe UI", 9F);
 
         BuildLayout();
+        ApplyDesktopMetrics(Controls);
         ApplyTheme(); // reflect a loaded Dark Mode setting immediately, not just on toggle
     }
 
     private void BuildLayout()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        root.Controls.Add(BuildSharedHeader(), 0, 0);
+        _mainToolbar = BuildMainToolbar();
+        root.Controls.Add(_mainToolbar, 0, 0);
+        root.Controls.Add(BuildSharedHeader(), 0, 1);
 
         _tabs.Dock = DockStyle.Fill;
         // Owner-drawing only paints the individual tab rectangles - the leftover strip to the
@@ -82,7 +89,7 @@ public sealed partial class MainForm : Form
         AddTab(BuildScreenshotsTab(), AurorixIcon.Screenshot);
         AddTab(BuildOnlineAssetsTab(), AurorixIcon.Download);
         AddTab(BuildAdvancedTab(), AurorixIcon.Database);
-        root.Controls.Add(_tabs, 0, 1);
+        root.Controls.Add(_tabs, 0, 2);
 
         // Dock=Fill content is added first, then the Dock=Top menu strip - this order is what
         // makes the menu strip actually sit above the content instead of being squeezed out.
@@ -91,6 +98,95 @@ public sealed partial class MainForm : Form
         var menuStrip = BuildMenuStrip();
         Controls.Add(menuStrip);
         MainMenuStrip = menuStrip;
+    }
+
+    private ToolStrip BuildMainToolbar()
+    {
+        var toolbar = new ToolStrip
+        {
+            Name = "MainToolbar",
+            Dock = DockStyle.Top,
+            GripStyle = ToolStripGripStyle.Hidden,
+            LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow,
+            ImageScalingSize = new Size(16, 16),
+            AutoSize = true,
+            Padding = new Padding(5, 2, 5, 2),
+            ItemPadding = new Padding(3, 2, 3, 2),
+            ShowItemToolTips = true,
+            CanOverflow = true,
+        };
+
+        void AddButton(string name, string tooltip, AurorixIcon icon, EventHandler action)
+        {
+            Bitmap image = AurorixIcons.CreateBitmap(icon, 16);
+            _toolbarBitmaps.Add(image);
+            var item = new ToolStripButton
+            {
+                Name = name,
+                AccessibleName = tooltip,
+                ToolTipText = tooltip,
+                DisplayStyle = ToolStripItemDisplayStyle.Image,
+                Image = image,
+                ImageScaling = ToolStripItemImageScaling.None,
+                AutoSize = false,
+                Size = new Size(26, 25),
+                Margin = new Padding(1, 0, 1, 0),
+                Padding = new Padding(4, 3, 4, 3),
+            };
+            item.Click += action;
+            toolbar.Items.Add(item);
+        }
+
+        AddButton("ToolbarBrowseGameData", "Browse for GameData folder", AurorixIcon.Folder, (_, _) =>
+        {
+            using var dialog = new FolderBrowserDialog { Description = "Select the Aurora GameData folder" };
+            if (dialog.ShowDialog() == DialogResult.OK)
+                _gameDataPathBox.Text = dialog.SelectedPath;
+        });
+        AddButton("ToolbarScanGames", "Scan GameData for games", AurorixIcon.GameLibrary, async (_, _) => await ScanGamesAsync());
+        AddButton("ToolbarCheckArtwork", "Check missing artwork", AurorixIcon.Warning, (_, _) => CheckMissingArtwork());
+        AddButton("ToolbarBatchDownload", "Batch download all artwork", AurorixIcon.Download, async (_, _) => await BatchDownloadAllArtworkAsync());
+        toolbar.Items.Add(new ToolStripSeparator());
+        AddButton("ToolbarLoadCover", "Load cover asset", AurorixIcon.CoverArt, (_, _) => LoadCoverAsset());
+        AddButton("ToolbarLoadBackground", "Load background asset", AurorixIcon.Preview, (_, _) => LoadBackgroundAsset());
+        AddButton("ToolbarLoadIconBanner", "Load icon and banner assets", AurorixIcon.GameLibrary, (_, _) => LoadIconBannerAsset());
+        AddButton("ToolbarLoadScreenshots", "Load screenshot assets", AurorixIcon.Screenshot, (_, _) => LoadScreenshotsAsset());
+
+        return toolbar;
+    }
+
+    private void ApplyDesktopMetrics(Control.ControlCollection controls)
+    {
+        foreach (Control control in controls)
+        {
+            if (control is TabPage page)
+            {
+                foreach (Control child in page.Controls)
+                {
+                    if (child is TableLayoutPanel tabLayout)
+                    {
+                        tabLayout.Padding = new Padding(12);
+                        tabLayout.Margin = Padding.Empty;
+                    }
+                }
+            }
+
+            if (control is FlowLayoutPanel row && row.Parent is TableLayoutPanel && row.AutoSize)
+                row.Margin = new Padding(0, 0, 0, 8);
+
+            if (control is Button button && !button.Name.StartsWith("CoverThumbnail_", StringComparison.Ordinal))
+            {
+                Size preferred = button.GetPreferredSize(Size.Empty);
+                int width = Math.Max(button.Width, preferred.Width);
+                button.AutoSize = false;
+                button.Size = new Size(width, 32);
+                button.MinimumSize = new Size(button.MinimumSize.Width, 32);
+                button.Margin = new Padding(3, 2, 3, 2);
+            }
+
+            if (control.HasChildren)
+                ApplyDesktopMetrics(control.Controls);
+        }
     }
 
     private void AddTab(TabPage page, AurorixIcon icon)
@@ -297,6 +393,7 @@ public sealed partial class MainForm : Form
                     combo.BackColor = inputBack;
                     combo.ForeColor = fore;
                     combo.FlatStyle = darkMode ? FlatStyle.Flat : FlatStyle.Standard;
+                    ApplyNativeControlTheme(combo);
                     if (combo.DrawMode != DrawMode.OwnerDrawFixed)
                     {
                         combo.DrawMode = DrawMode.OwnerDrawFixed;
@@ -314,7 +411,8 @@ public sealed partial class MainForm : Form
                     if (darkMode)
                     {
                         button.FlatStyle = FlatStyle.Flat;
-                        button.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 76);
+                        button.FlatAppearance.BorderSize = 0;
+                        button.FlatAppearance.BorderColor = back;
                         button.FlatAppearance.MouseOverBackColor = Color.FromArgb(38, 38, 44);
                         button.FlatAppearance.MouseDownBackColor = Color.FromArgb(55, 55, 62);
                     }
@@ -326,8 +424,21 @@ public sealed partial class MainForm : Form
                 case Label:
                     control.ForeColor = fore;
                     break;
-                case PictureBox:
-                    control.BackColor = previewBack;
+                case ThemedPreviewBox preview:
+                    preview.BackColor = previewBack;
+                    preview.DarkMode = darkMode;
+                    break;
+                case ThemedBorderPanel borderedPanel:
+                    borderedPanel.DarkMode = darkMode;
+                    borderedPanel.BackColor = back;
+                    break;
+                case ThemedGroupBox groupBox:
+                    groupBox.DarkMode = darkMode;
+                    groupBox.BackColor = back;
+                    groupBox.ForeColor = fore;
+                    break;
+                case PictureBox picture:
+                    picture.BackColor = previewBack;
                     break;
                 default:
                     control.BackColor = back;
@@ -512,6 +623,9 @@ public sealed partial class MainForm : Form
             foreach (Bitmap image in _imageListBitmaps)
                 image.Dispose();
             _imageListBitmaps.Clear();
+            foreach (Bitmap image in _toolbarBitmaps)
+                image.Dispose();
+            _toolbarBitmaps.Clear();
             _igdb?.Dispose();
             _dbEditor?.Dispose();
         }
@@ -522,6 +636,20 @@ public sealed partial class MainForm : Form
     /// specific control without affecting anything else - used on the TabControl so its
     /// BackColor actually governs the header strip instead of being silently overridden by the
     /// current OS theme.</summary>
+    private void ApplyNativeControlTheme(Control control)
+    {
+        control.HandleCreated -= NativeControlHandleCreated;
+        control.HandleCreated += NativeControlHandleCreated;
+        if (control.IsHandleCreated)
+            NativeMethods.SetWindowTheme(control.Handle, _darkMode ? "" : null, null);
+    }
+
+    private void NativeControlHandleCreated(object? sender, EventArgs e)
+    {
+        if (sender is Control control && control.IsHandleCreated)
+            NativeMethods.SetWindowTheme(control.Handle, _darkMode ? "" : null, null);
+    }
+
     private static class NativeMethods
     {
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
