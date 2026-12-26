@@ -8,7 +8,9 @@ public sealed partial class MainForm
     private TabPage BuildAdvancedTab()
     {
         var page = new TabPage("Advanced");
-        var tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(10, 4) };
+        // Use the same owner-drawn tab control as the main workspace so nested tabs
+        // follow the selected light/dark palette instead of retaining the white native header.
+        var tabs = new ThemedTabControl { Dock = DockStyle.Fill, Padding = new Point(10, 4) };
 
         tabs.TabPages.Add(BuildDatabaseTab());
 
