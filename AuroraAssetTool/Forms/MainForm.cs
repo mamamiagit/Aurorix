@@ -452,18 +452,20 @@ public sealed partial class MainForm : Form
                 case Button button:
                     button.BackColor = back;
                     button.ForeColor = fore;
-                    if (darkMode)
-                    {
-                        button.FlatStyle = FlatStyle.Flat;
-                        button.FlatAppearance.BorderSize = 0;
-                        button.FlatAppearance.BorderColor = back;
-                        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(38, 38, 44);
-                        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(55, 55, 62);
-                    }
-                    else
-                    {
-                        button.FlatStyle = FlatStyle.Standard;
-                    }
+                    // Keep button geometry and interaction states consistent in both themes.
+                    // Hover and pressed fills are deliberately subtle so the app stays
+                    // task-focused instead of turning every action into a large visual tile.
+                    button.FlatStyle = FlatStyle.Flat;
+                    button.FlatAppearance.BorderSize = 1;
+                    button.FlatAppearance.BorderColor = darkMode
+                        ? Color.FromArgb(58, 58, 64)
+                        : Color.FromArgb(194, 199, 205);
+                    button.FlatAppearance.MouseOverBackColor = darkMode
+                        ? Color.FromArgb(38, 38, 44)
+                        : Color.FromArgb(232, 237, 243);
+                    button.FlatAppearance.MouseDownBackColor = darkMode
+                        ? Color.FromArgb(55, 55, 62)
+                        : Color.FromArgb(216, 226, 237);
                     break;
                 case Label:
                     control.ForeColor = fore;
