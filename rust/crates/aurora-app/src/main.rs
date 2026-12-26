@@ -2309,10 +2309,9 @@ mod tests {
     };
 
     fn test_paths() -> (std::path::PathBuf, std::path::PathBuf) {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock should be after Unix epoch")
-            .as_nanos();
+        static NEXT_TEST_DIRECTORY: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let unique = NEXT_TEST_DIRECTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let directory = std::env::temp_dir().join(format!(
             "aurorix-replace-file-{}-{unique}",
             std::process::id()
