@@ -21,7 +21,7 @@ public sealed class IconContactSheetTests
             sheet.Save(outputPath, ImageFormat.Png);
 
             Assert.True(File.Exists(outputPath));
-            Assert.Equal(18, AurorixIcons.All.Count);
+            Assert.Equal(22, AurorixIcons.All.Count);
         });
     }
 
