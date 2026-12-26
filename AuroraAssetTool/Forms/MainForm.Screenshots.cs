@@ -10,7 +10,7 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Screenshots tab
-    private readonly ComboBox _screenshotSelector = new();
+    private readonly ThemedComboBox _screenshotSelector = new();
     private readonly ThemedPreviewBox _screenshotPreview = new();
     private readonly Label _screenshotStatusLabel = new();
     private AssetFile? _loadedScreenshotsFile;
