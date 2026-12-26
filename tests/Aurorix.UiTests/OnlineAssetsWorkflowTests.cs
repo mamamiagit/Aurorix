@@ -405,7 +405,7 @@ public sealed class OnlineAssetsWorkflowTests
             // A later search with no results must clear the previous slideshow and disable saving.
             titleIdInput.Patterns.Value.Pattern.SetValue("87654321");
             searchButton.Click();
-            Assert.True(WaitUntil(() => SafeName(status!) == "No covers found for this Title ID.",
+            Assert.True(WaitUntil(() => SafeName(status!) == "No covers found.",
                 TimeSpan.FromSeconds(15)), $"Empty search did not clear the previous results. Status: {SafeName(status!)}");
             Assert.Equal("No covers found", SafeName(counter!));
             Assert.False(useButton.IsEnabled, "Use this cover must be disabled after an empty search.");
