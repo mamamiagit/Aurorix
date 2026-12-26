@@ -400,6 +400,10 @@ public sealed partial class MainForm : Form
 
             switch (control)
             {
+                case ThemedTabControl themedTabs:
+                    themedTabs.DarkMode = darkMode;
+                    themedTabs.Invalidate();
+                    break;
                 case ComboBox combo:
                     combo.BackColor = inputBack;
                     combo.ForeColor = fore;
