@@ -83,7 +83,7 @@ impl ArtworkPreviewStamp {
         Self { generation, slot }
     }
 
-    pub const fn is_current(self, generation: u64, slot: ArtworkSlot) -> bool {
+    pub fn is_current(self, generation: u64, slot: ArtworkSlot) -> bool {
         self.generation == generation && self.slot == slot
     }
 }
