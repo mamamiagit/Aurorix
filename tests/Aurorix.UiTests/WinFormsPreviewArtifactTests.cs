@@ -88,6 +88,13 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(300);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "03-main-dark.png"));
 
+            advancedTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Advanced").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("Advanced tab was not found in dark mode.");
+            advancedTab.Click();
+            Thread.Sleep(300);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "04-advanced-dark.png"));
+
             viewMenu = window.FindFirstDescendant(cf =>
                 cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
                 ?? throw new InvalidOperationException("View menu was not found after theme change.");
@@ -121,12 +128,12 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(1200); // allow local GL asset decoding and resized-image caching to finish
             selectorElement.Click();
             Thread.Sleep(400);
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "04-game-dropdown.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "05-game-dropdown.png"));
 
             Keyboard.Press(VirtualKeyShort.DOWN);
             Keyboard.Press(VirtualKeyShort.ENTER);
             Thread.Sleep(300);
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "05-game-selected.png"));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-game-selected.png"));
 
             // Exercise a large local library after capturing the compact three-game visual.
             // Folder creation is test setup; discovery and ComboBox population are measured
