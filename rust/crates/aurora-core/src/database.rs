@@ -1165,13 +1165,15 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
 }
 
 fn backup_connection_to_path(source: &Connection, destination_path: &Path) -> Result<()> {
-    if let Some(parent) = destination_path.parent() {
-        if !parent.is_dir() {
-            return Err(AssetError::Database(format!(
-                "backup folder does not exist: {}",
-                parent.display()
-            )));
-        }
+    let parent = destination_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(AssetError::Database(format!(
+            "backup folder does not exist: {}",
+            parent.display()
+        )));
     }
     let mut reservation = OpenOptions::new()
         .write(true)
@@ -1190,10 +1192,15 @@ fn backup_connection_to_path(source: &Connection, destination_path: &Path) -> Re
                 ))
             }
         })?;
-    reservation
-        .flush()
-        .map_err(|error| AssetError::Database(error.to_string()))?;
+    let reservation_result = reservation.flush().and_then(|()| reservation.sync_all());
     drop(reservation);
+    if let Err(error) = reservation_result {
+        let _ = fs::remove_file(destination_path);
+        return Err(AssetError::Database(format!(
+            "could not reserve backup destination {}: {error}",
+            destination_path.display()
+        )));
+    }
 
     let backup_result = (|| -> Result<()> {
         let mut destination = Connection::open(destination_path).map_err(db_error)?;
@@ -1433,30 +1440,30 @@ mod tests {
                 [],
             ).unwrap();
         }
+        let rollback_path;
         {
             let mut database = ContentDatabase::open(&path).unwrap();
-            let rollback = database.restore_from_backup(&backup).unwrap();
-            assert!(rollback.exists());
+            rollback_path = database.restore_from_backup(&backup).unwrap();
+            assert!(rollback_path.exists());
             let restored: String = database.connection
                 .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(restored, "original state");
             validate_connection(&database.connection).unwrap();
 
-            let previous: String = Connection::open_with_flags(
-                &rollback,
+            let rollback_connection = Connection::open_with_flags(
+                &rollback_path,
                 OpenFlags::SQLITE_OPEN_READ_ONLY
-            ).unwrap().query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0)).unwrap();
+            ).unwrap();
+            let previous: String = rollback_connection
+                .query_row("SELECT Value FROM ValuesTable", [], |row| row.get(0))
+                .unwrap();
             assert_eq!(previous, "later state");
         }
         assert_eq!(fs::read(&backup).unwrap(), backup_before);
         let _ = fs::remove_file(path);
         let _ = fs::remove_file(backup);
-        let rollback_candidates = fs::read_dir(std::env::temp_dir()).unwrap()
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_name().to_string_lossy().contains("restore"))
-            .collect::<Vec<_>>();
-        let _ = rollback_candidates;
+        let _ = fs::remove_file(rollback_path);
     }
 
     #[test]
