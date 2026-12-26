@@ -314,10 +314,7 @@ impl<B: CredentialBackend> CredentialManager<B> {
 
     pub fn load_igdb_secret(&self) -> Result<Option<String>, CredentialStoreError> {
         let secret = self.backend.load()?;
-        if secret
-            .as_deref()
-            .is_some_and(|value| !valid_secret(value))
-        {
+        if secret.as_deref().is_some_and(|value| !valid_secret(value)) {
             return Err(CredentialStoreError::InvalidSecret);
         }
         Ok(secret)
@@ -711,10 +708,8 @@ mod platform {
             unsafe { CredFree(credential.cast()) };
             return Err(CredentialStoreError::InvalidSecret);
         }
-        let bytes = unsafe {
-            std::slice::from_raw_parts(credential_ref.credential_blob, size)
-        }
-        .to_vec();
+        let bytes =
+            unsafe { std::slice::from_raw_parts(credential_ref.credential_blob, size) }.to_vec();
         unsafe { CredFree(credential.cast()) };
         let secret = String::from_utf8(bytes).map_err(|_| CredentialStoreError::Unavailable)?;
         Ok(Some(secret))
@@ -1282,9 +1277,7 @@ mod tests {
         assert_eq!(decode_base64(""), Some(Vec::new()));
         assert!(decode_base64("not-base64!").is_none());
         assert!(decode_base64("AQ=Z").is_none());
-        assert!(
-            decode_base64(&"A".repeat(MAX_LEGACY_PROTECTED_SECRET_BYTES * 2 + 4)).is_none()
-        );
+        assert!(decode_base64(&"A".repeat(MAX_LEGACY_PROTECTED_SECRET_BYTES * 2 + 4)).is_none());
         assert!(decode_base64("AQIDB").is_none());
     }
 
