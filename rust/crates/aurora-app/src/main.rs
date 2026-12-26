@@ -798,9 +798,10 @@ impl AuroraApp {
                     .database
                     .as_ref()
                     .and_then(ContentDatabase::last_recovery_backup_path)
-                    .map_or_else(|| " No recovery backup was created.".to_owned(), |path| {
-                        format!(" Recovery backup retained at {}.", path.display())
-                    });
+                    .map_or_else(
+                        || " No recovery backup was created.".to_owned(),
+                        |path| format!(" Recovery backup retained at {}.", path.display()),
+                    );
                 self.db_status = format!("Save failed.{backup_status} {error}");
                 false
             }
@@ -3448,13 +3449,18 @@ mod unsaved_change_decision_tests {
         app.metadata_dirty = false;
 
         app.metadata_batch_preview
-            .push(aurora_core::database::MetadataChange {
-                table: "ContentItems".into(),
-                row_id: 1,
-                title_id: 0x53450001,
-                field: "TitleName".into(),
-                old_value: Some("Old".into()),
-                new_value: "New".into(),
+            .push(aurora_core::database::MetadataBatchPreview {
+                title_id: "53450001".into(),
+                current_title_name: Some("Old".into()),
+                source: "test".into(),
+                changes: vec![aurora_core::database::MetadataChange {
+                    table: "ContentItems".into(),
+                    row_id: 1,
+                    title_id: 0x53450001,
+                    field: "TitleName".into(),
+                    old_value: Some("Old".into()),
+                    new_value: "New".into(),
+                }],
             });
         assert!(app.has_pending_changes());
     }
