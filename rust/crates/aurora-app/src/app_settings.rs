@@ -4,7 +4,6 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
 };
 
 const SETTINGS_VERSION: u32 = 1;
@@ -24,7 +23,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            dark_mode: true,
+            dark_mode: false,
             auto_resize_cover_art: true,
             use_compression: true,
             igdb_client_id: String::new(),
@@ -34,6 +33,20 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// Returns the legacy C# settings path so existing Windows preferences can be migrated.
+    pub fn legacy_windows_path() -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            return std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .map(|base| base.join("AuroraAssetTool").join("settings.json"));
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
     pub fn default_path() -> Option<PathBuf> {
         #[cfg(windows)]
         let base = std::env::var_os("APPDATA").map(PathBuf::from);
@@ -124,6 +137,12 @@ impl AppSettings {
             .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent)
             .map_err(|error| format!("could not create settings folder: {error}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+                .map_err(|error| format!("could not protect settings folder permissions: {error}"))?;
+        }
 
         let content = format!(
             "version={SETTINGS_VERSION}\ndark_mode={}\nauto_resize_cover_art={}\nuse_compression={}\nigdb_client_id_hex={}\ngame_data_path_hex={}\n",
@@ -140,10 +159,14 @@ impl AppSettings {
                 ".aurorix-settings-{}-{attempt}.tmp",
                 std::process::id()
             ));
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&candidate)
             {
                 Ok(file) => {
                     temp_path = Some(candidate);
@@ -287,7 +310,8 @@ impl<B: CredentialBackend> CredentialManager<B> {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::ptr::{null, null_mut};
+    use std::sync::Mutex;
+    use std::ptr::null_mut;
 
     const CRED_TYPE_GENERIC: u32 = 1;
     const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
@@ -322,6 +346,7 @@ mod platform {
         fn CredReadW(target: *const u16, credential_type: u32, flags: u32, output: *mut *mut CredentialW) -> i32;
         fn CredDeleteW(target: *const u16, credential_type: u32, flags: u32) -> i32;
         fn CredFree(buffer: *mut std::ffi::c_void);
+        fn GetLastError() -> u32;
     }
 
     fn target_name() -> Vec<u16> {
@@ -344,9 +369,11 @@ mod platform {
             )
         };
         if result == 0 {
-            let error = unsafe { std::os::windows::raw::HANDLE::default() };
-            let _ = error;
-            return Ok(None);
+            return if unsafe { GetLastError() } == ERROR_NOT_FOUND {
+                Ok(None)
+            } else {
+                Err(CredentialStoreError::Unavailable)
+            };
         }
         let credential_ref = unsafe { &*credential };
         let bytes = unsafe {
@@ -354,10 +381,11 @@ mod platform {
                 credential_ref.credential_blob,
                 credential_ref.credential_blob_size as usize,
             )
-        };
-        let secret = String::from_utf8(bytes.to_vec())
-            .map_err(|_| CredentialStoreError::Unavailable)?;
+        }
+        .to_vec();
         unsafe { CredFree(credential.cast()) };
+        let secret = String::from_utf8(bytes)
+            .map_err(|_| CredentialStoreError::Unavailable)?;
         Ok(Some(secret))
     }
 
@@ -394,10 +422,10 @@ mod platform {
         let result = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
         if result != 0 {
             Ok(true)
-        } else {
-            // ERROR_NOT_FOUND is deliberately treated as an idempotent delete.
-            let _ = ERROR_NOT_FOUND;
+        } else if unsafe { GetLastError() } == ERROR_NOT_FOUND {
             Ok(false)
+        } else {
+            Err(CredentialStoreError::Unavailable)
         }
     }
 }
@@ -572,7 +600,11 @@ mod platform {
             .output()
             .map_err(|_| CredentialStoreError::Unavailable)?;
         if !output.status.success() {
-            return Ok(None);
+            let error = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+            if error.contains("no such secret") || error.contains("no matching secret") {
+                return Ok(None);
+            }
+            return Err(CredentialStoreError::Unavailable);
         }
         let value = String::from_utf8(output.stdout)
             .map_err(|_| CredentialStoreError::Unavailable)?;
@@ -592,6 +624,7 @@ mod platform {
         if let Some(mut input) = child.stdin.take() {
             input
                 .write_all(secret.as_bytes())
+                .and_then(|()| input.write_all(b"\n"))
                 .map_err(|_| CredentialStoreError::Unavailable)?;
         }
         let status = child.wait().map_err(|_| CredentialStoreError::Unavailable)?;
@@ -603,13 +636,19 @@ mod platform {
     }
 
     pub fn delete_secret() -> Result<bool, CredentialStoreError> {
-        let status = base_command()
+        let output = base_command()
             .arg("clear")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
+            .output()
             .map_err(|_| CredentialStoreError::Unavailable)?;
-        Ok(status.success())
+        if output.status.success() {
+            return Ok(true);
+        }
+        let error = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        if error.contains("no such secret") || error.contains("no matching secret") {
+            Ok(false)
+        } else {
+            Err(CredentialStoreError::Unavailable)
+        }
     }
 }
 
