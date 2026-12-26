@@ -46,9 +46,14 @@ public sealed class WinFormsPreviewArtifactTests
         Directory.CreateDirectory(gameData);
         Directory.CreateDirectory(output);
 
+        string usbRoot = Path.Combine(root, "USB");
+        string usbGameData = Path.Combine(usbRoot, "Apps", "Aurora", "Data", "GameData");
+        Directory.CreateDirectory(usbGameData);
+
         CreateGameFixture(gameData, "00000001_00000001", Color.FromArgb(46, 111, 176), Color.FromArgb(239, 185, 58));
         CreateGameFixture(gameData, "00000002_00000002", Color.FromArgb(61, 143, 78), Color.FromArgb(222, 87, 62));
         Directory.CreateDirectory(Path.Combine(gameData, "00000003_00000003")); // missing-art fallback
+        CreateGameFixture(usbGameData, "00000004_00000004", Color.FromArgb(112, 74, 164), Color.FromArgb(229, 189, 74));
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -57,6 +62,7 @@ public sealed class WinFormsPreviewArtifactTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix for preview capture.");
@@ -174,11 +180,30 @@ public sealed class WinFormsPreviewArtifactTests
 
             var selectorElement = window.FindFirstDescendant(cf => cf.ByAutomationId("GameSelector"))
                 ?? throw new InvalidOperationException("Game selector was not found.");
+
+            // Direct Title ID input should follow the same selection path as the dropdown.
+            titleIdBox.Click();
+            titleIdBox.Patterns.Value.Pattern.SetValue("00000002");
+            Keyboard.Press(VirtualKeyShort.ENTER);
+            Assert.True(WaitUntil(
+                () => titleIdBox.Patterns.Value.Pattern.Value == "00000002" &&
+                      scanStatus.Name.StartsWith("Selected", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5)),
+                $"A valid Title ID did not select the corresponding game. Status: {scanStatus.Name}");
+
+            titleIdBox.Patterns.Value.Pattern.SetValue("GGGGGGGG");
+            Keyboard.Press(VirtualKeyShort.ENTER);
+            Assert.Equal("00000002", titleIdBox.Patterns.Value.Pattern.Value);
+            Assert.Contains("Invalid Title ID", scanStatus.Name);
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "12-title-id-selection.png"));
+
             Thread.Sleep(1200); // allow local GL asset decoding and resized-image caching to finish
             selectorElement.Click();
             Thread.Sleep(400);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "07-game-dropdown.png"));
 
+            // Test manual dropdown selection after the direct Title ID lookup.
+            Keyboard.Press(VirtualKeyShort.UP);
             Keyboard.Press(VirtualKeyShort.DOWN);
             Keyboard.Press(VirtualKeyShort.ENTER);
             Thread.Sleep(300);
@@ -245,6 +270,44 @@ public sealed class WinFormsPreviewArtifactTests
             Assert.True(WaitUntil(() => scanButton.IsEnabled, TimeSpan.FromSeconds(5)),
                 "The scan button did not become available after the large GameData scan.");
             Thread.Sleep(500);
+
+            // USB auto-detection must select the detected path and start exactly one normal scan.
+            var detectUsbButton = window.FindFirstDescendant(cf =>
+                cf.ByName("Auto-detect (USB)").And(cf.ByControlType(ControlType.Button)))
+                ?? throw new InvalidOperationException("Auto-detect (USB) button was not found.");
+            detectUsbButton.Click();
+            Assert.True(WaitUntil(
+                () => pathBox.Patterns.Value.Pattern.Value == usbGameData &&
+                      scanStatus.Name.StartsWith("1 game(s) loaded", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(15)),
+                $"USB detection did not start its scan. Path: {pathBox.Patterns.Value.Pattern.Value}; status: {scanStatus.Name}");
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "13-usb-auto-detect.png"));
+
+            pathBox.Patterns.Value.Pattern.SetValue(gameData);
+            scanButton.Click();
+            Assert.True(WaitUntil(
+                () => scanStatus.Name.StartsWith("1003 game(s) loaded", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(20)),
+                $"The original GameData path did not restore after USB detection. Status: {scanStatus.Name}");
+
+            // The missing-art scan must return to the caller immediately, then complete in the background.
+            var missingScanTimer = Stopwatch.StartNew();
+            checkArtworkButton.Click();
+            Assert.True(missingScanTimer.Elapsed < TimeSpan.FromSeconds(2),
+                $"Starting the missing-art scan blocked the UI thread for {missingScanTimer.Elapsed}.");
+
+            FlaUI.Core.AutomationElements.Window? missingArtworkDialog = null;
+            Assert.True(WaitUntil(() =>
+            {
+                missingArtworkDialog = application.GetAllTopLevelWindows(automation)
+                    .FirstOrDefault(candidate => candidate.Name == "Missing Artwork Report");
+                return missingArtworkDialog is not null;
+            }, TimeSpan.FromSeconds(30)), "Missing Artwork Report did not appear after the background scan.");
+
+            var closeMissingReport = missingArtworkDialog!.FindFirstDescendant(cf =>
+                cf.ByName("Close").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(closeMissingReport);
+            closeMissingReport!.Click();
         }
         finally
         {
@@ -260,6 +323,55 @@ public sealed class WinFormsPreviewArtifactTests
             catch (InvalidOperationException) { }
 
             try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        CaptureSplashPreview(executable, output);
+    }
+
+    private static void CaptureSplashPreview(string executable, string output)
+    {
+        string appData = Path.Combine(Path.GetTempPath(), "AurorixSplashPreview", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(appData);
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--splash-preview");
+        startInfo.Environment["APPDATA"] = appData;
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start the splash preview.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(20))
+                ?? throw new InvalidOperationException("Aurorix splash window did not appear.");
+
+            Assert.Equal("Aurorix", window.Name);
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("SplashStatus")));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "14-startup-splash.png"));
+
+            var continueButton = window.FindFirstDescendant(cf =>
+                cf.ByName("Continue").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(continueButton);
+            continueButton!.Click();
+            Assert.True(process.WaitForExit(5000), "The splash preview did not close after Continue was clicked.");
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(appData, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
