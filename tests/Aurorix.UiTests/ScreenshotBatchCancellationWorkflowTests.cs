@@ -5,6 +5,7 @@ using System.Drawing.Imaging;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Windows.Forms;
 using AuroraAssetTool;
 using AuroraAssetTool.AssetFormat;
 using AuroraAssetTool.Forms;
@@ -209,7 +210,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             Assert.Contains("cancelled", summaryText, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("1 not started", summaryText, StringComparison.OrdinalIgnoreCase);
 
-            var closeButton = progressWindow.FindFirstDescendant(cf =>
+            var closeButton = progressWindow!.FindFirstDescendant(cf =>
                 cf.ByAutomationId("BatchCancelOrClose"));
             Assert.NotNull(closeButton);
             closeButton!.Click();
