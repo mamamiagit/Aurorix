@@ -1166,7 +1166,7 @@ public sealed partial class MainForm
             if (match.Platform == ArtworkPlatform.Xbox360)
             {
                 source = "x360db Xbox Marketplace gallery";
-                X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId);
+                X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId, cancellationToken);
                 var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
                 primaryGalleryCount = gallery.Count;
                 string[] galleryUrls = gallery.Take(20).ToArray();
@@ -1187,7 +1187,7 @@ public sealed partial class MainForm
                         await downloadThrottle.WaitAsync(cancellationToken);
                         entered = true;
                         cancellationToken.ThrowIfCancellationRequested();
-                        byte[]? bytes = await Task.Run(() => _x360Db.DownloadGalleryImageAsync(imageUrl));
+                        byte[]? bytes = await Task.Run(() => _x360Db.DownloadGalleryImageAsync(imageUrl, cancellationToken), cancellationToken);
                         return (Bytes: bytes, Failed: false);
                     }
                     catch (OperationCanceledException)
