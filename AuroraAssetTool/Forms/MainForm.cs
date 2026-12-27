@@ -264,9 +264,8 @@ public sealed partial class MainForm : Form
         _themeToggleButton.MouseDown += (_, _) => RefreshThemeToggleAppearance(hovered: true);
         _themeToggleButton.MouseUp += (_, _) =>
         {
-            bool pointerOver = _themeToggleButton.IsOnDropDown
-                || _themeToggleButton.Owner?.ClientRectangle.Contains(
-                    _themeToggleButton.Owner.PointToClient(Cursor.Position)) == true;
+            bool pointerOver = _themeToggleButton.Owner is ToolStrip owner &&
+                _themeToggleButton.Bounds.Contains(owner.PointToClient(Cursor.Position));
             RefreshThemeToggleAppearance(pointerOver);
         };
         toolbar.Items.Add(_themeToggleButton);
@@ -681,7 +680,7 @@ public sealed partial class MainForm : Form
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
 
         RefreshThemeToggleAppearance(
-            _themeToggleButton?.Selected == true || _themeToggleButton?.Pressed == true);
+            _themeToggleButton?.Selected == true);
 
         if (_mainToolbar is not null)
         {
