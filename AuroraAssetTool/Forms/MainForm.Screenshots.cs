@@ -70,6 +70,17 @@ public sealed partial class MainForm
 
     private static AssetType ScreenshotTypeForIndex(int index) => (AssetType)(1u << (5 + index)); // 0-based index -> Screenshot1..20
 
+    private static int CountScreenshotSlots(AssetFile file)
+    {
+        int count = 0;
+        for (int index = 0; index < 20; index++)
+        {
+            if (file.HasImage(ScreenshotTypeForIndex(index)))
+                count++;
+        }
+        return count;
+    }
+
     private void LoadScreenshotsAsset(bool createIfMissing = true)
     {
         _loadedScreenshotsFile = null;
@@ -92,12 +103,18 @@ public sealed partial class MainForm
         {
             _loadedScreenshotsFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedScreenshotsPath = assetPath;
-            _screenshotStatusLabel.Text = "Loaded.";
+            int screenshotCount = CountScreenshotSlots(_loadedScreenshotsFile);
+
             if (_screenshotSelector.SelectedIndex < 0)
                 _screenshotSelector.SelectedIndex = 0;
             else
                 ShowSelectedScreenshot();
-            if (damaged) _screenshotStatusLabel.Text = DamagedFileNote;
+
+            _screenshotStatusLabel.Text = damaged
+                ? $"{DamagedFileNote} {screenshotCount} valid screenshot slot(s) remain."
+                : screenshotCount == 0
+                    ? "The screenshot asset exists, but contains no valid screenshots."
+                    : $"Loaded {screenshotCount} screenshot(s).";
         }
         catch (Exception ex)
         {

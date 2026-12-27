@@ -1165,6 +1165,21 @@ public sealed partial class MainForm
                         asset.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
                     }
                     asset.Save(path);
+
+                    // A successful write call is not enough to claim the screenshots are
+                    // available to Aurora. Reopen the saved file and decode every expected
+                    // slot before marking this destination as complete.
+                    var persisted = AssetFile.Load(path);
+                    if (persisted.HadDamage)
+                        throw new InvalidDataException("The saved screenshot asset was reported as damaged when reopened.");
+
+                    for (int i = 0; i < images.Count && i < 20; i++)
+                    {
+                        using var persistedImage = persisted.GetImage(ScreenshotTypeForIndex(i));
+                        if (persistedImage is null)
+                            throw new InvalidDataException($"Screenshot {i + 1} was not present after reopening the saved asset.");
+                    }
+
                     savedFolders++;
                 }
                 catch (Exception ex)
@@ -1173,11 +1188,28 @@ public sealed partial class MainForm
                 }
             }
 
+            string? firstGameFolder = FindGameFolder(out _);
+            bool firstFolderWasUpdated = firstGameFolder is not null &&
+                foldersNeedingScreenshots.Contains(firstGameFolder, StringComparer.OrdinalIgnoreCase);
+
             LoadScreenshotsAsset(createIfMissing: false);
-            _onlineStatusLabel.Text = savedFolders == foldersNeedingScreenshots.Count
-                ? $"Saved {images.Count} verified screenshot(s) from {source} to {savedFolders} folder(s)." +
+            int screenshotsVisibleInTab = _loadedScreenshotsFile is null
+                ? 0
+                : CountScreenshotSlots(_loadedScreenshotsFile);
+
+            // The Screenshot tab reads the first matching GameData folder. If this operation
+            // updated that folder, its reopened contents must expose the same batch. Otherwise
+            // report the mismatch instead of telling the user the screenshots were saved.
+            if (firstFolderWasUpdated && screenshotsVisibleInTab < images.Count)
+            {
+                saveFailures.Add(
+                    $"The Screenshot tab reopened {screenshotsVisibleInTab} of {images.Count} saved slot(s) from {Path.GetFileName(firstGameFolder!)}.");
+            }
+
+            _onlineStatusLabel.Text = savedFolders == foldersNeedingScreenshots.Count && saveFailures.Count == 0
+                ? $"Saved and reopened {images.Count} screenshot(s) from {source} in {savedFolders} folder(s)." +
                     (existingScreenshotFolders > 0 ? $" Kept existing screenshots in {existingScreenshotFolders} other folder(s)." : "")
-                : $"Saved {images.Count} verified screenshot(s) from {source} to {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
+                : $"Saved and verified {images.Count} screenshot(s) from {source} in {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
                     (existingScreenshotFolders > 0 ? $" Kept existing screenshots in {existingScreenshotFolders} other folder(s)." : "") +
                     " " + string.Join("; ", saveFailures.Take(3));
         }

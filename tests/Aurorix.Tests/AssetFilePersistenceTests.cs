@@ -48,6 +48,38 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void SaveAndLoad_AllTwentyScreenshotSlots_RoundTripsEveryImage()
+    {
+        var asset = AssetFile.CreateNew();
+        var expectedColors = new Color[20];
+
+        for (int index = 0; index < 20; index++)
+        {
+            expectedColors[index] = Color.FromArgb(255, 20 + index, 80 + index, 140 + index);
+            using var source = new Bitmap(32, 32);
+            using (Graphics graphics = Graphics.FromImage(source))
+                graphics.Clear(expectedColors[index]);
+
+            AssetType slot = (AssetType)(1u << (5 + index));
+            asset.ReplaceImage(slot, source, useCompression: false);
+        }
+
+        asset.Save(_assetPath);
+        var reopened = AssetFile.Load(_assetPath);
+
+        Assert.False(reopened.HadDamage);
+        for (int index = 0; index < 20; index++)
+        {
+            AssetType slot = (AssetType)(1u << (5 + index));
+            Assert.True(reopened.HasImage(slot), $"Screenshot {index + 1} was missing after reopening the asset.");
+
+            using var decoded = reopened.GetImage(slot);
+            Assert.NotNull(decoded);
+            Assert.Equal(expectedColors[index].ToArgb(), decoded!.GetPixel(16, 16).ToArgb());
+        }
+    }
+
+    [Fact]
     public void CopyImageFrom_ReplacesOnlyRequestedSlot_AndKeepsFollowingImageDataValid()
     {
         using var oldBoxart = new Bitmap(2, 2);

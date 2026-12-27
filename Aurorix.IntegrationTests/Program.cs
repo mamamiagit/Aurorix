@@ -37,6 +37,7 @@ if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
             (Id: "545408A7", Name: "Grand Theft Auto V", MinimumGallery: 1),
             (Id: "4D5307E6", Name: "Halo 3", MinimumGallery: 1),
             (Id: "4D530910", Name: "Forza Motorsport 4", MinimumGallery: 1),
+            (Id: "41560817", Name: "Call of Duty: Modern Warfare 2", MinimumGallery: 20),
         };
 
         foreach (var game in xbox360Games)
@@ -49,8 +50,10 @@ if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
             Require(gallery.Count >= game.MinimumGallery,
                 $"x360db returned only {gallery.Count} screenshot URL(s) for {game.Name} ({game.Id}).");
 
+            int screenshotLimit = game.Id == "41560817" ? 20 : 3;
             int verified = 0;
-            foreach (string url in gallery.Take(3))
+            var verifiedScreenshotBytes = new List<byte[]>();
+            foreach (string url in gallery.Take(screenshotLimit))
             {
                 byte[]? imageBytes = await x360.DownloadGalleryImageAsync(url);
                 if (imageBytes is null)
@@ -58,10 +61,50 @@ if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
                 using var image = ImageIO.LoadBitmap(imageBytes);
                 Require(image.Width > 0 && image.Height > 0,
                     $"x360db gallery screenshot did not decode for {game.Name} ({game.Id}).");
+                if (game.Id == "41560817")
+                    verifiedScreenshotBytes.Add(imageBytes);
                 verified++;
             }
 
             Console.WriteLine($"{info.TitleFull} ({game.Id}): {gallery.Count} gallery URL(s), {verified} verified image(s).");
+
+            if (game.Id == "41560817")
+            {
+                Require(verifiedScreenshotBytes.Count == 20,
+                    $"Modern Warfare 2 should produce 20 verified screenshot images, got {verifiedScreenshotBytes.Count}.");
+
+                string screenshotPath = Path.Combine(
+                    Path.GetTempPath(), $"aurorix-mw2-screenshots-{Guid.NewGuid():N}.asset");
+                try
+                {
+                    var screenshotAsset = AssetFile.CreateNew();
+                    for (int index = 0; index < verifiedScreenshotBytes.Count; index++)
+                    {
+                        using var image = ImageIO.LoadBitmap(verifiedScreenshotBytes[index]);
+                        AssetType slot = (AssetType)(1u << (5 + index));
+                        screenshotAsset.ReplaceImage(slot, image);
+                    }
+
+                    screenshotAsset.Save(screenshotPath);
+                    var reopened = AssetFile.Load(screenshotPath);
+                    Require(!reopened.HadDamage, "The saved MW2 screenshot asset was damaged when reopened.");
+
+                    for (int index = 0; index < 20; index++)
+                    {
+                        AssetType slot = (AssetType)(1u << (5 + index));
+                        using var reopenedImage = reopened.GetImage(slot);
+                        Require(reopenedImage is not null,
+                            $"Modern Warfare 2 Screenshot {index + 1} was missing after the asset was reopened.");
+                    }
+
+                    Console.WriteLine("Modern Warfare 2: all 20 screenshots were saved and reopened from SS41560817.asset.");
+                }
+                finally
+                {
+                    if (File.Exists(screenshotPath))
+                        File.Delete(screenshotPath);
+                }
+            }
         }
     }
 
