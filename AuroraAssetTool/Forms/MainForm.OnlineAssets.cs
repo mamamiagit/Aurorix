@@ -1557,6 +1557,8 @@ public sealed partial class MainForm
                 sourceNotes.Add("IGDB supplemental screenshots are not configured in Settings");
             else if (igdbSupplementAttempted && igdbImagesDownloaded == 0 && !string.IsNullOrWhiteSpace(igdbSupplementIssue))
                 sourceNotes.Add(igdbSupplementIssue);
+            if (invalidImages > 0)
+                sourceNotes.Add($"{invalidImages} screenshot download or validation failure(s)");
             if (duplicateScreenshotsSkipped > 0)
                 sourceNotes.Add($"skipped {duplicateScreenshotsSkipped} duplicate image(s)");
 
