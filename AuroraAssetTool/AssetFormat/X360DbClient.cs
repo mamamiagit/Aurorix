@@ -318,7 +318,7 @@ public sealed class X360DbClient : IDisposable
                 using var decoded = ImageIO.LoadBitmap(bytes);
                 return bytes;
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or ArgumentException)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or ArgumentException))
             {
                 lastError = ex;
             }
@@ -332,12 +332,14 @@ public sealed class X360DbClient : IDisposable
 
     private async Task<JsonDocument?> GetJsonWithFallbackAsync(string relativePath, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
         {
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(_http.Timeout);
                 using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (!response.IsSuccessStatusCode)
                     continue;
@@ -350,7 +352,7 @@ public sealed class X360DbClient : IDisposable
 
                 document.Dispose();
             }
-            catch
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
                 // Invalid JSON, oversized content, timeouts, and transport errors all try the fallback host.
             }
@@ -365,13 +367,14 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(_http.Timeout);
                 using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.IsSuccessStatusCode)
                     return await HttpContentReader.ReadLimitedAsync(
                         response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
             }
-            catch
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
                 // try the next base URL
             }
