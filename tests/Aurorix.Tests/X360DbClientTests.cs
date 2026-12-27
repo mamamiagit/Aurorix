@@ -240,6 +240,97 @@ public sealed class X360DbClientTests
     }
 
     [Fact]
+    public async Task GetGameInfoWithDiagnosticsAsync_Reports_HTTP_failures_from_both_hosts()
+    {
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+                new HttpResponseMessage(request.RequestUri!.Host == "fixture-primary.test"
+                    ? HttpStatusCode.ServiceUnavailable
+                    : HttpStatusCode.BadGateway)));
+
+        X360DbLookupResult result = await client.GetGameInfoWithDiagnosticsAsync("5343080B");
+
+        Assert.Null(result.GameInfo);
+        Assert.Equal(2, result.Attempts.Count);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, result.Attempts[0].StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, result.Attempts[1].StatusCode);
+        Assert.All(result.Attempts, attempt => Assert.True(attempt.IsFailure));
+    }
+
+    [Fact]
+    public async Task GetGameInfoWithDiagnosticsAsync_Follows_safe_same_host_redirects()
+    {
+        int requests = 0;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                requests++;
+                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+                    redirect.Headers.Location = new Uri("/metadata/info.json", UriKind.Relative);
+                    return redirect;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":{"full":"Redirected title"}}""")
+                };
+            }));
+
+        X360DbLookupResult result = await client.GetGameInfoWithDiagnosticsAsync("5343080B");
+
+        Assert.Equal(2, requests);
+        Assert.Equal("Redirected title", result.GameInfo?.TitleFull);
+        Assert.Single(result.Attempts);
+        Assert.False(result.Attempts[0].IsFailure);
+    }
+
+    [Fact]
+    public async Task GetGameInfoWithDiagnosticsAsync_Rejects_untrusted_redirect_and_uses_fallback()
+    {
+        int externalRequests = 0;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                string host = request.RequestUri!.Host;
+                if (host == "fixture-primary.test")
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                    redirect.Headers.Location = new Uri("https://example.com/metadata.json");
+                    return redirect;
+                }
+
+                if (host == "example.com")
+                {
+                    externalRequests++;
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"title":{"full":"Untrusted title"}}""")
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":{"full":"Trusted fallback title"}}""")
+                };
+            }));
+
+        X360DbLookupResult result = await client.GetGameInfoWithDiagnosticsAsync("5343080B");
+
+        Assert.Equal(0, externalRequests);
+        Assert.Equal("Trusted fallback title", result.GameInfo?.TitleFull);
+        Assert.Contains(result.Attempts, attempt =>
+            attempt.Error is not null && attempt.Error.Contains("untrusted", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task GetGameInfoAsync_FallsBackWhenPrimaryReturnsMalformedJson()
     {
         using var client = new X360DbClient(
