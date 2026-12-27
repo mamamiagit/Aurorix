@@ -253,6 +253,11 @@ public sealed class ScreenshotProviderOrchestrationTests
         string status = "";
         Exception? failure = null;
         ScenarioResult? result = null;
+        bool previousUiTestMode = AppSettings.IsUiTestMode;
+        const string skipOriginalXboxVariable = "AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA";
+        string? previousSkipOriginalXbox = Environment.GetEnvironmentVariable(skipOriginalXboxVariable);
+        AppSettings.IsUiTestMode = true;
+        Environment.SetEnvironmentVariable(skipOriginalXboxVariable, "1");
 
         var thread = new Thread(() =>
         {
@@ -354,6 +359,8 @@ public sealed class ScreenshotProviderOrchestrationTests
             }
         });
 
+        thread.IsBackground = true;
+        thread.Name = "Aurorix screenshot provider UI scenario";
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         try
@@ -366,6 +373,8 @@ public sealed class ScreenshotProviderOrchestrationTests
         }
         finally
         {
+            AppSettings.IsUiTestMode = previousUiTestMode;
+            Environment.SetEnvironmentVariable(skipOriginalXboxVariable, previousSkipOriginalXbox);
             try
             {
                 if (Directory.Exists(root))
