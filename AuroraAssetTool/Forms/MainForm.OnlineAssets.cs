@@ -1056,12 +1056,17 @@ public sealed partial class MainForm
             var images = new List<byte[]>();
             string source;
             int invalidImages = 0;
+            int? primaryGalleryCount = null;
+            int igdbImagesDownloaded = 0;
+            bool igdbSupplementAttempted = false;
+            string? igdbSupplementIssue = null;
 
             if (match.Platform == ArtworkPlatform.Xbox360)
             {
                 source = "x360db Xbox Marketplace gallery";
                 X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId);
                 var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
+                primaryGalleryCount = gallery.Count;
                 _onlineStatusLabel.Text = $"Downloading Xbox 360 screenshots for {match.DisplayName} from x360db...";
                 using var downloadThrottle = new SemaphoreSlim(4, 4);
                 var galleryDownloads = gallery.Take(20).Select(async imageUrl =>
@@ -1103,49 +1108,94 @@ public sealed partial class MainForm
                 invalidImages += batch.InvalidImages + batch.FailedRequests;
             }
 
-            // IGDB remains available for both consoles as a fallback, using the explicit
-            // platform ID and exact/verified alternate names rather than an unfiltered search.
-            if (images.Count == 0)
+            // Supplement short primary galleries with IGDB when configured. Its results are
+            // still restricted to the selected Xbox platform and exact provider-backed names.
+            var igdb = GetIgdbClient();
+            bool igdbHasCredentials = igdb.HasCredentials;
+            if (images.Count < 20 && igdbHasCredentials)
             {
-                var igdb = GetIgdbClient();
-                if (!igdb.HasCredentials)
-                {
-                    _onlineStatusLabel.Text = invalidImages > 0
-                        ? $"No usable screenshots were downloaded from {source}. {invalidImages} invalid response(s). IGDB fallback is not configured."
-                        : $"No screenshots were available from {source}. IGDB fallback requires a Client ID and Secret in Settings.";
-                    return;
-                }
-
                 string gameName = match.DisplayName;
                 if (string.IsNullOrWhiteSpace(gameName))
                 {
-                    _onlineStatusLabel.Text = $"The {match.Platform} title name could not be resolved for IGDB fallback.";
-                    return;
+                    igdbSupplementIssue =
+                        $"The {match.Platform} title name could not be resolved for IGDB supplemental screenshots.";
                 }
-
-                _onlineStatusLabel.Text = $"Searching IGDB for {match.Platform} screenshots of {gameName}...";
-                int platformId = match.Platform == ArtworkPlatform.Xbox360
-                    ? IgdbClient.Xbox360PlatformId
-                    : IgdbClient.OriginalXboxPlatformId;
-                var candidateNames = new List<string> { gameName };
-                if (match.AlternateNames is not null)
-                    candidateNames.AddRange(match.AlternateNames);
-                var igdbResults = await igdb.SearchScreenshotsAsync(
-                    gameName, maxResults: 20, platformId: platformId, candidateNames: candidateNames);
-                foreach (var shot in igdbResults)
+                else
                 {
+                    igdbSupplementAttempted = true;
+                    _onlineStatusLabel.Text = $"Searching IGDB for additional {match.Platform} screenshots of {gameName}...";
+                    int platformId = match.Platform == ArtworkPlatform.Xbox360
+                        ? IgdbClient.Xbox360PlatformId
+                        : IgdbClient.OriginalXboxPlatformId;
+                    var candidateNames = new List<string> { gameName };
+                    if (match.AlternateNames is not null)
+                        candidateNames.AddRange(match.AlternateNames);
+
                     try
                     {
-                        byte[] bytes = await igdb.DownloadImageAsync(shot.ImageId);
-                        images.Add(bytes);
+                        var igdbResults = await igdb.SearchScreenshotsAsync(
+                            gameName,
+                            maxResults: 20,
+                            platformId: platformId,
+                            candidateNames: candidateNames);
+
+                        using var igdbThrottle = new SemaphoreSlim(4, 4);
+                        var igdbDownloads = igdbResults.Select(async shot =>
+                        {
+                            await igdbThrottle.WaitAsync();
+                            try
+                            {
+                                byte[] bytes = await igdb.DownloadImageAsync(shot.ImageId);
+                                return (Bytes: (byte[]?)bytes, Failed: false);
+                            }
+                            catch (Exception)
+                            {
+                                // One unavailable IGDB image must not discard valid gallery results.
+                                return (Bytes: (byte[]?)null, Failed: true);
+                            }
+                            finally
+                            {
+                                igdbThrottle.Release();
+                            }
+                        }).ToArray();
+
+                        foreach (var result in await Task.WhenAll(igdbDownloads))
+                        {
+                            if (result.Bytes is not null)
+                            {
+                                images.Add(result.Bytes);
+                                igdbImagesDownloaded++;
+                            }
+                            if (result.Failed)
+                                invalidImages++;
+                        }
+
+                        if (igdbImagesDownloaded > 0)
+                            source += " + IGDB supplemental screenshots";
+                        else
+                            igdbSupplementIssue = "IGDB returned no additional verified screenshots.";
                     }
-                    catch (Exception)
+                    catch (Exception ex) when (
+                        images.Count > 0 &&
+                        ex is HttpRequestException or TaskCanceledException)
                     {
-                        // A broken IGDB image must not discard other valid screenshots.
-                        invalidImages++;
+                        // Keep valid primary-provider screenshots when the optional IGDB
+                        // supplement is unavailable or its credentials are rejected.
+                        igdbSupplementIssue = ex is HttpRequestException
+                            ? "IGDB supplemental lookup failed. Check its credentials and connection."
+                            : "IGDB supplemental lookup timed out.";
                     }
                 }
-                source = "IGDB fallback";
+            }
+
+            if (images.Count == 0)
+            {
+                _onlineStatusLabel.Text = invalidImages > 0
+                    ? $"No usable screenshots were found from {source}. {invalidImages} image download(s) failed validation."
+                    : !igdbHasCredentials
+                        ? $"No screenshots were available from {source}. IGDB fallback requires a Client ID and Secret in Settings."
+                        : igdbSupplementIssue ?? $"No screenshots are available for {match.DisplayName} from the configured providers.";
+                return;
             }
 
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -1173,6 +1223,8 @@ public sealed partial class MainForm
             }
 
             int savedFolders = 0;
+            int screenshotsAdded = 0;
+            int duplicateScreenshotsSkipped = preparedScreenshotImages.DuplicateImages;
             var saveFailures = new List<string>();
             await Task.Run(() =>
             {
@@ -1190,8 +1242,11 @@ public sealed partial class MainForm
                     {
                         string? fingerprintBeforeMerge = FileFingerprint.Compute(path);
                         var asset = AssetFile.LoadOrCreatePreservingExisting(path);
-                        int expectedCount = AppendPreparedScreenshotImages(
-                            asset, preparedScreenshotImages.Asset, preparedScreenshotImages.Count);
+                        ScreenshotMergeResult merge = AppendPreparedScreenshotImages(
+                            asset,
+                            preparedScreenshotImages.Asset,
+                            preparedScreenshotImages.Fingerprints);
+                        int expectedCount = merge.TotalCount;
 
                         // If another process changed the file while it was being read/merged,
                         // discard this in-memory copy and retry from the new on-disk contents.
@@ -1206,7 +1261,8 @@ public sealed partial class MainForm
                                 "No screenshots were written to this folder. Retry after the other write finishes.");
                         }
 
-                        asset.Save(path);
+                        if (merge.AddedCount > 0)
+                            asset.Save(path);
 
                         // Reopen the destination and decode every populated screenshot slot,
                         // including screenshots that existed before this fetch.
@@ -1219,6 +1275,8 @@ public sealed partial class MainForm
                             throw new InvalidDataException($"Expected {expectedCount} valid screenshot(s) after saving, but reopened {reopenedCount}.");
 
                         expectedScreenshotCounts[folder] = expectedCount;
+                        screenshotsAdded += merge.AddedCount;
+                        duplicateScreenshotsSkipped += merge.DuplicateCount;
                         savedFolders++;
                         folderSaved = true;
                     }
@@ -1259,13 +1317,32 @@ public sealed partial class MainForm
             string tabReadStatus = _loadedScreenshotsPath is null
                 ? " The Screenshot tab could not reopen an asset."
                 : $" The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s) from {Path.GetFileName(Path.GetDirectoryName(_loadedScreenshotsPath))}.";
+            var sourceNotes = new List<string>();
+            if (primaryGalleryCount is int galleryCount && galleryCount < 20)
+                sourceNotes.Add($"x360db currently lists {galleryCount} Xbox Marketplace gallery screenshot(s)");
+            if (igdbImagesDownloaded > 0)
+                sourceNotes.Add($"IGDB supplied {igdbImagesDownloaded} supplemental image(s)");
+            else if (images.Count < 20 && !igdbHasCredentials)
+                sourceNotes.Add("IGDB supplemental screenshots are not configured in Settings");
+            else if (igdbSupplementAttempted && igdbImagesDownloaded == 0 && !string.IsNullOrWhiteSpace(igdbSupplementIssue))
+                sourceNotes.Add(igdbSupplementIssue);
+            if (duplicateScreenshotsSkipped > 0)
+                sourceNotes.Add($"skipped {duplicateScreenshotsSkipped} duplicate image(s)");
+
+            string sourceNote = sourceNotes.Count > 0
+                ? " " + string.Join(". ", sourceNotes) + "."
+                : "";
+            string savedSummary = screenshotsAdded > 0
+                ? $"Added and verified {screenshotsAdded} new screenshot slot(s) from {source}."
+                : "No new screenshot slots were needed because the downloaded images were already present.";
+
             _onlineStatusLabel.Text = savedFolders == foldersNeedingScreenshots.Count && saveFailures.Count == 0
-                ? $"Saved and verified screenshots from {source} in {savedFolders} folder(s)." +
+                ? savedSummary + $" Verified {savedFolders} folder(s)." +
                     (existingScreenshotFolders > 0 ? $" Kept complete screenshot sets in {existingScreenshotFolders} other folder(s)." : "") +
-                    tabReadStatus
-                : $"Saved and verified screenshots from {source} in {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
+                    sourceNote + tabReadStatus
+                : savedSummary + $" Verified {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
                     (existingScreenshotFolders > 0 ? $" Kept complete screenshot sets in {existingScreenshotFolders} other folder(s)." : "") +
-                    " " + string.Join("; ", saveFailures.Take(3)) + tabReadStatus;
+                    " " + string.Join("; ", saveFailures.Take(3)) + sourceNote + tabReadStatus;
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {

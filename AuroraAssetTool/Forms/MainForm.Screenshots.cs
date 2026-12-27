@@ -1,6 +1,7 @@
 using System.Data;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Windows.Forms;
 using AuroraAssetTool.AssetFormat;
@@ -104,23 +105,84 @@ public sealed partial class MainForm
         return -1;
     }
 
-    private sealed record PreparedScreenshotSet(AssetFile Asset, int Count, int InvalidImages);
+    private sealed record PreparedScreenshotSet(
+        AssetFile Asset,
+        int Count,
+        int InvalidImages,
+        int DuplicateImages,
+        IReadOnlyList<(string SourcePixels, string AssetPixels)> Fingerprints);
+
+    private sealed record ScreenshotMergeResult(int TotalCount, int AddedCount, int DuplicateCount);
+
+    private static string ComputeScreenshotFingerprint(Bitmap bitmap)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] dimensions = new byte[8];
+        BitConverter.GetBytes(bitmap.Width).CopyTo(dimensions, 0);
+        BitConverter.GetBytes(bitmap.Height).CopyTo(dimensions, 4);
+        hash.AppendData(dimensions);
+
+        var rectangle = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(
+            rectangle,
+            System.Drawing.Imaging.ImageLockMode.ReadOnly,
+            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            byte[] row = new byte[checked(bitmap.Width * 4)];
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                IntPtr rowPointer = IntPtr.Add(data.Scan0, checked(y * data.Stride));
+                Marshal.Copy(rowPointer, row, 0, row.Length);
+                hash.AppendData(row);
+            }
+
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
 
     private static PreparedScreenshotSet PrepareScreenshotImages(
         IReadOnlyList<byte[]> images,
         bool useCompression)
     {
         var prepared = AssetFile.CreateNew();
-        int preparedCount = 0;
+        var fingerprints = new List<(string SourcePixels, string AssetPixels)>();
+        var seenSourceFingerprints = new HashSet<string>(StringComparer.Ordinal);
         int invalidImages = 0;
+        int duplicateImages = 0;
 
-        foreach (byte[] imageBytes in images.Take(20))
+        foreach (byte[] imageBytes in images)
         {
+            if (fingerprints.Count >= 20)
+                break;
+
             try
             {
                 using var bitmap = ImageIO.LoadBitmap(imageBytes);
-                prepared.ReplaceImage(ScreenshotTypeForIndex(preparedCount), bitmap, useCompression);
-                preparedCount++;
+                string sourceFingerprint = ComputeScreenshotFingerprint(bitmap);
+                if (seenSourceFingerprints.Contains(sourceFingerprint))
+                {
+                    duplicateImages++;
+                    continue;
+                }
+
+                AssetType slot = ScreenshotTypeForIndex(fingerprints.Count);
+                prepared.ReplaceImage(slot, bitmap, useCompression);
+
+                // BC3 is lossy. Store a second fingerprint of the exact pixels produced by
+                // the Aurora texture so a saved BC3 screenshot matches on the next retry.
+                using var encodedBitmap = prepared.GetImage(slot)
+                    ?? throw new InvalidDataException("The prepared screenshot could not be reopened.");
+                string assetFingerprint = ComputeScreenshotFingerprint(encodedBitmap);
+
+                fingerprints.Add((sourceFingerprint, assetFingerprint));
+                seenSourceFingerprints.Add(sourceFingerprint);
             }
             catch (Exception)
             {
@@ -129,7 +191,12 @@ public sealed partial class MainForm
             }
         }
 
-        return new PreparedScreenshotSet(prepared, preparedCount, invalidImages);
+        return new PreparedScreenshotSet(
+            prepared,
+            fingerprints.Count,
+            invalidImages,
+            duplicateImages,
+            fingerprints);
     }
 
     private static int AppendScreenshotImages(
@@ -138,28 +205,61 @@ public sealed partial class MainForm
         bool useCompression)
     {
         PreparedScreenshotSet prepared = PrepareScreenshotImages(images, useCompression);
-        return AppendPreparedScreenshotImages(asset, prepared.Asset, prepared.Count);
+        return AppendPreparedScreenshotImages(
+            asset,
+            prepared.Asset,
+            prepared.Fingerprints).TotalCount;
     }
 
-    private static int AppendPreparedScreenshotImages(
+    private static ScreenshotMergeResult AppendPreparedScreenshotImages(
         AssetFile asset,
         AssetFile preparedImages,
-        int preparedCount)
+        IReadOnlyList<(string SourcePixels, string AssetPixels)> preparedFingerprints)
     {
         asset.CompactScreenshots();
-        int existingCount = CountPresentScreenshotSlots(asset);
-        int addedCount = Math.Min(preparedCount, 20 - existingCount);
 
-        var mappings = new List<(AssetType SourceType, AssetType TargetType)>(addedCount);
-        for (int index = 0; index < addedCount; index++)
+        // Fingerprint decoded pixels instead of .asset bytes. The prepared image carries both
+        // its source-pixel hash and its encoded-pixel hash to cover RGBA8 and lossy BC3 assets.
+        var seenFingerprints = new HashSet<string>(StringComparer.Ordinal);
+        int existingCount = 0;
+        for (int index = 0; index < 20; index++)
         {
+            using var existingImage = asset.GetImage(ScreenshotTypeForIndex(index));
+            if (existingImage is null)
+                continue;
+
+            existingCount++;
+            seenFingerprints.Add(ComputeScreenshotFingerprint(existingImage));
+        }
+
+        int addedCount = 0;
+        int duplicateCount = 0;
+        var mappings = new List<(AssetType SourceType, AssetType TargetType)>(
+            Math.Min(preparedFingerprints.Count, 20 - existingCount));
+
+        for (int index = 0; index < preparedFingerprints.Count; index++)
+        {
+            var fingerprint = preparedFingerprints[index];
+            if (seenFingerprints.Contains(fingerprint.SourcePixels) ||
+                seenFingerprints.Contains(fingerprint.AssetPixels))
+            {
+                duplicateCount++;
+                continue;
+            }
+
+            if (addedCount >= 20 - existingCount)
+                break;
+
+            seenFingerprints.Add(fingerprint.SourcePixels);
+            seenFingerprints.Add(fingerprint.AssetPixels);
             mappings.Add((
                 ScreenshotTypeForIndex(index),
-                ScreenshotTypeForIndex(existingCount + index)));
+                ScreenshotTypeForIndex(existingCount + addedCount)));
+            addedCount++;
         }
 
         asset.CopyImagesFrom(preparedImages, mappings);
-        return existingCount + addedCount;
+        return new ScreenshotMergeResult(existingCount + addedCount, addedCount, duplicateCount);
     }
 
     private void LoadScreenshotsAsset(bool createIfMissing = true)

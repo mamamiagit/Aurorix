@@ -171,7 +171,12 @@ public sealed class MainFormTitleIdValidationTests
             BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(method);
 
-        int count = Assert.IsType<int>(method!.Invoke(null, new object[] { target, prepared, 2 }));
+        int count = Assert.IsType<int>(method!.Invoke(null, new object[]
+        {
+            target,
+            prepared,
+            new[] { (SourcePixels: "orange", AssetPixels: "orange"), (SourcePixels: "purple", AssetPixels: "purple") },
+        }));
         Assert.Equal(3, count);
 
         using var preserved = target.GetImage((AssetType)(1u << 5));
@@ -183,6 +188,68 @@ public sealed class MainFormTitleIdValidationTests
         Assert.Equal(Color.ForestGreen.ToArgb(), preserved!.GetPixel(8, 8).ToArgb());
         Assert.Equal(Color.DarkOrange.ToArgb(), copiedFirst!.GetPixel(8, 8).ToArgb());
         Assert.Equal(Color.MediumPurple.ToArgb(), copiedSecond!.GetPixel(8, 8).ToArgb());
+    }
+
+    [Fact]
+    public void AppendPreparedScreenshotImages_SkipsImagesAlreadySavedOnRetry()
+    {
+        var target = AssetFile.CreateNew();
+        var prepared = AssetFile.CreateNew();
+        using var first = new Bitmap(16, 16);
+        using var second = new Bitmap(16, 16);
+        using var third = new Bitmap(16, 16);
+        using (Graphics graphics = Graphics.FromImage(first))
+            graphics.Clear(Color.Crimson);
+        using (Graphics graphics = Graphics.FromImage(second))
+            graphics.Clear(Color.CornflowerBlue);
+        using (Graphics graphics = Graphics.FromImage(third))
+            graphics.Clear(Color.Goldenrod);
+
+        for (int index = 0; index < 3; index++)
+        {
+            Bitmap image = index switch { 0 => first, 1 => second, _ => third };
+            AssetType slot = (AssetType)(1u << (5 + index));
+            target.ReplaceImage(slot, image);
+            prepared.ReplaceImage(slot, image);
+        }
+
+        var fingerprintMethod = typeof(MainForm).GetMethod(
+            "ComputeScreenshotFingerprint",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(fingerprintMethod);
+        string Fingerprint(Bitmap image) =>
+            Assert.IsType<string>(fingerprintMethod!.Invoke(null, new object[] { image }));
+
+        var preparedFingerprints = new List<(string SourcePixels, string AssetPixels)>();
+        for (int index = 0; index < 3; index++)
+        {
+            Bitmap source = index switch { 0 => first, 1 => second, _ => third };
+            AssetType slot = (AssetType)(1u << (5 + index));
+            using var encoded = prepared.GetImage(slot);
+            Assert.NotNull(encoded);
+            preparedFingerprints.Add((Fingerprint(source), Fingerprint(encoded!)));
+        }
+
+        var appendMethod = typeof(MainForm).GetMethod(
+            "AppendPreparedScreenshotImages",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(appendMethod);
+        object result = appendMethod!.Invoke(
+            null,
+            new object[] { target, prepared, preparedFingerprints })!;
+
+        Type resultType = result.GetType();
+        Assert.Equal(3, resultType.GetProperty("TotalCount")!.GetValue(result));
+        Assert.Equal(0, resultType.GetProperty("AddedCount")!.GetValue(result));
+        Assert.Equal(3, resultType.GetProperty("DuplicateCount")!.GetValue(result));
+
+        for (int index = 0; index < 3; index++)
+        {
+            using var saved = target.GetImage((AssetType)(1u << (5 + index)));
+            Assert.NotNull(saved);
+        }
+        using var fourth = target.GetImage((AssetType)(1u << 8));
+        Assert.Null(fourth);
     }
 
     [Fact]
