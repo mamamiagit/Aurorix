@@ -49,7 +49,7 @@ public static class ContentDbUpdater
         long titleId = HexTitleIdToDecimal(hexTitleId);
         var changes = new List<ContentDbFieldChange>();
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
 
         foreach (string table in TablesWithMetadata)
@@ -118,7 +118,7 @@ public static class ContentDbUpdater
         if (createBackup)
             BackupDatabase(databasePath);
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
         using var transaction = connection.BeginTransaction();
 
@@ -232,7 +232,7 @@ public static class ContentDbUpdater
     {
         var ids = new SortedSet<uint>();
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
 
         foreach (string table in TablesWithMetadata)
@@ -259,7 +259,7 @@ public static class ContentDbUpdater
     {
         var results = new List<ContentDbBatchChange>();
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
         var tables = TablesWithMetadata.Where(t => TableExists(connection, t)).ToList();
 
@@ -327,7 +327,7 @@ public static class ContentDbUpdater
         if (createBackup)
             BackupDatabase(databasePath);
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
         using var transaction = connection.BeginTransaction();
 
@@ -350,16 +350,15 @@ public static class ContentDbUpdater
         {
             // Build the backup under a temporary name. A failed backup or validation must
             // never leave a partial file that looks like a completed recovery point.
-            using (var source = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
-            using (var destination = new SqliteConnection($"Data Source={temporaryBackupPath};Pooling=False"))
+            using (var source = CreateConnection(databasePath))
+            using (var destination = CreateConnection(temporaryBackupPath))
             {
                 source.Open();
                 destination.Open();
                 source.BackupDatabase(destination);
             }
 
-            using (var verification = new SqliteConnection(
-                $"Data Source={temporaryBackupPath};Mode=ReadOnly;Pooling=False"))
+            using (var verification = CreateConnection(temporaryBackupPath, SqliteOpenMode.ReadOnly))
             {
                 verification.Open();
                 using var command = verification.CreateCommand();
@@ -379,4 +378,17 @@ public static class ContentDbUpdater
             throw;
         }
     }
+    private static SqliteConnection CreateConnection(
+        string databasePath,
+        SqliteOpenMode mode = SqliteOpenMode.ReadWriteCreate)
+    {
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = mode,
+            Pooling = false,
+        };
+        return new SqliteConnection(connectionString.ToString());
+    }
+
 }
