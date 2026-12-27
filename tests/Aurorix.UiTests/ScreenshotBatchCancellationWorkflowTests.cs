@@ -217,7 +217,35 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             Volatile.Write(ref batchRequestsEnabled, 1);
             yesButton!.Click();
 
-            requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+            try
+            {
+                requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException ex)
+            {
+                string observedRequests = string.Join(Environment.NewLine, requests);
+                string uiState = "unavailable";
+                try
+                {
+                    uiState = InvokeOnUiThread(formInstance!, () =>
+                    {
+                        string status = GetPrivateField<Label>(formInstance!, "_onlineStatusLabel").Text;
+                        string titleId = GetPrivateField<TextBox>(formInstance!, "_titleIdBox").Text;
+                        string dialog = FindProgressForm()?.Text ?? "progress dialog not found";
+                        return $"Title ID: {titleId}; status: '{status}'; dialog: '{dialog}'";
+                    });
+                }
+                catch (Exception stateError)
+                {
+                    uiState = $"Could not inspect UI: {stateError.Message}";
+                }
+
+                throw new TimeoutException(
+                    $"No fixture request reached the expected '{cancellationStage}' stage. " +
+                    $"Observed requests: [{observedRequests}]. UI state: {uiState}. " +
+                    $"Application error: {appFailure?.ToString() ?? "none"}",
+                    ex);
+            }
 
             // The modal progress dialog is a real WinForms window, but UIA does not
             // consistently expose its child controls on hosted Windows runner images.
