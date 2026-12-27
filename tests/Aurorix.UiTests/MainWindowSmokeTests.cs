@@ -182,6 +182,15 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Import Offline Game Lists...")));
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Update Offline Game Lists")));
 
+            // Repeatedly move keyboard focus across icon-bearing WinForms buttons.
+            // Their LostFocus handlers replace the corresponding ImageList glyph.
+            foreach (string buttonName in new[] { "Browse", "Scan For Games", "Check Missing Artwork" })
+            {
+                var iconButton = window.FindFirstDescendant(cf => cf.ByName(buttonName));
+                Assert.NotNull(iconButton);
+                iconButton!.SetFocus();
+            }
+
             var creditsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix credits"));
             Assert.NotNull(creditsButton);
             creditsButton!.Click();
@@ -207,8 +216,10 @@ public sealed class MainWindowSmokeTests
                 if (!process.HasExited)
                 {
                     process.CloseMainWindow();
-                    if (!process.WaitForExit(5000))
-                        process.Kill(entireProcessTree: true);
+                    Assert.True(process.WaitForExit(10000),
+                        "Aurorix did not close cleanly after repeatedly changing focus on icon-bearing buttons. " +
+                        "A WinForms exception dialog may have blocked shutdown.");
+                    Assert.Equal(0, process.ExitCode);
                 }
             }
             catch (InvalidOperationException)
