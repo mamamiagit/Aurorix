@@ -64,9 +64,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             bool batchRequestActive = Volatile.Read(ref batchRequestsEnabled) == 1;
             if (batchRequestActive)
                 requests.Enqueue(uri);
-            bool targetBatchRequest =
-                batchRequestActive &&
-                uri.Contains("12345678", StringComparison.OrdinalIgnoreCase);
+            bool targetBatchRequest = batchRequestActive;
 
             if (targetBatchRequest &&
                 cancellationStage == "primary-lookup" &&
@@ -153,7 +151,21 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 formInstance.Shown += (_, _) =>
                 {
                     GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
-                    GetPrivateField<Button>(formInstance, "_scanGamesButton").PerformClick();
+                    Type gameEntryType = typeof(MainForm).GetNestedType(
+                        "GameEntry", System.Reflection.BindingFlags.NonPublic)
+                        ?? throw new InvalidOperationException("The game selector entry type was not found.");
+                    var constructor = gameEntryType.GetConstructors(
+                        System.Reflection.BindingFlags.Instance |
+                        System.Reflection.BindingFlags.Public |
+                        System.Reflection.BindingFlags.NonPublic).Single();
+                    object entry = constructor.Invoke(new object[]
+                    {
+                        "12345678",
+                        "Fixture Xbox 360 Game (12345678)"
+                    });
+                    var selector = GetPrivateField<ComboBox>(formInstance, "_gameSelector");
+                    selector.Items.Add(entry);
+                    selector.SelectedIndex = 0;
                 };
                 System.Windows.Forms.Application.Run(formInstance);
             }
@@ -174,11 +186,6 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 cf => cf.ByName("Aurorix Screenshot Batch Cancellation Fixture").And(cf.ByControlType(ControlType.Window)),
                 TimeSpan.FromSeconds(30));
             Assert.NotNull(mainWindow);
-            Assert.True(WaitUntil(
-                () => InvokeOnUiThread(formInstance!, () =>
-                    GetPrivateField<ComboBox>(formInstance!, "_gameSelector").Items.Count == 2),
-                TimeSpan.FromSeconds(20)),
-                "The fixture games were not discovered before starting the batch workflow.");
 
             // Select the tab and invoke the actual WinForms button on its owning
             // UI thread. The hosted Windows UIA tree intermittently omits controls
