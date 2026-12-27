@@ -564,23 +564,36 @@ public sealed class AssetFile
     /// only once that is completely written does it replace the real file. If the drive is
     /// pulled mid-save, the original file is left as it was instead of half-overwritten.
     /// </summary>
-    public void Save(string path) => Save(path, WriteTo);
+    public void Save(string path) =>
+        Save(path, WriteTo, (temporaryPath, destinationPath) =>
+            File.Move(temporaryPath, destinationPath, overwrite: true));
 
     /// <summary>
     /// Writes through a temporary file and promotes it only after the write callback returns.
-    /// The callback overload is internal so tests can deterministically simulate interrupted
-    /// writes without relying on filesystem timing or disk exhaustion.
+    /// The callback overloads are internal so tests can deterministically simulate interrupted
+    /// writes and denied promotion without relying on filesystem timing or machine permissions.
+    /// Save is synchronous and has no mid-write cancellation point. Callers should check
+    /// cancellation before invoking it. Once started, it either promotes the complete file or
+    /// leaves the existing destination unchanged.
     /// </summary>
-    internal void Save(string path, Action<string> writeTemporaryFile)
+    internal void Save(string path, Action<string> writeTemporaryFile) =>
+        Save(path, writeTemporaryFile, (temporaryPath, destinationPath) =>
+            File.Move(temporaryPath, destinationPath, overwrite: true));
+
+    internal void Save(
+        string path,
+        Action<string> writeTemporaryFile,
+        Action<string, string> promoteTemporaryFile)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(writeTemporaryFile);
+        ArgumentNullException.ThrowIfNull(promoteTemporaryFile);
 
         string tempPath = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
             writeTemporaryFile(tempPath);
-            File.Move(tempPath, path, overwrite: true);
+            promoteTemporaryFile(tempPath, path);
         }
         catch
         {
