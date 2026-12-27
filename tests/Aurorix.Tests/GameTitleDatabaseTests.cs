@@ -73,7 +73,7 @@ public sealed class GameTitleDatabaseTests
         try
         {
             string xbox360Csv = CreateList(isXbox360: true, "Xbox 360 Game ");
-            string originalCsv = CreateList(isXbox360: false, "Original Xbox Game ");
+            string originalCsv = CreateList(isXbox360: false, "Original Xbox Game ", startIndex: 0x100);
 
             using var http = new HttpClient(new FixtureHandler(request =>
             {
@@ -101,9 +101,7 @@ public sealed class GameTitleDatabaseTests
 
             using var offlineDatabase = new GameTitleDatabase(directory);
             Assert.Equal("Xbox 360 Game 00000000", offlineDatabase.LookupTitleName("00000000"));
-            Assert.Equal("Original Xbox Game 00000000", offlineDatabase.LookupTitleName("00000000") is null
-                ? null
-                : offlineDatabase.LookupTitleName("00000000"));
+            Assert.Equal("Original Xbox Game 00000100", offlineDatabase.LookupTitleName("00000100"));
         }
         finally
         {
@@ -136,7 +134,7 @@ public sealed class GameTitleDatabaseTests
         }
     }
 
-    private static string CreateList(bool isXbox360, string prefix)
+    private static string CreateList(bool isXbox360, string prefix, int startIndex = 0)
     {
         var builder = new StringBuilder();
         builder.AppendLine(isXbox360
@@ -145,7 +143,7 @@ public sealed class GameTitleDatabaseTests
 
         for (int index = 0; index < 100; index++)
         {
-            string titleId = index.ToString("X8");
+            string titleId = (startIndex + index).ToString("X8");
             if (isXbox360)
                 builder.Append(titleId).Append('\t').Append("1BBF41A8").Append('\t');
             else
