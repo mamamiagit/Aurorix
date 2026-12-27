@@ -260,8 +260,7 @@ public sealed class AssetFilePersistenceTests : IDisposable
 
         var reopened = AssetFile.Load(_assetPath);
         Assert.False(reopened.HadDamage);
-
-        File.Delete(temporaryPath);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
     }
 
     [Fact]
