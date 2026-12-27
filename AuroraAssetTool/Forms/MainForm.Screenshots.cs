@@ -44,13 +44,6 @@ public sealed partial class MainForm
         loadButton.Click += (_, _) => LoadScreenshotsAsset();
         loadRow.Controls.Add(loadButton);
 
-        _batchDownloadScreenshotsButton.Name = "BatchDownloadAllScreenshots";
-        _batchDownloadScreenshotsButton.Text = "Batch Download All Games";
-        _batchDownloadScreenshotsButton.AutoSize = true;
-        SetCompactButtonIcon(_batchDownloadScreenshotsButton, AurorixIcon.Screenshot);
-        _batchDownloadScreenshotsButton.Click += async (_, _) => await BatchDownloadAllScreenshotsAsync();
-        loadRow.Controls.Add(_batchDownloadScreenshotsButton);
-
         layout.Controls.Add(loadRow, 0, 0);
 
         var selectRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
