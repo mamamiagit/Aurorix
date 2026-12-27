@@ -77,8 +77,8 @@ public sealed partial class MainForm
             Padding = Padding.Empty,
         };
 
-        // Use one compact, non-wrapping row so every source control shares the same
-        // horizontal baseline at the default window size and when resized wider.
+        // Let the source actions wrap when the form is narrow so the batch action stays visible.
+        // At wider sizes the controls naturally remain on one line.
         sourceRow.Controls.Add(Heading("Artwork Sources"));
 
         var searchButton = new Button { Name = "SearchCovers", Text = "Search Covers", AutoSize = true };
