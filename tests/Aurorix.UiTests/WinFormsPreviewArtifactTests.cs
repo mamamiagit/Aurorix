@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using AuroraAssetTool.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
@@ -50,10 +51,10 @@ public sealed class WinFormsPreviewArtifactTests
         string usbGameData = Path.Combine(usbRoot, "Apps", "Aurora", "Data", "GameData");
         Directory.CreateDirectory(usbGameData);
 
-        CreateGameFixture(gameData, "00000001_00000001", Color.FromArgb(46, 111, 176), Color.FromArgb(239, 185, 58));
-        CreateGameFixture(gameData, "00000002_00000002", Color.FromArgb(61, 143, 78), Color.FromArgb(222, 87, 62));
-        Directory.CreateDirectory(Path.Combine(gameData, "00000003_00000003")); // missing-art fallback
-        CreateGameFixture(usbGameData, "00000004_00000004", Color.FromArgb(112, 74, 164), Color.FromArgb(229, 189, 74));
+        CreateGameFixture(gameData, "4D530004_4D530004", Color.FromArgb(46, 111, 176), Color.FromArgb(239, 185, 58));
+        CreateGameFixture(gameData, "4D53000D_4D53000D", Color.FromArgb(61, 143, 78), Color.FromArgb(222, 87, 62));
+        Directory.CreateDirectory(Path.Combine(gameData, "4D530064_4D530064")); // missing-art fallback
+        CreateGameFixture(usbGameData, "4D530064_4D530064", Color.FromArgb(112, 74, 164), Color.FromArgb(229, 189, 74));
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -63,6 +64,13 @@ public sealed class WinFormsPreviewArtifactTests
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
+        startInfo.Environment["AURORIX_UI_TEST_GAME_NAMES"] = JsonSerializer.Serialize(
+            new Dictionary<string, string>
+            {
+                ["4D530004"] = "Halo: Combat Evolved",
+                ["4D53000D"] = "Fable",
+                ["4D530064"] = "Halo 2",
+            });
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix for preview capture.");
@@ -221,17 +229,17 @@ public sealed class WinFormsPreviewArtifactTests
 
             // Direct Title ID input should follow the same selection path as the dropdown.
             titleIdBox.Click();
-            titleIdBox.Patterns.Value.Pattern.SetValue("00000002");
+            titleIdBox.Patterns.Value.Pattern.SetValue("4D53000D");
             Keyboard.Press(VirtualKeyShort.ENTER);
             Assert.True(WaitUntil(
-                () => titleIdBox.Patterns.Value.Pattern.Value == "00000002" &&
+                () => titleIdBox.Patterns.Value.Pattern.Value == "4D53000D" &&
                       scanStatus.Name.StartsWith("Selected", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(5)),
                 $"A valid Title ID did not select the corresponding game. Status: {scanStatus.Name}");
 
             titleIdBox.Patterns.Value.Pattern.SetValue("GGGGGGGG");
             Keyboard.Press(VirtualKeyShort.ENTER);
-            Assert.Equal("00000002", titleIdBox.Patterns.Value.Pattern.Value);
+            Assert.Equal("4D53000D", titleIdBox.Patterns.Value.Pattern.Value);
             Assert.Contains("Invalid Title ID", scanStatus.Name);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "12-title-id-selection.png"));
 
@@ -247,7 +255,7 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(300);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "08-game-selected.png"));
 
-            Assert.Equal("00000002", titleIdBox.Patterns.Value.Pattern.Value);
+            Assert.Equal("4D53000D", titleIdBox.Patterns.Value.Pattern.Value);
             var coverStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("CoverStatus"))
                 ?? throw new InvalidOperationException("Cover status was not found.");
             Assert.Contains("Loaded", coverStatus.Name);
