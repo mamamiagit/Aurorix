@@ -26,6 +26,7 @@ public sealed partial class MainForm : Form
 
     // Settings toggles (Settings menu) - persisted via AppSettings, loaded from Program.cs
     private readonly AppSettings _settings;
+    private readonly GameTitleDatabase _gameTitleDatabase;
     private bool _darkMode;
     private bool _autoResizeCoverArt;
     private bool _useCompression;
@@ -58,6 +59,7 @@ public sealed partial class MainForm : Form
         IgdbClient? igdbClient = null)
     {
         _settings = settings;
+        _gameTitleDatabase = new GameTitleDatabase();
 
         Uri? uiTestXboxUnityBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
         Uri? uiTestXboxUnityArchive = GetUiTestLoopbackUri("AURORIX_UI_TEST_ARCHIVE_BASE_URL");
@@ -88,6 +90,11 @@ public sealed partial class MainForm : Form
         BuildLayout();
         ApplyDesktopMetrics(Controls);
         ApplyTheme(); // reflect a loaded Dark Mode setting immediately, not just on toggle
+
+        // Refresh the local title lists in the background. GameData scanning uses the
+        // existing cache immediately, so the UI remains useful when the PC is offline.
+        if (!AppSettings.IsUiTestMode)
+            Shown += async (_, _) => await UpdateOfflineGameListsAsync(silent: true);
     }
 
     private static Uri? GetUiTestLoopbackUri(string variableName)
@@ -440,7 +447,14 @@ public sealed partial class MainForm : Form
 
     private void RefreshButtonIcon(Button button, bool selected)
     {
-        if (!_buttonIconControls.TryGetValue(button, out var iconInfo))
+        if (IsDisposed || Disposing || button.IsDisposed || button.Disposing ||
+            !_buttonIconControls.TryGetValue(button, out var iconInfo))
+            return;
+
+        // ImageList.Images is emptied when its owner is disposed. WinForms can still
+        // deliver a final LostFocus event while child controls are being torn down.
+        // Ignore stale callbacks instead of indexing an already-disposed image list.
+        if (iconInfo.Index < 0 || iconInfo.Index >= iconInfo.Images.Images.Count)
             return;
 
         Bitmap image = AurorixIcons.CreateBitmap(
@@ -478,6 +492,11 @@ public sealed partial class MainForm : Form
             ShortcutKeys = Keys.Control | Keys.O,
         };
         fileMenu.DropDownItems.Add(uploadItem);
+        fileMenu.DropDownItems.Add(new ToolStripSeparator());
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Import Offline Game Lists...", null, (_, _) => ImportOfflineGameLists()));
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Update Offline Game Lists", null, async (_, _) => await UpdateOfflineGameListsAsync(silent: false)));
 
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add(new ToolStripMenuItem("Exit", null, (_, _) => Close()));
@@ -581,6 +600,10 @@ public sealed partial class MainForm : Form
 
         foreach (var (button, iconInfo) in _buttonIconControls)
         {
+            if (button.IsDisposed || button.Disposing ||
+                iconInfo.Index < 0 || iconInfo.Index >= iconInfo.Images.Images.Count)
+                continue;
+
             bool selected = _activeButtonIcons.Contains(button) || button.Focused;
             Bitmap image = AurorixIcons.CreateBitmap(
                 iconInfo.Icon,
@@ -1013,25 +1036,35 @@ public sealed partial class MainForm : Form
             SetPreviewImage(_screenshotPreview, null);
             SetPreviewImage(_slidePreview, null);
             ClearSidebarThumbnails();
-            _tabSizingImages.Dispose();
-            _tabSizingImage?.Dispose();
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _originalXbox.Dispose();
             _originalXboxArtwork.Dispose();
+            _gameTitleDatabase.Dispose();
             _tooltips.Dispose();
-            _buttonImages.Dispose();
-            _compactButtonImages.Dispose();
-            foreach (Bitmap image in _imageListBitmaps)
-                image.Dispose();
-            _imageListBitmaps.Clear();
-            foreach (Bitmap image in _toolbarBitmaps)
-                image.Dispose();
-            _toolbarBitmaps.Clear();
             _igdb?.Dispose();
             _dbEditor?.Dispose();
         }
+
+        // Dispose child controls before their ImageLists and backing bitmaps. During
+        // disposal, WinForms may raise LostFocus on a child button.
         base.Dispose(disposing);
+
+        if (disposing)
+        {
+            _tabSizingImages.Dispose();
+            _tabSizingImage?.Dispose();
+            _buttonImages.Dispose();
+            _compactButtonImages.Dispose();
+
+            foreach (Bitmap image in _imageListBitmaps)
+                image.Dispose();
+            _imageListBitmaps.Clear();
+
+            foreach (Bitmap image in _toolbarBitmaps)
+                image.Dispose();
+            _toolbarBitmaps.Clear();
+        }
     }
 
     /// <summary>SetWindowTheme(hwnd, "", "") turns off Windows visual-style theming for a
