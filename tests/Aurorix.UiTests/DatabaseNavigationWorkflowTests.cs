@@ -178,7 +178,7 @@ public sealed class DatabaseNavigationWorkflowTests
             TimeSpan.FromSeconds(5));
 
         cell ??= grid!.FindAllDescendants()
-            .FirstOrDefault(element => SafeName(element).StartsWith("TitleName Row ", StringComparison.Ordinal));
+            .FirstOrDefault(element => SafeName(element).Contains("TitleName Row ", StringComparison.Ordinal));
         Assert.NotNull(cell);
         cell!.Click();
         Keyboard.Type(value);
