@@ -97,7 +97,7 @@ The NuGet workflow audits transitive dependencies for the application and all th
 
 The application no longer references the prerelease FluentIcons.WinForms package. Its 22 WinForms interface icons are rendered with original vector-style System.Drawing shapes. No external symbol font or icon package is required. SkiaSharp remains a runtime dependency for image processing and rasterization.
 
-A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521) completed successfully and uploaded SARIF. This confirms the scan completed, but it must not be interpreted as proof that the source contains no security findings. Review any reported alerts in GitHub Code Scanning before release approval. The zero-advisory NuGet report is a separate dependency check.
+A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521) completed successfully and uploaded SARIF. The repository alerts API returned 0 open alerts, including 0 high/critical and 0 moderate alerts. This is a point-in-time result, not a guarantee that future code changes will remain clean. The zero-advisory NuGet report is a separate dependency check.
 
 MobCat's repository does not publish a standard license file. Its README describes the database as downloadable for use in Xbox projects, but that is not a formal open-source license. The current application attributes the source and uses the website endpoint only. Obtain direct maintainer clarification before any future bundling, mirroring, or redistribution.
 
@@ -113,13 +113,13 @@ References:
 
 ## Manual and owner gates still open
 
-1. **#214:** Run the exact published executable on a supported Windows baseline. Use copies of GameData and content.db. Record Windows edition/build, first launch, scan, artwork, batch screenshot progress/cancellation, database edit, backup/restore, settings persistence, paths with spaces, non-admin operation, and upgrade from v0.9.3.
+1. **#214:** Run the exact published executable on the owner's Windows 10 PC and Windows 11 main PC. Record Windows edition/build, first launch, GameData scan, artwork import/download, batch screenshot progress/cancellation, settings persistence, paths with spaces, non-admin operation, and upgrade from v0.9.3. The owner has already completed physical Xbox 360 verification and real content.db testing. Do not list those as outstanding manual tasks.
 2. **#215 / PR #222:** Owner visually reviews the published Light/Dark populated UI previews, including main artwork, Online Assets, Advanced Database, Metadata, and batch screenshot progress dialog. Owner approval is still required before merge.
 3. **#223:** Release epic remains open until manual and owner gates are evidenced.
-4. **#224:** Automated C# audit and coverage map are recorded here. The remaining manual executable/data workflows must be completed in #214.
-5. **#225:** Final CI live provider and deterministic validation passed. Recheck providers when preparing the release; their availability remains external.
-6. **#226:** Automated asset/SQLite safeguards and restore tests passed. Published-executable backup/restore with disposable user data remains in #214.
-7. **#227:** The transitive NuGet audit is clean, license notices are bundled, and CodeQL security-extended analysis completed successfully with SARIF uploaded. Review and triage any Code Scanning alerts before closing this issue. Future MobCat database redistribution requires maintainer clarification.
+4. **#224:** The candidate-branch audit and granular coverage map are recorded here. Remaining UI automation gaps are listed below. Final audit against merged main is still required.
+5. **#225:** Deterministic provider tests and live provider checks passed on the audited candidate. Screenshot-batch cancellation now reaches IGDB and x360db metadata/gallery requests. XboxUnity cover search still relies on bounded timeouts and stale-result checks rather than immediate caller cancellation. Recheck providers when preparing the release because availability remains external.
+6. **#226:** Automated asset/SQLite safeguards, WAL backup, restore, transaction rollback, and semicolon-path regression tests passed. The owner has already completed real content.db testing. Keep this issue open for final PR review and merged-main verification, not for repeating the completed console/database checks.
+7. **#227:** The transitive NuGet audit is clean, license notices are bundled, and CodeQL security-extended analysis completed successfully with SARIF uploaded. The repository alerts API returned 0 open CodeQL alerts on the audited commit. Future MobCat database redistribution requires maintainer clarification.
 8. **#228:** Documentation now records the actual providers, supported Windows caveats, credential storage, and release limitations. Owner must approve final support claims.
 9. **Release approval:** Owner explicitly approves merging PR #222 and PR #229, setting version 1.0.0, tagging, and publishing. None of these actions has been performed.
 
