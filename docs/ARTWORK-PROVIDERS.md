@@ -26,6 +26,12 @@ Aurorix does not send Original Xbox IDs to x360db. It does not send Xbox 360 IDs
 
 All size limits are enforced while reading response bodies, not after buffering them in memory. Redirects are manually checked against provider-specific HTTPS host rules. Normal TLS certificate validation remains enabled.
 
+### Cancellation and retry behavior
+
+The screenshot batch passes its cancellation token into x360db metadata lookup and Xbox Marketplace gallery downloads, and into IGDB token acquisition, title search, and image downloads. Caller cancellation is propagated and does not trigger a fallback request. Transient transport failures and provider timeouts remain eligible for the bounded fallback paths.
+
+Original Xbox metadata and artwork lookups also accept cancellation tokens and stop cache/download work when the caller cancels. XboxUnity cover search and thumbnail requests currently use bounded HTTP timeouts and discard stale results when the selected game changes, but they do not yet expose immediate caller cancellation. This is a documented limitation rather than an assertion that every provider request can be cancelled instantly.
+
 ## Xbox 360 screenshots: x360db and legacy Xbox Marketplace CDN
 
 x360db publishes static metadata at `titles/{TitleID}/info.json`. The artwork section can contain a `gallery` array with legacy Xbox Marketplace screenshot URLs. Aurorix reads that gallery from the exact Title ID record and accepts only the documented `download.xbox.com` or `download-ssl.xbox.com` hostnames. Both are normalized to HTTPS on `download-ssl.xbox.com`, the TLS alias verified against live screenshot files. Redirects stay on HTTPS and are restricted to those same two hostnames, then normalized back to the TLS alias. Certificate validation remains enabled.
