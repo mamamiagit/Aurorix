@@ -160,6 +160,8 @@ public sealed class SplashForm : Form
             "https://xboxunity.net/Resources/Lib/CoverInfo.php?titleid=5343080B"),
         new("Original Xbox Title ID database",
             "https://mobcat.zip/XboxIDs/titleIDs.db"),
+        new("Original Xbox synopsis workbook",
+            "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx"),
         new("XboxUnity Internet Archive mirror",
             "https://archive.org/download/xboxunity-covers-fulldump_202311/xboxunity-covers-fulldump/"),
     };
