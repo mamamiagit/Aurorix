@@ -73,7 +73,7 @@ Aurorix is a 64-bit Windows desktop application targeting .NET 10. The applicati
 | Windows 10 Enterprise/LTSC x64 | Only specific Enterprise/LTSC releases are listed by Microsoft | Not yet verified with the release candidate. Support must be limited to editions that remain in Microsoft's servicing lifecycle. |
 | Windows 10 Home/Pro 22H2 | Not listed as a supported .NET 10 baseline. Standard servicing ended October 14, 2025. | Not an officially supported 1.0.0 baseline. |
 
-Windows 10 LTSC releases have different servicing dates. Windows 10 LTSC 2019 (1809) remains in extended support until January 9, 2029. Windows 10 Enterprise LTSC 2021 (21H2) reaches the end of updates on January 12, 2027. Windows 10 LTSB 2016 (1607) reached the end of updates on October 13, 2026. Check Microsoft's [ .NET on Windows support table](https://learn.microsoft.com/dotnet/core/install/windows) and [Windows client lifecycle table](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client) before treating an edition as supported.
+Windows 10 LTSC releases have different servicing dates. Windows 10 LTSC 2019 (1809) remains in extended support until January 9, 2029. Windows 10 Enterprise LTSC 2021 (21H2) reaches the end of updates on January 12, 2027. Windows 10 LTSB 2016 (1607) reached the end of updates on October 13, 2026. Check Microsoft's [.NET on Windows support table](https://learn.microsoft.com/dotnet/core/install/windows) and [Windows client lifecycle table](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client) before treating an edition as supported.
 
 ## Requirements
 
