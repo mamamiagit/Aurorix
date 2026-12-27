@@ -18,6 +18,7 @@ public sealed class DownloadAllArtworkWorkflowTests
     public void DownloadAllArtwork_keeps_successful_slots_and_reports_the_failed_slot()
     {
         Exception? failure = null;
+        string completionStatus = string.Empty;
         string root = Path.Combine(Path.GetTempPath(), "AurorixDownloadAllArtworkUiTest", Guid.NewGuid().ToString("N"));
         string appData = Path.Combine(root, "AppData");
         string gameData = Path.Combine(root, "GameData");
@@ -124,6 +125,13 @@ public sealed class DownloadAllArtworkWorkflowTests
                             $"Download All Artwork did not finish. Status: '{status.Text}'. " +
                             $"Button enabled: {downloadButton.Enabled}; selected tab: {tabs.SelectedTab?.Text}");
                     }
+                    else
+                    {
+                        // Capture the final UI value before closing/disposal. Accessing
+                        // disposed WinForms controls after Application.Run can return an
+                        // empty Text value on hosted Windows runners.
+                        completionStatus = status.Text;
+                    }
                     form.Close();
                 };
 
@@ -134,8 +142,8 @@ public sealed class DownloadAllArtworkWorkflowTests
 
                 string sharedAssetPath = Path.Combine(gameFolder, "GL12345678.asset");
                 string backgroundAssetPath = Path.Combine(gameFolder, "BK12345678.asset");
-                Assert.True(File.Exists(sharedAssetPath), $"The successful icon should create the shared GL asset. Status: {status.Text}");
-                Assert.True(File.Exists(backgroundAssetPath), $"The successful background should create the BK asset. Status: {status.Text}");
+                Assert.True(File.Exists(sharedAssetPath), $"The successful icon should create the shared GL asset. Status: {completionStatus}");
+                Assert.True(File.Exists(backgroundAssetPath), $"The successful background should create the BK asset. Status: {completionStatus}");
 
                 var sharedAsset = AssetFile.LoadOrCreatePreservingExisting(sharedAssetPath);
                 using (var icon = sharedAsset.GetImage(AssetType.Icon))
@@ -147,9 +155,9 @@ public sealed class DownloadAllArtworkWorkflowTests
                 using (var background = backgroundAsset.GetImage(AssetType.Background))
                     Assert.NotNull(background);
 
-                Assert.Contains("2 downloaded", status.Text, StringComparison.Ordinal);
-                Assert.Contains("1 unavailable or failed", status.Text, StringComparison.Ordinal);
-                Assert.Contains("Banner:", status.Text, StringComparison.Ordinal);
+                Assert.Contains("2 downloaded", completionStatus, StringComparison.Ordinal);
+                Assert.Contains("1 unavailable or failed", completionStatus, StringComparison.Ordinal);
+                Assert.Contains("Banner:", completionStatus, StringComparison.Ordinal);
             }
             catch (Exception ex)
             {
