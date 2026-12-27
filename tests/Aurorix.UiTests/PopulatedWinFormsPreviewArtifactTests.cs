@@ -128,6 +128,12 @@ public sealed class PopulatedWinFormsPreviewArtifactTests
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30))
                 ?? throw new InvalidOperationException("Aurorix main window did not appear.");
 
+            // The hosted Windows runner's default desktop is shorter than the app's
+            // 700-pixel startup size. Maximize before capture so the preview evidence
+            // includes the complete client area instead of clipping the bottom status bar.
+            window.Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Maximized);
+            Thread.Sleep(250);
+
             var pathBox = Find(window, "GameDataPath");
             var titleIdBox = Find(window, "TitleId");
             pathBox.Patterns.Value.Pattern.SetValue(gameData);
