@@ -121,11 +121,28 @@ if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
                 Console.WriteLine($"{game.Name}: no in-game screenshot files are currently listed for this Title ID.");
             }
 
-            byte[]? banner = await artwork.DownloadArtworkAsync(game.Id, AssetType.Banner);
-            Require(banner is null, "Original Xbox banner provider unexpectedly returned an unverified banner asset.");
+            string preferredTitle = names[0];
+            byte[]? banner = await artwork.DownloadArtworkAsync(
+                game.Id, AssetType.Banner, preferredTitle, names);
+            if (game.Id == "4D530004")
+                Require(banner is not null,
+                    "LaunchBox Games Database did not return a native Microsoft Xbox banner for Halo: Combat Evolved.");
+            if (banner is not null)
+            {
+                using var bannerImage = ImageIO.LoadBitmap(banner);
+                Require(bannerImage.Width > 0 && bannerImage.Height > 0,
+                    $"LaunchBox banner did not decode for {game.Name}.");
+                Require(bannerImage.Width > bannerImage.Height,
+                    $"LaunchBox banner has unexpected non-wide dimensions for {game.Name}.");
+                Console.WriteLine($"{game.Name}: native LaunchBox banner {bannerImage.Width}x{bannerImage.Height} verified.");
+            }
+            else
+            {
+                Console.WriteLine($"{game.Name}: no exact-title Original Xbox banner is currently listed.");
+            }
         }
 
-        Console.WriteLine("Original Xbox banner source: unavailable. No box art or embedded XBE image is substituted.");
+        Console.WriteLine("Original Xbox artwork lookup uses MobCat Title ID assets first, then exact-title Microsoft Xbox LaunchBox artwork. No cover or disc scans are relabeled as banners.");
     }
 
     Console.WriteLine("Artwork provider smoke tests passed.");

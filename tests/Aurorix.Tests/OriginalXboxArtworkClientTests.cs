@@ -51,7 +51,7 @@ public sealed class OriginalXboxArtworkClientTests
     }
 
     [Fact]
-    public async Task Does_not_invent_an_original_xbox_banner_from_cover_or_icon_art()
+    public async Task Does_not_guess_an_original_xbox_banner_without_a_resolved_game_title()
     {
         int requests = 0;
         using var client = new OriginalXboxArtworkClient(FixtureBase, new StubHandler(_ =>
@@ -143,6 +143,130 @@ public sealed class OriginalXboxArtworkClientTests
             client.DownloadScreenshotsAsync(titleId));
 
         Assert.Equal(0, requests);
+    }
+
+
+    [Fact]
+    public async Task Downloads_native_original_xbox_banner_from_exact_launchbox_platform_match()
+    {
+        byte[] png = CreatePng();
+        var imageRequests = new List<string>();
+        const string searchHtml = """
+            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/9999-halo-anniversary">
+              <div class="cardTitle"><h3>Halo: Combat Evolved Anniversary</h3><p>Microsoft Xbox 360</p></div>
+            </a>
+            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/3778-halo-combat-evolved">
+              <div class="cardTitle"><h3>Halo: Combat Evolved</h3><p>Microsoft Xbox</p></div>
+            </a>
+            """;
+        const string imagesHtml = """
+            <a href="http://127.0.0.1:18081/media/banner.png" data-title="Halo: Combat Evolved - Banner Image">
+              <div class="edit-image" data-imagetypeid="6"></div><p>Banner - 760 x 140</p>
+            </a>
+            """;
+
+        using var mobCatHandler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var launchBoxHandler = new StubHandler(request =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path.StartsWith("/games/results/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(searchHtml, System.Text.Encoding.UTF8, "text/html")
+                };
+            if (path == "/games/images/3778-halo-combat-evolved")
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(imagesHtml, System.Text.Encoding.UTF8, "text/html")
+                };
+            if (path == "/media/banner.png")
+            {
+                imageRequests.Add(path);
+                return ImageResponse(png, "image/png");
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new OriginalXboxArtworkClient(
+            FixtureBase, mobCatHandler, launchBoxBaseUri: FixtureBase, launchBoxHandler: launchBoxHandler);
+
+        byte[]? downloaded = await client.DownloadArtworkAsync(
+            "4D530004", AssetType.Banner, "Halo: Combat Evolved",
+            new[] { "Halo: Combat Evolved", "Halo" });
+
+        Assert.NotNull(downloaded);
+        Assert.Single(imageRequests);
+        using var decoded = ImageIO.LoadBitmap(downloaded!);
+        Assert.Equal(3, decoded.Width);
+        Assert.Equal(2, decoded.Height);
+    }
+
+    [Fact]
+    public async Task Does_not_match_an_original_xbox_game_to_an_xbox_360_result()
+    {
+        int imageRequests = 0;
+        const string searchHtml = """
+            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/9999-halo-anniversary">
+              <div class="cardTitle"><h3>Halo: Combat Evolved</h3><p>Microsoft Xbox 360</p></div>
+            </a>
+            """;
+        using var mobCatHandler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var launchBoxHandler = new StubHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.StartsWith("/games/results/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(searchHtml, System.Text.Encoding.UTF8, "text/html")
+                };
+            imageRequests++;
+            return ImageResponse(CreatePng(), "image/png");
+        });
+        using var client = new OriginalXboxArtworkClient(
+            FixtureBase, mobCatHandler, launchBoxBaseUri: FixtureBase, launchBoxHandler: launchBoxHandler);
+
+        byte[]? result = await client.DownloadArtworkAsync(
+            "4D530004", AssetType.Banner, "Halo: Combat Evolved");
+
+        Assert.Null(result);
+        Assert.Equal(0, imageRequests);
+    }
+
+    [Fact]
+    public async Task Rejects_non_image_launchbox_banner_payloads()
+    {
+        const string searchHtml = """
+            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/3778-halo-combat-evolved">
+              <div class="cardTitle"><h3>Halo: Combat Evolved</h3><p>Microsoft Xbox</p></div>
+            </a>
+            """;
+        const string imagesHtml = """
+            <a href="http://127.0.0.1:18081/media/banner.png" data-title="Halo: Combat Evolved - Banner Image">
+              <div class="edit-image" data-imagetypeid="6"></div>
+            </a>
+            """;
+        using var mobCatHandler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var launchBoxHandler = new StubHandler(request =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path.StartsWith("/games/results/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(searchHtml, System.Text.Encoding.UTF8, "text/html")
+                };
+            if (path == "/games/images/3778-halo-combat-evolved")
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(imagesHtml, System.Text.Encoding.UTF8, "text/html")
+                };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html>not an image</html>", System.Text.Encoding.UTF8, "text/html")
+            };
+        });
+        using var client = new OriginalXboxArtworkClient(
+            FixtureBase, mobCatHandler, launchBoxBaseUri: FixtureBase, launchBoxHandler: launchBoxHandler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.DownloadArtworkAsync(
+            "4D530004", AssetType.Banner, "Halo: Combat Evolved"));
     }
 
     private static byte[] CreatePng()

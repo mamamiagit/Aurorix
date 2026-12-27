@@ -730,7 +730,9 @@ public sealed partial class MainForm
         ArtworkPlatform platform,
         IReadOnlyList<string> folders,
         AssetType type,
-        int stepNumber)
+        int stepNumber,
+        string? providerGameName = null,
+        IReadOnlyList<string>? alternateNames = null)
     {
         string label = ArtworkLabel(type);
         string fileName = ArtworkFileName(titleId, type);
@@ -809,14 +811,17 @@ public sealed partial class MainForm
         }
         else
         {
-            bytes = await _originalXboxArtwork.DownloadArtworkAsync(providerTitleId, type);
-            source = "MobCat Original Xbox archive";
+            bytes = await _originalXboxArtwork.DownloadArtworkAsync(
+                providerTitleId, type, providerGameName, alternateNames);
+            source = type == AssetType.Banner
+                ? "LaunchBox Games Database"
+                : "MobCat Original Xbox archive with LaunchBox fallback";
         }
 
         if (bytes is null)
         {
             string error = platform == ArtworkPlatform.OriginalXbox && type == AssetType.Banner
-                ? "MobCat does not publish a verified Original Xbox banner asset. No substitute was used."
+                ? "No exact-platform Original Xbox banner was found in the LaunchBox Games Database. No cover or disc scan was substituted."
                 : $"No {label.ToLowerInvariant()} image is listed by the available {platform} artwork sources.";
             return new ArtworkSlotResult(label, 0, folders.Count, skipped, source, error);
         }
@@ -898,7 +903,8 @@ public sealed partial class MainForm
                 try
                 {
                     var result = await DownloadArtworkSlotAsync(
-                        titleId, match.ProviderTitleId ?? titleId, match.Platform, folders, type, index + 1);
+                        titleId, match.ProviderTitleId ?? titleId, match.Platform, folders, type, index + 1,
+                        match.DisplayName, match.AlternateNames);
                     results.Add(result);
                     _onlineStatusLabel.Text = result.Error is null
                         ? $"{result.Label}: {(result.SavedFolders > 0 ? $"saved to {result.SavedFolders} folder(s)" : "already valid")}. {index + 1}/3 complete."

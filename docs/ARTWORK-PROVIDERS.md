@@ -50,9 +50,13 @@ Checked sample coverage:
 | Project Gotham Racing | `4D530003` | Icon, Background, in-game screenshots |
 | Grand Theft Auto: San Andreas | `54540086` | Icon confirmed; Background and screenshot entries were not found in the checked archive |
 
-This archive does not provide a general Original Xbox Banner collection. Aurorix therefore reports the Banner slot as unavailable for Original Xbox games. It does not substitute a cover scan, disc scan, or embedded XBE image and mislabel it as a banner. Background and screenshot availability is title-specific and can change as the community archive is updated.
+MobCat does not publish a general Original Xbox Banner collection. Aurorix therefore uses the public LaunchBox Games Database as a secondary image source for Original Xbox artwork. It searches the game title with the **Microsoft Xbox** platform filter, then independently verifies the returned result card's platform and exact normalized title before opening its images page. The provider only accepts the native Banner image type (image type ID 6), Fanart Background (ID 4), and Icon (ID 73). It never treats a cover scan, disc scan, or embedded XBE image as a banner.
 
-Sources: [MobCat Xbox ID API documentation](https://www.mobcat.zip/XboxIDs/documentation/?id=2), [MobCat Original Xbox game-list repository](https://github.com/MobCat/MobCats-original-xbox-game-list).
+MobCat remains the primary Title ID keyed source for Icon and Background. LaunchBox is used for the Banner slot and as an Icon/Background fallback when the MobCat file is missing. The selected LaunchBox image page and final image URL are restricted to the LaunchBox site and its image CDN. HTML responses, other-platform results, title mismatches, redirects outside trusted hosts, non-image downloads, and undecodable files are rejected. Search results are cached in memory for the current application session so a multi-slot download does not repeat the same search.
+
+Checked LaunchBox examples include Halo: Combat Evolved's native 760 x 140 Banner and 1920 x 1080 Fanart Background. Exact assets vary by game and region. The provider is a public website search and image-page integration, not a documented API, so changes to the site's HTML structure may require maintenance. LaunchBox media rights remain with their respective contributors and rights holders.
+
+Sources: [MobCat Xbox ID API documentation](https://www.mobcat.zip/XboxIDs/documentation/?id=2), [MobCat Original Xbox game-list repository](https://github.com/MobCat/MobCats-original-xbox-game-list), [LaunchBox Games Database](https://gamesdb.launchbox-app.com/), [Halo: Combat Evolved image gallery](https://gamesdb.launchbox-app.com/games/images/3778-halo-combat-evolved).
 
 ## IGDB fallback and configuration
 
