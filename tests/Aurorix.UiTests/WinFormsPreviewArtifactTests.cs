@@ -130,13 +130,12 @@ public sealed class WinFormsPreviewArtifactTests
                 "Use this cover must remain inside the right edge of the cover workspace.");
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "15-online-assets-light.png"));
 
-            var viewMenu = window.FindFirstDescendant(cf =>
-                cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
-                ?? throw new InvalidOperationException("View menu was not found.");
-            viewMenu.Click();
-            var darkMode = window.FindFirstDescendant(cf => cf.ByName("Dark Mode"))
-                ?? throw new InvalidOperationException("Dark Mode menu item was not found.");
-            darkMode.Click();
+            var themeToggle = window.FindFirstDescendant(cf =>
+                cf.ByName("Toggle light/dark mode"))
+                ?? throw new InvalidOperationException("Toolbar theme toggle was not found.");
+            Assert.Null(window.FindFirstDescendant(cf =>
+                cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem))));
+            themeToggle.Click();
             Thread.Sleep(300);
 
             // Capture the main artwork workspace in dark mode, then the Advanced section
@@ -169,13 +168,11 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(250);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-metadata-dark.png"));
 
-            viewMenu = window.FindFirstDescendant(cf =>
-                cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
-                ?? throw new InvalidOperationException("View menu was not found after theme change.");
-            viewMenu.Click();
-            darkMode = window.FindFirstDescendant(cf => cf.ByName("Dark Mode"))
-                ?? throw new InvalidOperationException("Dark Mode menu item was not found after theme change.");
-            darkMode.Click();
+            themeToggle = window.FindFirstDescendant(cf =>
+                cf.ByName("Toggle light/dark mode"))
+                ?? throw new InvalidOperationException("Toolbar theme toggle was not found after theme change.");
+            themeToggle.Click();
+            Thread.Sleep(300);
 
             // Return to the primary artwork tab so both game-selector captures show the
             // actual main workspace rather than the Advanced database editor.
