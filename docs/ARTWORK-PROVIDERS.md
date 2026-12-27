@@ -13,6 +13,19 @@ This document records the runtime artwork and screenshot providers used by Auror
 
 Aurorix does not send Original Xbox IDs to x360db. It does not send Xbox 360 IDs to MobCat's Original Xbox artwork path. If both title indexes return a record for the same ID, the user is asked to choose the intended platform before any asset is downloaded.
 
+## Provider limits and fallback behavior
+
+| Provider | Data and asset limits | Fallback behavior | Known coverage limits |
+|---|---|---|---|
+| x360db | Metadata JSON: 4 MiB. Artwork and screenshot images: 32 MiB each. | Tries GitHub Pages first, then the raw-GitHub mirror. Marketplace gallery images are fetched only from the two approved Xbox CDN hostnames. | Only titles and gallery entries present in x360db are available. Missing gallery entries remain missing. |
+| MobCat XboxIDs and synopsis workbook | SQLite database and XLSX workbook: 64 MiB each. | A last-known-good valid cache is used when refresh fails. No unlicensed repository mirror is used as a silent fallback. | The database maps Title IDs to names. The separate workbook supplies descriptive fields and may not contain every title. |
+| MobCat Original Xbox artwork archive | Artwork and screenshot images: 32 MiB each. | Missing files return no asset. Redirects are rejected rather than followed. LaunchBox may fill supported Banner, Icon, or Background slots. | No general Banner collection is published. Some games have no Background or screenshot files. |
+| LaunchBox Games Database | Search/game pages: 4 MiB. Images: 32 MiB each. | Used for Original Xbox Banner assets and as an Icon/Background fallback when MobCat files are missing. | Public website HTML is not a documented API. Results must match the Xbox platform and exact normalized title. |
+| XboxUnity | Cover metadata and archive directory responses: 4 MiB. Images: 32 MiB each. | XboxUnity is primary. The Internet Archive XboxUnity dump is used when XboxUnity metadata or its image CDN cannot provide a usable cover. | The archive is a historical dump. It may not contain newer uploads or every cover variant. |
+| IGDB | Token responses: 64 KiB. Search JSON: 4 MiB. Images: 32 MiB each. | Used only as a screenshot fallback when the selected platform's Title ID gallery has no usable images. | Requires Twitch credentials. Results must match the selected platform and an exact title or provider-backed alias. |
+
+All size limits are enforced while reading response bodies, not after buffering them in memory. Redirects are manually checked against provider-specific HTTPS host rules. Normal TLS certificate validation remains enabled.
+
 ## Xbox 360 screenshots: x360db and legacy Xbox Marketplace CDN
 
 x360db publishes static metadata at `titles/{TitleID}/info.json`. The artwork section can contain a `gallery` array with legacy Xbox Marketplace screenshot URLs. Aurorix reads that gallery from the exact Title ID record and accepts only the documented `download.xbox.com` or `download-ssl.xbox.com` hostnames. Both are normalized to HTTPS on `download-ssl.xbox.com`, the TLS alias verified against live screenshot files. Redirects stay on HTTPS and are restricted to those same two hostnames, then normalized back to the TLS alias. Certificate validation remains enabled.
