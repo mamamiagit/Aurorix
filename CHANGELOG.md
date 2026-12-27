@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased (1.0.0 candidate)
+
+### Improved
+- Continue a screenshot lookup with the configured IGDB fallback when the primary archive fails, while retaining valid primary images if IGDB is unavailable or returns malformed data.
+- Report primary-provider and IGDB failure details when no verified screenshots can be saved.
+- Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
+
+### Fixed
+- Preserve caller-requested cancellation instead of treating it as a provider failure or starting another fallback request.
+- Initialize screenshot source reporting on every provider path so fallback-only results compile and report consistently.
+
+### Testing
+- Add regression coverage for duplicate screenshot merging and existing-slot preservation.
+
+> This section describes unreleased work on the 1.0.0 candidate branch. The project version remains 0.9.5 until the owner approves the release process.
+
 ## 0.9.5
 
 ### Improved
