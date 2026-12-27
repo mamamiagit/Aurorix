@@ -195,7 +195,9 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
             var progressWindow = WaitForElement(
                 desktop,
-                cf => cf.ByName("Batch screenshot download progress").And(cf.ByControlType(ControlType.Window)),
+                // WinForms exposes the form's window title as the UIA Window Name.
+                // AccessibleName is not consistently surfaced for top-level Form windows.
+                cf => cf.ByName("Batch Screenshot Download").And(cf.ByControlType(ControlType.Window)),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(progressWindow);
 
