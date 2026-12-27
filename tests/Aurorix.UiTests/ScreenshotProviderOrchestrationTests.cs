@@ -197,29 +197,19 @@ public sealed class ScreenshotProviderOrchestrationTests
     public void CancellationDuringIgdbImageDownload_StopsBeforeSavingTheScreenshot()
     {
         using var cancellation = new CancellationTokenSource();
+        byte[] primaryImage = CreateJpeg(Color.CadetBlue);
         var result = RunScenario(
-            (request, _) => Task.FromResult(JsonResponse(CreateInfoJson())),
             (request, _) =>
             {
-                if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(JsonResponse("""{"access_token":"fixture-token","expires_in":3600}"""));
-                if (request.RequestUri!.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new[]
-                    {
-                        new
-                        {
-                            name = "Fixture Xbox 360 Game",
-                            platforms = new[] { new { id = 12 } },
-                            screenshots = new[] { new { image_id = "fixture-igdb-shot" } },
-                        },
-                    })));
-                if (request.RequestUri!.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
-                {
-                    cancellation.Cancel();
-                    throw new OperationCanceledException(cancellation.Token);
-                }
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                    return Task.FromResult(JsonResponse(CreateInfoJson(PrimaryImageUrl)));
+                return Task.FromResult(ImageResponse(primaryImage));
             },
+            CreateIgdbResponder(CreateJpeg(Color.Gold), () =>
+            {
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            }),
             cancellation: cancellation);
 
         Assert.False(result.AssetExists);
@@ -381,13 +371,15 @@ public sealed class ScreenshotProviderOrchestrationTests
         (T)(instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(instance)
             ?? throw new InvalidOperationException($"Field '{name}' was not found."));
 
-    private static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> CreateIgdbResponder(byte[] image) =>
+    private static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> CreateIgdbResponder(
+        byte[] image,
+        Action? beforeImageDownload = null) =>
         (request, _) =>
         {
             if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
                 return Task.FromResult(JsonResponse("""{"access_token":"fixture-token","expires_in":3600}"""));
             if (request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
-                return Task.FromResult(JsonResponse($$"""
+                return Task.FromResult(JsonResponse($"""
                     [{
                       "name":"Fixture Xbox 360 Game",
                       "platforms":[{"id":12}],
@@ -395,7 +387,10 @@ public sealed class ScreenshotProviderOrchestrationTests
                     }]
                     """));
             if (request.RequestUri.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
+            {
+                beforeImageDownload?.Invoke();
                 return Task.FromResult(ImageResponse(image));
+            }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         };
 
