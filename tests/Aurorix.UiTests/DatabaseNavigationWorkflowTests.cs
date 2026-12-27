@@ -102,7 +102,15 @@ public sealed class DatabaseNavigationWorkflowTests
                 () => IsTabSelected(window, "Metadata") && ReadTitle(databasePath) == "Saved by navigation",
                 TimeSpan.FromSeconds(15)),
                 "Choosing Yes did not save the pending database edit before navigation.");
-            Assert.NotEmpty(Directory.GetFiles(databaseFolder, "content.backup-*.db"));
+            string[] backups = Directory.GetFiles(databaseFolder, "content.backup-*.db");
+            Assert.NotEmpty(backups);
+
+            // Restore the backup produced by the published executable to a separate
+            // disposable database and verify that it contains the exact pre-save value.
+            string backupPath = backups.OrderByDescending(File.GetLastWriteTimeUtc).First();
+            string restoredPath = Path.Combine(databaseFolder, "content-restored.db");
+            File.Copy(backupPath, restoredPath);
+            Assert.Equal("Old fixture title", ReadTitle(restoredPath));
         }
         finally
         {
