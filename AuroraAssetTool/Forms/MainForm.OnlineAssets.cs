@@ -1272,7 +1272,8 @@ public sealed partial class MainForm
                             gameName,
                             maxResults: 20,
                             platformId: platformId,
-                            candidateNames: candidateNames);
+                            candidateNames: candidateNames,
+                            cancellationToken: cancellationToken);
 
                         using var igdbThrottle = new SemaphoreSlim(4, 4);
                         int igdbDownloadsCompleted = 0;
@@ -1284,7 +1285,7 @@ public sealed partial class MainForm
                                 await igdbThrottle.WaitAsync(cancellationToken);
                                 entered = true;
                                 cancellationToken.ThrowIfCancellationRequested();
-                                byte[] bytes = await igdb.DownloadImageAsync(shot.ImageId);
+                                byte[] bytes = await igdb.DownloadImageAsync(shot.ImageId, cancellationToken: cancellationToken);
                                 return (Bytes: (byte[]?)bytes, Failed: false);
                             }
                             catch (OperationCanceledException)
