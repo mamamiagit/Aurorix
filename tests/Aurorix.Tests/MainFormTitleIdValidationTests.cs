@@ -95,6 +95,69 @@ public sealed class MainFormTitleIdValidationTests
     }
 
     [Fact]
+    public void BatchScreenshotActions_AreAvailableInToolbarAndScreenshotsTab()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var form = new MainForm(new AppSettings());
+                var tabs = (TabControl)typeof(MainForm)
+                    .GetField("_tabs", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(form)!;
+                var screenshotTab = tabs.TabPages.Cast<TabPage>()
+                    .Single(page => page.Text == "Screenshots");
+                Assert.NotEmpty(screenshotTab.Controls.Find("BatchDownloadAllScreenshots", true));
+
+                var toolbar = (ToolStrip)typeof(MainForm)
+                    .GetField("_mainToolbar", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(form)!;
+                Assert.Contains(toolbar.Items.Cast<ToolStripItem>(),
+                    item => item.Name == "ToolbarBatchScreenshots");
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "Batch screenshot UI test timed out.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void GetGameTitleIds_ReturnsUniqueSortedValidTitleIds()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "415608CB_00000010"));
+            Directory.CreateDirectory(Path.Combine(root, "415608CB_00000011"));
+            Directory.CreateDirectory(Path.Combine(root, "545408A7_00000001"));
+            Directory.CreateDirectory(Path.Combine(root, "not-a-title-id_00000001"));
+            Directory.CreateDirectory(Path.Combine(root, "1234567_00000001"));
+
+            var method = typeof(MainForm).GetMethod(
+                "GetGameTitleIds",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(method);
+
+            var titleIds = Assert.IsType<List<string>>(method!.Invoke(null, new object[] { root }));
+
+            Assert.Equal(new[] { "415608CB", "545408A7" }, titleIds);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void FindFirstPopulatedScreenshotIndex_SkipsEmptySlots()
     {
         var asset = AssetFile.CreateNew();

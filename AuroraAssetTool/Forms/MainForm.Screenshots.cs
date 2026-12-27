@@ -8,6 +8,16 @@ using AuroraAssetTool.AssetFormat;
 
 namespace AuroraAssetTool.Forms;
 
+internal sealed record ScreenshotBatchGame(string TitleId, string DisplayName);
+
+internal sealed record ScreenshotBatchProgressUpdate(
+    string TitleId,
+    string Stage,
+    int Percent,
+    int ProcessedItems,
+    int TotalItems,
+    string Detail);
+
 public sealed partial class MainForm
 {
     // Screenshots tab
@@ -33,6 +43,14 @@ public sealed partial class MainForm
         SetCompactButtonIcon(loadButton, AurorixIcon.Folder);
         loadButton.Click += (_, _) => LoadScreenshotsAsset();
         loadRow.Controls.Add(loadButton);
+
+        _batchDownloadScreenshotsButton.Name = "BatchDownloadAllScreenshots";
+        _batchDownloadScreenshotsButton.Text = "Batch Download All Games";
+        _batchDownloadScreenshotsButton.AutoSize = true;
+        SetCompactButtonIcon(_batchDownloadScreenshotsButton, AurorixIcon.Screenshot);
+        _batchDownloadScreenshotsButton.Click += async (_, _) => await BatchDownloadAllScreenshotsAsync();
+        loadRow.Controls.Add(_batchDownloadScreenshotsButton);
+
         layout.Controls.Add(loadRow, 0, 0);
 
         var selectRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
@@ -149,7 +167,9 @@ public sealed partial class MainForm
 
     private static PreparedScreenshotSet PrepareScreenshotImages(
         IReadOnlyList<byte[]> images,
-        bool useCompression)
+        bool useCompression,
+        Action<int, int>? reportFormattingProgress = null,
+        CancellationToken cancellationToken = default)
     {
         var prepared = AssetFile.CreateNew();
         var fingerprints = new List<(string SourcePixels, string AssetPixels)>();
@@ -157,13 +177,17 @@ public sealed partial class MainForm
         int invalidImages = 0;
         int duplicateImages = 0;
 
+        int processedImages = 0;
         foreach (byte[] imageBytes in images)
         {
-            if (fingerprints.Count >= 20)
-                break;
-
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                // The Aurora asset format supports 20 screenshots. Continue counting and
+                // reporting any additional provider results without storing beyond that limit.
+                if (fingerprints.Count >= 20)
+                    continue;
+
                 using var bitmap = ImageIO.LoadBitmap(imageBytes);
                 string sourceFingerprint = ComputeScreenshotFingerprint(bitmap);
                 if (seenSourceFingerprints.Contains(sourceFingerprint))
@@ -184,10 +208,19 @@ public sealed partial class MainForm
                 fingerprints.Add((sourceFingerprint, assetFingerprint));
                 seenSourceFingerprints.Add(sourceFingerprint);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception)
             {
                 // Keep valid gallery entries even when one downloaded response cannot be converted.
                 invalidImages++;
+            }
+            finally
+            {
+                processedImages++;
+                reportFormattingProgress?.Invoke(processedImages, images.Count);
             }
         }
 

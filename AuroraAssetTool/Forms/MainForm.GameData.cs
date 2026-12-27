@@ -13,6 +13,7 @@ public sealed partial class MainForm
     private bool _suppressGameSelectionChanged;
     private int _missingArtworkScanRunning;
     private int _gameScanRunning;
+    private int _batchScreenshotDownloadRunning;
 
     private Control BuildSharedHeader()
     {
@@ -526,6 +527,200 @@ public sealed partial class MainForm
             MessageBox.Show(this, firstError, "Batch download encountered an error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
+    /// <summary>Fetches screenshots for every distinct game under the selected GameData folder.</summary>
+    private async Task BatchDownloadAllScreenshotsAsync()
+    {
+        string gameData = _gameDataPathBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(gameData) || !Directory.Exists(gameData))
+        {
+            MessageBox.Show(this, "Set a valid GameData folder first.", "Can't download screenshots",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _batchScreenshotDownloadRunning, 1, 0) != 0)
+            return;
+
+        try
+        {
+            List<string> titleIds;
+            try
+            {
+                titleIds = await Task.Run(() => GetGameTitleIds(gameData));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, FileOperationError.Format(ex, "find games in the GameData folder", gameData),
+                    "Batch screenshot download failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (titleIds.Count == 0)
+            {
+                MessageBox.Show(this, "No valid game folders were found under GameData.",
+                    "Nothing to download", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            var knownNames = _gameSelector.Items.Cast<object>()
+                .OfType<GameEntry>()
+                .GroupBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().DisplayName,
+                    StringComparer.OrdinalIgnoreCase);
+            var games = titleIds.Select(titleId =>
+            {
+                string name = knownNames.TryGetValue(titleId, out string? resolved)
+                    ? resolved
+                    : $"Unknown Title ({titleId})";
+                if (name.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
+                    name = $"Title ID {titleId}";
+                return new ScreenshotBatchGame(titleId, name);
+            }).ToArray();
+
+            var confirmation = MessageBox.Show(this,
+                $"Fetch screenshots for all {games.Length} game(s) in GameData?\r\n\r\n" +
+                "Existing screenshots will be kept, duplicate downloads will be skipped, and new images will fill the next available slots. " +
+                "Each game's result will be shown in the progress window.",
+                "Confirm batch screenshot download",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirmation != DialogResult.Yes)
+                return;
+
+            _batchDownloadScreenshotsButton.Enabled = false;
+            SetToolbarButtonEnabled("ToolbarBatchScreenshots", enabled: false);
+
+            using var cancellation = new CancellationTokenSource();
+            using var progressDialog = new ScreenshotBatchProgressForm(games, _darkMode);
+            progressDialog.CancellationRequested += (_, _) => cancellation.Cancel();
+            progressDialog.Shown += async (_, _) =>
+            {
+                int succeeded = 0;
+                int alreadyComplete = 0;
+                int failed = 0;
+                int cancelledGames = 0;
+                int finished = 0;
+                var failureDetails = new List<string>();
+
+                for (int index = 0; index < games.Length; index++)
+                {
+                    ScreenshotBatchGame game = games[index];
+                    if (cancellation.IsCancellationRequested)
+                    {
+                        for (int pending = index; pending < games.Length; pending++)
+                            progressDialog.MarkNotStarted(games[pending].TitleId, "Not started because the batch was cancelled.");
+                        break;
+                    }
+
+                    progressDialog.StartGame(game.TitleId);
+                    ScreenshotBatchProgressUpdate? lastUpdate = null;
+                    try
+                    {
+                        string[] matchingFolders = await Task.Run(() =>
+                            Directory.GetDirectories(gameData, $"{game.TitleId}_*"));
+                        if (matchingFolders.Length == 0)
+                        {
+                            failed++;
+                            string detail = "No matching GameData folder remained on disk.";
+                            progressDialog.MarkGameFailed(game.TitleId, detail);
+                            failureDetails.Add($"{game.DisplayName}: {detail}");
+                        }
+                        else
+                        {
+                            await FetchScreenshotsAsync(
+                                game.TitleId,
+                                matchingFolders,
+                                update =>
+                                {
+                                    lastUpdate = update;
+                                    progressDialog.Report(update);
+                                },
+                                cancellation.Token,
+                                game.DisplayName.StartsWith("Title ID ", StringComparison.OrdinalIgnoreCase)
+                                    ? null
+                                    : game.DisplayName);
+
+                            if (lastUpdate?.Stage == "Complete")
+                            {
+                                succeeded++;
+                                progressDialog.MarkGameComplete(game.TitleId, lastUpdate.Detail);
+                            }
+                            else if (lastUpdate?.Stage == "Already complete")
+                            {
+                                alreadyComplete++;
+                                progressDialog.MarkGameComplete(game.TitleId, lastUpdate.Detail);
+                            }
+                            else if (lastUpdate?.Stage == "Cancelled")
+                            {
+                                cancelledGames++;
+                                progressDialog.MarkGameFailed(game.TitleId, "Cancelled.");
+                                break;
+                            }
+                            else
+                            {
+                                failed++;
+                                string detail = lastUpdate?.Detail;
+                                if (string.IsNullOrWhiteSpace(detail))
+                                    detail = "No screenshots were saved. Check provider availability and IGDB settings.";
+                                progressDialog.MarkGameFailed(game.TitleId, detail);
+                                failureDetails.Add($"{game.DisplayName}: {detail}");
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        cancelledGames++;
+                        progressDialog.MarkGameFailed(game.TitleId, "Cancelled.");
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        progressDialog.MarkGameFailed(game.TitleId, ex.Message);
+                        failureDetails.Add($"{game.DisplayName}: {ex.Message}");
+                    }
+
+                    finished++;
+                    progressDialog.SetBatchProgress(finished, games.Length);
+                }
+
+                bool wasCancelled = cancellation.IsCancellationRequested;
+                if (wasCancelled)
+                {
+                    foreach (ScreenshotBatchGame pendingGame in games)
+                        progressDialog.MarkNotStarted(pendingGame.TitleId, "Not started because the batch was cancelled.");
+                }
+
+                int notStarted = Math.Max(
+                    0,
+                    games.Length - succeeded - alreadyComplete - failed - cancelledGames);
+                string summary =
+                    $"Batch screenshot download {(wasCancelled ? "cancelled" : "finished")}: " +
+                    $"{succeeded} downloaded, {alreadyComplete} already complete, {failed} failed, " +
+                    $"{cancelledGames} cancelled, {notStarted} not started.";
+                progressDialog.CompleteBatch(summary, wasCancelled, failureDetails);
+                _toolsStatusLabel.Text = summary;
+            };
+
+            progressDialog.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                MessageBox.Show(this, FileOperationError.Format(ex, "batch download screenshots", gameData),
+                    "Batch screenshot download failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _batchScreenshotDownloadRunning, 0);
+            if (!IsDisposed && !Disposing)
+            {
+                _batchDownloadScreenshotsButton.Enabled = true;
+                SetToolbarButtonEnabled("ToolbarBatchScreenshots", enabled: true);
+            }
+        }
+    }
+
     /// <summary>Downloads and saves the best available cover + the icon for one Title ID, into
     /// every GameData folder matching that Title ID (a Title ID can appear more than once).
     /// Returns true if at least the cover succeeded.</summary>
@@ -770,6 +965,18 @@ public sealed partial class MainForm
         }
     }
 
+    internal static List<string> GetGameTitleIds(string gameData)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gameData);
+        return Directory.EnumerateDirectories(gameData)
+            .Select(Path.GetFileName)
+            .Where(name => name is { Length: > 9 } && name[8] == '_' && IsHex8(name[..8]))
+            .Select(name => name![..8].ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(titleId => titleId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private async Task ScanGamesAsync()
     {
         // The same scan can be started from the main action row or the toolbar.
@@ -821,12 +1028,7 @@ public sealed partial class MainForm
 
                 // Directory enumeration can be slow on USB drives or large libraries, so keep it
                 // off the UI thread. Game discovery remains local and does not require a connection.
-                var entries = await Task.Run(() => Directory.GetDirectories(gameData)
-                    .Select(Path.GetFileName)
-                    .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
-                    .Select(name => name![..8])
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(titleId => titleId, StringComparer.OrdinalIgnoreCase)
+                var entries = await Task.Run(() => GetGameTitleIds(gameData)
                     .Select(titleId => new GameEntry(titleId, $"Unknown Title ({titleId})"))
                     .ToList());
 

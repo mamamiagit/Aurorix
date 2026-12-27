@@ -579,7 +579,10 @@ public sealed partial class MainForm
     /// the user must choose the intended platform. A title-name guess is never used to decide
     /// between an Xbox 360 game and an Original Xbox game.
     /// </summary>
-    private async Task<ArtworkGameMatch?> ResolveArtworkGameAsync(string titleId)
+    private async Task<ArtworkGameMatch?> ResolveArtworkGameAsync(
+        string titleId,
+        string? fallbackGameName = null,
+        bool allowInteractivePlatformChoice = true)
     {
         X360DbGameInfo? xbox360 = null;
         IReadOnlyList<string> originalNames = Array.Empty<string>();
@@ -616,6 +619,14 @@ public sealed partial class MainForm
 
         if (has360 && hasOriginal)
         {
+            if (!allowInteractivePlatformChoice)
+            {
+                _onlineStatusLabel.Text =
+                    $"Title ID {titleId} appears in both Xbox 360 and Original Xbox archives. " +
+                    "This game was skipped in batch mode because its platform needs to be chosen manually.";
+                return null;
+            }
+
             var choice = MessageBox.Show(this,
                 $"Title ID {titleId} appears in both platform archives:{Environment.NewLine}{Environment.NewLine}" +
                 $"Yes: Xbox 360 - {xbox360!.TitleFull}{Environment.NewLine}" +
@@ -641,13 +652,27 @@ public sealed partial class MainForm
         if (hasOriginal)
             return new ArtworkGameMatch(ArtworkPlatform.OriginalXbox, originalXbox!, originalNames);
 
-        // The Title ID remains the first choice. If both ID indexes miss, use only the
-        // currently selected, already-resolved game name as an exact normalized MobCat fallback.
-        if (_gameSelector.SelectedItem is GameEntry selected &&
+        // The Title ID remains the first choice. If both ID indexes miss, use only an
+        // already-resolved exact title name. Batch mode supplies this without changing selection.
+        string? selectedName = fallbackGameName;
+        if (!string.IsNullOrWhiteSpace(selectedName))
+        {
+            string suffix = $" ({titleId})";
+            if (selectedName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                selectedName = selectedName[..^suffix.Length];
+        }
+
+        if (string.IsNullOrWhiteSpace(selectedName) &&
+            _gameSelector.SelectedItem is GameEntry selected &&
+            selected.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase) &&
             !selected.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
         {
             int split = selected.DisplayName.LastIndexOf(" (", StringComparison.Ordinal);
-            string selectedName = split > 0 ? selected.DisplayName[..split] : selected.DisplayName;
+            selectedName = split > 0 ? selected.DisplayName[..split] : selected.DisplayName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedName))
+        {
             try
             {
                 var nameMatches = await _originalXbox.FindTitleIdsByNameAsync(selectedName);
@@ -984,27 +1009,76 @@ public sealed partial class MainForm
     /// MobCat Original Xbox screenshot archive). IGDB is a credentialed fallback, not the
     /// primary Xbox screenshot provider.
     /// </summary>
-    private async Task FetchScreenshotsAsync()
+    private async Task FetchScreenshotsAsync(
+        string? requestedTitleId = null,
+        IReadOnlyList<string>? requestedFolders = null,
+        Action<ScreenshotBatchProgressUpdate>? reportProgress = null,
+        CancellationToken cancellationToken = default,
+        string? fallbackGameName = null)
     {
-        string titleId = _titleIdBox.Text.Trim();
+        string titleId = requestedTitleId ?? _titleIdBox.Text.Trim();
+        bool batchMode = reportProgress is not null;
+        bool batchProgressFinished = false;
+
+        void ReportBatchProgress(
+            string stage,
+            int percent,
+            int processedItems = 0,
+            int totalItems = 0,
+            string? detail = null,
+            bool terminal = false)
+        {
+            if (reportProgress is null)
+                return;
+
+            reportProgress(new ScreenshotBatchProgressUpdate(
+                titleId,
+                stage,
+                Math.Clamp(percent, 0, 100),
+                processedItems,
+                totalItems,
+                detail ?? stage));
+            if (terminal)
+                batchProgressFinished = true;
+        }
+
         if (!IsHex8(titleId))
         {
             _onlineStatusLabel.Text = "Enter an 8-character hexadecimal Title ID before fetching screenshots.";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
             return;
         }
 
-        var folders = FindAllGameFolders(out string error);
+        List<string> folders;
+        if (requestedFolders is not null)
+        {
+            folders = requestedFolders.ToList();
+        }
+        else
+        {
+            folders = FindAllGameFolders(out string error);
+            if (folders.Count == 0)
+            {
+                _onlineStatusLabel.Text = error;
+                ReportBatchProgress("Failed", 100, detail: error, terminal: true);
+                return;
+            }
+        }
+
         if (folders.Count == 0)
         {
-            _onlineStatusLabel.Text = error;
+            _onlineStatusLabel.Text = $"No GameData folders were found for {titleId}.";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
             return;
         }
 
         var foldersNeedingScreenshots = new List<string>();
         var expectedScreenshotCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int existingScreenshotFolders = 0;
+        int checkedFolders = 0;
         foreach (string folder in folders)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string path = Path.Combine(folder, $"SS{titleId}.asset");
             if (!File.Exists(path))
             {
@@ -1025,31 +1099,50 @@ public sealed partial class MainForm
                     existingScreenshotFolders++;
                 else
                     foldersNeedingScreenshots.Add(folder);
+
+                checkedFolders++;
+                ReportBatchProgress(
+                    "Checking existing screenshot assets",
+                    2 + (int)Math.Round(3d * checkedFolders / folders.Count),
+                    checkedFolders,
+                    folders.Count,
+                    $"Checking screenshot assets {checkedFolders}/{folders.Count} folders");
             }
             catch (Exception ex)
             {
                 _onlineStatusLabel.Text = $"Existing screenshot asset could not be verified in {Path.GetFileName(folder)}: {ex.Message}";
+                ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
                 return;
             }
         }
 
         if (foldersNeedingScreenshots.Count == 0)
         {
-            LoadScreenshotsAsset(createIfMissing: false);
-            int visibleCount = _loadedScreenshotsFile is null
-                ? 0
-                : CountScreenshotSlots(_loadedScreenshotsFile);
-            _onlineStatusLabel.Text =
-                $"All 20 screenshot slots are populated in all {existingScreenshotFolders} matching folders. " +
-                $"The Screenshot tab reopened {visibleCount} screenshot(s).";
+            if (!batchMode)
+                LoadScreenshotsAsset(createIfMissing: false);
+            int visibleCount = !batchMode && _loadedScreenshotsFile is not null
+                ? CountScreenshotSlots(_loadedScreenshotsFile)
+                : 20;
+            _onlineStatusLabel.Text = batchMode
+                ? $"All 20 screenshot slots are already populated for {titleId}."
+                : $"All 20 screenshot slots are populated in all {existingScreenshotFolders} matching folders. " +
+                    $"The Screenshot tab reopened {visibleCount} screenshot(s).";
+            ReportBatchProgress("Already complete", 100, 20, 20, _onlineStatusLabel.Text, terminal: true);
             return;
         }
 
-        _getScreenshotsButton.Enabled = false;
+        if (!batchMode)
+            _getScreenshotsButton.Enabled = false;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _onlineStatusLabel.Text = $"Resolving platform for {titleId}...";
-            var match = await ResolveArtworkGameAsync(titleId);
+            ReportBatchProgress("Resolving platform", 6, detail: _onlineStatusLabel.Text);
+            var match = await ResolveArtworkGameAsync(
+                titleId,
+                fallbackGameName,
+                allowInteractivePlatformChoice: !batchMode);
+            cancellationToken.ThrowIfCancellationRequested();
             if (match is null)
                 return;
 
@@ -1067,16 +1160,30 @@ public sealed partial class MainForm
                 X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId);
                 var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
                 primaryGalleryCount = gallery.Count;
+                string[] galleryUrls = gallery.Take(20).ToArray();
                 _onlineStatusLabel.Text = $"Downloading Xbox 360 screenshots for {match.DisplayName} from x360db...";
+                ReportBatchProgress(
+                    "Downloading screenshots",
+                    8,
+                    0,
+                    galleryUrls.Length,
+                    galleryUrls.Length == 0 ? "No x360db gallery images were listed." : $"Downloading screenshots 0/{galleryUrls.Length}");
                 using var downloadThrottle = new SemaphoreSlim(4, 4);
-                var galleryDownloads = gallery.Take(20).Select(async imageUrl =>
+                int galleryDownloadsCompleted = 0;
+                var galleryDownloads = galleryUrls.Select(async imageUrl =>
                 {
-                    await downloadThrottle.WaitAsync();
+                    bool entered = false;
                     try
                     {
-                        // Run the client's synchronous image validation on a worker thread too.
+                        await downloadThrottle.WaitAsync(cancellationToken);
+                        entered = true;
+                        cancellationToken.ThrowIfCancellationRequested();
                         byte[]? bytes = await Task.Run(() => _x360Db.DownloadGalleryImageAsync(imageUrl));
                         return (Bytes: bytes, Failed: false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch (Exception)
                     {
@@ -1085,7 +1192,18 @@ public sealed partial class MainForm
                     }
                     finally
                     {
-                        downloadThrottle.Release();
+                        if (entered)
+                            downloadThrottle.Release();
+                        int completed = Interlocked.Increment(ref galleryDownloadsCompleted);
+                        int percent = galleryUrls.Length == 0
+                            ? 53
+                            : 8 + (int)Math.Round(45d * completed / galleryUrls.Length);
+                        ReportBatchProgress(
+                            "Downloading screenshots",
+                            percent,
+                            completed,
+                            galleryUrls.Length,
+                            $"Downloading screenshots {completed}/{galleryUrls.Length}");
                     }
                 }).ToArray();
 
@@ -1102,10 +1220,18 @@ public sealed partial class MainForm
             {
                 source = "MobCat Original Xbox screenshot archive";
                 _onlineStatusLabel.Text = $"Downloading Original Xbox screenshots for {match.DisplayName} from MobCat...";
+                ReportBatchProgress("Downloading screenshots", 8, detail: "Downloading the Original Xbox screenshot archive...");
                 var batch = await Task.Run(
                     () => _originalXboxArtwork.DownloadScreenshotsAsync(match.ProviderTitleId ?? titleId, 20));
+                cancellationToken.ThrowIfCancellationRequested();
                 images.AddRange(batch.Images);
                 invalidImages += batch.InvalidImages + batch.FailedRequests;
+                ReportBatchProgress(
+                    "Downloading screenshots",
+                    53,
+                    batch.Images.Count,
+                    batch.Images.Count,
+                    $"Downloaded screenshots {batch.Images.Count}/{batch.Images.Count}");
             }
 
             // Supplement short primary galleries with IGDB when configured. Its results are
@@ -1140,13 +1266,21 @@ public sealed partial class MainForm
                             candidateNames: candidateNames);
 
                         using var igdbThrottle = new SemaphoreSlim(4, 4);
+                        int igdbDownloadsCompleted = 0;
                         var igdbDownloads = igdbResults.Select(async shot =>
                         {
-                            await igdbThrottle.WaitAsync();
+                            bool entered = false;
                             try
                             {
+                                await igdbThrottle.WaitAsync(cancellationToken);
+                                entered = true;
+                                cancellationToken.ThrowIfCancellationRequested();
                                 byte[] bytes = await igdb.DownloadImageAsync(shot.ImageId);
                                 return (Bytes: (byte[]?)bytes, Failed: false);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
                             }
                             catch (Exception)
                             {
@@ -1155,7 +1289,18 @@ public sealed partial class MainForm
                             }
                             finally
                             {
-                                igdbThrottle.Release();
+                                if (entered)
+                                    igdbThrottle.Release();
+                                int completed = Interlocked.Increment(ref igdbDownloadsCompleted);
+                                int percent = igdbResults.Count == 0
+                                    ? 68
+                                    : 53 + (int)Math.Round(15d * completed / igdbResults.Count);
+                                ReportBatchProgress(
+                                    "Downloading supplemental screenshots",
+                                    percent,
+                                    completed,
+                                    igdbResults.Count,
+                                    $"Downloading supplemental screenshots {completed}/{igdbResults.Count}");
                             }
                         }).ToArray();
 
@@ -1188,6 +1333,7 @@ public sealed partial class MainForm
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (images.Count == 0)
             {
                 _onlineStatusLabel.Text = invalidImages > 0
@@ -1198,7 +1344,8 @@ public sealed partial class MainForm
                 return;
             }
 
-            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (requestedTitleId is null &&
+                !titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 _onlineStatusLabel.Text = "The selected game changed while screenshots were downloading. Nothing was saved.";
                 return;
@@ -1212,8 +1359,30 @@ public sealed partial class MainForm
                 return;
             }
 
+            ReportBatchProgress(
+                "Formatting screenshots",
+                68,
+                0,
+                images.Count,
+                $"Preparing {images.Count} downloaded screenshot image(s)...");
             var preparedScreenshotImages = await Task.Run(
-                () => PrepareScreenshotImages(images, _useCompression));
+                () => PrepareScreenshotImages(
+                    images,
+                    _useCompression,
+                    (processed, total) =>
+                    {
+                        int percent = total == 0
+                            ? 88
+                            : 68 + (int)Math.Round(20d * processed / total);
+                        ReportBatchProgress(
+                            "Formatting screenshots",
+                            percent,
+                            processed,
+                            total,
+                            $"Formatting screenshots {processed}/{total}");
+                    },
+                    cancellationToken),
+                cancellationToken);
             invalidImages += preparedScreenshotImages.InvalidImages;
             if (preparedScreenshotImages.Count == 0)
             {
@@ -1226,10 +1395,18 @@ public sealed partial class MainForm
             int screenshotsAdded = 0;
             int duplicateScreenshotsSkipped = preparedScreenshotImages.DuplicateImages;
             var saveFailures = new List<string>();
+            ReportBatchProgress(
+                "Saving screenshot assets",
+                90,
+                0,
+                foldersNeedingScreenshots.Count,
+                $"Saving screenshots to {foldersNeedingScreenshots.Count} matching folder(s)...");
             await Task.Run(() =>
             {
+            int completedFolders = 0;
             foreach (string folder in foldersNeedingScreenshots)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string path = Path.Combine(folder, $"SS{titleId}.asset");
                 bool folderSaved = false;
 
@@ -1280,43 +1457,59 @@ public sealed partial class MainForm
                         savedFolders++;
                         folderSaved = true;
                     }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         saveFailures.Add($"{Path.GetFileName(folder)} ({ex.Message})");
                         break;
                     }
                 }
+
+                completedFolders++;
+                ReportBatchProgress(
+                    "Saving screenshot assets",
+                    90 + (int)Math.Round(9d * completedFolders / foldersNeedingScreenshots.Count),
+                    completedFolders,
+                    foldersNeedingScreenshots.Count,
+                    $"Saved and verified folders {completedFolders}/{foldersNeedingScreenshots.Count}");
             }
-            });
+            }, CancellationToken.None);
 
-            string? firstGameFolder = FindGameFolder(out _);
-            LoadScreenshotsAsset(createIfMissing: false);
-            int screenshotsVisibleInTab = _loadedScreenshotsFile is null
-                ? 0
-                : CountScreenshotSlots(_loadedScreenshotsFile);
-            string expectedTabAssetPath = firstGameFolder is null
-                ? ""
-                : Path.Combine(firstGameFolder, $"SS{titleId}.asset");
-
-            // Verify the exact file read by the Screenshot tab, even if that folder
-            // originally had a partial set and was not considered empty.
-            if (firstGameFolder is not null &&
-                !string.Equals(_loadedScreenshotsPath, expectedTabAssetPath, StringComparison.OrdinalIgnoreCase))
+            string tabReadStatus = "";
+            if (!batchMode)
             {
-                saveFailures.Add(
-                    $"The Screenshot tab is reading '{_loadedScreenshotsPath ?? "(no asset loaded)"}' instead of '{expectedTabAssetPath}'.");
-            }
-            else if (firstGameFolder is not null &&
-                expectedScreenshotCounts.TryGetValue(firstGameFolder, out int expectedTabCount) &&
-                screenshotsVisibleInTab != expectedTabCount)
-            {
-                saveFailures.Add(
-                    $"The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s), but {expectedTabCount} were expected from {Path.GetFileName(firstGameFolder)}.");
-            }
+                string? firstGameFolder = FindGameFolder(out _);
+                LoadScreenshotsAsset(createIfMissing: false);
+                int screenshotsVisibleInTab = _loadedScreenshotsFile is null
+                    ? 0
+                    : CountScreenshotSlots(_loadedScreenshotsFile);
+                string expectedTabAssetPath = firstGameFolder is null
+                    ? ""
+                    : Path.Combine(firstGameFolder, $"SS{titleId}.asset");
 
-            string tabReadStatus = _loadedScreenshotsPath is null
-                ? " The Screenshot tab could not reopen an asset."
-                : $" The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s) from {Path.GetFileName(Path.GetDirectoryName(_loadedScreenshotsPath))}.";
+                // Verify the exact file read by the Screenshot tab, even if that folder
+                // originally had a partial set and was not considered empty.
+                if (firstGameFolder is not null &&
+                    !string.Equals(_loadedScreenshotsPath, expectedTabAssetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    saveFailures.Add(
+                        $"The Screenshot tab is reading '{_loadedScreenshotsPath ?? "(no asset loaded)"}' instead of '{expectedTabAssetPath}'.");
+                }
+                else if (firstGameFolder is not null &&
+                    expectedScreenshotCounts.TryGetValue(firstGameFolder, out int expectedTabCount) &&
+                    screenshotsVisibleInTab != expectedTabCount)
+                {
+                    saveFailures.Add(
+                        $"The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s), but {expectedTabCount} were expected from {Path.GetFileName(firstGameFolder)}.");
+                }
+
+                tabReadStatus = _loadedScreenshotsPath is null
+                    ? " The Screenshot tab could not reopen an asset."
+                    : $" The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s) from {Path.GetFileName(Path.GetDirectoryName(_loadedScreenshotsPath))}.";
+            }
             var sourceNotes = new List<string>();
             if (primaryGalleryCount is int galleryCount && galleryCount < 20)
                 sourceNotes.Add($"x360db currently lists {galleryCount} Xbox Marketplace gallery screenshot(s)");
@@ -1343,27 +1536,47 @@ public sealed partial class MainForm
                 : savedSummary + $" Verified {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
                     (existingScreenshotFolders > 0 ? $" Kept complete screenshot sets in {existingScreenshotFolders} other folder(s)." : "") +
                     " " + string.Join("; ", saveFailures.Take(3)) + sourceNote + tabReadStatus;
+
+            ReportBatchProgress(
+                saveFailures.Count == 0 && savedFolders == foldersNeedingScreenshots.Count ? "Complete" : "Failed",
+                100,
+                images.Count,
+                images.Count,
+                _onlineStatusLabel.Text,
+                terminal: true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _onlineStatusLabel.Text = $"Screenshot retrieval for {titleId} was cancelled.";
+            ReportBatchProgress("Cancelled", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             _onlineStatusLabel.Text =
                 "IGDB authentication failed. Check the Twitch Client ID and Client Secret in Settings, then retry screenshots.";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
         catch (HttpRequestException ex)
         {
             _onlineStatusLabel.Text = $"A screenshot provider could not be reached: {ex.Message}";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
         catch (TaskCanceledException ex)
         {
             _onlineStatusLabel.Text = $"Screenshot retrieval timed out: {ex.Message}";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
         catch (Exception ex)
         {
             _onlineStatusLabel.Text = FileOperationError.Format(ex, "fetch and save screenshots");
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
         finally
         {
-            if (!IsDisposed && !Disposing)
+            if (reportProgress is not null && !batchProgressFinished)
+                ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
+
+            if (!batchMode && !IsDisposed && !Disposing)
                 _getScreenshotsButton.Enabled = true;
         }
     }

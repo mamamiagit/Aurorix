@@ -19,6 +19,7 @@ public sealed partial class MainForm : Form
     private readonly Button _detectGameDataButton = new();
     private readonly Button _checkMissingArtworkButton = new();
     private readonly Button _batchDownloadButton = new();
+    private readonly Button _batchDownloadScreenshotsButton = new();
     private readonly Label _toolsStatusLabel = new();
     private readonly Label _metadataStatusLabel = new();
     private readonly Button _batchMetadataButton = new();
@@ -204,6 +205,8 @@ public sealed partial class MainForm : Form
         AddButton("ToolbarScanGames", "Scan GameData for games", AurorixIcon.Search, async (_, _) => await ScanGamesAsync());
         AddButton("ToolbarCheckArtwork", "Check missing artwork", AurorixIcon.Warning, async (_, _) => await CheckMissingArtworkAsync());
         AddButton("ToolbarBatchDownload", "Batch download all artwork", AurorixIcon.Download, async (_, _) => await BatchDownloadAllArtworkAsync());
+        AddButton("ToolbarBatchScreenshots", "Batch download screenshots for all games", AurorixIcon.Screenshot,
+            async (_, _) => await BatchDownloadAllScreenshotsAsync());
         toolbar.Items.Add(new ToolStripSeparator());
         AddButton("ToolbarLoadCover", "Load cover asset", AurorixIcon.CoverArt, (_, _) => LoadCoverAsset());
         AddButton("ToolbarLoadBackground", "Load background asset", AurorixIcon.Preview, (_, _) => LoadBackgroundAsset());
