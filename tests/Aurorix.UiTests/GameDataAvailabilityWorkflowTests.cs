@@ -67,9 +67,9 @@ public sealed class GameDataAvailabilityWorkflowTests
             pathInput!.Patterns.Value.Pattern.SetValue(gameData);
             scanButton!.Click();
             Assert.True(WaitUntil(
-                () => status!.Name.Contains("1 game(s) loaded", StringComparison.Ordinal),
+                () => GetVisibleText(window).Contains("1 game(s) loaded", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(15)),
-                $"The valid fixture GameData folder was not scanned. Status: {status!.Name}");
+                $"The valid fixture GameData folder was not scanned. Visible text: {GetVisibleText(window)}");
 
             // Simulate a removable USB drive being disconnected after the initial scan.
             Directory.Delete(Path.Combine(gameData, "12345678_ABCDEF12"), recursive: true);
@@ -77,9 +77,9 @@ public sealed class GameDataAvailabilityWorkflowTests
 
             scanButton.Click();
             Assert.True(WaitUntil(
-                () => status!.Name.Contains("GameData folder not found", StringComparison.Ordinal),
+                () => GetVisibleText(window).Contains("GameData folder not found", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(15)),
-                $"A disconnected GameData path was not reported. Status: {status!.Name}");
+                $"A disconnected GameData path was not reported. Visible text: {GetVisibleText(window)}");
         }
         finally
         {
@@ -99,6 +99,15 @@ public sealed class GameDataAvailabilityWorkflowTests
             catch (UnauthorizedAccessException) { }
         }
     }
+
+    private static string GetVisibleText(FlaUI.Core.AutomationElements.AutomationElement window) =>
+        string.Join(" | ", window.FindAllDescendants()
+            .Select(element =>
+            {
+                try { return element.Name; }
+                catch { return string.Empty; }
+            })
+            .Where(name => !string.IsNullOrWhiteSpace(name)));
 
     private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
     {
