@@ -1069,7 +1069,8 @@ public sealed partial class MainForm
                     await downloadThrottle.WaitAsync();
                     try
                     {
-                        byte[]? bytes = await _x360Db.DownloadGalleryImageAsync(imageUrl);
+                        // Run the client's synchronous image validation on a worker thread too.
+                        byte[]? bytes = await Task.Run(() => _x360Db.DownloadGalleryImageAsync(imageUrl));
                         return (Bytes: bytes, Failed: false);
                     }
                     catch (Exception)
@@ -1096,7 +1097,8 @@ public sealed partial class MainForm
             {
                 source = "MobCat Original Xbox screenshot archive";
                 _onlineStatusLabel.Text = $"Downloading Original Xbox screenshots for {match.DisplayName} from MobCat...";
-                var batch = await _originalXboxArtwork.DownloadScreenshotsAsync(match.ProviderTitleId ?? titleId, 20);
+                var batch = await Task.Run(
+                    () => _originalXboxArtwork.DownloadScreenshotsAsync(match.ProviderTitleId ?? titleId, 20));
                 images.AddRange(batch.Images);
                 invalidImages += batch.InvalidImages + batch.FailedRequests;
             }
