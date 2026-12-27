@@ -93,6 +93,24 @@ public sealed partial class MainForm
         return -1;
     }
 
+    private static int AppendScreenshotImages(
+        AssetFile asset,
+        IReadOnlyList<byte[]> images,
+        bool useCompression)
+    {
+        asset.CompactScreenshots();
+        int existingCount = CountScreenshotSlots(asset);
+        int addedCount = Math.Min(images.Count, 20 - existingCount);
+
+        for (int index = 0; index < addedCount; index++)
+        {
+            using var bitmap = ImageIO.LoadBitmap(images[index]);
+            asset.ReplaceImage(ScreenshotTypeForIndex(existingCount + index), bitmap, useCompression);
+        }
+
+        return existingCount + addedCount;
+    }
+
     private void LoadScreenshotsAsset(bool createIfMissing = true)
     {
         _loadedScreenshotsFile = null;

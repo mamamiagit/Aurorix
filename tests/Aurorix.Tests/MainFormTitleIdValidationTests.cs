@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.IO;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
@@ -109,6 +110,41 @@ public sealed class MainFormTitleIdValidationTests
 
         int index = Assert.IsType<int>(method!.Invoke(null, new object[] { asset }));
         Assert.Equal(7, index);
+    }
+
+    [Fact]
+    public void AppendScreenshotImages_PreservesExistingScreenshotAndAppendsNewImage()
+    {
+        var asset = AssetFile.CreateNew();
+        using var existing = new Bitmap(16, 16);
+        using (Graphics graphics = Graphics.FromImage(existing))
+            graphics.Clear(Color.Crimson);
+        asset.ReplaceImage((AssetType)(1u << 12), existing, useCompression: false);
+
+        byte[] png;
+        using (var downloaded = new Bitmap(16, 16))
+        using (var stream = new MemoryStream())
+        {
+            using (Graphics graphics = Graphics.FromImage(downloaded))
+                graphics.Clear(Color.CornflowerBlue);
+            downloaded.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+            png = stream.ToArray();
+        }
+
+        var method = typeof(MainForm).GetMethod(
+            "AppendScreenshotImages",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        int count = Assert.IsType<int>(method!.Invoke(null, new object[] { asset, new[] { png }, false }));
+        Assert.Equal(2, count);
+
+        using var first = asset.GetImage((AssetType)(1u << 5));
+        using var second = asset.GetImage((AssetType)(1u << 6));
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.Equal(Color.Crimson.ToArgb(), first!.GetPixel(8, 8).ToArgb());
+        Assert.Equal(Color.CornflowerBlue.ToArgb(), second!.GetPixel(8, 8).ToArgb());
     }
 
     [Fact]

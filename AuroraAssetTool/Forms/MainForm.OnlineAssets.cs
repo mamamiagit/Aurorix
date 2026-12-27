@@ -1147,49 +1147,58 @@ public sealed partial class MainForm
                 return;
             }
 
-            var fingerprints = foldersNeedingScreenshots.ToDictionary(
-                folder => Path.Combine(folder, $"SS{titleId}.asset"),
-                path => FileFingerprint.Compute(path),
-                StringComparer.OrdinalIgnoreCase);
             int savedFolders = 0;
             var saveFailures = new List<string>();
             foreach (string folder in foldersNeedingScreenshots)
             {
                 string path = Path.Combine(folder, $"SS{titleId}.asset");
-                try
+                bool folderSaved = false;
+
+                // Read and merge the latest asset instead of comparing it with a fingerprint
+                // captured after the network request. This preserves screenshots added while
+                // the provider was downloading and avoids rejecting a valid merge as stale.
+                for (int attempt = 1; attempt <= 3 && !folderSaved; attempt++)
                 {
-                    if (!string.Equals(fingerprints[path], FileFingerprint.Compute(path), StringComparison.Ordinal))
-                        throw new IOException("The screenshot asset changed during the download.");
-
-                    var asset = AssetFile.LoadOrCreatePreservingExisting(path);
-                    asset.CompactScreenshots();
-                    int existingCount = CountScreenshotSlots(asset);
-                    int addedCount = Math.Min(images.Count, 20 - existingCount);
-
-                    for (int i = 0; i < addedCount; i++)
+                    try
                     {
-                        using var bitmap = ImageIO.LoadBitmap(images[i]);
-                        asset.ReplaceImage(ScreenshotTypeForIndex(existingCount + i), bitmap, _useCompression);
+                        string? fingerprintBeforeMerge = FileFingerprint.Compute(path);
+                        var asset = AssetFile.LoadOrCreatePreservingExisting(path);
+                        int expectedCount = AppendScreenshotImages(asset, images, _useCompression);
+
+                        // If another process changed the file while it was being read/merged,
+                        // discard this in-memory copy and retry from the new on-disk contents.
+                        string? fingerprintBeforeSave = FileFingerprint.Compute(path);
+                        if (!string.Equals(fingerprintBeforeMerge, fingerprintBeforeSave, StringComparison.Ordinal))
+                        {
+                            if (attempt < 3)
+                                continue;
+
+                            throw new IOException(
+                                "The screenshot asset kept changing while Aurorix prepared the update. " +
+                                "No screenshots were written to this folder. Retry after the other write finishes.");
+                        }
+
+                        asset.Save(path);
+
+                        // Reopen the destination and decode every populated screenshot slot,
+                        // including screenshots that existed before this fetch.
+                        var persisted = AssetFile.Load(path);
+                        if (persisted.HadDamage)
+                            throw new InvalidDataException("The saved screenshot asset was reported as damaged when reopened.");
+
+                        int reopenedCount = CountScreenshotSlots(persisted);
+                        if (reopenedCount != expectedCount)
+                            throw new InvalidDataException($"Expected {expectedCount} valid screenshot(s) after saving, but reopened {reopenedCount}.");
+
+                        expectedScreenshotCounts[folder] = expectedCount;
+                        savedFolders++;
+                        folderSaved = true;
                     }
-                    int expectedCount = existingCount + addedCount;
-                    asset.Save(path);
-
-                    // Reopen the destination and decode every populated slot, including
-                    // screenshots that were already present before this fetch.
-                    var persisted = AssetFile.Load(path);
-                    if (persisted.HadDamage)
-                        throw new InvalidDataException("The saved screenshot asset was reported as damaged when reopened.");
-
-                    int reopenedCount = CountScreenshotSlots(persisted);
-                    if (reopenedCount != expectedCount)
-                        throw new InvalidDataException($"Expected {expectedCount} valid screenshot(s) after saving, but reopened {reopenedCount}.");
-
-                    expectedScreenshotCounts[folder] = expectedCount;
-                    savedFolders++;
-                }
-                catch (Exception ex)
-                {
-                    saveFailures.Add($"{Path.GetFileName(folder)} ({ex.Message})");
+                    catch (Exception ex)
+                    {
+                        saveFailures.Add($"{Path.GetFileName(folder)} ({ex.Message})");
+                        break;
+                    }
                 }
             }
 
