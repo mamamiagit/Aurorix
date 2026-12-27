@@ -1231,7 +1231,9 @@ public sealed partial class MainForm
                 _onlineStatusLabel.Text = $"Downloading Original Xbox screenshots for {match.DisplayName} from MobCat...";
                 ReportBatchProgress("Downloading screenshots", 8, detail: "Downloading the Original Xbox screenshot archive...");
                 var batch = await Task.Run(
-                    () => _originalXboxArtwork.DownloadScreenshotsAsync(match.ProviderTitleId ?? titleId, 20));
+                    () => _originalXboxArtwork.DownloadScreenshotsAsync(
+                        match.ProviderTitleId ?? titleId, 20, cancellationToken),
+                    cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 images.AddRange(batch.Images);
                 invalidImages += batch.InvalidImages + batch.FailedRequests;
