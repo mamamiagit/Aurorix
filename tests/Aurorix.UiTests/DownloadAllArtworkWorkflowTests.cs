@@ -81,11 +81,10 @@ public sealed class DownloadAllArtworkWorkflowTests
                 var downloadButton = GetPrivateField<Button>(form, "_downloadAllArtworkButton");
                 var status = GetPrivateField<Label>(form, "_onlineStatusLabel");
 
-                pathInput.Text = gameData;
-                titleIdInput.Text = "12345678";
-
                 form.Shown += async (_, _) =>
                 {
+                    pathInput.Text = gameData;
+                    titleIdInput.Text = "12345678";
                     downloadButton.PerformClick();
                     bool completed = await WaitUntilAsync(
                         () => status.Text.Contains("Download All Artwork finished", StringComparison.Ordinal),
