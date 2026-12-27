@@ -16,7 +16,7 @@ The latest release-hardening candidate is commit `41b1749e4e289d1c56e9a0da0e64f4
 - Build run [52155380144](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144): completed successfully, including the build, standalone publish, Windows UI automation, and live integration jobs.
 - Windows x64 build: 0 warnings and 0 errors.
 - Unit tests: 246 passed, 0 failed, 0 skipped.
-- Published-executable Windows UI automation: 27 passed, 0 failed, 0 skipped. Tests ran at 1920 × 1080 against the self-contained executable staged in a directory containing spaces. A full UI test recording was produced.
+- Windows UI automation suite: 27 passed, 0 failed, 0 skipped at 1920 × 1080. The suite includes published-executable workflows using the self-contained binary staged in a directory containing spaces, plus deterministic in-process WinForms tests for screenshot-provider orchestration and cancellation. A full UI test recording was produced.
 - NuGet vulnerability audit: 0 moderate/low and 0 high/critical advisory entries across the application, unit-test, UI-test, and integration-test projects.
 - Self-contained Windows x64 publish and artifact staging: passed. `Aurorix-win-x64.exe` is 58,592,161 bytes.
 - Candidate executable SHA-256: `82ed6463e7293c32430b019de6e921a080f2daea2ff0cc8235a0ab6a4a35532e`.
@@ -29,7 +29,7 @@ The latest release-hardening candidate is commit `41b1749e4e289d1c56e9a0da0e64f4
   - Original Xbox screenshot lookups passed for Halo, Fable, and Project Gotham with 0 invalid images and 0 failed requests. Halo's native LaunchBox banner (760 × 140) was verified. Missing background, screenshot, or exact-title banner entries were reported as unavailable rather than treated as successes.
 - The CI runner was hosted Windows 2025. This is not a Windows 10 or Windows 11 owner-desktop compatibility test.
 - The project version remains 0.9.5. The 1.0.0 release notes remain a draft. No GitHub release was published.
-- Stage 1 security/dependency/license review #227 is complete. Deterministic end-to-end coverage gaps #230 and screenshot-provider orchestration gaps #231 are now covered by the 27-test published-executable UI suite. Write-path failure-injection coverage is expanded under #232, but abrupt process interruption/recovery remains open.
+- Stage 1 security/dependency/license review #227 is complete. The new published-executable workflows in #230 and deterministic in-process screenshot-provider orchestration tests in #231 passed as part of the 27-test Windows UI suite. Write-path failure-injection coverage is expanded under #232, but abrupt process interruption/recovery and owner backup/edit/restore verification remain open.
 - The owner has already completed physical Xbox 360 verification and actual `content.db` testing. Windows 10/11 verification of the exact release executable remains open under #214. Final review of the draft UI PR remains open under #215, and #224 still requires the final audit against merged `main`.
 
 The previous candidate and historical provider results below remain useful as earlier evidence. The build, UI, security, live-provider results, and executable checksum above supersede earlier candidate values.
