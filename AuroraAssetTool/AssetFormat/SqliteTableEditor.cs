@@ -20,7 +20,13 @@ public sealed class SqliteTableEditor : IDisposable
     public SqliteTableEditor(string databasePath)
     {
         _databasePath = databasePath;
-        _connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadWriteCreate;Pooling=False;");
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+        };
+        _connection = new SqliteConnection(connectionString.ToString());
         _connection.Open();
     }
 
