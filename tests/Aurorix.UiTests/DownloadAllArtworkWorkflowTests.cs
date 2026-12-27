@@ -109,8 +109,8 @@ public sealed class DownloadAllArtworkWorkflowTests
 
                 string sharedAssetPath = Path.Combine(gameFolder, "GL12345678.asset");
                 string backgroundAssetPath = Path.Combine(gameFolder, "BK12345678.asset");
-                Assert.True(File.Exists(sharedAssetPath), "The successful icon should create the shared GL asset.");
-                Assert.True(File.Exists(backgroundAssetPath), "The successful background should create the BK asset.");
+                Assert.True(File.Exists(sharedAssetPath), $"The successful icon should create the shared GL asset. Status: {status.Text}");
+                Assert.True(File.Exists(backgroundAssetPath), $"The successful background should create the BK asset. Status: {status.Text}");
 
                 var sharedAsset = AssetFile.LoadOrCreatePreservingExisting(sharedAssetPath);
                 using (var icon = sharedAsset.GetImage(AssetType.Icon))
