@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, upstream-desktop-upgrades, feature/original-xbox-metadata, rust-rewrite]
+    branches: [main, upstream-desktop-upgrades, feature/original-xbox-metadata, rust-rewrite, "ui/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
