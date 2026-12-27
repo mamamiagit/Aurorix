@@ -193,23 +193,18 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
             requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
 
-            var progressWindow = WaitForElement(
-                desktop,
-                // WinForms exposes the form's window title as the UIA Window Name.
-                // AccessibleName is not consistently surfaced for top-level Form windows.
-                cf => cf.ByName("Batch Screenshot Download").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(progressWindow);
-
+            // The progress form is modal and owned by the main window. Its native
+            // top-level UIA name varies across Windows builds, so locate its uniquely
+            // identified controls from the desktop instead of depending on the window title.
             var cancelButton = WaitForElement(
-                progressWindow!,
-                cf => cf.ByAutomationId("BatchCancelOrClose"),
-                TimeSpan.FromSeconds(5));
+                desktop,
+                cf => cf.ByAutomationId("BatchCancelOrClose").And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(20));
             Assert.NotNull(cancelButton);
             cancelButton!.Click();
 
             var summary = WaitForElement(
-                progressWindow!,
+                desktop,
                 cf => cf.ByAutomationId("BatchSummary"),
                 TimeSpan.FromSeconds(20));
             Assert.NotNull(summary);
@@ -221,8 +216,10 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             Assert.Contains("cancelled", summaryText, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("1 not started", summaryText, StringComparison.OrdinalIgnoreCase);
 
-            var closeButton = progressWindow!.FindFirstDescendant(cf =>
-                cf.ByAutomationId("BatchCancelOrClose"));
+            var closeButton = WaitForElement(
+                desktop,
+                cf => cf.ByAutomationId("BatchCancelOrClose").And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(5));
             Assert.NotNull(closeButton);
             closeButton!.Click();
 
