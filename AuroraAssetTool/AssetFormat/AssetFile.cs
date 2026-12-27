@@ -564,12 +564,22 @@ public sealed class AssetFile
     /// only once that is completely written does it replace the real file. If the drive is
     /// pulled mid-save, the original file is left as it was instead of half-overwritten.
     /// </summary>
-    public void Save(string path)
+    public void Save(string path) => Save(path, WriteTo);
+
+    /// <summary>
+    /// Writes through a temporary file and promotes it only after the write callback returns.
+    /// The callback overload is internal so tests can deterministically simulate interrupted
+    /// writes without relying on filesystem timing or disk exhaustion.
+    /// </summary>
+    internal void Save(string path, Action<string> writeTemporaryFile)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(writeTemporaryFile);
+
         string tempPath = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            WriteTo(tempPath);
+            writeTemporaryFile(tempPath);
             File.Move(tempPath, path, overwrite: true);
         }
         catch
