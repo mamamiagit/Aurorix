@@ -82,7 +82,8 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             }
 
             if (cancellationStage == "primary-image" &&
-                request.RequestUri.Host.Equals("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase))
+                (request.RequestUri.Host.Equals("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase) ||
+                 request.RequestUri.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase)))
             {
                 requestStarted.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
