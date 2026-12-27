@@ -48,11 +48,12 @@ public sealed partial class MainForm
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 5,
             Padding = new Padding(10),
             Margin = Padding.Empty,
         };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // source actions
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // screenshot batch action
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // cover viewer
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // slideshow controls
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // status
@@ -110,6 +111,27 @@ public sealed partial class MainForm
 
         layout.Controls.Add(sourceRow, 0, 0);
 
+        var screenshotActionsRow = new FlowLayoutPanel
+        {
+            Name = "OnlineScreenshotActions",
+            AutoSize = true,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty,
+        };
+        screenshotActionsRow.Controls.Add(Heading("Screenshots"));
+
+        _batchDownloadScreenshotsButton.Name = "BatchDownloadAllScreenshots";
+        _batchDownloadScreenshotsButton.Text = "Batch Download All Games";
+        _batchDownloadScreenshotsButton.AutoSize = true;
+        SetCompactButtonIcon(_batchDownloadScreenshotsButton, AurorixIcon.Screenshot);
+        _batchDownloadScreenshotsButton.Click += async (_, _) => await BatchDownloadAllScreenshotsAsync();
+        tips.SetToolTip(_batchDownloadScreenshotsButton,
+            "Download and save screenshots for every valid game in the selected GameData folder. Existing screenshots are kept and duplicates are skipped.");
+        screenshotActionsRow.Controls.Add(_batchDownloadScreenshotsButton);
+        layout.Controls.Add(screenshotActionsRow, 0, 1);
+
         var slideArea = new ThemedBorderPanel { Name = "CoverSlideArea", Dock = DockStyle.Fill };
         _slidePreview.Name = "CoverPreview";
         _slidePreview.SizeMode = PictureBoxSizeMode.Zoom;
@@ -126,7 +148,7 @@ public sealed partial class MainForm
         _coverSidebar.Padding = new Padding(4);
         _coverSidebar.BackColor = Color.Gainsboro;
         slideArea.Controls.Add(_coverSidebar);
-        layout.Controls.Add(slideArea, 0, 1);
+        layout.Controls.Add(slideArea, 0, 2);
 
         var navRow = new TableLayoutPanel
         {
@@ -202,14 +224,14 @@ public sealed partial class MainForm
         coverActionPanel.Controls.Add(_useThisCoverButton);
         navRow.Controls.Add(coverActionPanel, 2, 0);
 
-        layout.Controls.Add(navRow, 0, 2);
+        layout.Controls.Add(navRow, 0, 3);
 
         _onlineStatusLabel.Name = "OnlineAssetsStatus";
         _onlineStatusLabel.AutoSize = true;
         _onlineStatusLabel.MaximumSize = new Size(860, 0);
         _onlineStatusLabel.Margin = new Padding(0, 2, 0, 0);
         _onlineStatusLabel.Text = "Select a game to search.";
-        layout.Controls.Add(_onlineStatusLabel, 0, 3);
+        layout.Controls.Add(_onlineStatusLabel, 0, 4);
 
         page.Controls.Add(layout);
         return page;
