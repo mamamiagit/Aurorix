@@ -314,11 +314,23 @@ public static class ContentDbUpdater
         return ApplyPreviewBatch(databasePath, previewChanges);
     }
 
-    /// <summary>Applies the exact per-game preview shown to the user for a batch update.</summary>
+    /// <summary>
+    /// Applies the exact per-game preview shown to the user for a batch update.
+    /// This operation is synchronous and does not expose a mid-transaction cancellation point.
+    /// Callers should check cancellation before starting. Once the transaction begins, SQLite
+    /// either commits the complete batch or rolls it back if the process exits before commit.
+    /// </summary>
     public static int ApplyPreviewBatch(
         string databasePath,
         IReadOnlyCollection<ContentDbBatchChange> previewChanges,
-        bool createBackup = true)
+        bool createBackup = true) =>
+        ApplyPreviewBatch(databasePath, previewChanges, createBackup, beforeCommit: null);
+
+    internal static int ApplyPreviewBatch(
+        string databasePath,
+        IReadOnlyCollection<ContentDbBatchChange> previewChanges,
+        bool createBackup,
+        Action? beforeCommit)
     {
         var fieldChanges = previewChanges.SelectMany(item => item.Changes).ToList();
         if (fieldChanges.Count == 0)
@@ -332,6 +344,7 @@ public static class ContentDbUpdater
         using var transaction = connection.BeginTransaction();
 
         int updatedRows = ApplyPreviewChanges(connection, transaction, fieldChanges);
+        beforeCommit?.Invoke();
         transaction.Commit();
         return updatedRows;
     }
