@@ -133,7 +133,7 @@ public sealed class MainFormTitleIdValidationTests
     }
 
     [Fact]
-    public void BatchScreenshotActions_AreAvailableInToolbarAndScreenshotsTab()
+    public void BatchScreenshotAction_IsAvailableInOnlineAssetsTabOnly()
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -146,13 +146,12 @@ public sealed class MainFormTitleIdValidationTests
                     .GetValue(form)!;
                 var screenshotTab = tabs.TabPages.Cast<TabPage>()
                     .Single(page => page.Text == "Screenshots");
-                Assert.NotEmpty(screenshotTab.Controls.Find("BatchDownloadAllScreenshots", true));
+                Assert.Empty(screenshotTab.Controls.Find("BatchDownloadAllScreenshots", true));
 
-                var toolbar = (ToolStrip)typeof(MainForm)
-                    .GetField("_mainToolbar", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .GetValue(form)!;
-                Assert.Contains(toolbar.Items.Cast<ToolStripItem>(),
-                    item => item.Name == "ToolbarBatchScreenshots");
+                var onlineTab = tabs.TabPages.Cast<TabPage>()
+                    .Single(page => page.Text == "Online Assets");
+                Assert.NotEmpty(onlineTab.Controls.Find("BatchDownloadAllScreenshots", true));
+
             }
             catch (Exception ex)
             {
