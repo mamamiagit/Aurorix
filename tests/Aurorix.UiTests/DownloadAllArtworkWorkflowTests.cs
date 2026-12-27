@@ -4,6 +4,8 @@ using System.Drawing.Imaging;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Windows.Forms;
+using AuroraAssetTool;
 using AuroraAssetTool.AssetFormat;
 using AuroraAssetTool.Forms;
 using Xunit;
