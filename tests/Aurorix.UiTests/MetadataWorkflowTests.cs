@@ -225,7 +225,8 @@ public sealed class MetadataWorkflowTests
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = $"SELECT {column} FROM ContentItems WHERE TitleId = 305419896";
-        return command.ExecuteScalar() is DBNull ? null : Convert.ToString(command.ExecuteScalar());
+        object? value = command.ExecuteScalar();
+        return value is null or DBNull ? null : Convert.ToString(value);
     }
 
     private static string SafeName(FlaUI.Core.AutomationElements.AutomationElement element)
