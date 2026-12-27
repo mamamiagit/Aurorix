@@ -411,7 +411,8 @@ public sealed class GameTitleDatabase : IDisposable
 
     public void Dispose()
     {
-        _refreshGate.Dispose();
+        // Do not dispose the semaphore while an in-flight refresh may still release it.
+        // The form owns the HTTP client and closes it here to cancel outstanding requests.
         if (_ownsHttpClient)
             _http.Dispose();
     }
