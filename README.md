@@ -154,13 +154,23 @@ Close other applications that may be using `content.db`, confirm the USB drive i
 
 ## Testing
 
-Automated tests are in `tests/Aurorix.Tests`. Run them with:
+The repository has separate unit, Windows UI automation, and live integration test projects.
+
+Run the unit tests with:
 
 ```powershell
 dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 ```
 
-The xUnit tests cover asset/database behavior and metadata update logic. The integration smoke-test project also builds in GitHub Actions. You can run it manually with `dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj`. It contacts live Original Xbox metadata sources, so it requires internet access.
+Run the Windows UI automation suite on Windows with:
+
+```powershell
+dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release
+```
+
+The UI suite launches the published Windows executable with isolated fixture data and local provider fixtures. It covers startup/navigation, artwork workflows, metadata preview and selected-field batch updates, screenshot provider fallback and partial failures, database edit/save/discard navigation, and recovery when the selected GameData path becomes unavailable. GitHub Actions publishes the self-contained executable first and runs the UI tests against that exact output. The hosted UI runner is configured for 1920 × 1080. This automated environment does not replace owner verification on Windows 10 and Windows 11 at the intended display resolutions and scaling settings.
+
+The integration smoke-test project also builds in GitHub Actions. You can run it manually with `dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj`. It contacts live Original Xbox metadata and artwork sources, so it requires internet access. Live-provider results are time-specific and are reported separately from deterministic tests.
 
 ## Project documentation
 
