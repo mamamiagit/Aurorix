@@ -44,8 +44,9 @@ public sealed class IgdbClient : IDisposable
 
     public bool HasCredentials => !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_clientSecret);
 
-    private async Task<string> GetAccessTokenAsync()
+    private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Tokens last ~60 days per IGDB's docs; cache in memory and only re-fetch once actually
         // expired (with a minute of slack) rather than on every call.
         if (_accessToken != null && DateTime.UtcNow < _tokenExpiresAtUtc)
@@ -57,7 +58,8 @@ public sealed class IgdbClient : IDisposable
             new KeyValuePair<string, string>("client_secret", _clientSecret),
             new KeyValuePair<string, string>("grant_type", "client_credentials"),
         });
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var request = new HttpRequestMessage(HttpMethod.Post, TwitchTokenUrl) { Content = tokenContent };
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
@@ -73,9 +75,10 @@ public sealed class IgdbClient : IDisposable
         return _accessToken;
     }
 
-    private async Task<JsonDocument> QueryAsync(string endpoint, string apicalypseBody)
+    private async Task<JsonDocument> QueryAsync(string endpoint, string apicalypseBody, CancellationToken cancellationToken)
     {
-        string token = await GetAccessTokenAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        string token = await GetAccessTokenAsync(cancellationToken);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{IgdbBaseUrl}/{endpoint}")
         {
@@ -100,8 +103,10 @@ public sealed class IgdbClient : IDisposable
         string gameName,
         int maxResults = 10,
         int platformId = Xbox360PlatformId,
-        IReadOnlyCollection<string>? candidateNames = null)
+        IReadOnlyCollection<string>? candidateNames = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(gameName))
             throw new ArgumentException("A game name is required.", nameof(gameName));
         if (maxResults is <= 0 or > 500)
@@ -141,7 +146,7 @@ public sealed class IgdbClient : IDisposable
                           "fields name, alternative_names.name, platforms.id, screenshots.image_id, screenshots.url, screenshots.width, screenshots.height; " +
                           $"where platforms = ({platformId}); limit {maxResults};";
 
-            using var doc = await QueryAsync("games", body);
+            using var doc = await QueryAsync("games", body, cancellationToken);
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("IGDB screenshot search returned a non-array response.");
 
