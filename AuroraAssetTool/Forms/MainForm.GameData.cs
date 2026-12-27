@@ -1,6 +1,7 @@
 using System.Data;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
 using System.Windows.Forms;
 using AuroraAssetTool.AssetFormat;
@@ -965,6 +966,32 @@ public sealed partial class MainForm
         }
     }
 
+    private static Dictionary<string, string> GetUiTestGameNameOverrides()
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!AppSettings.IsUiTestMode)
+            return names;
+
+        string? json = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_GAME_NAMES");
+        if (string.IsNullOrWhiteSpace(json))
+            return names;
+
+        Dictionary<string, string>? configured =
+            JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+        if (configured is null)
+            return names;
+
+        foreach ((string titleId, string displayName) in configured)
+        {
+            string normalizedId = titleId.Trim().ToUpperInvariant();
+            string normalizedName = displayName?.Trim() ?? string.Empty;
+            if (IsHex8(normalizedId) && !string.IsNullOrWhiteSpace(normalizedName))
+                names[normalizedId] = normalizedName;
+        }
+
+        return names;
+    }
+
     internal static List<string> GetGameTitleIds(string gameData)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gameData);
@@ -1028,8 +1055,11 @@ public sealed partial class MainForm
 
                 // Directory enumeration can be slow on USB drives or large libraries, so keep it
                 // off the UI thread. Game discovery remains local and does not require a connection.
+                Dictionary<string, string> uiTestNames = GetUiTestGameNameOverrides();
                 var entries = await Task.Run(() => GetGameTitleIds(gameData)
-                    .Select(titleId => new GameEntry(titleId, $"Unknown Title ({titleId})"))
+                    .Select(titleId => uiTestNames.TryGetValue(titleId, out string? displayName)
+                        ? new GameEntry(titleId, $"{displayName} ({titleId})")
+                        : new GameEntry(titleId, $"Unknown Title ({titleId})"))
                     .ToList());
 
                 if (IsDisposed || Disposing || !IsHandleCreated)
