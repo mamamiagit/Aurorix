@@ -28,7 +28,7 @@ public sealed class X360DbClientTests
                     {
                         Content = new StringContent("{\"artwork\":{\"boxart\":\"http://download.xbox.com/content/images/test/boxartlg.jpg\"}}")
                     };
-                if (uri.Host == "download.xbox.com")
+                if (uri.Host == "download-ssl.xbox.com")
                 {
                     marketplaceRequest = uri;
                     return ImageResponse(CreatePng(), "image/png");
@@ -46,7 +46,7 @@ public sealed class X360DbClientTests
         }
         Assert.NotNull(marketplaceRequest);
         Assert.Equal(Uri.UriSchemeHttps, marketplaceRequest!.Scheme);
-        Assert.Equal("download.xbox.com", marketplaceRequest.Host);
+        Assert.Equal("download-ssl.xbox.com", marketplaceRequest.Host);
         Assert.True(marketplaceRequest.IsDefaultPort);
     }
 
@@ -139,7 +139,7 @@ public sealed class X360DbClientTests
                     {
                         Content = new StringContent("""{"artwork":{"boxart":"https://download.xbox.com/content/images/test/boxartlg.jpg"}}""")
                     };
-                if (uri.Host == "download.xbox.com")
+                if (uri.Host == "download-ssl.xbox.com")
                 {
                     marketplaceRequests++;
                     var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
@@ -210,7 +210,7 @@ public sealed class X360DbClientTests
             "http://download.xbox.com/content/images/66acd000-77fe-1000-9115-d802545408a7/1033/screenlg1.jpg");
 
         Assert.NotNull(bytes);
-        Assert.Equal("download.xbox.com", requestedUri!.Host);
+        Assert.Equal("download-ssl.xbox.com", requestedUri!.Host);
         Assert.Equal(Uri.UriSchemeHttps, requestedUri.Scheme);
         using var decoded = ImageIO.LoadBitmap(bytes!);
         Assert.Equal(4, decoded.Width);

@@ -52,7 +52,9 @@ if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
             int verified = 0;
             foreach (string url in gallery.Take(3))
             {
-                byte[] imageBytes = await x360.DownloadGalleryImageAsync(url);
+                byte[]? imageBytes = await x360.DownloadGalleryImageAsync(url);
+                if (imageBytes is null)
+                    throw new InvalidOperationException($"Marketplace screenshot was not found for {game.Name} ({game.Id}): {url}");
                 using var image = ImageIO.LoadBitmap(imageBytes);
                 Require(image.Width > 0 && image.Height > 0,
                     $"x360db gallery screenshot did not decode for {game.Name} ({game.Id}).");

@@ -883,12 +883,13 @@ public sealed partial class MainForm
 
             var results = new List<ArtworkSlotResult>();
             AssetType[] slots = { AssetType.Icon, AssetType.Banner, AssetType.Background };
+            bool cancelledForGameChange = false;
             _downloadAllArtworkButton.Text = "Downloading artwork...";
             for (int index = 0; index < slots.Length; index++)
             {
                 if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    _onlineStatusLabel.Text = "The selected Title ID changed. Remaining artwork downloads were cancelled.";
+                    cancelledForGameChange = true;
                     break;
                 }
 
@@ -923,9 +924,19 @@ public sealed partial class MainForm
             var failures = results.Where(result => !result.Succeeded)
                 .Select(result => $"{result.Label}: {result.Error ?? "No valid image was saved."}")
                 .ToArray();
-            _onlineStatusLabel.Text = failures.Length == 0
-                ? summary
-                : summary + " " + string.Join(" | ", failures);
+            if (cancelledForGameChange)
+            {
+                _onlineStatusLabel.Text =
+                    $"Download All Artwork was cancelled because the selected Title ID changed. " +
+                    $"{savedSlots} artwork type(s) downloaded, {skippedSlots} were already valid, and {failedSlots} were unavailable or failed. " +
+                    "Completed downloads were kept.";
+            }
+            else
+            {
+                _onlineStatusLabel.Text = failures.Length == 0
+                    ? summary
+                    : summary + " " + string.Join(" | ", failures);
+            }
         }
         catch (Exception ex)
         {

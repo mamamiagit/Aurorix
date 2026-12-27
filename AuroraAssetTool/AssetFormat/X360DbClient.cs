@@ -35,6 +35,8 @@ public sealed class X360DbClient : IDisposable
 {
     private const string ProductionPrimaryBase = "https://xenia-manager.github.io/x360db";
     private const string ProductionFallbackBase = "https://raw.githubusercontent.com/xenia-manager/x360db/main";
+    private const string MarketplaceLegacyHost = "download.xbox.com";
+    private const string MarketplaceTlsHost = "download-ssl.xbox.com";
 
     private readonly string _primaryBase;
     private readonly string _fallbackBase;
@@ -135,30 +137,26 @@ public sealed class X360DbClient : IDisposable
         if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? parsed))
             return false;
 
-        if (!string.Equals(parsed.Host, "download.xbox.com", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        if (parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
-        {
-            // Upgrade only the ordinary HTTP endpoint. Do not silently normalize
-            // metadata-supplied credentials or custom ports into a trusted request.
-            if (parsed.Port != 80 || !string.IsNullOrEmpty(parsed.UserInfo))
-                return false;
-
-            var builder = new UriBuilder(parsed)
-            {
-                Scheme = Uri.UriSchemeHttps,
-                Port = -1,
-            };
-            parsed = builder.Uri;
-        }
-
-        if (!parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !parsed.IsDefaultPort ||
+        bool trustedHost =
+            string.Equals(parsed.Host, MarketplaceLegacyHost, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(parsed.Host, MarketplaceTlsHost, StringComparison.OrdinalIgnoreCase);
+        bool trustedScheme =
+            parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+            parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        if (!trustedHost || !trustedScheme || !parsed.IsDefaultPort ||
             !string.IsNullOrEmpty(parsed.UserInfo))
             return false;
 
-        safeUri = parsed;
+        // The legacy download.xbox.com endpoint currently fails TLS hostname validation
+        // on some clients. Its HTTPS alias serves the same Marketplace image paths.
+        // Normalize both provider hostnames to HTTPS on the alias. Certificate validation
+        // stays enabled, and arbitrary hosts, credentials, and custom ports remain blocked.
+        safeUri = new UriBuilder(parsed)
+        {
+            Scheme = Uri.UriSchemeHttps,
+            Host = MarketplaceTlsHost,
+            Port = -1,
+        }.Uri;
         return true;
     }
 
@@ -259,11 +257,16 @@ public sealed class X360DbClient : IDisposable
                 Uri next = response.Headers.Location.IsAbsoluteUri
                     ? response.Headers.Location
                     : new Uri(current, response.Headers.Location);
-                if (!string.Equals(next.Host, "download.xbox.com", StringComparison.OrdinalIgnoreCase) ||
+                bool trustedRedirectHost =
+                    string.Equals(next.Host, MarketplaceLegacyHost, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(next.Host, MarketplaceTlsHost, StringComparison.OrdinalIgnoreCase);
+                if (!trustedRedirectHost ||
                     !next.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
                     !next.IsDefaultPort || !string.IsNullOrEmpty(next.UserInfo))
                     throw new InvalidDataException("The Xbox Marketplace image redirected outside the trusted image host.");
-                current = next;
+
+                // Keep redirects on HTTPS and normalize the legacy hostname too.
+                current = new UriBuilder(next) { Host = MarketplaceTlsHost, Port = -1 }.Uri;
                 continue;
             }
 

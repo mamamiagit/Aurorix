@@ -15,7 +15,7 @@ Aurorix does not send Original Xbox IDs to x360db. It does not send Xbox 360 IDs
 
 ## Xbox 360 screenshots: x360db and legacy Xbox Marketplace CDN
 
-x360db publishes static metadata at `titles/{TitleID}/info.json`. The artwork section can contain a `gallery` array with legacy Xbox Marketplace screenshot URLs. Aurorix reads that gallery from the exact Title ID record and downloads only URLs on `download.xbox.com`. Legacy HTTP URLs are upgraded to HTTPS. Redirects are followed only while they remain on the same trusted HTTPS host.
+x360db publishes static metadata at `titles/{TitleID}/info.json`. The artwork section can contain a `gallery` array with legacy Xbox Marketplace screenshot URLs. Aurorix reads that gallery from the exact Title ID record and accepts only the documented `download.xbox.com` or `download-ssl.xbox.com` hostnames. Both are normalized to HTTPS on `download-ssl.xbox.com`, the TLS alias verified against live screenshot files. Redirects stay on HTTPS and are restricted to those same two hostnames, then normalized back to the TLS alias. Certificate validation remains enabled.
 
 The provider was checked against these titles:
 
