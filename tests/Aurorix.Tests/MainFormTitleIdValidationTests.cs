@@ -171,13 +171,16 @@ public sealed class MainFormTitleIdValidationTests
             BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(method);
 
-        int count = Assert.IsType<int>(method!.Invoke(null, new object[]
+        object merge = method!.Invoke(null, new object[]
         {
             target,
             prepared,
             new[] { (SourcePixels: "orange", AssetPixels: "orange"), (SourcePixels: "purple", AssetPixels: "purple") },
-        }));
-        Assert.Equal(3, count);
+        })!;
+        Type mergeType = merge.GetType();
+        Assert.Equal(3, mergeType.GetProperty("TotalCount")!.GetValue(merge));
+        Assert.Equal(2, mergeType.GetProperty("AddedCount")!.GetValue(merge));
+        Assert.Equal(0, mergeType.GetProperty("DuplicateCount")!.GetValue(merge));
 
         using var preserved = target.GetImage((AssetType)(1u << 5));
         using var copiedFirst = target.GetImage((AssetType)(1u << 6));
