@@ -1,6 +1,42 @@
 using AuroraAssetTool.AssetFormat;
 using Microsoft.Data.Sqlite;
 
+if (args.Length >= 2 && args[0].Equals("--crash-asset-write", StringComparison.OrdinalIgnoreCase))
+{
+    string assetPath = args[1];
+    var asset = AssetFile.Load(assetPath);
+    asset.Save(assetPath, temporaryPath =>
+    {
+        using var stream = new FileStream(
+            temporaryPath,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 4096,
+            options: FileOptions.WriteThrough);
+        stream.Write(new byte[] { 0x41, 0x55, 0x52, 0x4F, 0x52, 0x49, 0x58 });
+        stream.Flush(flushToDisk: true);
+        Environment.FailFast("Injected process termination after the asset temp file was flushed.");
+    });
+    return;
+}
+
+if (args.Length >= 2 && args[0].Equals("--crash-db-batch", StringComparison.OrdinalIgnoreCase))
+{
+    string databasePath = args[1];
+    var item = new ContentDbBatchItem(
+        "4D5307E6",
+        new ContentDbMetadata("Interrupted update", null, null, null, null));
+    var preview = ContentDbUpdater.PreviewBatch(databasePath, new[] { item });
+    ContentDbUpdater.ApplyPreviewBatch(
+        databasePath,
+        preview,
+        createBackup: true,
+        beforeCommit: () => Environment.FailFast(
+            "Injected process termination after SQLite writes and before transaction commit."));
+    return;
+}
+
 if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
 {
     const string titleId = "5343080B";
