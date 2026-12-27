@@ -276,9 +276,23 @@ public static class AurorixIcons
 
         int offsetX = (source.Width - (maxX - minX + 1)) / 2 - minX;
         int offsetY = (source.Height - (maxY - minY + 1)) / 2 - minY;
-        using Graphics graphics = Graphics.FromImage(centered);
-        graphics.Clear(Color.Transparent);
-        graphics.DrawImageUnscaled(source, offsetX, offsetY);
+        // Copy pixels directly rather than drawing through GDI+. Drawing onto a
+        // transparent surface can premultiply RGB values on partially transparent
+        // antialiased edges, which changes exact theme colors used by selected icons.
+        for (int y = 0; y < source.Height; y++)
+        {
+            for (int x = 0; x < source.Width; x++)
+            {
+                int destinationX = x + offsetX;
+                int destinationY = y + offsetY;
+                if ((uint)destinationX < (uint)centered.Width &&
+                    (uint)destinationY < (uint)centered.Height)
+                {
+                    centered.SetPixel(destinationX, destinationY, source.GetPixel(x, y));
+                }
+            }
+        }
+
         return centered;
     }
 
