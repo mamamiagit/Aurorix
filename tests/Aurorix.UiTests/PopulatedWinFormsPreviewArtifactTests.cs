@@ -102,7 +102,6 @@ public sealed class PopulatedWinFormsPreviewArtifactTests
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
-        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
         startInfo.Environment["AURORIX_UI_TEST_GAME_NAMES"] = JsonSerializer.Serialize(
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
