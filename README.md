@@ -46,7 +46,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ### Game browser
 
-Scan the selected `GameData` folder and resolve Title IDs to recognizable Xbox 360 and Original Xbox game names. Game names are sorted alphabetically, and their Title IDs remain visible. The local scan remains usable when online title-name providers cannot be reached.
+Scan the selected `GameData` folder and resolve Title IDs to recognizable Xbox 360 and Original Xbox game names. Aurorix checks its local ISO2GOD game-list cache first, then uses online metadata providers for IDs not in the cache. Game names are sorted alphabetically, and their Title IDs remain visible. Once imported or downloaded, the lists work without Wi-Fi.
 
 ### Database editor
 
@@ -120,6 +120,14 @@ Other preferences, including dark mode and image-processing options, are stored 
 > [!NOTE]
 > XboxUnity can experience intermittent downtime. If a lookup fails, try again later. A failed online request does not necessarily mean the local asset or database is damaged.
 
+## Offline game-name lists
+
+Aurorix can identify game names without Wi-Fi using the same CSV game lists used by the modified ISO2GOD project. From **File**, select **Import Offline Game Lists...** and choose `gamelist_xbox360.csv` and `gamelist_xbox.csv`. Both files are optional, and the importer detects the console generation from each file's column headers. Excel can open these CSV files.
+
+When internet access is available, Aurorix downloads the latest copies in the background and stores them under `%LocalAppData%\\Aurorix\\GameLists`. The last valid copies are retained if an update fails. **File → Update Offline Game Lists** refreshes them manually. These lists resolve names only. Artwork, screenshots, and online metadata still require their respective providers.
+
+Aurorix downloads the upstream files at runtime rather than bundling their contents because the source repositories do not publish an explicit redistribution license. Sources: [ISO2GOD gamelist repository](https://github.com/r4dius/Iso2God), [Xbox 360 game-list source](https://github.com/IronRingX/xbox360-gamelist).
+
 ## Original Xbox metadata sources
 
 The Original Xbox metadata lookup uses two datasets:
@@ -141,7 +149,7 @@ Source data is downloaded when needed and cached locally for seven days under:
 Use **Browse** to select the folder manually. For a USB drive, check that it contains the expected Aurora folder structure and that Windows has mounted it.
 
 **An online search returns no results.**  
-Check your internet connection and try again later. XboxUnity may be temporarily unavailable. Also confirm that the selected game has the correct Title ID.
+Check the metadata-provider results shown on Aurorix's startup screen. A service-specific DNS, TLS, HTTP, or timeout error is more useful than a generic internet warning. Confirm that the selected game has the correct Title ID. Cached game names remain available offline, but online artwork and metadata do not.
 
 **Screenshots are unavailable.**  
 Aurorix checks the selected console's Title ID archive first. Xbox 360 games use x360db's Marketplace gallery, and Original Xbox games use MobCat's screenshot archive. IGDB is a fallback and requires a valid Twitch developer Client ID and Client Secret under Settings. A provider can legitimately have no in-game images for a title. Aurorix will report this instead of claiming that empty results were loaded.
