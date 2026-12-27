@@ -408,6 +408,72 @@ public sealed class AssetFile
     }
 
     /// <summary>
+    /// Appends multiple already-encoded images from another asset file in one allocation.
+    /// This avoids repeatedly rebuilding the growing image-data blob when adding a screenshot set.
+    /// </summary>
+    public void CopyImagesFrom(
+        AssetFile source,
+        IReadOnlyList<(AssetType SourceType, AssetType TargetType)> mappings)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(mappings);
+        if (mappings.Count == 0)
+            return;
+
+        var pending = new List<(int TargetIndex, AssetPackEntry Entry, int SourceOffset, int Length)>(mappings.Count);
+        var targetIndices = new HashSet<int>();
+        long addedLength = 0;
+
+        foreach ((AssetType sourceType, AssetType targetType) in mappings)
+        {
+            int sourceIndex = IndexForType(sourceType);
+            int targetIndex = IndexForType(targetType);
+            if (!targetIndices.Add(targetIndex))
+                throw new ArgumentException("The image-copy mapping contains a duplicate target slot.", nameof(mappings));
+
+            var sourceEntry = source._entries[sourceIndex];
+            if (sourceEntry is not { HasImage: true })
+                throw new InvalidOperationException($"The source asset has no image in slot {sourceType}.");
+            if (_entries[targetIndex] is { HasImage: true })
+                throw new InvalidOperationException($"The target asset already contains an image in slot {targetType}.");
+
+            long sourceEnd = (long)sourceEntry.ImageDataIndex + sourceEntry.ImageDataLength;
+            if (sourceEntry.ImageDataLength == 0 || sourceEnd > source._imageData.Length)
+                throw new InvalidDataException($"The source image data for slot {sourceType} is outside the source asset.");
+
+            var copiedEntry = CopyEntryForSlot(sourceEntry, targetType);
+            pending.Add((
+                targetIndex,
+                copiedEntry,
+                checked((int)sourceEntry.ImageDataIndex),
+                checked((int)sourceEntry.ImageDataLength)));
+            addedLength += sourceEntry.ImageDataLength;
+        }
+
+        long combinedLength = (long)_imageData.Length + addedLength;
+        EnsureImageDataLength(combinedLength);
+        byte[] combined = new byte[checked((int)combinedLength)];
+        Buffer.BlockCopy(_imageData, 0, combined, 0, _imageData.Length);
+
+        int destinationOffset = _imageData.Length;
+        foreach (var item in pending)
+        {
+            Buffer.BlockCopy(
+                source._imageData,
+                item.SourceOffset,
+                combined,
+                destinationOffset,
+                item.Length);
+            item.Entry.ImageDataIndex = (uint)destinationOffset;
+            item.Entry.ImageDataLength = (uint)item.Length;
+            _entries[item.TargetIndex] = item.Entry;
+            destinationOffset += item.Length;
+        }
+
+        _imageData = combined;
+    }
+
+    /// <summary>
     /// Copies one already-encoded image slot from another asset file without decoding or
     /// recompressing it. Other slots in this file are preserved.
     /// </summary>
@@ -653,22 +719,21 @@ public sealed class AssetFile
         var bmpData = bmp.LockBits(rect, ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         try
         {
+            byte[] sourceRow = new byte[width * 4];
             for (int y = 0; y < height; y++)
             {
                 IntPtr rowPtr = bmpData.Scan0 + y * bmpData.Stride;
+                System.Runtime.InteropServices.Marshal.Copy(rowPtr, sourceRow, 0, sourceRow.Length);
+                int destinationOffset = y * width * 4;
+
                 for (int x = 0; x < width; x++)
                 {
-                    int pixel = System.Runtime.InteropServices.Marshal.ReadInt32(rowPtr, x * 4);
-                    byte b = (byte)(pixel & 0xFF);
-                    byte g = (byte)((pixel >> 8) & 0xFF);
-                    byte r = (byte)((pixel >> 16) & 0xFF);
-                    byte a = (byte)((pixel >> 24) & 0xFF);
-
-                    int dst = (y * width + x) * 4;
-                    result[dst + 0] = r;
-                    result[dst + 1] = g;
-                    result[dst + 2] = b;
-                    result[dst + 3] = a;
+                    int sourceOffset = x * 4;
+                    int targetOffset = destinationOffset + sourceOffset;
+                    result[targetOffset + 0] = sourceRow[sourceOffset + 2];
+                    result[targetOffset + 1] = sourceRow[sourceOffset + 1];
+                    result[targetOffset + 2] = sourceRow[sourceOffset + 0];
+                    result[targetOffset + 3] = sourceRow[sourceOffset + 3];
                 }
             }
         }
@@ -687,19 +752,22 @@ public sealed class AssetFile
         var bmpData = bmp.LockBits(rect, ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         try
         {
+            byte[] destinationRow = new byte[width * 4];
             for (int y = 0; y < height; y++)
             {
-                IntPtr rowPtr = bmpData.Scan0 + y * bmpData.Stride;
+                int sourceOffset = y * width * 4;
                 for (int x = 0; x < width; x++)
                 {
-                    int srcIndex = (y * width + x) * 4;
-                    byte r = data[srcIndex + 0];
-                    byte g = data[srcIndex + 1];
-                    byte b = data[srcIndex + 2];
-                    byte a = data[srcIndex + 3];
-                    System.Runtime.InteropServices.Marshal.WriteInt32(
-                        rowPtr, x * 4, (a << 24) | (r << 16) | (g << 8) | b);
+                    int pixelOffset = x * 4;
+                    destinationRow[pixelOffset + 0] = data[sourceOffset + pixelOffset + 2];
+                    destinationRow[pixelOffset + 1] = data[sourceOffset + pixelOffset + 1];
+                    destinationRow[pixelOffset + 2] = data[sourceOffset + pixelOffset + 0];
+                    destinationRow[pixelOffset + 3] = data[sourceOffset + pixelOffset + 3];
                 }
+
+                IntPtr rowPtr = bmpData.Scan0 + y * bmpData.Stride;
+                System.Runtime.InteropServices.Marshal.Copy(
+                    destinationRow, 0, rowPtr, destinationRow.Length);
             }
         }
         finally

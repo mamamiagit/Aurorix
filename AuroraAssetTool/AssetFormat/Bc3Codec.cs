@@ -1,3 +1,5 @@
+using System.Threading.Tasks;
+
 namespace AuroraAssetTool.AssetFormat;
 
 /// <summary>
@@ -37,10 +39,10 @@ public static class Bc3Codec
         int blocksY = paddedHeight / 4;
         byte[] output = new byte[blocksX * blocksY * 16]; // 16 bytes per BC3 block
 
-        var block = new (byte r, byte g, byte b, byte a)[16];
-
-        for (int by = 0; by < blocksY; by++)
+        void EncodeBlockRow(int by)
         {
+            // Each worker owns its scratch block and writes to a disjoint output row.
+            var block = new (byte r, byte g, byte b, byte a)[16];
             for (int bx = 0; bx < blocksX; bx++)
             {
                 ReadBlock(padded, paddedWidth, bx * 4, by * 4, block);
@@ -49,6 +51,25 @@ public static class Bc3Codec
                 EncodeAlphaBlock(block, output, outOffset);
                 EncodeColorBlock(block, output, outOffset + 8);
             }
+        }
+
+        // Avoid scheduling overhead for small artwork. Larger screenshots use multiple cores,
+        // while each block follows the same deterministic BC3 encoding path.
+        if ((long)blocksX * blocksY >= 1024 && Environment.ProcessorCount > 1)
+        {
+            Parallel.For(
+                0,
+                blocksY,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8),
+                },
+                EncodeBlockRow);
+        }
+        else
+        {
+            for (int by = 0; by < blocksY; by++)
+                EncodeBlockRow(by);
         }
 
         return output;

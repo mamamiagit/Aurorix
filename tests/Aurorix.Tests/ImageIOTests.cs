@@ -20,6 +20,21 @@ public sealed class ImageIOTests
         Assert.Equal(Color.FromArgb(255, 40, 120, 200).ToArgb(), decoded.GetPixel(4, 3).ToArgb());
     }
 
+    [Fact]
+    public void LoadBitmapFromBytes_PreservesSemiTransparentColorChannels()
+    {
+        using var source = new Bitmap(2, 1, PixelFormat.Format32bppArgb);
+        source.SetPixel(0, 0, Color.FromArgb(97, 30, 120, 220));
+        source.SetPixel(1, 0, Color.FromArgb(181, 210, 45, 75));
+        using var stream = new MemoryStream();
+        source.Save(stream, ImageFormat.Png);
+
+        using var decoded = ImageIO.LoadBitmap(stream.ToArray());
+
+        Assert.Equal(source.GetPixel(0, 0).ToArgb(), decoded.GetPixel(0, 0).ToArgb());
+        Assert.Equal(source.GetPixel(1, 0).ToArgb(), decoded.GetPixel(1, 0).ToArgb());
+    }
+
     [Theory]
     [InlineData(8193, 1, "unsupported dimensions")]
     [InlineData(8192, 4097, "pixel safety limit")]

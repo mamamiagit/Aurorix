@@ -1063,20 +1063,33 @@ public sealed partial class MainForm
                 X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId);
                 var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
                 _onlineStatusLabel.Text = $"Downloading Xbox 360 screenshots for {match.DisplayName} from x360db...";
-                foreach (string imageUrl in gallery.Take(20))
+                using var downloadThrottle = new SemaphoreSlim(4, 4);
+                var galleryDownloads = gallery.Take(20).Select(async imageUrl =>
                 {
+                    await downloadThrottle.WaitAsync();
                     try
                     {
                         byte[]? bytes = await _x360Db.DownloadGalleryImageAsync(imageUrl);
-                        if (bytes is not null)
-                            images.Add(bytes);
+                        return (Bytes: bytes, Failed: false);
                     }
                     catch (Exception)
                     {
-                        // Treat a single malformed or unavailable gallery item as an invalid
-                        // entry and keep trying the remaining screenshots for this exact Title ID.
-                        invalidImages++;
+                        // One failed gallery item must not prevent the remaining requests from completing.
+                        return (Bytes: (byte[]?)null, Failed: true);
                     }
+                    finally
+                    {
+                        downloadThrottle.Release();
+                    }
+                }).ToArray();
+
+                // Task.WhenAll returns results in task-array order, preserving the provider's gallery order.
+                foreach (var result in await Task.WhenAll(galleryDownloads))
+                {
+                    if (result.Bytes is not null)
+                        images.Add(result.Bytes);
+                    if (result.Failed)
+                        invalidImages++;
                 }
             }
             else
@@ -1147,8 +1160,20 @@ public sealed partial class MainForm
                 return;
             }
 
+            var preparedScreenshotImages = await Task.Run(
+                () => PrepareScreenshotImages(images, _useCompression));
+            invalidImages += preparedScreenshotImages.InvalidImages;
+            if (preparedScreenshotImages.Count == 0)
+            {
+                _onlineStatusLabel.Text =
+                    $"The screenshot provider returned {images.Count} image response(s), but none could be converted into Aurora textures.";
+                return;
+            }
+
             int savedFolders = 0;
             var saveFailures = new List<string>();
+            await Task.Run(() =>
+            {
             foreach (string folder in foldersNeedingScreenshots)
             {
                 string path = Path.Combine(folder, $"SS{titleId}.asset");
@@ -1163,7 +1188,8 @@ public sealed partial class MainForm
                     {
                         string? fingerprintBeforeMerge = FileFingerprint.Compute(path);
                         var asset = AssetFile.LoadOrCreatePreservingExisting(path);
-                        int expectedCount = AppendScreenshotImages(asset, images, _useCompression);
+                        int expectedCount = AppendPreparedScreenshotImages(
+                            asset, preparedScreenshotImages.Asset, preparedScreenshotImages.Count);
 
                         // If another process changed the file while it was being read/merged,
                         // discard this in-memory copy and retry from the new on-disk contents.
@@ -1201,6 +1227,7 @@ public sealed partial class MainForm
                     }
                 }
             }
+            });
 
             string? firstGameFolder = FindGameFolder(out _);
             LoadScreenshotsAsset(createIfMissing: false);

@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using SkiaSharp;
 
 namespace AuroraAssetTool.AssetFormat;
@@ -60,8 +61,17 @@ public static class ImageIO
             ?? throw new InvalidDataException("Couldn't read image data.");
         ValidateDimensions(codec.Info.Width, codec.Info.Height, "image data");
 
-        using var skBitmap = SKBitmap.Decode(imageBytes)
-            ?? throw new InvalidDataException("Couldn't decode image data.");
+        var outputInfo = new SKImageInfo(
+            codec.Info.Width,
+            codec.Info.Height,
+            SKColorType.Bgra8888,
+            SKAlphaType.Unpremul);
+        using var skBitmap = new SKBitmap(outputInfo);
+        SKCodecResult decodeResult = codec.GetPixels(
+            outputInfo, skBitmap.GetPixels(), skBitmap.RowBytes);
+        if (decodeResult != SKCodecResult.Success)
+            throw new InvalidDataException($"Couldn't decode image data ({decodeResult}).");
+
         return ToBitmap(skBitmap);
     }
 
@@ -95,6 +105,10 @@ public static class ImageIO
 
     private static Bitmap ToBitmap(SKBitmap skBitmap)
     {
+        if (skBitmap.ColorType != SKColorType.Bgra8888 ||
+            skBitmap.AlphaType != SKAlphaType.Unpremul)
+            throw new InvalidDataException("The decoded image did not use the expected BGRA pixel layout.");
+
         var bitmap = new Bitmap(skBitmap.Width, skBitmap.Height, PixelFormat.Format32bppArgb);
         try
         {
@@ -102,15 +116,18 @@ public static class ImageIO
             var bitmapData = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             try
             {
+                int rowLength = checked(skBitmap.Width * 4);
+                byte[] rowBuffer = new byte[rowLength];
+                IntPtr sourcePixels = skBitmap.GetPixels();
+                if (sourcePixels == IntPtr.Zero)
+                    throw new InvalidDataException("The decoded image has no pixel buffer.");
+
                 for (int y = 0; y < skBitmap.Height; y++)
                 {
-                    IntPtr rowPtr = bitmapData.Scan0 + y * bitmapData.Stride;
-                    for (int x = 0; x < skBitmap.Width; x++)
-                    {
-                        SKColor color = skBitmap.GetPixel(x, y);
-                        int argb = (color.Alpha << 24) | (color.Red << 16) | (color.Green << 8) | color.Blue;
-                        System.Runtime.InteropServices.Marshal.WriteInt32(rowPtr, x * 4, argb);
-                    }
+                    IntPtr sourceRow = IntPtr.Add(sourcePixels, y * skBitmap.RowBytes);
+                    IntPtr destinationRow = IntPtr.Add(bitmapData.Scan0, y * bitmapData.Stride);
+                    Marshal.Copy(sourceRow, rowBuffer, 0, rowLength);
+                    Marshal.Copy(rowBuffer, 0, destinationRow, rowLength);
                 }
             }
             finally

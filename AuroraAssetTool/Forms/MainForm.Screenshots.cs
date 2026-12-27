@@ -82,6 +82,17 @@ public sealed partial class MainForm
         return count;
     }
 
+    private static int CountPresentScreenshotSlots(AssetFile file)
+    {
+        int count = 0;
+        for (int index = 0; index < 20; index++)
+        {
+            if (file.HasImage(ScreenshotTypeForIndex(index)))
+                count++;
+        }
+        return count;
+    }
+
     private static int FindFirstPopulatedScreenshotIndex(AssetFile file)
     {
         for (int index = 0; index < 20; index++)
@@ -93,21 +104,61 @@ public sealed partial class MainForm
         return -1;
     }
 
+    private sealed record PreparedScreenshotSet(AssetFile Asset, int Count, int InvalidImages);
+
+    private static PreparedScreenshotSet PrepareScreenshotImages(
+        IReadOnlyList<byte[]> images,
+        bool useCompression)
+    {
+        var prepared = AssetFile.CreateNew();
+        int preparedCount = 0;
+        int invalidImages = 0;
+
+        foreach (byte[] imageBytes in images.Take(20))
+        {
+            try
+            {
+                using var bitmap = ImageIO.LoadBitmap(imageBytes);
+                prepared.ReplaceImage(ScreenshotTypeForIndex(preparedCount), bitmap, useCompression);
+                preparedCount++;
+            }
+            catch (Exception)
+            {
+                // Keep valid gallery entries even when one downloaded response cannot be converted.
+                invalidImages++;
+            }
+        }
+
+        return new PreparedScreenshotSet(prepared, preparedCount, invalidImages);
+    }
+
     private static int AppendScreenshotImages(
         AssetFile asset,
         IReadOnlyList<byte[]> images,
         bool useCompression)
     {
-        asset.CompactScreenshots();
-        int existingCount = CountScreenshotSlots(asset);
-        int addedCount = Math.Min(images.Count, 20 - existingCount);
+        PreparedScreenshotSet prepared = PrepareScreenshotImages(images, useCompression);
+        return AppendPreparedScreenshotImages(asset, prepared.Asset, prepared.Count);
+    }
 
+    private static int AppendPreparedScreenshotImages(
+        AssetFile asset,
+        AssetFile preparedImages,
+        int preparedCount)
+    {
+        asset.CompactScreenshots();
+        int existingCount = CountPresentScreenshotSlots(asset);
+        int addedCount = Math.Min(preparedCount, 20 - existingCount);
+
+        var mappings = new List<(AssetType SourceType, AssetType TargetType)>(addedCount);
         for (int index = 0; index < addedCount; index++)
         {
-            using var bitmap = ImageIO.LoadBitmap(images[index]);
-            asset.ReplaceImage(ScreenshotTypeForIndex(existingCount + index), bitmap, useCompression);
+            mappings.Add((
+                ScreenshotTypeForIndex(index),
+                ScreenshotTypeForIndex(existingCount + index)));
         }
 
+        asset.CopyImagesFrom(preparedImages, mappings);
         return existingCount + addedCount;
     }
 
@@ -134,7 +185,7 @@ public sealed partial class MainForm
         {
             _loadedScreenshotsFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedScreenshotsPath = assetPath;
-            int screenshotCount = CountScreenshotSlots(_loadedScreenshotsFile);
+            int screenshotCount = CountPresentScreenshotSlots(_loadedScreenshotsFile);
             int firstPopulatedIndex = FindFirstPopulatedScreenshotIndex(_loadedScreenshotsFile);
 
             // Existing assets can have sparse slots. Select the first actual image rather

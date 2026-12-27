@@ -148,6 +148,44 @@ public sealed class MainFormTitleIdValidationTests
     }
 
     [Fact]
+    public void AppendPreparedScreenshotImages_CopiesEncodedImagesWithoutChangingPixels()
+    {
+        var prepared = AssetFile.CreateNew();
+        using var first = new Bitmap(16, 16);
+        using var second = new Bitmap(16, 16);
+        using (Graphics graphics = Graphics.FromImage(first))
+            graphics.Clear(Color.DarkOrange);
+        using (Graphics graphics = Graphics.FromImage(second))
+            graphics.Clear(Color.MediumPurple);
+        prepared.ReplaceImage((AssetType)(1u << 5), first, useCompression: false);
+        prepared.ReplaceImage((AssetType)(1u << 6), second, useCompression: false);
+
+        var target = AssetFile.CreateNew();
+        using var existing = new Bitmap(16, 16);
+        using (Graphics graphics = Graphics.FromImage(existing))
+            graphics.Clear(Color.ForestGreen);
+        target.ReplaceImage((AssetType)(1u << 5), existing, useCompression: false);
+
+        var method = typeof(MainForm).GetMethod(
+            "AppendPreparedScreenshotImages",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        int count = Assert.IsType<int>(method!.Invoke(null, new object[] { target, prepared, 2 }));
+        Assert.Equal(3, count);
+
+        using var preserved = target.GetImage((AssetType)(1u << 5));
+        using var copiedFirst = target.GetImage((AssetType)(1u << 6));
+        using var copiedSecond = target.GetImage((AssetType)(1u << 7));
+        Assert.NotNull(preserved);
+        Assert.NotNull(copiedFirst);
+        Assert.NotNull(copiedSecond);
+        Assert.Equal(Color.ForestGreen.ToArgb(), preserved!.GetPixel(8, 8).ToArgb());
+        Assert.Equal(Color.DarkOrange.ToArgb(), copiedFirst!.GetPixel(8, 8).ToArgb());
+        Assert.Equal(Color.MediumPurple.ToArgb(), copiedSecond!.GetPixel(8, 8).ToArgb());
+    }
+
+    [Fact]
     public void FindAllGameFolders_RejectsNonHexTitleIdsBeforeUsingThemAsPaths()
     {
         Exception? failure = null;
