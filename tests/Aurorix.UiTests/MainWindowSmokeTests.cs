@@ -176,6 +176,12 @@ public sealed class MainWindowSmokeTests
                 Assert.NotNull(menu);
             }
 
+            var fileMenu = window.FindFirstDescendant(cf => cf.ByName("File"));
+            Assert.NotNull(fileMenu);
+            fileMenu!.Click();
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Import Offline Game Lists...")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Update Offline Game Lists")));
+
             var creditsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix credits"));
             Assert.NotNull(creditsButton);
             creditsButton!.Click();
