@@ -170,7 +170,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
             var batchButton = WaitForElement(
                 mainWindow!,
-                cf => cf.ByAutomationId("BatchDownloadAllScreenshots"),
+                cf => cf.ByName("Batch Download All Games").And(cf.ByControlType(ControlType.Button)),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(batchButton);
             batchButton!.Click();
