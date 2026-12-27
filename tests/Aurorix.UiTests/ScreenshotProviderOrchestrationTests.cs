@@ -204,11 +204,14 @@ public sealed class ScreenshotProviderOrchestrationTests
                 if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
                     return Task.FromResult(JsonResponse("""{"access_token":"fixture-token","expires_in":3600}"""));
                 if (request.RequestUri!.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new
+                    return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new[]
                     {
-                        name = "Fixture Xbox 360 Game",
-                        platforms = new[] { new { id = 12 } },
-                        screenshots = new[] { new { image_id = "fixture-igdb-shot" } },
+                        new
+                        {
+                            name = "Fixture Xbox 360 Game",
+                            platforms = new[] { new { id = 12 } },
+                            screenshots = new[] { new { image_id = "fixture-igdb-shot" } },
+                        },
                     })));
                 if (request.RequestUri!.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
                 {
