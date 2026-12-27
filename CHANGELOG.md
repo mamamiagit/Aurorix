@@ -3,15 +3,23 @@
 ## Unreleased (1.0.0 candidate)
 
 ### Improved
+- Resolve GameData dropdown names from locally cached ISO2GOD Xbox 360 and Original Xbox game lists before attempting online providers.
+- Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
+- Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
+- Restore the prior Fluent System Icons used by the previous desktop UI.
 - Continue a screenshot lookup with the configured IGDB fallback when the primary archive fails, while retaining valid primary images if IGDB is unavailable or returns malformed data.
 - Report primary-provider and IGDB failure details when no verified screenshots can be saved.
 - Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
 
 ### Fixed
+- Guard button icon refreshes against disposed buttons and empty ImageLists, and dispose child controls before their ImageLists to prevent a LostFocus `ArgumentOutOfRangeException` during shutdown.
+- Preserve per-host x360db HTTP, transport, timeout, and metadata-parse failures instead of silently returning an unresolved Title ID. Follow metadata redirects only on approved provider hosts.
 - Preserve caller-requested cancellation instead of treating it as a provider failure or starting another fallback request.
 - Initialize screenshot source reporting on every provider path so fallback-only results compile and report consistently.
 
 ### Testing
+- Add coverage for ISO2GOD tab/comma-delimited imports, CSV header detection, cached offline lookup, refresh validation, and preservation of the last good lists.
+- Add x360db diagnostics and metadata redirect tests, including HTTP failures and rejection of untrusted redirect targets.
 - Add regression coverage for duplicate screenshot merging and existing-slot preservation.
 - Exercise screenshot-provider orchestration with deterministic fixtures, including primary archive failure followed by IGDB fallback, malformed IGDB responses, duplicate images across providers and existing slots, partial download failures, and caller cancellation.
 - Exercise the published executable's metadata preview and selected-field batch update workflow with local provider fixtures.
