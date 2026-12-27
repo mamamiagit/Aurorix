@@ -187,6 +187,27 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void Save_WhenPromotionIsDenied_PreservesOriginalAndRemovesTemporaryFile()
+    {
+        var initial = AssetFile.CreateNew();
+        initial.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+        var updated = AssetFile.Load(_assetPath);
+
+        var error = Assert.Throws<UnauthorizedAccessException>(() =>
+            updated.Save(
+                _assetPath,
+                temporaryPath => File.WriteAllBytes(temporaryPath, new byte[] { 0x52, 0x58, 0x45 }),
+                (_, _) => throw new UnauthorizedAccessException("Simulated destination permission denial.")));
+
+        Assert.Contains("permission denial", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
     public void Save_WhenDestinationDirectoryIsUnavailable_PreservesExistingDirectoryAndCleansTemporaryFile()
     {
         string destinationDirectory = Path.Combine(
