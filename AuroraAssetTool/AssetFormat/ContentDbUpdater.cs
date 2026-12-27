@@ -352,9 +352,13 @@ public static class ContentDbUpdater
     /// <summary>Saves a full copy of the database next to it (content.backup-yyyyMMdd-HHmmss.db)
     /// using SQLite's own backup routine, so the copy is consistent even if the file is in use.
     /// Returns the path of the copy.</summary>
-    public static string BackupDatabase(string databasePath)
+    public static string BackupDatabase(string databasePath) =>
+        BackupDatabase(databasePath, (sourcePath, destinationPath) => File.Move(sourcePath, destinationPath));
+
+    internal static string BackupDatabase(string databasePath, Action<string, string> promoteBackup)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        ArgumentNullException.ThrowIfNull(promoteBackup);
         if (!File.Exists(databasePath))
             throw new FileNotFoundException(
                 $"The content database '{databasePath}' does not exist. No backup was created.",
@@ -387,7 +391,7 @@ public static class ContentDbUpdater
                     throw new InvalidDataException("The SQLite backup did not pass PRAGMA quick_check.");
             }
 
-            File.Move(temporaryBackupPath, backupPath);
+            promoteBackup(temporaryBackupPath, backupPath);
             return backupPath;
         }
         catch
