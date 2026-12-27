@@ -53,6 +53,66 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
+    public void DatabasePathsContainingSemicolons_AreHandledAsLiteralPaths()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"aurorix;sqlite-path-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "content.db");
+        string? backupPath = null;
+
+        try
+        {
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Pooling = false,
+            };
+            using (var connection = new SqliteConnection(connectionString.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE ContentItems (
+                        TitleId INTEGER NOT NULL,
+                        TitleName TEXT,
+                        Description TEXT,
+                        Publisher TEXT,
+                        Developer TEXT,
+                        ReleaseDate TEXT
+                    );
+                    INSERT INTO ContentItems (TitleId, TitleName)
+                    VALUES (1297285094, 'Original title');
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            var preview = ContentDbUpdater.PreviewChanges(
+                path, "4D5307E6", "Updated title", null, null, null, null);
+            Assert.Single(preview);
+
+            backupPath = ContentDbUpdater.BackupDatabase(path);
+            Assert.True(File.Exists(backupPath));
+            Assert.Equal(1, ContentDbUpdater.ApplyPreviewChanges(path, preview, createBackup: false));
+
+            using var backup = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = backupPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false,
+            }.ToString());
+            backup.Open();
+            using var read = backup.CreateCommand();
+            read.CommandText = "SELECT TitleName FROM ContentItems";
+            Assert.Equal("Original title", Convert.ToString(read.ExecuteScalar()));
+        }
+        finally
+        {
+            if (backupPath is not null && File.Exists(backupPath)) File.Delete(backupPath);
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void BackupDatabase_IncludesCommittedWalDataAndProducesHealthyCopy()
     {
         string path = Path.Combine(Path.GetTempPath(), $"aurorix-content-wal-{Guid.NewGuid():N}.db");
