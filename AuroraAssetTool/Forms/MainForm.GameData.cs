@@ -659,7 +659,7 @@ public sealed partial class MainForm
                             else
                             {
                                 failed++;
-                                string detail = lastUpdate?.Detail;
+                                string? detail = lastUpdate?.Detail;
                                 if (string.IsNullOrWhiteSpace(detail))
                                     detail = "No screenshots were saved. Check provider availability and IGDB settings.";
                                 progressDialog.MarkGameFailed(game.TitleId, detail);
