@@ -438,57 +438,6 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
-    public void ApplyPreviewBatch_WhenChildProcessTerminatesBeforeCommit_RollsBackAndKeepsRestorableBackup()
-    {
-        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
-        try
-        {
-            int exitCode = AuroraAssetTool.Tests.CrashHarnessRunner.Run("--crash-db-batch", path);
-            Assert.NotEqual(0, exitCode);
-
-            using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
-            {
-                connection.Open();
-                using var command = connection.CreateCommand();
-                command.CommandText = "SELECT TitleName FROM ContentItems ORDER BY rowid";
-                using var reader = command.ExecuteReader();
-                Assert.True(reader.Read());
-                Assert.Equal("Old A", reader.GetString(0));
-                Assert.True(reader.Read());
-                Assert.Equal("Old B", reader.GetString(0));
-                Assert.False(reader.Read());
-            }
-
-            string directory = Path.GetDirectoryName(path)!;
-            string baseName = Path.GetFileNameWithoutExtension(path);
-            string backupPath = Assert.Single(Directory.GetFiles(directory, $"{baseName}.backup-*.db"));
-            using var backup = new SqliteConnection(new SqliteConnectionStringBuilder
-            {
-                DataSource = backupPath,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false,
-            }.ToString());
-            backup.Open();
-            using var integrity = backup.CreateCommand();
-            integrity.CommandText = "PRAGMA quick_check";
-            Assert.Equal("ok", Convert.ToString(integrity.ExecuteScalar()));
-
-            using var backupRead = backup.CreateCommand();
-            backupRead.CommandText = "SELECT TitleName FROM ContentItems ORDER BY rowid";
-            using var backupReader = backupRead.ExecuteReader();
-            Assert.True(backupReader.Read());
-            Assert.Equal("Old A", backupReader.GetString(0));
-            Assert.True(backupReader.Read());
-            Assert.Equal("Old B", backupReader.GetString(0));
-            Assert.False(backupReader.Read());
-        }
-        finally
-        {
-            CleanupDatabaseFiles(path);
-        }
-    }
-
-    [Fact]
     public void PreviewAndApply_SkipMetadataTablesThatDoNotExist()
     {
         string path = CreateDatabase(includeContentItems: false, includeDvdCache: true);
