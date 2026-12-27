@@ -291,6 +291,58 @@ public sealed class X360DbClientTests
     }
 
     [Fact]
+    public async Task GetGameInfoWithDiagnosticsAsync_Allows_configured_loopback_fixture_on_non_default_port()
+    {
+        int requests = 0;
+        var fixtureUri = new Uri("http://127.0.0.1:43129/");
+        using var client = new X360DbClient(
+            fixtureUri,
+            fixtureUri,
+            new RecordingHandler(request =>
+            {
+                requests++;
+                Assert.Equal("127.0.0.1", request.RequestUri!.Host);
+                Assert.Equal(43129, request.RequestUri.Port);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":{"full":"Loopback fixture title"}}""")
+                };
+            }));
+
+        X360DbLookupResult result = await client.GetGameInfoWithDiagnosticsAsync("5343080B");
+
+        Assert.Equal(1, requests);
+        Assert.Equal("Loopback fixture title", result.GameInfo?.TitleFull);
+        Assert.Single(result.Attempts);
+        Assert.False(result.Attempts[0].IsFailure);
+    }
+
+    [Fact]
+    public async Task GetGameInfoWithDiagnosticsAsync_Rejects_external_non_default_port()
+    {
+        int requests = 0;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test:8443/"),
+            new Uri("https://fixture-fallback.test:8443/"),
+            new RecordingHandler(_ =>
+            {
+                requests++;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":{"full":"Should not be requested"}}""")
+                };
+            }));
+
+        X360DbLookupResult result = await client.GetGameInfoWithDiagnosticsAsync("5343080B");
+
+        Assert.Equal(0, requests);
+        Assert.Null(result.GameInfo);
+        Assert.Equal(2, result.Attempts.Count);
+        Assert.All(result.Attempts, attempt =>
+            Assert.Contains("not an approved HTTPS metadata provider", attempt.Error, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task GetGameInfoWithDiagnosticsAsync_Rejects_untrusted_redirect_and_uses_fallback()
     {
         int externalRequests = 0;
