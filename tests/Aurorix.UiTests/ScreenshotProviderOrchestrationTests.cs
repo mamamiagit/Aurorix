@@ -125,18 +125,27 @@ public sealed class ScreenshotProviderOrchestrationTests
     public void CancellationDuringPrimaryLookup_StopsBeforeIgdbFallback()
     {
         using var cancellation = new CancellationTokenSource();
+        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task cancelAfterPrimaryRequest = Task.Run(async () =>
+        {
+            await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Delay(50);
+            cancellation.Cancel();
+        });
+
         var result = RunScenario(
-            (request, _) =>
+            async (request, requestToken) =>
             {
                 if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
                 {
-                    cancellation.Cancel();
-                    throw new OperationCanceledException(cancellation.Token);
+                    requestStarted.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
                 }
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
             },
             CreateIgdbResponder(CreateJpeg(Color.Gold)),
             cancellation: cancellation);
+        cancelAfterPrimaryRequest.GetAwaiter().GetResult();
 
         Assert.False(result.AssetExists);
         Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
