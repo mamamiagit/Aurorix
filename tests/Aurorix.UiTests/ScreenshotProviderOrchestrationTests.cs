@@ -18,7 +18,6 @@ namespace Aurorix.UiTests;
 public sealed class ScreenshotProviderOrchestrationTests
 {
     private const string TitleId = "4D5307E6";
-    private const string InfoUrl = "http://127.0.0.1:43129/titles/4D5307E6/info.json";
     private const string PrimaryImageUrl = "https://download.xbox.com/fixture/primary.jpg";
     private const string IgdbImageId = "fixture-igdb-shot";
 
