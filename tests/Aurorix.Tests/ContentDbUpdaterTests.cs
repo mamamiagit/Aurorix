@@ -240,6 +240,139 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
+    public void BackupDatabase_RejectsMissingSourceWithoutCreatingAnEmptyDatabase()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"aurorix-missing-db-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "content.db");
+
+        try
+        {
+            var error = Assert.Throws<FileNotFoundException>(
+                () => ContentDbUpdater.BackupDatabase(path));
+
+            Assert.Contains("does not exist", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(path));
+            Assert.Empty(Directory.GetFiles(directory, "content.backup-*.db*"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BackupDatabase_WhenSourceIsMalformed_PreservesSourceAndRemovesTemporaryBackup()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"aurorix-malformed-db-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "content.db");
+        byte[] original = System.Text.Encoding.UTF8.GetBytes("not a SQLite database");
+        File.WriteAllBytes(path, original);
+
+        try
+        {
+            Exception? error = Record.Exception(() => ContentDbUpdater.BackupDatabase(path));
+
+            Assert.NotNull(error);
+            Assert.Equal(original, File.ReadAllBytes(path));
+            Assert.Empty(Directory.GetFiles(directory, "content.backup-*.db*"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ApplyPreviewBatch_WhenDatabaseWriteFails_RollsBackAllChangesAndKeepsRestorableBackup()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TRIGGER RejectDvdCacheUpdate
+                    BEFORE UPDATE ON DvdCache
+                    BEGIN
+                        SELECT RAISE(ABORT, 'injected write failure');
+                    END;
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            var item = new ContentDbBatchItem(
+                "4D5307E6",
+                new ContentDbMetadata("Updated title", null, null, null, null));
+            var preview = ContentDbUpdater.PreviewBatch(path, new[] { item });
+            Assert.Single(preview);
+            Assert.Equal(3, preview[0].Changes.Count);
+
+            var error = Assert.Throws<SqliteException>(
+                () => ContentDbUpdater.ApplyPreviewBatch(path, preview));
+            Assert.Contains("injected write failure", error.Message, StringComparison.OrdinalIgnoreCase);
+
+            string[] expected = { "Old A", "Old B", "Old C" };
+            using (var verify = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                verify.Open();
+                using var read = verify.CreateCommand();
+                read.CommandText = """
+                    SELECT TitleName FROM ContentItems
+                    UNION ALL
+                    SELECT TitleName FROM DvdCache
+                    ORDER BY TitleName
+                    """;
+                using var reader = read.ExecuteReader();
+                var actual = new List<string>();
+                while (reader.Read())
+                    actual.Add(reader.GetString(0));
+                Assert.Equal(expected, actual);
+            }
+
+            string[] backups = Directory.GetFiles(
+                Path.GetDirectoryName(path)!,
+                $"{Path.GetFileNameWithoutExtension(path)}.backup-*.db");
+            string backupPath = Assert.Single(backups);
+            using (var backup = new SqliteConnection(
+                new SqliteConnectionStringBuilder
+                {
+                    DataSource = backupPath,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                }.ToString()))
+            {
+                backup.Open();
+                using var integrity = backup.CreateCommand();
+                integrity.CommandText = "PRAGMA quick_check";
+                Assert.Equal("ok", Convert.ToString(integrity.ExecuteScalar()));
+
+                using var read = backup.CreateCommand();
+                read.CommandText = """
+                    SELECT TitleName FROM ContentItems
+                    UNION ALL
+                    SELECT TitleName FROM DvdCache
+                    ORDER BY TitleName
+                    """;
+                using var reader = read.ExecuteReader();
+                var backupTitles = new List<string>();
+                while (reader.Read())
+                    backupTitles.Add(reader.GetString(0));
+                Assert.Equal(expected, backupTitles);
+            }
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    [Fact]
     public void PreviewAndApply_SkipMetadataTablesThatDoNotExist()
     {
         string path = CreateDatabase(includeContentItems: false, includeDvdCache: true);
