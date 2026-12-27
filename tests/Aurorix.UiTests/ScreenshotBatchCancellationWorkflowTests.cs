@@ -1,0 +1,306 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Runtime.ExceptionServices;
+using System.Text;
+using AuroraAssetTool;
+using AuroraAssetTool.AssetFormat;
+using AuroraAssetTool.Forms;
+using FlaUI.Core;
+using Application = FlaUI.Core.Application;
+using FlaUI.Core.Definitions;
+using FlaUI.UIA3;
+using Xunit;
+
+namespace Aurorix.UiTests;
+
+public sealed class ScreenshotBatchCancellationWorkflowTests
+{
+    [Theory]
+    [InlineData("primary-lookup")]
+    [InlineData("primary-image")]
+    [InlineData("igdb-search")]
+    public void Multi_game_batch_cancel_button_stops_the_active_provider_stage(
+        string cancellationStage)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunWorkflow(cancellationStage); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)),
+            $"Multi-game screenshot batch cancellation test '{cancellationStage}' did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunWorkflow(string cancellationStage)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "AurorixScreenshotBatchCancelUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        string gameData = Path.Combine(root, "GameData");
+        Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(Path.Combine(gameData, "12345678_ABCDEF12"));
+        Directory.CreateDirectory(Path.Combine(gameData, "87654321_ABCDEF12"));
+
+        bool previousUiTestMode = AppSettings.IsUiTestMode;
+        string? previousSkipOriginal = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA");
+        AppSettings.IsUiTestMode = true;
+        Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", "1");
+
+        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new ConcurrentQueue<string>();
+        var x360Handler = new DelegateHandler(async (request, requestToken) =>
+        {
+            string uri = request.RequestUri!.ToString();
+            string path = request.RequestUri.AbsolutePath;
+            requests.Enqueue(uri);
+
+            if (cancellationStage == "primary-lookup" && path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
+            {
+                requestStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
+            }
+
+            if (path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
+            {
+                string gallery = cancellationStage == "primary-image"
+                    ? """["https://download.xbox.com/fixture/primary.jpg"]"""
+                    : "[]";
+                return JsonResponse($$"""
+                    {
+                      "title":{"full":"Fixture Xbox 360 Game","reduced":"Fixture Game"},
+                      "artwork":{"gallery":{{gallery}}}
+                    }
+                    """);
+            }
+
+            if (cancellationStage == "primary-image" &&
+                request.RequestUri.Host.Equals("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase))
+            {
+                requestStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var igdbHandler = new DelegateHandler(async (request, requestToken) =>
+        {
+            string uri = request.RequestUri!.ToString();
+            requests.Enqueue(uri);
+            if (request.RequestUri.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
+                return JsonResponse("""{"access_token":"fixture-token","expires_in":3600}""");
+
+            if (cancellationStage == "igdb-search" &&
+                request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
+            {
+                requestStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var x360Db = new X360DbClient(
+            primaryBaseUri: new Uri("https://x360db.fixture/Resources/Lib/"),
+            fallbackBaseUri: new Uri("https://x360db.fixture/Resources/Lib/"),
+            handler: x360Handler);
+        var igdb = new IgdbClient("fixture-client-id", "fixture-client-secret", handler: igdbHandler);
+        var originalMetadata = new OriginalXboxMetadataClient(
+            new HttpClient(new DelegateHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)))),
+            Path.Combine(appData, "OriginalXboxCache"));
+        var originalArtwork = new OriginalXboxArtworkClient(
+            baseUri: new Uri("http://127.0.0.1:43129/mobcat/"),
+            handler: new DelegateHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))),
+            launchBoxBaseUri: new Uri("http://127.0.0.1:43129/launchbox/"),
+            launchBoxHandler: new DelegateHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))));
+
+        MainForm? formInstance = null;
+        Exception? appFailure = null;
+        var appThread = new Thread(() =>
+        {
+            try
+            {
+                formInstance = new MainForm(
+                    new AppSettings(),
+                    x360DbClient: x360Db,
+                    originalXboxMetadataClient: originalMetadata,
+                    originalXboxArtworkClient: originalArtwork,
+                    igdbClient: igdb);
+                GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
+                Application.Run(formInstance);
+            }
+            catch (Exception ex)
+            {
+                appFailure = ex;
+            }
+        });
+        appThread.SetApartmentState(ApartmentState.STA);
+        appThread.Start();
+
+        try
+        {
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            var mainWindow = WaitForElement(
+                desktop,
+                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(30));
+            Assert.NotNull(mainWindow);
+
+            var batchButton = WaitForElement(
+                mainWindow!,
+                cf => cf.ByAutomationId("BatchDownloadAllScreenshots"),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(batchButton);
+            batchButton!.Click();
+
+            var confirmation = WaitForElement(
+                desktop,
+                cf => cf.ByName("Confirm batch screenshot download").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(confirmation);
+            var yesButton = confirmation!.FindFirstDescendant(cf =>
+                cf.ByName("Yes").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(yesButton);
+            yesButton!.Click();
+
+            Assert.True(requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult(),
+                $"The '{cancellationStage}' provider stage was not reached.");
+
+            var progressWindow = WaitForElement(
+                desktop,
+                cf => cf.ByName("Batch Screenshot Download").And(cf.ByControlType(ControlType.Window)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(progressWindow);
+
+            var cancelButton = WaitForElement(
+                progressWindow!,
+                cf => cf.ByAutomationId("BatchCancelOrClose"),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(cancelButton);
+            cancelButton!.Click();
+
+            var summary = WaitForElement(
+                progressWindow!,
+                cf => cf.ByAutomationId("BatchSummary"),
+                TimeSpan.FromSeconds(20));
+            Assert.NotNull(summary);
+            Assert.True(WaitUntil(
+                () => summary!.Name.Contains("1 cancelled, 1 not started", StringComparison.OrdinalIgnoreCase),
+                TimeSpan.FromSeconds(20)),
+                $"Batch did not report the current game as cancelled and the next game as not started. Summary: {summary!.Name}");
+            string summaryText = summary!.Name;
+            Assert.Contains("cancelled", summaryText, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("1 not started", summaryText, StringComparison.OrdinalIgnoreCase);
+
+            var closeButton = progressWindow.FindFirstDescendant(cf =>
+                cf.ByAutomationId("BatchCancelOrClose"));
+            Assert.NotNull(closeButton);
+            closeButton!.Click();
+
+            mainWindow.Close();
+            Assert.True(appThread.Join(TimeSpan.FromSeconds(15)),
+                "Aurorix did not close after the screenshot batch completed.");
+            if (appFailure is not null)
+                ExceptionDispatchInfo.Capture(appFailure).Throw();
+
+            Assert.Contains(requests, request => request.Contains("12345678", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(requests, request => request.Contains("87654321", StringComparison.OrdinalIgnoreCase));
+            Assert.False(File.Exists(Path.Combine(gameData, "12345678_ABCDEF12", "SS12345678.asset")));
+
+            if (cancellationStage == "primary-lookup")
+            {
+                Assert.DoesNotContain(requests, request => request.Contains("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
+            }
+            else if (cancellationStage == "primary-image")
+            {
+                Assert.Contains(requests, request => request.Contains("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                Assert.Contains(requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (formInstance is not null && !formInstance.IsDisposed)
+                    formInstance.BeginInvoke((MethodInvoker)(() => formInstance.Close()));
+            }
+            catch (InvalidOperationException) { }
+
+            if (appThread.IsAlive)
+                appThread.Join(TimeSpan.FromSeconds(10));
+
+            Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", previousSkipOriginal);
+            AppSettings.IsUiTestMode = previousUiTestMode;
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static T GetPrivateField<T>(object instance, string name) where T : class =>
+        (T)(instance.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(instance)
+            ?? throw new InvalidOperationException($"Field '{name}' was not found."));
+
+    private static FlaUI.Core.AutomationElements.AutomationElement? WaitForElement(
+        FlaUI.Core.AutomationElements.AutomationElement parent,
+        Func<FlaUI.Core.Conditions.ConditionFactory, FlaUI.Core.Conditions.ConditionBase> condition,
+        TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            var element = parent.FindFirstDescendant(condition);
+            if (element is not null)
+                return element;
+            Thread.Sleep(100);
+        }
+
+        return null;
+    }
+
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < timeout)
+        {
+            if (condition())
+                return true;
+            Thread.Sleep(100);
+        }
+
+        return condition();
+    }
+
+    private static HttpResponseMessage JsonResponse(string json) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+
+    private sealed class DelegateHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
+    }
+}
