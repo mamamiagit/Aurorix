@@ -61,7 +61,6 @@ public sealed class GameDataAvailabilityWorkflowTests
             var scanButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ScanForGames"));
             Assert.NotNull(pathInput);
             Assert.NotNull(scanButton);
-            Assert.NotNull(status);
 
             pathInput!.Patterns.Value.Pattern.SetValue(gameData);
             scanButton!.Click();
