@@ -303,6 +303,24 @@ public sealed class X360DbClientTests
         Assert.Equal("Fallback after timeout", result!.TitleFull);
     }
 
+    [Fact]
+    public async Task GetGameInfoAsync_HonorsCallerCancellationWithoutTryingFallback()
+    {
+        int requests = 0;
+        using var cancellation = new CancellationTokenSource();
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new BlockingHandler(() => Interlocked.Increment(ref requests)),
+            TimeSpan.FromSeconds(5));
+
+        Task<X360DbGameInfo?> request = client.GetGameInfoAsync("4D5307E6", cancellation.Token);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(1, requests);
+    }
+
     private static byte[] CreatePng()
     {
         using var bitmap = new Bitmap(4, 3, PixelFormat.Format32bppArgb);
@@ -321,6 +339,18 @@ public sealed class X360DbClientTests
                 Headers = { ContentType = new MediaTypeHeaderValue(mediaType) }
             }
         };
+
+    private sealed class BlockingHandler(Action onRequest) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            onRequest();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The blocking handler should never return a response.");
+        }
+    }
 
     private sealed class PrimaryTimeoutFallbackHandler : HttpMessageHandler
     {
