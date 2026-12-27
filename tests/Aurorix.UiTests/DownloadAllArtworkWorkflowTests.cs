@@ -79,12 +79,23 @@ public sealed class DownloadAllArtworkWorkflowTests
                 var pathInput = GetPrivateField<TextBox>(form, "_gameDataPathBox");
                 var titleIdInput = GetPrivateField<TextBox>(form, "_titleIdBox");
                 var downloadButton = GetPrivateField<Button>(form, "_downloadAllArtworkButton");
+                var scanButton = GetPrivateField<Button>(form, "_scanGamesButton");
+                var gameSelector = GetPrivateField<ComboBox>(form, "_gameSelector");
                 var status = GetPrivateField<Label>(form, "_onlineStatusLabel");
 
                 form.Shown += async (_, _) =>
                 {
                     pathInput.Text = gameData;
-                    titleIdInput.Text = "12345678";
+                    scanButton.PerformClick();
+                    bool scanned = await WaitUntilAsync(
+                        () => gameSelector.Items.Count == 1 && titleIdInput.Text.Equals("12345678", StringComparison.OrdinalIgnoreCase),
+                        TimeSpan.FromSeconds(15));
+                    if (!scanned)
+                    {
+                        failure = new InvalidOperationException($"GameData scan did not load the fixture title. Games: {gameSelector.Items.Count}; Title ID: {titleIdInput.Text}; Scan status: {GetPrivateField<Label>(form, \"_gameScanStatusLabel\").Text}");
+                        form.Close();
+                        return;
+                    }
                     downloadButton.PerformClick();
                     bool completed = await WaitUntilAsync(
                         () => status.Text.Contains("Download All Artwork finished", StringComparison.Ordinal),
