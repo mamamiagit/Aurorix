@@ -269,7 +269,7 @@ public sealed class X360DbClientTests
             new RecordingHandler(request =>
             {
                 requests++;
-                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                if (request.RequestUri!.AbsolutePath.Equals("/titles/5343080B/info.json", StringComparison.Ordinal))
                 {
                     var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
                     redirect.Headers.Location = new Uri("/metadata/info.json", UriKind.Relative);
