@@ -90,6 +90,9 @@ public sealed partial class MainForm
         _downloadAllArtworkButton.Name = "DownloadAllArtwork";
         _downloadAllArtworkButton.Text = "Download All Artwork";
         _downloadAllArtworkButton.AutoSize = true;
+        // The image list contributes to preferred width differently across Windows themes.
+        // Keep enough horizontal room for the full label instead of clipping the final word.
+        _downloadAllArtworkButton.MinimumSize = new Size(190, 0);
         SetCompactButtonIcon(_downloadAllArtworkButton, AurorixIcon.Download);
         _downloadAllArtworkButton.Click += async (_, _) => await DownloadAllArtworkAsync();
         tips.SetToolTip(_downloadAllArtworkButton,
