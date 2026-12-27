@@ -92,7 +92,7 @@ public sealed class DownloadAllArtworkWorkflowTests
                         TimeSpan.FromSeconds(15));
                     if (!scanned)
                     {
-                        failure = new InvalidOperationException($"GameData scan did not load the fixture title. Games: {gameSelector.Items.Count}; Title ID: {titleIdInput.Text}; Scan status: {GetPrivateField<Label>(form, \"_gameScanStatusLabel\").Text}");
+                        failure = new InvalidOperationException($"GameData scan did not load the fixture title. Games: {gameSelector.Items.Count}; Title ID: {titleIdInput.Text}");
                         form.Close();
                         return;
                     }
