@@ -139,13 +139,27 @@ public sealed class MainWindowSmokeTests
                 cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)));
             Assert.NotNull(onlineAssetsTab);
             onlineAssetsTab!.Click();
-            foreach (string automationId in new[]
+            string[] onlineActionIds =
             {
-                "SearchCovers", "DownloadAllArtwork", "GetScreenshots"
-            })
+                "SearchCovers",
+                "DownloadAllArtwork",
+                "GetScreenshots",
+                "BatchDownloadAllScreenshots",
+            };
+            var onlineActionButtons = onlineActionIds
+                .Select(automationId => window.FindFirstDescendant(cf => cf.ByAutomationId(automationId)))
+                .ToArray();
+            Assert.All(onlineActionButtons, Assert.NotNull);
+
+            // These four actions must remain in one horizontal row. Comparing their
+            // automation bounds catches layout regressions that place batch screenshots
+            // on a separate line or shift one button vertically.
+            double actionRowTop = onlineActionButtons[0]!.BoundingRectangle.Top;
+            double actionButtonHeight = onlineActionButtons[0]!.BoundingRectangle.Height;
+            foreach (var actionButton in onlineActionButtons.Skip(1))
             {
-                var control = window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
-                Assert.NotNull(control);
+                Assert.InRange(Math.Abs(actionButton!.BoundingRectangle.Top - actionRowTop), 0, 2);
+                Assert.InRange(Math.Abs(actionButton.BoundingRectangle.Height - actionButtonHeight), 0, 1);
             }
 
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
