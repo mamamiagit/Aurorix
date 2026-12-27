@@ -176,10 +176,29 @@ jobs:
             throw "Expected a 1920x1080 desktop, got ${width}x${height}."
           }
 
+      - name: Stage standalone executable in a path containing spaces
+        shell: pwsh
+        run: |
+          $stagingDirectory = Join-Path $env:RUNNER_TEMP "Aurorix standalone smoke test"
+          New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
+          $source = Join-Path $env:GITHUB_WORKSPACE "publish-single-file/Aurorix.exe"
+          $destination = Join-Path $stagingDirectory "Aurorix.exe"
+          Copy-Item -LiteralPath $source -Destination $destination -Force
+          if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) {
+            throw "The standalone executable was not copied to the spaced test path."
+          }
+          $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+          $stagedHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+          if ($sourceHash -ne $stagedHash) {
+            throw "The staged standalone executable does not match the published executable."
+          }
+          Write-Host "Staged standalone executable: $destination"
+          Write-Host "SHA-256: $stagedHash"
+
       - name: Record and run Windows UI automation tests
         shell: pwsh
         env:
-          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/publish-single-file/Aurorix.exe
+          AURORIX_UI_TEST_EXE: ${{ runner.temp }}/Aurorix standalone smoke test/Aurorix.exe
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path TestResults -Force | Out-Null
