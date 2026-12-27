@@ -87,6 +87,17 @@ public sealed partial class MainForm : Form
         ApplyTheme(); // reflect a loaded Dark Mode setting immediately, not just on toggle
     }
 
+    private static Uri? GetUiTestLoopbackUri(string variableName)
+    {
+        if (!AppSettings.IsUiTestMode)
+            return null;
+
+        string? value = Environment.GetEnvironmentVariable(variableName);
+        return Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) && uri.IsLoopback
+            ? uri
+            : null;
+    }
+
     private void BuildLayout()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
