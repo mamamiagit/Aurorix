@@ -1,6 +1,6 @@
 # Artwork providers
 
-This document records the runtime artwork and screenshot providers used by Aurorix 0.9.5, their platform matching rules, setup requirements, and known coverage limits.
+This document records the runtime artwork and screenshot providers used by the C# WinForms application, their platform matching rules, setup requirements, and known coverage limits.
 
 ## Provider selection
 
@@ -22,7 +22,7 @@ Aurorix does not send Original Xbox IDs to x360db. It does not send Xbox 360 IDs
 | MobCat Original Xbox artwork archive | Artwork and screenshot images: 32 MiB each. | Missing files return no asset. Redirects are rejected rather than followed. LaunchBox may fill supported Banner, Icon, or Background slots. | No general Banner collection is published. Some games have no Background or screenshot files. |
 | LaunchBox Games Database | Search/game pages: 4 MiB. Images: 32 MiB each. | Used for Original Xbox Banner assets and as an Icon/Background fallback when MobCat files are missing. | Public website HTML is not a documented API. Results must match the Xbox platform and exact normalized title. |
 | XboxUnity | Cover metadata and archive directory responses: 4 MiB. Images: 32 MiB each. | XboxUnity is primary. The Internet Archive XboxUnity dump is used when XboxUnity metadata or its image CDN cannot provide a usable cover. | The archive is a historical dump. It may not contain newer uploads or every cover variant. |
-| IGDB | Token responses: 64 KiB. Search JSON: 4 MiB. Images: 32 MiB each. | Used only as a screenshot fallback when the selected platform's Title ID gallery has no usable images. | Requires Twitch credentials. Results must match the selected platform and an exact title or provider-backed alias. |
+| IGDB | Token responses: 64 KiB. Search JSON: 4 MiB. Images: 32 MiB each. | Supplements a short primary screenshot gallery when fewer than 20 verified images are available. | Requires Twitch credentials. Results must match the selected platform and an exact title or provider-backed alias. |
 
 All size limits are enforced while reading response bodies, not after buffering them in memory. Redirects are manually checked against provider-specific HTTPS host rules. Normal TLS certificate validation remains enabled.
 
@@ -75,7 +75,7 @@ Sources: [MobCat Xbox ID API documentation](https://www.mobcat.zip/XboxIDs/docum
 
 ## IGDB fallback and configuration
 
-IGDB is a fallback, not the primary source for console screenshots. It is queried only when the selected platform's Title ID gallery provides no usable images.
+IGDB is a supplement, not the primary source for console screenshots. It is queried when the selected platform's primary gallery provides fewer than 20 usable images. Existing primary-provider images are retained if the optional IGDB lookup fails.
 
 The request uses the IGDB platform identifiers:
 
