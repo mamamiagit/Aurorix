@@ -373,6 +373,71 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
+    public void ApplyPreviewBatch_WhenChildProcessTerminatesBeforeCommit_RollsBackAndKeepsRestorableBackup()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            int exitCode = CrashHarnessRunner.Run("--crash-db-batch", path);
+            Assert.NotEqual(0, exitCode);
+
+            string[] expected = { "Old A", "Old B", "Old C" };
+            using (var verify = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                verify.Open();
+                using var read = verify.CreateCommand();
+                read.CommandText = """
+                    SELECT TitleName FROM ContentItems
+                    UNION ALL
+                    SELECT TitleName FROM DvdCache
+                    ORDER BY TitleName
+                    """;
+                using var reader = read.ExecuteReader();
+                var actual = new List<string>();
+                while (reader.Read())
+                    actual.Add(reader.GetString(0));
+                Assert.Equal(expected, actual);
+            }
+
+            string[] backups = Directory.GetFiles(
+                Path.GetDirectoryName(path)!,
+                $"{Path.GetFileNameWithoutExtension(path)}.backup-*.db");
+            string backupPath = Assert.Single(backups);
+            using var backup = new SqliteConnection(
+                new SqliteConnectionStringBuilder
+                {
+                    DataSource = backupPath,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                }.ToString());
+            backup.Open();
+
+            using (var integrity = backup.CreateCommand())
+            {
+                integrity.CommandText = "PRAGMA quick_check";
+                Assert.Equal("ok", Convert.ToString(integrity.ExecuteScalar()));
+            }
+
+            using var backupRead = backup.CreateCommand();
+            backupRead.CommandText = """
+                SELECT TitleName FROM ContentItems
+                UNION ALL
+                SELECT TitleName FROM DvdCache
+                ORDER BY TitleName
+                """;
+            using var backupReader = backupRead.ExecuteReader();
+            var backupTitles = new List<string>();
+            while (backupReader.Read())
+                backupTitles.Add(backupReader.GetString(0));
+            Assert.Equal(expected, backupTitles);
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    [Fact]
     public void PreviewAndApply_SkipMetadataTablesThatDoNotExist()
     {
         string path = CreateDatabase(includeContentItems: false, includeDvdCache: true);
@@ -520,7 +585,7 @@ public sealed class ContentDbUpdaterTests
     {
         string directory = Path.GetDirectoryName(path)!;
         string baseName = Path.GetFileNameWithoutExtension(path);
-        string[] sidecars = { path, path + "-wal", path + "-shm" };
+        string[] sidecars = { path, path + "-wal", path + "-shm", path + "-journal" };
         foreach (string file in Directory.GetFiles(directory, $"{baseName}.backup-*.db").Concat(sidecars))
         {
             try { if (File.Exists(file)) File.Delete(file); }
