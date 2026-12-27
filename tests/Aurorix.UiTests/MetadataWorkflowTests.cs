@@ -124,9 +124,10 @@ public sealed class MetadataWorkflowTests
                 cf => cf.ByName("Apply metadata to all games").And(cf.ByControlType(ControlType.Window)),
                 TimeSpan.FromSeconds(20));
             Assert.NotNull(batchPreview);
-            string previewText = string.Join(" ", batchPreview!.FindAllDescendants()
-                .Select(SafeName)
-                .Where(name => !string.IsNullOrWhiteSpace(name)));
+            var previewTextBox = batchPreview!.FindFirstDescendant(cf =>
+                cf.ByControlType(ControlType.Edit));
+            Assert.NotNull(previewTextBox);
+            string previewText = SafeValue(previewTextBox!);
             Assert.Contains("Fixture Xbox 360 Game", previewText, StringComparison.Ordinal);
             Assert.DoesNotContain("Fixture Publisher", previewText, StringComparison.Ordinal);
 
@@ -232,6 +233,12 @@ public sealed class MetadataWorkflowTests
     private static string SafeName(FlaUI.Core.AutomationElements.AutomationElement element)
     {
         try { return element.Name; }
+        catch { return string.Empty; }
+    }
+
+    private static string SafeValue(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        try { return element.Patterns.Value.Pattern.Value; }
         catch { return string.Empty; }
     }
 
