@@ -63,11 +63,12 @@ public sealed class X360DbClient : IDisposable
 
     /// <summary>Fetches detailed metadata + artwork URLs for one Title ID, or null if that
     /// title isn't in the database.</summary>
-    public async Task<X360DbGameInfo?> GetGameInfoAsync(string titleId)
+    public async Task<X360DbGameInfo?> GetGameInfoAsync(string titleId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         titleId = NormalizeTitleId(titleId);
         string path = $"titles/{titleId}/info.json";
-        using var doc = await GetJsonWithFallbackAsync(path);
+        using var doc = await GetJsonWithFallbackAsync(path, cancellationToken);
         if (doc is null) return null;
 
         var root = doc.RootElement;
@@ -190,8 +191,9 @@ public sealed class X360DbClient : IDisposable
     /// the original Xbox Marketplace URL recorded in that title's info.json, if present.
     /// Returns null if none of those work (e.g. this title has no art of that type at all).
     /// </summary>
-    public async Task<byte[]?> DownloadArtworkAsync(string titleId, string type)
+    public async Task<byte[]?> DownloadArtworkAsync(string titleId, string type, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         titleId = NormalizeTitleId(titleId);
         if (type is not ("background" or "banner" or "boxart" or "icon"))
             throw new ArgumentException("Artwork type must be background, banner, boxart, or icon.", nameof(type));
@@ -199,11 +201,11 @@ public sealed class X360DbClient : IDisposable
         string ext = type is "banner" or "icon" ? "png" : "jpg";
         string path = $"titles/{titleId.ToUpperInvariant()}/artwork/{type}.{ext}";
 
-        byte[]? bytes = await GetImageBytesWithFallbackAsync(path);
+        byte[]? bytes = await GetImageBytesWithFallbackAsync(path, cancellationToken);
         if (bytes is not null) return bytes;
 
         // Last resort: the original Marketplace URL x360db recorded for this title, if any.
-        var info = await GetGameInfoAsync(titleId);
+        var info = await GetGameInfoAsync(titleId, cancellationToken);
         string? marketplaceUrl = type switch
         {
             "background" => info?.Artwork?.Background,
@@ -219,7 +221,7 @@ public sealed class X360DbClient : IDisposable
 
         try
         {
-            return await DownloadMarketplaceImageAsync(artworkUri!);
+            return await DownloadMarketplaceImageAsync(artworkUri!, cancellationToken);
         }
         catch (HttpRequestException)
         {
@@ -290,7 +292,7 @@ public sealed class X360DbClient : IDisposable
         return null;
     }
 
-    private async Task<byte[]?> GetImageBytesWithFallbackAsync(string relativePath)
+    private async Task<byte[]?> GetImageBytesWithFallbackAsync(string relativePath, CancellationToken cancellationToken)
     {
         Exception? lastError = null;
         foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
@@ -298,7 +300,8 @@ public sealed class X360DbClient : IDisposable
             try
             {
                 string url = $"{baseUrl}/{relativePath}";
-                using var timeout = new CancellationTokenSource(_http.Timeout);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(_http.Timeout);
                 using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
                     continue;
@@ -315,7 +318,7 @@ public sealed class X360DbClient : IDisposable
                 using var decoded = ImageIO.LoadBitmap(bytes);
                 return bytes;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or ArgumentException)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or ArgumentException)
             {
                 lastError = ex;
             }
@@ -327,7 +330,7 @@ public sealed class X360DbClient : IDisposable
         return null;
     }
 
-    private async Task<JsonDocument?> GetJsonWithFallbackAsync(string relativePath)
+    private async Task<JsonDocument?> GetJsonWithFallbackAsync(string relativePath, CancellationToken cancellationToken)
     {
         foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
         {
@@ -355,7 +358,7 @@ public sealed class X360DbClient : IDisposable
         return null;
     }
 
-    private async Task<byte[]?> GetBytesWithFallbackAsync(string relativePath)
+    private async Task<byte[]?> GetBytesWithFallbackAsync(string relativePath, CancellationToken cancellationToken = default)
     {
         foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
         {
