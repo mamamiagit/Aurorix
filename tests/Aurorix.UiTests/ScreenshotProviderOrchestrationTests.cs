@@ -122,7 +122,7 @@ public sealed class ScreenshotProviderOrchestrationTests
     }
 
     [Fact]
-    public void CancellationDuringPrimaryLookup_StopsBeforeIgdbFallback()
+    public async Task CancellationDuringPrimaryLookup_StopsBeforeIgdbFallback()
     {
         using var cancellation = new CancellationTokenSource();
         var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -145,7 +145,7 @@ public sealed class ScreenshotProviderOrchestrationTests
             },
             CreateIgdbResponder(CreateJpeg(Color.Gold)),
             cancellation: cancellation);
-        cancelAfterPrimaryRequest.GetAwaiter().GetResult();
+        await cancelAfterPrimaryRequest;
 
         Assert.False(result.AssetExists);
         Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
