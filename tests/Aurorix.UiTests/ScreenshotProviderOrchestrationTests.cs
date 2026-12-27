@@ -193,6 +193,40 @@ public sealed class ScreenshotProviderOrchestrationTests
         Assert.Equal("Cancelled", result.Progress.Last().Stage);
     }
 
+    [Fact]
+    public void CancellationDuringIgdbImageDownload_StopsBeforeSavingTheScreenshot()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var result = RunScenario(
+            (request, _) => Task.FromResult(JsonResponse(CreateInfoJson())),
+            (request, _) =>
+            {
+                if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult(JsonResponse("""{"access_token":"fixture-token","expires_in":3600}"""));
+                if (request.RequestUri!.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult(JsonResponse($"""
+                        [{
+                          "name":"Fixture Xbox 360 Game",
+                          "platforms":[{"id":12}],
+                          "screenshots":[{"image_id":"{{IgdbImageId}}"}]
+                        }]
+                        """));
+                if (request.RequestUri!.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    cancellation.Cancel();
+                    throw new OperationCanceledException(cancellation.Token);
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            },
+            cancellation: cancellation);
+
+        Assert.False(result.AssetExists);
+        Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(result.Requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Cancelled", result.Progress.Last().Stage);
+    }
+
     private static ScenarioResult RunScenario(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> x360Responder,
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> igdbResponder,
