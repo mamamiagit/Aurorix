@@ -223,9 +223,9 @@ public sealed class ScreenshotProviderOrchestrationTests
             cancellation: cancellation);
 
         Assert.False(result.AssetExists);
-        Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(result.Requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(result.Requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("Cancelled", result.Progress.Last().Stage);
     }
 
