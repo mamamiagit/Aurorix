@@ -150,16 +150,21 @@ public sealed class DatabaseNavigationWorkflowTests
     private static void LoadDatabaseIfNeeded(
         FlaUI.Core.AutomationElements.AutomationElement window)
     {
-        if (window.FindFirstDescendant(cf => cf.ByAutomationId("DatabaseGrid")) is not null)
+        var grid = window.FindFirstDescendant(cf => cf.ByAutomationId("DatabaseGrid"));
+        bool hasLoadedRows = grid is not null && grid.FindAllDescendants()
+            .Any(element => SafeName(element).StartsWith("TitleName Row ", StringComparison.Ordinal));
+        if (hasLoadedRows)
             return;
 
         var loadButton = window.FindFirstDescendant(cf => cf.ByAutomationId("LoadContentDatabase"));
         Assert.NotNull(loadButton);
         loadButton!.Click();
-        Assert.True(WaitUntil(
-            () => window.FindFirstDescendant(cf => cf.ByAutomationId("DatabaseGrid")) is not null,
-            TimeSpan.FromSeconds(15)),
-            "The fixture content.db did not load.");
+        Assert.True(WaitUntil(() =>
+        {
+            var loadedGrid = window.FindFirstDescendant(cf => cf.ByAutomationId("DatabaseGrid"));
+            return loadedGrid is not null && loadedGrid.FindAllDescendants()
+                .Any(element => SafeName(element).StartsWith("TitleName Row ", StringComparison.Ordinal));
+        }, TimeSpan.FromSeconds(15)), "The fixture content.db did not load.");
     }
 
     private static void EditTitleCell(
