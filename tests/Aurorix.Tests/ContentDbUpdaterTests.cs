@@ -81,7 +81,7 @@ public sealed class ContentDbUpdaterTests
                         ReleaseDate TEXT
                     );
                     INSERT INTO ContentItems (TitleId, TitleName)
-                    VALUES (1297285094, 'Original title');
+                    VALUES (1297287142, 'Original title');
                     """;
                 command.ExecuteNonQuery();
             }
