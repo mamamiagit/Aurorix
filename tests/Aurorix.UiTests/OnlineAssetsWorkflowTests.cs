@@ -639,7 +639,7 @@ public sealed class OnlineAssetsWorkflowTests
         }
     }
 
-    private sealed class XboxUnityFixtureServer : IDisposable
+    internal sealed class XboxUnityFixtureServer : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
@@ -742,7 +742,15 @@ public sealed class OnlineAssetsWorkflowTests
                         else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/info.json", StringComparison.OrdinalIgnoreCase))
                         {
                             body = Encoding.UTF8.GetBytes("""
-                                {"title":{"full":"Fixture Xbox 360 Game","reduced":"Fixture Game"},"artwork":{"gallery":[]}}
+                                {
+                                  "title":{"full":"Fixture Xbox 360 Game","reduced":"Fixture Game"},
+                                  "description":{"full":"Fixture metadata description"},
+                                  "publisher":"Fixture Publisher",
+                                  "developer":"Fixture Developer",
+                                  "release_date":"2005-01-01",
+                                  "user_rating":"4.5",
+                                  "artwork":{"gallery":[]}
+                                }
                                 """);
                             contentType = "application/json";
                         }
