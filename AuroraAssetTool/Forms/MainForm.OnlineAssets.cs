@@ -71,7 +71,7 @@ public sealed partial class MainForm
         {
             Name = "OnlineSourceActions",
             AutoSize = true,
-            WrapContents = false,
+            WrapContents = true,
             FlowDirection = FlowDirection.LeftToRight,
             Margin = new Padding(0, 0, 0, 6),
             Padding = Padding.Empty,
@@ -112,6 +112,7 @@ public sealed partial class MainForm
 
         _batchDownloadScreenshotsButton.Name = "BatchDownloadAllScreenshots";
         _batchDownloadScreenshotsButton.Text = "Batch Download All Games";
+        _batchDownloadScreenshotsButton.AccessibleName = "Batch Download All Games";
         _batchDownloadScreenshotsButton.AutoSize = true;
         SetCompactButtonIcon(_batchDownloadScreenshotsButton, AurorixIcon.Screenshot);
         _batchDownloadScreenshotsButton.Click += async (_, _) => await BatchDownloadAllScreenshotsAsync();
