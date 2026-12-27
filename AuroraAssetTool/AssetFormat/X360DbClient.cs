@@ -506,14 +506,16 @@ public sealed class X360DbClient : IDisposable
 
     private bool IsAllowedMetadataUri(Uri uri)
     {
-        if (!uri.IsAbsoluteUri ||
-            !string.IsNullOrEmpty(uri.UserInfo) ||
-            !uri.IsDefaultPort)
+        if (!uri.IsAbsoluteUri || !string.IsNullOrEmpty(uri.UserInfo))
             return false;
 
         bool isHttps = uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
         bool isLoopbackHttp = uri.IsLoopback &&
             uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase);
+        // Non-default HTTP ports are permitted only for loopback fixtures. External metadata
+        // providers must use the default HTTPS port so redirects cannot reach arbitrary services.
+        if (!isLoopbackHttp && !uri.IsDefaultPort)
+            return false;
         if (!isHttps && !isLoopbackHttp)
             return false;
 
