@@ -341,6 +341,12 @@ public static class ContentDbUpdater
     /// Returns the path of the copy.</summary>
     public static string BackupDatabase(string databasePath)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        if (!File.Exists(databasePath))
+            throw new FileNotFoundException(
+                $"The content database '{databasePath}' does not exist. No backup was created.",
+                databasePath);
+
         string directory = Path.GetDirectoryName(databasePath) ?? ".";
         string baseName = Path.GetFileNameWithoutExtension(databasePath);
         string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
