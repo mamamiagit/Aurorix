@@ -261,6 +261,13 @@ public sealed class SplashForm : Form
         return await Task.WhenAll(checks);
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            _statusToolTip.Dispose();
+        base.Dispose(disposing);
+    }
+
     /// <summary>
     /// The stock WinForms ProgressBar wraps the native Win32 common control and always paints
     /// itself using whatever the current OS theme says - there's no supported way to recolor it
@@ -369,10 +376,7 @@ public sealed class SplashForm : Form
         protected override void Dispose(bool disposing)
         {
             if (disposing)
-            {
                 _marqueeTimer.Dispose();
-                _statusToolTip.Dispose();
-            }
             base.Dispose(disposing);
         }
     }
