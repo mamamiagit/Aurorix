@@ -80,6 +80,34 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void CompactScreenshots_PacksSparseSlotsInOrderAndPreservesImages()
+    {
+        var asset = AssetFile.CreateNew();
+        using var first = new Bitmap(16, 16);
+        using var second = new Bitmap(16, 16);
+        using (Graphics graphics = Graphics.FromImage(first))
+            graphics.Clear(Color.Crimson);
+        using (Graphics graphics = Graphics.FromImage(second))
+            graphics.Clear(Color.CornflowerBlue);
+
+        asset.ReplaceImage((AssetType)(1u << 12), first, useCompression: false);  // Screenshot 8
+        asset.ReplaceImage((AssetType)(1u << 22), second, useCompression: false); // Screenshot 18
+        asset.CompactScreenshots();
+        asset.Save(_assetPath);
+
+        var reopened = AssetFile.Load(_assetPath);
+        using var compactedFirst = reopened.GetImage((AssetType)(1u << 5));
+        using var compactedSecond = reopened.GetImage((AssetType)(1u << 6));
+
+        Assert.NotNull(compactedFirst);
+        Assert.NotNull(compactedSecond);
+        Assert.Equal(Color.Crimson.ToArgb(), compactedFirst!.GetPixel(8, 8).ToArgb());
+        Assert.Equal(Color.CornflowerBlue.ToArgb(), compactedSecond!.GetPixel(8, 8).ToArgb());
+        Assert.False(reopened.HasImage((AssetType)(1u << 12)));
+        Assert.False(reopened.HasImage((AssetType)(1u << 22)));
+    }
+
+    [Fact]
     public void CopyImageFrom_ReplacesOnlyRequestedSlot_AndKeepsFollowingImageDataValid()
     {
         using var oldBoxart = new Bitmap(2, 2);

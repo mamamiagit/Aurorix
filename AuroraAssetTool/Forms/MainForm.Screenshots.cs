@@ -75,10 +75,22 @@ public sealed partial class MainForm
         int count = 0;
         for (int index = 0; index < 20; index++)
         {
-            if (file.HasImage(ScreenshotTypeForIndex(index)))
+            using var image = file.GetImage(ScreenshotTypeForIndex(index));
+            if (image is not null)
                 count++;
         }
         return count;
+    }
+
+    private static int FindFirstPopulatedScreenshotIndex(AssetFile file)
+    {
+        for (int index = 0; index < 20; index++)
+        {
+            using var image = file.GetImage(ScreenshotTypeForIndex(index));
+            if (image is not null)
+                return index;
+        }
+        return -1;
     }
 
     private void LoadScreenshotsAsset(bool createIfMissing = true)
@@ -93,9 +105,10 @@ public sealed partial class MainForm
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"SS{titleId}.asset");
 
+        _tooltips.SetToolTip(_screenshotStatusLabel, assetPath);
         if (!createIfMissing && !File.Exists(assetPath))
         {
-            _screenshotStatusLabel.Text = "No screenshots for the selected game.";
+            _screenshotStatusLabel.Text = $"No screenshots for the selected game in {Path.GetFileName(folder)}.";
             return;
         }
 
@@ -104,17 +117,21 @@ public sealed partial class MainForm
             _loadedScreenshotsFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedScreenshotsPath = assetPath;
             int screenshotCount = CountScreenshotSlots(_loadedScreenshotsFile);
+            int firstPopulatedIndex = FindFirstPopulatedScreenshotIndex(_loadedScreenshotsFile);
 
-            if (_screenshotSelector.SelectedIndex < 0)
-                _screenshotSelector.SelectedIndex = 0;
-            else
-                ShowSelectedScreenshot();
+            // Existing assets can have sparse slots. Select the first actual image rather
+            // than leaving the preview on an empty Screenshot 1 slot.
+            _screenshotSelector.SelectedIndex = firstPopulatedIndex >= 0
+                ? firstPopulatedIndex
+                : 0;
+            ShowSelectedScreenshot();
 
+            _tooltips.SetToolTip(_screenshotStatusLabel, assetPath);
             _screenshotStatusLabel.Text = damaged
                 ? $"{DamagedFileNote} {screenshotCount} valid screenshot slot(s) remain."
                 : screenshotCount == 0
-                    ? "The screenshot asset exists, but contains no valid screenshots."
-                    : $"Loaded {screenshotCount} screenshot(s).";
+                    ? $"The screenshot asset in {Path.GetFileName(folder)} contains no valid screenshots."
+                    : $"Loaded {screenshotCount} screenshot(s) from {Path.GetFileName(folder)}.";
         }
         catch (Exception ex)
         {

@@ -1,7 +1,9 @@
+using System.Drawing;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
 using AuroraAssetTool;
+using AuroraAssetTool.AssetFormat;
 using AuroraAssetTool.Forms;
 using Xunit;
 
@@ -89,6 +91,24 @@ public sealed class MainFormTitleIdValidationTests
         Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "The shared input/theme test timed out.");
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void FindFirstPopulatedScreenshotIndex_SkipsEmptySlots()
+    {
+        var asset = AssetFile.CreateNew();
+        using var screenshot = new Bitmap(16, 16);
+        using (Graphics graphics = Graphics.FromImage(screenshot))
+            graphics.Clear(Color.CornflowerBlue);
+        asset.ReplaceImage((AssetType)(1u << 12), screenshot, useCompression: false);
+
+        var method = typeof(MainForm).GetMethod(
+            "FindFirstPopulatedScreenshotIndex",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        int index = Assert.IsType<int>(method!.Invoke(null, new object[] { asset }));
+        Assert.Equal(7, index);
     }
 
     [Fact]

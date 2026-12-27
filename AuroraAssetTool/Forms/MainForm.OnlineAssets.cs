@@ -1001,12 +1001,14 @@ public sealed partial class MainForm
         }
 
         var foldersNeedingScreenshots = new List<string>();
+        var expectedScreenshotCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int existingScreenshotFolders = 0;
         foreach (string folder in folders)
         {
             string path = Path.Combine(folder, $"SS{titleId}.asset");
             if (!File.Exists(path))
             {
+                expectedScreenshotCounts[folder] = 0;
                 foldersNeedingScreenshots.Add(folder);
                 continue;
             }
@@ -1014,16 +1016,12 @@ public sealed partial class MainForm
             try
             {
                 var existing = AssetFile.LoadOrCreatePreservingExisting(path);
-                bool hasValidScreenshot = false;
-                for (int i = 0; i < 20; i++)
-                {
-                    using var image = existing.GetImage(ScreenshotTypeForIndex(i));
-                    if (image is null) continue;
-                    hasValidScreenshot = true;
-                    break;
-                }
+                int screenshotCount = CountScreenshotSlots(existing);
+                expectedScreenshotCounts[folder] = screenshotCount;
 
-                if (hasValidScreenshot)
+                // A folder is complete only when all 20 slots contain decodable images.
+                // Keep partial assets in the update list so missing screenshots are filled.
+                if (screenshotCount == 20)
                     existingScreenshotFolders++;
                 else
                     foldersNeedingScreenshots.Add(folder);
@@ -1037,8 +1035,13 @@ public sealed partial class MainForm
 
         if (foldersNeedingScreenshots.Count == 0)
         {
+            LoadScreenshotsAsset(createIfMissing: false);
+            int visibleCount = _loadedScreenshotsFile is null
+                ? 0
+                : CountScreenshotSlots(_loadedScreenshotsFile);
             _onlineStatusLabel.Text =
-                $"Valid screenshots already exist in all {existingScreenshotFolders} matching folders. Use the Screenshots tab to replace them manually.";
+                $"All 20 screenshot slots are populated in all {existingScreenshotFolders} matching folders. " +
+                $"The Screenshot tab reopened {visibleCount} screenshot(s).";
             return;
         }
 
@@ -1159,27 +1162,29 @@ public sealed partial class MainForm
                         throw new IOException("The screenshot asset changed during the download.");
 
                     var asset = AssetFile.LoadOrCreatePreservingExisting(path);
-                    for (int i = 0; i < images.Count && i < 20; i++)
+                    asset.CompactScreenshots();
+                    int existingCount = CountScreenshotSlots(asset);
+                    int addedCount = Math.Min(images.Count, 20 - existingCount);
+
+                    for (int i = 0; i < addedCount; i++)
                     {
                         using var bitmap = ImageIO.LoadBitmap(images[i]);
-                        asset.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
+                        asset.ReplaceImage(ScreenshotTypeForIndex(existingCount + i), bitmap, _useCompression);
                     }
+                    int expectedCount = existingCount + addedCount;
                     asset.Save(path);
 
-                    // A successful write call is not enough to claim the screenshots are
-                    // available to Aurora. Reopen the saved file and decode every expected
-                    // slot before marking this destination as complete.
+                    // Reopen the destination and decode every populated slot, including
+                    // screenshots that were already present before this fetch.
                     var persisted = AssetFile.Load(path);
                     if (persisted.HadDamage)
                         throw new InvalidDataException("The saved screenshot asset was reported as damaged when reopened.");
 
-                    for (int i = 0; i < images.Count && i < 20; i++)
-                    {
-                        using var persistedImage = persisted.GetImage(ScreenshotTypeForIndex(i));
-                        if (persistedImage is null)
-                            throw new InvalidDataException($"Screenshot {i + 1} was not present after reopening the saved asset.");
-                    }
+                    int reopenedCount = CountScreenshotSlots(persisted);
+                    if (reopenedCount != expectedCount)
+                        throw new InvalidDataException($"Expected {expectedCount} valid screenshot(s) after saving, but reopened {reopenedCount}.");
 
+                    expectedScreenshotCounts[folder] = expectedCount;
                     savedFolders++;
                 }
                 catch (Exception ex)
@@ -1189,29 +1194,40 @@ public sealed partial class MainForm
             }
 
             string? firstGameFolder = FindGameFolder(out _);
-            bool firstFolderWasUpdated = firstGameFolder is not null &&
-                foldersNeedingScreenshots.Contains(firstGameFolder, StringComparer.OrdinalIgnoreCase);
-
             LoadScreenshotsAsset(createIfMissing: false);
             int screenshotsVisibleInTab = _loadedScreenshotsFile is null
                 ? 0
                 : CountScreenshotSlots(_loadedScreenshotsFile);
+            string expectedTabAssetPath = firstGameFolder is null
+                ? ""
+                : Path.Combine(firstGameFolder, $"SS{titleId}.asset");
 
-            // The Screenshot tab reads the first matching GameData folder. If this operation
-            // updated that folder, its reopened contents must expose the same batch. Otherwise
-            // report the mismatch instead of telling the user the screenshots were saved.
-            if (firstFolderWasUpdated && screenshotsVisibleInTab < images.Count)
+            // Verify the exact file read by the Screenshot tab, even if that folder
+            // originally had a partial set and was not considered empty.
+            if (firstGameFolder is not null &&
+                !string.Equals(_loadedScreenshotsPath, expectedTabAssetPath, StringComparison.OrdinalIgnoreCase))
             {
                 saveFailures.Add(
-                    $"The Screenshot tab reopened {screenshotsVisibleInTab} of {images.Count} saved slot(s) from {Path.GetFileName(firstGameFolder!)}.");
+                    $"The Screenshot tab is reading '{_loadedScreenshotsPath ?? "(no asset loaded)"}' instead of '{expectedTabAssetPath}'.");
+            }
+            else if (firstGameFolder is not null &&
+                expectedScreenshotCounts.TryGetValue(firstGameFolder, out int expectedTabCount) &&
+                screenshotsVisibleInTab != expectedTabCount)
+            {
+                saveFailures.Add(
+                    $"The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s), but {expectedTabCount} were expected from {Path.GetFileName(firstGameFolder)}.");
             }
 
+            string tabReadStatus = _loadedScreenshotsPath is null
+                ? " The Screenshot tab could not reopen an asset."
+                : $" The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s) from {Path.GetFileName(Path.GetDirectoryName(_loadedScreenshotsPath))}.";
             _onlineStatusLabel.Text = savedFolders == foldersNeedingScreenshots.Count && saveFailures.Count == 0
-                ? $"Saved and reopened {images.Count} screenshot(s) from {source} in {savedFolders} folder(s)." +
-                    (existingScreenshotFolders > 0 ? $" Kept existing screenshots in {existingScreenshotFolders} other folder(s)." : "")
-                : $"Saved and verified {images.Count} screenshot(s) from {source} in {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
-                    (existingScreenshotFolders > 0 ? $" Kept existing screenshots in {existingScreenshotFolders} other folder(s)." : "") +
-                    " " + string.Join("; ", saveFailures.Take(3));
+                ? $"Saved and verified screenshots from {source} in {savedFolders} folder(s)." +
+                    (existingScreenshotFolders > 0 ? $" Kept complete screenshot sets in {existingScreenshotFolders} other folder(s)." : "") +
+                    tabReadStatus
+                : $"Saved and verified screenshots from {source} in {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
+                    (existingScreenshotFolders > 0 ? $" Kept complete screenshot sets in {existingScreenshotFolders} other folder(s)." : "") +
+                    " " + string.Join("; ", saveFailures.Take(3)) + tabReadStatus;
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
