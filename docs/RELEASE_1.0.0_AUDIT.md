@@ -8,6 +8,19 @@
 **CodeQL CI:** [Run 52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521)  
 **Status:** Windows build, 239 unit tests, 15 UI tests against the published executable, NuGet audit, CodeQL analysis and alert export, live provider smoke tests, and single-file publish passed. Windows 10/11 owner verification and final PR review remain open.
 
+
+## Latest candidate refresh (2026-12-27)
+
+The detailed evidence below records the earlier candidate snapshot at `16fe8713b95cd4997fb585114e7ce21700a517e4`. Subsequent hardening and documentation commits have advanced the branch. The latest source reviewed for this refresh is `a9d7590a6f0efe50a93224a9ddd69343f8f051a8`.
+
+- Build run [52148743186](https://github.com/mamamiagit/Aurorix/actions/runs/52148743186): compilation, unit-test step, NuGet vulnerability audit, and self-contained Windows x64 publish have passed. The final published-executable UI automation/recording step was still running at the time of this update. Do not treat the overall build as passed until that step, artifact staging, and the live integration job finish.
+- CodeQL v4 run [52148743143](https://github.com/mamamiagit/Aurorix/actions/runs/52148743143): completed successfully using security-extended queries. This confirms the scan workflow ran, not a zero-alert count. The workflow exports an alert report artifact for review.
+- The screenshot fallback compile defect caught by CI was fixed in commit `9d4fdf432584d212c485c6c88d1fb6cebaef31e6`. The README compatibility section, unreleased changelog entry, and draft release notes were updated on this candidate branch.
+- Remaining test gaps have explicit blockers: #230 (end-to-end UI workflows), #231 (screenshot provider orchestration), and #232 (write-path failure injection). These are not counted as passed coverage.
+- The owner has already completed physical Xbox 360 verification and actual `content.db` testing. Windows 10 and Windows 11 owner verification remains open under #214. The CI runner is not a substitute for those desktop checks.
+
+The historical run and source commit cited in the sections below are retained as the prior complete audit baseline. Refresh the detailed test counts, artifact checksum, package contents, and live-provider evidence from the latest successful candidate run before final release sign-off.
+
 ## Product and release boundary
 
 The 1.0.0 target remains the established C# WinForms application. The Rust rewrite remains separate and is not the 1.0.0 release target. The project and changelog still report version 0.9.5. This work does not bump the version, create a tag, publish a GitHub release, or merge a pull request.
