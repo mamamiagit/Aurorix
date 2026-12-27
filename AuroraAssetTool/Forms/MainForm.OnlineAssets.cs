@@ -1156,7 +1156,7 @@ public sealed partial class MainForm
                 return;
 
             var images = new List<byte[]>();
-            string source;
+            string source = "Primary screenshot provider";
             int invalidImages = 0;
             int? primaryGalleryCount = null;
             string? primaryProviderIssue = null;
