@@ -16,6 +16,11 @@ public sealed class AssetFilePersistenceTests : IDisposable
         {
             if (File.Exists(_assetPath))
                 File.Delete(_assetPath);
+
+            string directory = Path.GetDirectoryName(_assetPath)!;
+            string fileName = Path.GetFileName(_assetPath);
+            foreach (string temporaryPath in Directory.GetFiles(directory, fileName + ".*.tmp"))
+                File.Delete(temporaryPath);
         }
         catch
         {
