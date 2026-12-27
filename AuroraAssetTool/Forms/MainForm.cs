@@ -387,9 +387,15 @@ public sealed partial class MainForm : Form
         };
         button.MouseLeave += (_, _) =>
         {
-            if (!button.Focused)
-                _activeButtonIcons.Remove(button);
-            RefreshButtonIcon(button, selected: button.Focused);
+            // Hover styling must end when the pointer leaves, even if the button
+            // retains keyboard focus after a click.
+            _activeButtonIcons.Remove(button);
+            RefreshButtonIcon(button, selected: false);
+            if (button.Name == "UseThisCover")
+            {
+                button.BackColor = _darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
+                button.ForeColor = _darkMode ? Color.Gainsboro : SystemColors.ControlText;
+            }
         };
         button.MouseDown += (_, _) =>
         {
