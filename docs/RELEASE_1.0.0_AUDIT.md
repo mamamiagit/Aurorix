@@ -1,8 +1,8 @@
 # Aurorix 1.0.0 Release Audit
 
 **Audit target:** C# WinForms production application  
-**Audited commit:** `d967ee13aa5f56b8406e968f90bdaf1c57eadc92`  
-**CI workflow:** [Run 52056933567](https://github.com/mamamiagit/Aurorix/actions/runs/52056933567)  
+**Audited commit:** `3227f566389fdb033897996af8ebd413be32feaf`  
+**CI workflow:** [Run 52134294317](https://github.com/mamamiagit/Aurorix/actions/runs/52134294317)  
 **Status:** Automated build, unit tests, UI automation, dependency audit, live provider smoke tests, and single-file publish passed. Manual owner and end-user acceptance gates remain open.
 
 ## Product and release boundary
@@ -13,7 +13,7 @@ PR #222 is the UI refinement draft based on `main`. PR #229 is the release-harde
 
 ## Automated evidence
 
-For commit `d967ee13aa5f56b8406e968f90bdaf1c57eadc92`, CI run [52056933567](https://github.com/mamamiagit/Aurorix/actions/runs/52056933567) reports:
+For commit `3227f566389fdb033897996af8ebd413be32feaf`, CI run [52134294317](https://github.com/mamamiagit/Aurorix/actions/runs/52134294317) reports:
 
 - Windows x64 build: passed, 0 warnings and 0 errors.
 - Unit tests: 232 passed, 0 failed, 0 skipped.
@@ -21,8 +21,8 @@ For commit `d967ee13aa5f56b8406e968f90bdaf1c57eadc92`, CI run [52056933567](http
 - NuGet transitive vulnerability audit: zero vulnerable package advisory entries across the application, unit-test, UI-test, and integration-test projects. Zero moderate/low and zero high/critical advisory entries.
 - Self-contained single-file Windows x64 publish: passed.
 - Live integration job: passed, including XboxUnity, Original Xbox metadata, content.db preview/write/read-back, and artwork-provider smoke tests.
-- Artifact staging: passed. The executable is `Aurorix-win-x64.exe`, 58,590,628 bytes.
-- SHA-256: `7a3d412b4ecceb38ef7c99adf0d413922ad769179971b7163869ab1389e1c2e8`.
+- Artifact staging: passed. The executable is `Aurorix-win-x64.exe`, 58,590,627 bytes.
+- SHA-256: `c8d55eb7361adf3fda188631165c530df3bb4d410f4f41002cc9ec88b4e1144e`.
 
 The executable was downloaded from the CI artifact, extracted, and checked independently with SHA-256. Its file signature is PE32+ x86-64 for Windows GUI. The archive was inspected and contains:
 - `Aurorix-win-x64.exe`
@@ -31,13 +31,13 @@ The executable was downloaded from the CI artifact, extracted, and checked indep
 - `THIRD-PARTY-NOTICES.md`
 - License and third-party notice files for SkiaSharp, Microsoft.Data.Sqlite, .NET 10 runtime, SQLitePCLRaw, and SQLite.
 
-The preview artifact was also extracted and inspected. Populated Light and Dark captures show named test titles, Title IDs, cover/background/icon/banner assets, screenshot slots, the local Online Assets cover result, the Advanced Database grid, and the Metadata tab. The Database-to-Metadata transition no longer shows the false unsaved-changes prompt.
+The preview artifact was extracted and inspected. Populated Light and Dark captures show named test titles, Title IDs, cover/background/icon/banner assets, screenshot slots, the local Online Assets cover result, the Advanced Database grid, and the Metadata tab. The capture test now maximizes the application before taking screenshots, so the complete client area and bottom status bar are visible. The Database-to-Metadata transition no longer shows the false unsaved-changes prompt.
 
 The release job was correctly skipped because this was a branch CI run, not a release tag or approved release-dispatch event. No version, tag, or published GitHub release was changed.
 
 ## Live provider evidence
 
-The successful live-provider job in run 52056933567 reported:
+The successful live-provider job in run 52134294317 reported:
 
 - XboxUnity live cover smoke test: 3 cover images downloaded and verified.
 - Original Xbox metadata integration: passed.
@@ -94,7 +94,7 @@ The NuGet workflow audits transitive dependencies for the application and all th
 
 The application no longer references the prerelease FluentIcons.WinForms package. Its 22 WinForms interface icons are rendered with original vector-style System.Drawing shapes. No external symbol font or icon package is required. SkiaSharp remains a runtime dependency for image processing and rasterization.
 
-No separate source-code SAST/security scan is represented by the NuGet result. The connected Daybreak security-scan service was unavailable to this workspace during this work. The zero-advisory NuGet report must not be interpreted as proof that the source contains no security vulnerabilities.
+A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52134294152](https://github.com/mamamiagit/Aurorix/actions/runs/52134294152) completed successfully and uploaded SARIF. This confirms the scan completed, but it must not be interpreted as proof that the source contains no security findings. Review any reported alerts in GitHub Code Scanning before release approval. The zero-advisory NuGet report is a separate dependency check.
 
 MobCat's repository does not publish a standard license file. Its README describes the database as downloadable for use in Xbox projects, but that is not a formal open-source license. The current application attributes the source and uses the website endpoint only. Obtain direct maintainer clarification before any future bundling, mirroring, or redistribution.
 
@@ -116,10 +116,10 @@ References:
 4. **#224:** Automated C# audit and coverage map are recorded here. The remaining manual executable/data workflows must be completed in #214.
 5. **#225:** Final CI live provider and deterministic validation passed. Recheck providers when preparing the release; their availability remains external.
 6. **#226:** Automated asset/SQLite safeguards and restore tests passed. Published-executable backup/restore with disposable user data remains in #214.
-7. **#227:** NuGet advisory scan is clean and current runtime notices are bundled. A separate SAST run was not available. Future MobCat database redistribution requires maintainer clarification.
+7. **#227:** The transitive NuGet audit is clean, license notices are bundled, and CodeQL security-extended analysis completed successfully with SARIF uploaded. Review and triage any Code Scanning alerts before closing this issue. Future MobCat database redistribution requires maintainer clarification.
 8. **#228:** Documentation now records the actual providers, supported Windows caveats, credential storage, and release limitations. Owner must approve final support claims.
 9. **Release approval:** Owner explicitly approves merging PR #222 and PR #229, setting version 1.0.0, tagging, and publishing. None of these actions has been performed.
 
 ## Current conclusion
 
-The current rebased hardening branch passed the Windows build, 232 unit tests, 15 UI tests against the published self-contained executable, the NuGet vulnerability audit, live provider smoke tests, and executable staging/checksum validation. PR #229 is rebased onto the latest PR #222 head and GitHub reports it as mergeable. Both PRs remain draft and unmerged. Issues #214, #215, and #223–#228 remain open until manual acceptance, owner review, and release approval are completed.
+The reviewed source commit `3227f566389fdb033897996af8ebd413be32feaf` passed the Windows build, 232 unit tests, 15 UI tests against the published self-contained executable, the NuGet vulnerability audit, CodeQL security-extended analysis, live provider smoke tests, and executable staging/checksum validation. The UI preview capture was corrected to show the full application window. PR #229 is stacked on the latest PR #222 head and GitHub reports it as mergeable. Both PRs remain draft and unmerged. Issues #214, #215, and #223–#228 remain open until manual acceptance, owner review, security-alert triage, and release approval are completed.
