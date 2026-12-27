@@ -269,6 +269,21 @@ public sealed class OriginalXboxArtworkClientTests
             "4D530004", AssetType.Banner, "Halo: Combat Evolved"));
     }
 
+    [Fact]
+    public async Task DownloadScreenshotsAsync_HonorsCallerCancellationDuringArchiveRequest()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var client = new OriginalXboxArtworkClient(
+            FixtureBase,
+            new BlockingHandler());
+
+        Task<OriginalXboxScreenshotBatch> request = client.DownloadScreenshotsAsync(
+            "4D530004", cancellationToken: cancellation.Token);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+    }
+
     private static byte[] CreatePng()
     {
         using var bitmap = new Bitmap(3, 2, PixelFormat.Format32bppArgb);
@@ -287,6 +302,16 @@ public sealed class OriginalXboxArtworkClientTests
                 Headers = { ContentType = new MediaTypeHeaderValue(contentType) }
             }
         };
+
+    private sealed class BlockingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The blocking handler should never return a response.");
+        }
+    }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
