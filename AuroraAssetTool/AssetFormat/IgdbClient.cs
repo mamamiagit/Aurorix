@@ -87,7 +87,8 @@ public sealed class IgdbClient : IDisposable
         request.Headers.Add("Client-ID", _clientId);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
         byte[] json = await HttpContentReader.ReadLimitedAsync(
