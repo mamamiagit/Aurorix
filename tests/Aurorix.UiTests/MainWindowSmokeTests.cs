@@ -188,7 +188,7 @@ public sealed class MainWindowSmokeTests
             {
                 var iconButton = window.FindFirstDescendant(cf => cf.ByName(buttonName));
                 Assert.NotNull(iconButton);
-                iconButton!.SetFocus();
+                iconButton!.Focus();
             }
 
             var creditsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix credits"));
