@@ -34,6 +34,38 @@ public sealed class SqliteTableEditorTests : IDisposable
     }
 
     [Fact]
+    public void Editor_OpensDatabasePathContainingSemicolons()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"aurorix;sqlite-editor-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "content.db");
+
+        try
+        {
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Pooling = false,
+            };
+            using (var connection = new SqliteConnection(connectionString.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE Games (Id INTEGER PRIMARY KEY, TitleName TEXT); INSERT INTO Games (TitleName) VALUES ('Halo');";
+                command.ExecuteNonQuery();
+            }
+
+            using var editor = new SqliteTableEditor(path);
+            var table = editor.LoadTable("Games");
+            Assert.Equal("Halo", table.Rows[0]["TitleName"]);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SaveChanges_QuotesTableAndColumnIdentifiers_AndOnlyWritesEditedCells()
     {
         using (var connection = Open())
