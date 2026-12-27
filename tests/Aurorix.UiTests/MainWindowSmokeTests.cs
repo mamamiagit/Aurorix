@@ -216,10 +216,15 @@ public sealed class MainWindowSmokeTests
                 if (!process.HasExited)
                 {
                     process.CloseMainWindow();
-                    Assert.True(process.WaitForExit(10000),
+                    bool exitedCleanly = process.WaitForExit(10000);
+                    int? exitCode = exitedCleanly ? process.ExitCode : null;
+                    if (!exitedCleanly)
+                        process.Kill(entireProcessTree: true);
+
+                    Assert.True(exitedCleanly,
                         "Aurorix did not close cleanly after repeatedly changing focus on icon-bearing buttons. " +
                         "A WinForms exception dialog may have blocked shutdown.");
-                    Assert.Equal(0, process.ExitCode);
+                    Assert.Equal(0, exitCode);
                 }
             }
             catch (InvalidOperationException)
