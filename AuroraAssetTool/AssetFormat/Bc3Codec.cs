@@ -37,6 +37,7 @@ public static class Bc3Codec
 
         int blocksX = paddedWidth / 4;
         int blocksY = paddedHeight / 4;
+        int workingPaddedWidth = paddedWidth;
         byte[] output = new byte[blocksX * blocksY * 16]; // 16 bytes per BC3 block
 
         void EncodeBlockRow(int by)
@@ -45,7 +46,7 @@ public static class Bc3Codec
             var block = new (byte r, byte g, byte b, byte a)[16];
             for (int bx = 0; bx < blocksX; bx++)
             {
-                ReadBlock(padded, paddedWidth, bx * 4, by * 4, block);
+                ReadBlock(padded, workingPaddedWidth, bx * 4, by * 4, block);
 
                 int outOffset = (by * blocksX + bx) * 16;
                 EncodeAlphaBlock(block, output, outOffset);
