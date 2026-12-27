@@ -138,7 +138,8 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     originalXboxMetadataClient: originalMetadata,
                     originalXboxArtworkClient: originalArtwork,
                     igdbClient: igdb);
-                GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
+                formInstance.Shown += (_, _) =>
+                    GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
                 System.Windows.Forms.Application.Run(formInstance);
             }
             catch (Exception ex)
@@ -177,7 +178,13 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 desktop,
                 cf => cf.ByName("Confirm batch screenshot download").And(cf.ByControlType(ControlType.Window)),
                 TimeSpan.FromSeconds(10));
-            Assert.NotNull(confirmation);
+            if (confirmation is null)
+            {
+                string visibleWindows = string.Join(" | ", desktop.FindAllDescendants(cf =>
+                    cf.ByControlType(ControlType.Window)).Select(window => window.Name));
+                throw new InvalidOperationException(
+                    $"Batch confirmation dialog did not appear. Visible windows: {visibleWindows}");
+            }
             var yesButton = confirmation!.FindFirstDescendant(cf =>
                 cf.ByName("Yes").And(cf.ByControlType(ControlType.Button)));
             Assert.NotNull(yesButton);
