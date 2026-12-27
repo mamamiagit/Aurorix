@@ -56,13 +56,19 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
         var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var requests = new ConcurrentQueue<string>();
+        int batchRequestsEnabled = 0;
         var x360Handler = new DelegateHandler(async (request, requestToken) =>
         {
             string uri = request.RequestUri!.ToString();
             string path = request.RequestUri.AbsolutePath;
             requests.Enqueue(uri);
+            bool targetBatchRequest =
+                Volatile.Read(ref batchRequestsEnabled) == 1 &&
+                uri.Contains("12345678", StringComparison.OrdinalIgnoreCase);
 
-            if (cancellationStage == "primary-lookup" && path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
+            if (targetBatchRequest &&
+                cancellationStage == "primary-lookup" &&
+                path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
             {
                 requestStarted.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
@@ -70,7 +76,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
             if (path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
             {
-                string gallery = cancellationStage == "primary-image"
+                string gallery = targetBatchRequest && cancellationStage == "primary-image"
                     ? """["https://download.xbox.com/fixture/primary.jpg"]"""
                     : "[]";
                 return JsonResponse($$"""
@@ -81,7 +87,8 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     """);
             }
 
-            if (cancellationStage == "primary-image" &&
+            if (Volatile.Read(ref batchRequestsEnabled) == 1 &&
+                cancellationStage == "primary-image" &&
                 (request.RequestUri.Host.Equals("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase) ||
                  request.RequestUri.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase)))
             {
@@ -99,7 +106,8 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             if (request.RequestUri.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
                 return JsonResponse("""{"access_token":"fixture-token","expires_in":3600}""");
 
-            if (cancellationStage == "igdb-search" &&
+            if (Volatile.Read(ref batchRequestsEnabled) == 1 &&
+                cancellationStage == "igdb-search" &&
                 request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
             {
                 requestStarted.TrySetResult();
@@ -140,7 +148,10 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     igdbClient: igdb);
                 formInstance.Text = "Aurorix Screenshot Batch Cancellation Fixture";
                 formInstance.Shown += (_, _) =>
+                {
                     GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
+                    GetPrivateField<Button>(formInstance, "_scanGamesButton").PerformClick();
+                };
                 System.Windows.Forms.Application.Run(formInstance);
             }
             catch (Exception ex)
@@ -160,6 +171,11 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 cf => cf.ByName("Aurorix Screenshot Batch Cancellation Fixture").And(cf.ByControlType(ControlType.Window)),
                 TimeSpan.FromSeconds(30));
             Assert.NotNull(mainWindow);
+            Assert.True(WaitUntil(
+                () => InvokeOnUiThread(formInstance!, () =>
+                    GetPrivateField<ComboBox>(formInstance!, "_gameSelector").Items.Count == 2),
+                TimeSpan.FromSeconds(20)),
+                "The fixture games were not discovered before starting the batch workflow.");
 
             // Select the tab and invoke the actual WinForms button on its owning
             // UI thread. The hosted Windows UIA tree intermittently omits controls
@@ -188,6 +204,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             var yesButton = confirmation!.FindFirstDescendant(cf =>
                 cf.ByName("Yes").And(cf.ByControlType(ControlType.Button)));
             Assert.NotNull(yesButton);
+            Volatile.Write(ref batchRequestsEnabled, 1);
             yesButton!.Click();
 
             requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
