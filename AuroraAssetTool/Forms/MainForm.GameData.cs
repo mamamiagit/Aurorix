@@ -1040,13 +1040,13 @@ public sealed partial class MainForm
             ResetOnlineAssetsForGameChange();
             _selectedGameTitleId = null;
             _titleIdBox.Clear();
-            _gameScanStatusLabel.Text = "Scanning folders...";
+            SetGameScanStatus("Scanning folders...");
 
             try
             {
                 if (!Directory.Exists(gameData))
                 {
-                    _gameScanStatusLabel.Text = $"GameData folder not found: {gameData}";
+                    SetGameScanStatus($"GameData folder not found: {gameData}");
                     return;
                 }
 
@@ -1094,9 +1094,9 @@ public sealed partial class MainForm
                     ResetOnlineAssetsForGameChange();
                 }
 
-                _gameScanStatusLabel.Text = entries.Count == 0
+                SetGameScanStatus(entries.Count == 0
                     ? "No game folders found (expected TitleId_ContentId names)."
-                    : $"{entries.Count} game(s) loaded. Looking up names in the background.";
+                     : $"{entries.Count} game(s) loaded. Looking up names in the background.");
 
                 if (entries.Count > 0)
                 {
@@ -1108,7 +1108,7 @@ public sealed partial class MainForm
             catch (Exception ex)
             {
                 if (!IsDisposed && !Disposing)
-                    _gameScanStatusLabel.Text = FileOperationError.Format(ex, "scan the GameData folder", gameData);
+                    SetGameScanStatus(FileOperationError.Format(ex, "scan the GameData folder", gameData));
             }
         }
         finally
@@ -1211,9 +1211,9 @@ public sealed partial class MainForm
                             int unresolved = _gameSelector.Items.Cast<object>()
                                 .OfType<GameEntry>()
                                 .Count(item => item.DisplayName.StartsWith("Unknown Title", StringComparison.Ordinal));
-                            _gameScanStatusLabel.Text = unresolved == 0
+                            SetGameScanStatus(unresolved == 0
                                 ? $"{entries.Count} game(s) loaded and sorted by title."
-                                : $"{entries.Count} game(s) loaded and sorted. {unresolved} title name(s) could not be resolved.";
+                                 : $"{entries.Count} game(s) loaded and sorted. {unresolved} title name(s) could not be resolved.");
                         }
                     }));
                 }
@@ -1221,6 +1221,13 @@ public sealed partial class MainForm
         });
 
         await Task.WhenAll(lookups);
+    }
+
+    private void SetGameScanStatus(string message)
+    {
+        _gameScanStatusLabel.Text = message;
+        // Keep the live status text available to UI automation and assistive technology.
+        _gameScanStatusLabel.AccessibleName = message;
     }
 
     private void CommitTitleIdLookup()
@@ -1238,7 +1245,7 @@ public sealed partial class MainForm
         string titleId = entered.ToUpperInvariant();
         if (!IsHex8(titleId))
         {
-            _gameScanStatusLabel.Text = "Invalid Title ID. Enter exactly 8 hexadecimal characters.";
+            SetGameScanStatus("Invalid Title ID. Enter exactly 8 hexadecimal characters.");
             RestoreSelectedTitleIdText();
             return;
         }
@@ -1249,7 +1256,7 @@ public sealed partial class MainForm
 
         if (entry is null)
         {
-            _gameScanStatusLabel.Text = $"Title ID {titleId} was not found in the scanned GameData folder. Current selection was kept.";
+            SetGameScanStatus($"Title ID {titleId} was not found in the scanned GameData folder. Current selection was kept.");
             RestoreSelectedTitleIdText();
             return;
         }
@@ -1278,7 +1285,7 @@ public sealed partial class MainForm
         }
 
         ApplySelectedGame(entry, requireConfirmation: false);
-        _gameScanStatusLabel.Text = $"Selected {entry.DisplayName}.";
+        SetGameScanStatus($"Selected {entry.DisplayName}.");
     }
 
     private void RestoreSelectedTitleIdText()
