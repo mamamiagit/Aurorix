@@ -152,10 +152,10 @@ public sealed class OriginalXboxArtworkClientTests
         byte[] png = CreatePng();
         var imageRequests = new List<string>();
         const string searchHtml = """
-            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/9999-halo-anniversary">
+            <a class="list-item link-no-underline" href="/games/details/9999-halo-anniversary">
               <div class="cardTitle"><h3>Halo: Combat Evolved Anniversary</h3><p>Microsoft Xbox 360</p></div>
             </a>
-            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/3778-halo-combat-evolved">
+            <a class="list-item link-no-underline" href="/games/details/3778-halo-combat-evolved">
               <div class="cardTitle"><h3>Halo: Combat Evolved</h3><p>Microsoft Xbox</p></div>
             </a>
             """;
@@ -205,7 +205,7 @@ public sealed class OriginalXboxArtworkClientTests
     {
         int imageRequests = 0;
         const string searchHtml = """
-            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/9999-halo-anniversary">
+            <a class="list-item link-no-underline" href="/games/details/9999-halo-anniversary">
               <div class="cardTitle"><h3>Halo: Combat Evolved</h3><p>Microsoft Xbox 360</p></div>
             </a>
             """;
@@ -234,7 +234,7 @@ public sealed class OriginalXboxArtworkClientTests
     public async Task Rejects_non_image_launchbox_banner_payloads()
     {
         const string searchHtml = """
-            <a class="list-item link-no-underline" href="https://gamesdb.launchbox-app.com/games/details/3778-halo-combat-evolved">
+            <a class="list-item link-no-underline" href="/games/details/3778-halo-combat-evolved">
               <div class="cardTitle"><h3>Halo: Combat Evolved</h3><p>Microsoft Xbox</p></div>
             </a>
             """;
