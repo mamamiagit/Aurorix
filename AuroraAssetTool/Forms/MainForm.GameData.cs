@@ -1174,6 +1174,9 @@ public sealed partial class MainForm
                         await _x360Db.GetGameInfoWithDiagnosticsAsync(entry.TitleId);
                     name = lookup.GameInfo?.TitleFull;
                     if (string.IsNullOrWhiteSpace(name))
+                        name = lookup.GameInfo?.TitleReduced;
+
+                    if (string.IsNullOrWhiteSpace(name))
                     {
                         string[] failures = lookup.Attempts
                             .Where(attempt => attempt.IsFailure)
@@ -1217,7 +1220,7 @@ public sealed partial class MainForm
                     }
                 }
 
-                if (generation == _gameArtworkLoadGeneration && !string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
+                if (generation == _gameArtworkLoadGeneration && !string.IsNullOrWhiteSpace(name) && !IsDisposed && !Disposing && IsHandleCreated)
                 {
                     string resolvedName = name.Trim();
                     BeginInvoke((MethodInvoker)(() =>
