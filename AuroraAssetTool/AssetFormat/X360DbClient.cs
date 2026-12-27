@@ -221,7 +221,7 @@ public sealed class X360DbClient : IDisposable
 
         try
         {
-            return await DownloadMarketplaceImageAsync(artworkUri);
+            return await DownloadMarketplaceImageAsync(artworkUri!);
         }
         catch (HttpRequestException)
         {

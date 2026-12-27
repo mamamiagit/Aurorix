@@ -273,7 +273,7 @@ public sealed class OnlineAssetsWorkflowTests
         }
     }
 
-    private static void VerifySavedArtwork    private static void VerifySavedArtwork(string path, AssetType type, Color expectedColor)
+    private static void VerifySavedArtwork(string path, AssetType type, Color expectedColor)
     {
         Assert.True(File.Exists(path), $"The artwork asset was not created: {path}");
         var asset = AssetFile.LoadOrCreate(path, out bool damaged);
