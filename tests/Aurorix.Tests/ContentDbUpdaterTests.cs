@@ -428,7 +428,7 @@ public sealed class ContentDbUpdaterTests
         string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
         try
         {
-            int exitCode = CrashHarnessRunner.Run("--crash-db-batch", path);
+            int exitCode = AuroraAssetTool.Tests.CrashHarnessRunner.Run("--crash-db-batch", path);
             Assert.NotEqual(0, exitCode);
 
             string[] expected = { "Old A", "Old B", "Old C" };
