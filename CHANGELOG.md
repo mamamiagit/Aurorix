@@ -13,6 +13,10 @@
 
 ### Testing
 - Add regression coverage for duplicate screenshot merging and existing-slot preservation.
+- Exercise screenshot-provider orchestration with deterministic fixtures, including primary archive failure followed by IGDB fallback, malformed IGDB responses, duplicate images across providers and existing slots, partial download failures, and caller cancellation.
+- Exercise the published executable's metadata preview and selected-field batch update workflow with local provider fixtures.
+- Exercise database navigation with cancel, discard, and save decisions, plus recovery when a previously selected GameData path becomes unavailable.
+- Add write-recovery tests for missing and malformed database sources, temporary-file cleanup, interrupted asset promotion, and SQLite batch-write rollback with a verified restorable backup.
 
 > This section describes unreleased work on the 1.0.0 candidate branch. The project version remains 0.9.5 until the owner approves the release process.
 
