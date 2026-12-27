@@ -154,6 +154,10 @@ jobs:
           throw "XboxUnity live cover image test failed after $maxAttempts attempts."
 
       - name: Original Xbox live metadata integration smoke tests
+        # This legacy synopsis workbook is hosted on GitHub Raw and can return transient
+        # 503 Backend.max_conn errors. Keep the result visible without blocking the
+        # independent Title ID artwork and screenshot-provider smoke tests below.
+        continue-on-error: true
         shell: pwsh
         run: |
           $maxAttempts = 3
