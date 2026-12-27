@@ -51,8 +51,10 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
         bool previousUiTestMode = AppSettings.IsUiTestMode;
         string? previousSkipOriginal = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA");
+        string? previousAutoConfirm = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_AUTO_CONFIRM_SCREENSHOT_BATCH");
         AppSettings.IsUiTestMode = true;
         Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", "1");
+        Environment.SetEnvironmentVariable("AURORIX_UI_TEST_AUTO_CONFIRM_SCREENSHOT_BATCH", "1");
 
         var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var requests = new ConcurrentQueue<string>();
@@ -161,35 +163,18 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 TimeSpan.FromSeconds(30));
             Assert.NotNull(mainWindow);
 
-            var onlineAssetsTab = WaitForElement(
-                mainWindow!,
-                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(onlineAssetsTab);
-            onlineAssetsTab!.Click();
-
-            var batchButton = WaitForElement(
-                mainWindow!,
-                cf => cf.ByName("Batch Download All Games").And(cf.ByControlType(ControlType.Button)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(batchButton);
-            batchButton!.Click();
-
-            var confirmation = WaitForElement(
-                desktop,
-                cf => cf.ByName("Confirm batch screenshot download").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(10));
-            if (confirmation is null)
+            // Select the tab and invoke the actual WinForms action on its owning
+            // UI thread. A UI-test-only auto-confirm hook avoids native MessageBox
+            // automation differences while leaving production confirmation unchanged.
+            InvokeOnUiThread(formInstance!, () =>
             {
-                string visibleWindows = string.Join(" | ", desktop.FindAllDescendants(cf =>
-                    cf.ByControlType(ControlType.Window)).Select(window => window.Name));
-                throw new InvalidOperationException(
-                    $"Batch confirmation dialog did not appear. Visible windows: {visibleWindows}");
-            }
-            var yesButton = confirmation!.FindFirstDescendant(cf =>
-                cf.ByName("Yes").And(cf.ByControlType(ControlType.Button)));
-            Assert.NotNull(yesButton);
-            yesButton!.Click();
+                var tabs = GetPrivateField<TabControl>(formInstance!, "_tabs");
+                TabPage onlineAssetsPage = tabs.TabPages.Cast<TabPage>()
+                    .Single(page => page.Text.Equals("Online Assets", StringComparison.Ordinal));
+                tabs.SelectedTab = onlineAssetsPage;
+                GetPrivateField<Button>(formInstance!, "_batchDownloadScreenshotsButton").PerformClick();
+                return true;
+            });
 
             try
             {
@@ -198,22 +183,13 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             catch (TimeoutException ex)
             {
                 string observedRequests = string.Join(Environment.NewLine, requests);
-                string uiState = "unavailable";
-                try
+                string uiState = InvokeOnUiThread(formInstance!, () =>
                 {
-                    uiState = InvokeOnUiThread(formInstance!, () =>
-                    {
-                        string status = GetPrivateField<Label>(formInstance!, "_onlineStatusLabel").Text;
-                        string titleId = GetPrivateField<TextBox>(formInstance!, "_titleIdBox").Text;
-                        string dialog = FindProgressForm()?.Text ?? "progress dialog not found";
-                        return $"Title ID: {titleId}; status: '{status}'; dialog: '{dialog}'";
-                    });
-                }
-                catch (Exception stateError)
-                {
-                    uiState = $"Could not inspect UI: {stateError.Message}";
-                }
-
+                    string status = GetPrivateField<Label>(formInstance!, "_onlineStatusLabel").Text;
+                    string titleId = GetPrivateField<TextBox>(formInstance!, "_titleIdBox").Text;
+                    string dialog = FindProgressForm()?.Text ?? "progress dialog not found";
+                    return $"Title ID: {titleId}; status: '{status}'; dialog: '{dialog}'";
+                });
                 throw new TimeoutException(
                     $"No fixture request reached the expected '{cancellationStage}' stage. " +
                     $"Observed requests: [{observedRequests}]. UI state: {uiState}. " +
@@ -302,6 +278,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 appThread.Join(TimeSpan.FromSeconds(10));
 
             Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", previousSkipOriginal);
+            Environment.SetEnvironmentVariable("AURORIX_UI_TEST_AUTO_CONFIRM_SCREENSHOT_BATCH", previousAutoConfirm);
             AppSettings.IsUiTestMode = previousUiTestMode;
             try { Directory.Delete(root, recursive: true); }
             catch (IOException) { }
