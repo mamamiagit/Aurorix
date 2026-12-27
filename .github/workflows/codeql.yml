@@ -50,7 +50,7 @@ jobs:
         uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
           category: "/language:csharp"
-          output: codeql-results.sarif
+          output: codeql-results
 
       - name: Export open repository CodeQL alerts
         shell: pwsh
@@ -84,6 +84,6 @@ jobs:
         with:
           name: Aurorix-codeql-audit
           path: |
-            codeql-results.sarif
+            codeql-results
             codeql-alerts.json
           if-no-files-found: warn
