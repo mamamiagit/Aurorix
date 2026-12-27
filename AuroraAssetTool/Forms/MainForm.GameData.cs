@@ -577,13 +577,20 @@ public sealed partial class MainForm
                 return new ScreenshotBatchGame(titleId, name);
             }).ToArray();
 
-            var confirmation = MessageBox.Show(this,
-                $"Fetch screenshots for all {games.Length} game(s) in GameData?\r\n\r\n" +
-                "Existing screenshots will be kept, duplicate downloads will be skipped, and new images will fill the next available slots. " +
-                "Each game's result will be shown in the progress window.",
-                "Confirm batch screenshot download",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
+            bool autoConfirmUiTestBatch = AppSettings.IsUiTestMode &&
+                string.Equals(
+                    Environment.GetEnvironmentVariable("AURORIX_UI_TEST_AUTO_CONFIRM_SCREENSHOT_BATCH"),
+                    "1",
+                    StringComparison.Ordinal);
+            var confirmation = autoConfirmUiTestBatch
+                ? DialogResult.Yes
+                : MessageBox.Show(this,
+                    $"Fetch screenshots for all {games.Length} game(s) in GameData?\r\n\r\n" +
+                    "Existing screenshots will be kept, duplicate downloads will be skipped, and new images will fill the next available slots. " +
+                    "Each game's result will be shown in the progress window.",
+                    "Confirm batch screenshot download",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
             if (confirmation != DialogResult.Yes)
                 return;
 
