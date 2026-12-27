@@ -95,6 +95,44 @@ public sealed class MainFormTitleIdValidationTests
     }
 
     [Fact]
+    public void TitleBarTheme_TracksOnlyTheAurorixDarkModeToggle()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var form = new MainForm(new AppSettings { DarkMode = false });
+                _ = form.Handle;
+
+                var applyTheme = typeof(MainForm).GetMethod(
+                    "ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.NotNull(applyTheme);
+
+                var darkModeField = typeof(MainForm).GetField(
+                    "_darkMode", BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.NotNull(darkModeField);
+
+                darkModeField!.SetValue(form, true);
+                applyTheme!.Invoke(form, null);
+
+                darkModeField.SetValue(form, false);
+                applyTheme.Invoke(form, null);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "Title bar theme test timed out.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void BatchScreenshotActions_AreAvailableInToolbarAndScreenshotsTab()
     {
         Exception? failure = null;

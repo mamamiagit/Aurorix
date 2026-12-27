@@ -578,6 +578,7 @@ public sealed partial class MainForm : Form
         Color gridLine = _darkMode ? Color.FromArgb(50, 50, 56) : SystemColors.ControlDark;
 
         BackColor = back;
+        ApplyTitleBarTheme();
         ApplyThemeToControls(Controls, back, fore, inputBack, previewBack, selectedBack, selectedFore, _darkMode);
 
         // DataGridView headers render via Windows visual styles by default, which silently
@@ -975,9 +976,41 @@ public sealed partial class MainForm : Form
             NativeMethods.SetWindowTheme(control.Handle, _darkMode ? "" : null, null);
     }
 
+    /// <summary>
+    /// Keeps the native Windows caption bar in sync with Aurorix's explicit Dark Mode setting.
+    /// This does not follow the system theme, so Light Mode always restores the normal caption.
+    /// </summary>
+    private void ApplyTitleBarTheme()
+    {
+        if (!IsHandleCreated)
+            return;
+
+        int enabled = _darkMode ? 1 : 0;
+        const uint immersiveDarkModeWindows11 = 20;
+        const uint immersiveDarkModeWindows10 = 19;
+
+        // Attribute 20 is the current value. Attribute 19 is retained for older Windows 10 builds.
+        // DWM returns an HRESULT, so unsupported attributes can be ignored safely.
+        int result = NativeMethods.DwmSetWindowAttribute(
+            Handle, immersiveDarkModeWindows11, ref enabled, sizeof(int));
+        if (result < 0)
+            _ = NativeMethods.DwmSetWindowAttribute(
+                Handle, immersiveDarkModeWindows10, ref enabled, sizeof(int));
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyTitleBarTheme();
+    }
+
     private static class NativeMethods
     {
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         internal static extern int SetWindowTheme(IntPtr hWnd, string? pszSubAppName, string? pszSubIdList);
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        internal static extern int DwmSetWindowAttribute(
+            IntPtr hwnd, uint attribute, ref int attributeValue, int attributeSize);
     }
 }
