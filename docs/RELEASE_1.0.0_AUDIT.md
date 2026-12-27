@@ -1,94 +1,125 @@
 # Aurorix 1.0.0 Release Audit
 
 **Audit target:** C# WinForms production application  
-**Snapshot commit:** `9ad5800e7a0f2f40f7b89e1b18d2a0ec1ebfbd2e`  
-**CI workflow:** [Run 52049309664](https://github.com/mamamiagit/Aurorix/actions/runs/52049309664)  
-**Status:** Automated build and test gates pass. Manual release and owner approval gates remain open.
+**Audited commit:** `d967ee13aa5f56b8406e968f90bdaf1c57eadc92`  
+**CI workflow:** [Run 52056933567](https://github.com/mamamiagit/Aurorix/actions/runs/52056933567)  
+**Status:** Automated build, unit tests, UI automation, dependency audit, live provider smoke tests, and single-file publish passed. Manual owner and end-user acceptance gates remain open.
 
 ## Product and release boundary
 
-The 1.0.0 target remains the established C# WinForms application. The Rust rewrite remains paused and tracked separately under #160–#187. This audit does not change the project version or authorize a release.
+The 1.0.0 target remains the established C# WinForms application. The Rust rewrite remains separate and is not the 1.0.0 release target. The project and changelog still report version 0.9.5. This work does not bump the version, create a tag, publish a GitHub release, or merge a pull request.
 
-The audited branch still reports application version 0.9.5 in the project and changelog. This work does not bump the version, create a tag, publish a release, or merge a pull request.
+PR #222 is the UI refinement draft based on `main`. PR #229 is the release-hardening draft based on the latest PR #222 head. GitHub reports both PRs as mergeable. Both remain draft and unmerged.
 
 ## Automated evidence
 
-For commit `9ad5800e7a0f2f40f7b89e1b18d2a0ec1ebfbd2e`:
+For commit `d967ee13aa5f56b8406e968f90bdaf1c57eadc92`, CI run [52056933567](https://github.com/mamamiagit/Aurorix/actions/runs/52056933567) reports:
 
-- Windows x64 application build: passed, 0 warnings and 0 errors.
-- Unit tests: 227 passed, 0 failed, 0 skipped.
-- Windows UI automation: 14 passed, 0 failed, 0 skipped.
-- NuGet vulnerability audit: zero vulnerable package advisories across the application, unit-test, UI-test, and integration-test projects. No moderate/low or high/critical advisory entries were reported.
-- Self-contained single-file Windows x64 publish and artifact staging: passed.
-- Executable: `Aurorix-win-x64.exe`, 61,950,652 bytes.
-- SHA-256: `f609ccfcc5207e7ece3c54ce0e0b945cdadaf013a8ac66ca0befb093a8a1be79`.
-- The executable checksum was independently verified after downloading and extracting the CI artifact.
-- Live provider integration: passed. XboxUnity returned and verified 3 cover images for the smoke-test title. Original Xbox metadata lookup for Halo: Combat Evolved and the content.db preview/write/read-back checks passed. Artwork-provider smoke tests passed, including all 20 Modern Warfare 2 screenshots saved and reopened from `SS41560817.asset`. Other live checks verified 3 screenshots each for GTA V, Halo 3 and Forza Motorsport 4, four screenshots each for Halo and Fable (Original Xbox), and Halo's 760 x 140 native LaunchBox banner. Missing Fable/GTA assets were reported as unavailable rather than substituting unrelated art.
+- Windows x64 build: passed, 0 warnings and 0 errors.
+- Unit tests: 232 passed, 0 failed, 0 skipped.
+- Windows UI automation: 15 passed, 0 failed, 0 skipped. The UI suite ran against the self-contained executable produced by the same publish job, not the ordinary build output.
+- NuGet transitive vulnerability audit: zero vulnerable package advisory entries across the application, unit-test, UI-test, and integration-test projects. Zero moderate/low and zero high/critical advisory entries.
+- Self-contained single-file Windows x64 publish: passed.
+- Live integration job: passed, including XboxUnity, Original Xbox metadata, content.db preview/write/read-back, and artwork-provider smoke tests.
+- Artifact staging: passed. The executable is `Aurorix-win-x64.exe`, 58,590,628 bytes.
+- SHA-256: `7a3d412b4ecceb38ef7c99adf0d413922ad769179971b7163869ab1389e1c2e8`.
 
-The CI artifact includes the executable, checksum file, third-party notices, SkiaSharp license and dependency notices, and SQLitePCLRaw/SQLite notices. The actual package contents and checksum were inspected independently.
+The executable was downloaded from the CI artifact, extracted, and checked independently with SHA-256. Its file signature is PE32+ x86-64 for Windows GUI. The archive was inspected and contains:
+- `Aurorix-win-x64.exe`
+- `Aurorix-win-x64.exe.sha256`
+- The project root `LICENSE`
+- `THIRD-PARTY-NOTICES.md`
+- License and third-party notice files for SkiaSharp, Microsoft.Data.Sqlite, .NET 10 runtime, SQLitePCLRaw, and SQLite.
 
-The separate release job was correctly skipped because this was a branch build, not a release-tag or release-dispatch event. No version, tag, or published release was changed.
+The preview artifact was also extracted and inspected. Populated Light and Dark captures show named test titles, Title IDs, cover/background/icon/banner assets, screenshot slots, the local Online Assets cover result, the Advanced Database grid, and the Metadata tab. The Database-to-Metadata transition no longer shows the false unsaved-changes prompt.
 
-## Feature coverage map
+The release job was correctly skipped because this was a branch CI run, not a release tag or approved release-dispatch event. No version, tag, or published GitHub release was changed.
 
-| Area | Automated evidence | Remaining verification |
+## Live provider evidence
+
+The successful live-provider job in run 52056933567 reported:
+
+- XboxUnity live cover smoke test: 3 cover images downloaded and verified.
+- Original Xbox metadata integration: passed.
+- content.db preview, write, and read-back tests: passed.
+- Grand Theft Auto V (`545408A7`): 12 gallery URLs observed, 3 verified screenshots.
+- Halo 3 (`4D5307E6`): 11 gallery URLs observed, 3 verified screenshots.
+- Forza Motorsport 4 (`4D530910`): 8 gallery URLs observed, 3 verified screenshots.
+- Call of Duty: Modern Warfare 2 (`41560817`): 20 gallery URLs, all 20 screenshots saved and reopened from `SS41560817.asset`.
+- Halo's native LaunchBox banner: 760 × 140 verified.
+- Original Xbox artwork-provider smoke tests passed. Provider coverage is title-dependent, and missing assets remain unavailable rather than being replaced with unrelated images.
+
+These are point-in-time provider checks. They do not guarantee future provider uptime or complete artwork coverage for every title.
+
+## Feature coverage and data safety
+
+| Area | Automated evidence in the repository | Remaining acceptance |
 |---|---|---|
-| Startup and primary navigation | `MainWindowSmokeTests.Application_launches_and_exposes_primary_workflows`; WinForms preview capture | Inspect actual release build in Light and Dark modes. |
-| GameData path and Title IDs | `MainFormTitleIdValidationTests.FindGameDataRootPath_RecognizesAuroraUsbFolderLayout`; `GetGameTitleIds_ReturnsUniqueSortedValidTitleIds` | Test real local and USB folder paths, disconnected drive, and permissions. |
-| Local asset serialization | `AssetFilePersistenceTests` round-trip, sparse screenshot, all 20 slots, opaque-header preservation; `AssetFileSharedDataTests` alias safety | Run the exact release executable against disposable GameData. |
-| Texture validation and BC3 | `AssetFileTextureValidationTests`; `Bc3CodecTests`; `Bc3AlphaDecodeTests`; `Bc3ColorQualityTests` | Confirm release candidate output on physical Xbox 360 hardware before making a console-compatibility claim. |
-| Artwork providers | `XboxUnityClientTests`; `X360DbClientTests`; `OriginalXboxArtworkClientTests`; `IgdbClientTests` | Live smoke coverage passed for the titles listed above. Provider availability and per-title asset completeness remain external and time-dependent. |
-| Original Xbox metadata | `OriginalXboxMetadataClientTests` covers exact match, invalid SQLite, cache, size limits, workbook validation, retry and cancellation | Live MobCat-backed metadata lookup passed in the earlier provider run. The current hardening removes the GitHub repository mirror fallback because the repository has no standard license file. A deterministic regression now confirms invalid HTML from the MobCat website is rejected and no mirror request is attempted. |
-| Screenshot handling | `MainFormTitleIdValidationTests` covers sparse slots, appending, pre-encoded images and retry duplicate suppression | Manual check of single-game and library-wide batch progress, counters, cancellation and saved assets. |
-| Database editor and metadata writes | `SqliteTableEditorTests`; `ContentDbBatchTests`; `ContentDbUpdaterTests` | Exercise copied `content.db` with actual executable, including backup restore. |
-| Database backup and recovery | Backup, rollback, stale-preview and WAL backup tests; backup staged and checked with `PRAGMA quick_check` | Perform executable-level backup/restore using disposable database. |
-| Settings and credentials | `AppSettingsTests` verifies DPAPI-protected secret round-trip, plaintext migration and corrupt secret handling | Check settings persistence and IGDB configuration in the standalone build. |
-| Batch metadata and preview | `ContentDbBatchTests` and `ContentDbUpdaterTests` cover duplicate rows, stale changes, atomic rollback and write previews | Test representative database fixtures with the standalone build. |
+| Startup and navigation | Main-window smoke test; published-executable UI automation in both Light and Dark themes | Owner visual review of the final screenshots and review build. |
+| GameData scanning and Title IDs | Title ID validation, GameData root discovery, duplicate/invalid ID tests, and populated three-title fixture | Manual test against the user's own copied local and USB GameData. |
+| Asset persistence | Round-trip, sparse screenshots, all 20 screenshot slots, alias safety, opaque-header preservation | Test the exact executable with a separate copy of real GameData. |
+| Screenshot batch workflow | Current UI controls and per-game progress dialog; progress, screenshot counters, success/failure, completion, and cancellation regression tests | Manually run a multi-game batch, verify per-game estimates/counters, cancellation and saved assets. |
+| Online artwork | Provider unit tests, local loopback cover/x360db fixtures, live provider smoke tests, published-executable UI capture | Check title-specific coverage and behavior on the user's network. |
+| Original Xbox metadata | Exact Title ID matching, cache validation, 64 MiB size cap, SQLite integrity, workbook validation, retries, cancellation, and invalid HTML rejection | Recheck the MobCat endpoint when preparing the final release. |
+| Database editor | SQLite table, row key, edit tracking and type tests; populated content.db UI capture | Manually edit a disposable row and inspect the resulting database. |
+| Database backup and recovery | SQLite backup API, staged temp backup, `PRAGMA quick_check`, WAL preservation and restore tests | Perform one backup/edit/restore cycle using disposable content.db in the published executable. |
+| Unsaved edit tracking | Freshly loaded DataTable rows now call `AcceptChanges()`; regression verifies loaded rows are Unchanged until edited | Confirm in the user's published build during manual database workflow test. |
+| Settings and credentials | DPAPI-protected IGDB secret round-trip, legacy plaintext migration, corruption handling, atomic settings write | Verify settings persist across restart under the user's Windows account. |
+| Provider/network security | Size caps, HTTPS/same-host redirect restrictions, malformed response rejection, image decode checks, fallback diagnostics | Keep live checks visible and investigate provider outages as they occur. |
 
 ## Provider and network safeguards
 
-The clients are tested for malformed responses, invalid Title IDs, timeouts, size caps, redirects, and provider fallback. The hardening PR adds:
-- MobCat Title ID metadata is fetched from the existing XboxIDs website endpoint only. Invalid HTML, including HTTP 200 error pages, is rejected; no repository mirror is used.
-- HTTPS-only, same-host redirect handling for Original Xbox metadata downloads.
-- XboxUnity redirect normalization that upgrades HTTP links only when the destination is already on a trusted provider/archive host. Untrusted HTTP destinations are rejected.
-- SQLite backup staging and integrity validation before the backup becomes visible at its final path.
+The production clients reject malformed and oversized payloads, validate downloaded images before reporting success, constrain redirects to trusted HTTPS hosts, and preserve existing validated cache entries when refresh fails.
 
-The live-provider smoke checks for this snapshot passed. They are point-in-time provider checks, not a guarantee of future availability. Provider outages must be reported as external failures, not concealed as test success.
+The Original Xbox Title ID client uses the MobCat XboxIDs website endpoint only. It rejects HTML responses, including HTTP 200 error pages, applies the 64 MiB response limit, validates SQLite header/schema and `PRAGMA quick_check`, and retains a previously valid cache if refresh fails. It does not contact the separate MobCat GitHub repository mirror because that repository has no standard license file. Aurorix does not bundle, mirror, or redistribute the database.
 
-## Data safety
+XboxUnity redirects are followed explicitly. A legacy HTTP URL is upgraded only when the destination is already on the trusted provider/archive host; untrusted HTTP destinations are rejected. Other provider clients enforce their own trusted-host and HTTPS policies.
 
-Existing safeguards found during the audit include asset round-trip tests preserving other slots, aliased image data and opaque header bytes; stale-preview checks and transactional rollback for database updates; SQLite backups with WAL-aware backup API and integrity read-back; and temporary-file settings writes with Windows DPAPI protection for the IGDB Client Secret.
+## Data integrity safeguards
 
-The exact release executable still needs a manual copied-data test. Unit and UI tests do not replace #214.
+The audit now includes regression coverage for these behaviors:
+- Artwork assets are written to a temporary file and only replace the destination after the output is complete. A locked-destination test verifies the old file remains byte-for-byte intact and temporary files are cleaned up.
+- SQLite backups are created under a temporary name, validated with `PRAGMA quick_check`, and then promoted to the final backup name.
+- WAL-backed backups retain committed records that have not yet been checkpointed.
+- A backup restore test checks that the restored database contains the pre-change values while the original retains post-change values.
+- Database tables loaded into the editor are accepted as the unchanged baseline. User cell edits still mark the DataTable as modified.
+- Metadata updates retain preview validation, stale-change checks, transaction rollback, and backup-before-write behavior.
+- Settings writes use a temporary file, and the IGDB Client Secret is protected with Windows DPAPI for the current user.
+
+Automated coverage is not a replacement for testing against copies of the user's actual data.
 
 ## Security and dependency review
 
-The build workflow now runs a NuGet vulnerability report with transitive dependencies for the application, unit tests, UI tests, and integration tests. It fails the build if the report contains a high or critical advisory and uploads the JSON reports as a CI artifact. Review that report and retain it with release evidence.
+The NuGet workflow audits transitive dependencies for the application and all three test projects. The final run reported zero vulnerable package advisories and uploaded its JSON audit and complete package inventory. The release workflow includes the project MIT license and applicable third-party license notices.
 
-The Windows release bundle is configured to include the project third-party notice, SkiaSharp 4.159.0 MIT license and upstream native dependency notices, and SQLitePCLRaw Apache 2.0 license.
+The application no longer references the prerelease FluentIcons.WinForms package. Its 22 WinForms interface icons are rendered with original vector-style System.Drawing shapes. No external symbol font or icon package is required. SkiaSharp remains a runtime dependency for image processing and rasterization.
 
-Known review items:
-- The prerelease `FluentIcons.WinForms` dependency was removed. All 22 interface icons now use original vector-style shapes rendered directly with System.Drawing, with no optional symbol font or additional icon package. The Windows UI test suite must pass on the final commit.
-- MobCat's repository has no standard license file. Its README says the database is provided for download and use in Xbox projects. Aurorix uses the existing MobCat XboxIDs website endpoint at runtime, attributes the source, and does not bundle, mirror, or redistribute the database. Treat the README as source-specific usage guidance, not a formal open-source license; request maintainer clarification before future bundling or redistribution.
-- The current CI dependency report lists zero vulnerable packages across all four audited projects. Continue running this check on the final release commit. High/critical findings block release.
+No separate source-code SAST/security scan is represented by the NuGet result. The connected Daybreak security-scan service was unavailable to this workspace during this work. The zero-advisory NuGet report must not be interpreted as proof that the source contains no security vulnerabilities.
+
+MobCat's repository does not publish a standard license file. Its README describes the database as downloadable for use in Xbox projects, but that is not a formal open-source license. The current application attributes the source and uses the website endpoint only. Obtain direct maintainer clarification before any future bundling, mirroring, or redistribution.
 
 ## Supported Windows baseline
 
-The application targets `net10.0-windows` and publishes a self-contained x64 executable. Microsoft's .NET 10 runtime support table lists Windows 11 and Windows 10 21H2, 1809, and 1607 LTSC/Enterprise editions, and Windows 10 support is limited to LTSC and Enterprise. However, Windows 10 LTSB 2016 (1607) reached end of updates on October 13, 2026. Windows 10 Enterprise LTSC 2019 (1809) remains in extended support until January 9, 2029. Windows 10 Enterprise LTSC 2021 (21H2) reaches end of updates on January 12, 2027, while IoT Enterprise LTSC 2021 has a longer lifecycle. Do not advertise Windows 10 1607 or Home/Pro as currently supported baselines. The runtime compatibility table is not proof that every Aurorix workflow has been manually tested on each edition.
+The app targets `net10.0-windows` and publishes a self-contained x64 executable. Microsoft's current .NET 10 Windows support table lists Windows 11 and specific Windows 10 Enterprise/LTSC releases. Windows 10 Home/Pro 22H2 is not listed as a supported .NET 10 baseline. A successful run on one unsupported Windows configuration would establish empirical compatibility only, not official platform support.
 
-Before 1.0.0, record the exact Windows edition, version, build and architecture in #214. Do not advertise unsupported Windows 10 editions as officially supported based only on CI.
+Record the exact Windows edition, build, architecture, and result in #214. The user's previously reported Windows 10 build 19045 is Windows 10 22H2, which is not listed in Microsoft's .NET 10 supported Windows table. Do not claim it is officially supported for the 1.0.0 release without an explicit compatibility decision.
 
-Reference: https://learn.microsoft.com/dotnet/core/install/windows?tabs=netcore2x
+References:
+- https://learn.microsoft.com/dotnet/core/install/windows
+- https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client
 
 ## Manual and owner gates still open
 
-1. **#214:** Launch the exact standalone release candidate on a supported Windows machine. Record executable hash, Windows edition/build, launch, scan, artwork, database, backup/restore, settings and upgrade evidence using copies of user data.
-2. **#215 / PR #222:** Owner visually reviews Light/Dark main window, Advanced area and representative artwork flow before merge.
-3. **#225:** Current tests reject invalid HTML served with HTTP 200 and verify the client does not switch to an unlicensed repository mirror. Repeat deterministic and live provider checks on the final commit.
-4. **#227:** The prerelease icon dependency has been removed. Review the refreshed dependency audit and obtain/record maintainer clarification for any future MobCat database redistribution; the current app does not bundle or mirror that database.
-5. **#228:** Owner review of supported Windows claims and release-facing docs.
-6. **Release approval:** Owner explicitly approves final commit, artifact, checksums, release notes and publication. No merge or release is authorized by this report.
+1. **#214:** Run the exact published executable on a supported Windows baseline. Use copies of GameData and content.db. Record Windows edition/build, first launch, scan, artwork, batch screenshot progress/cancellation, database edit, backup/restore, settings persistence, paths with spaces, non-admin operation, and upgrade from v0.9.3.
+2. **#215 / PR #222:** Owner visually reviews the published Light/Dark populated UI previews, including main artwork, Online Assets, Advanced Database, Metadata, and batch screenshot progress dialog. Owner approval is still required before merge.
+3. **#223:** Release epic remains open until manual and owner gates are evidenced.
+4. **#224:** Automated C# audit and coverage map are recorded here. The remaining manual executable/data workflows must be completed in #214.
+5. **#225:** Final CI live provider and deterministic validation passed. Recheck providers when preparing the release; their availability remains external.
+6. **#226:** Automated asset/SQLite safeguards and restore tests passed. Published-executable backup/restore with disposable user data remains in #214.
+7. **#227:** NuGet advisory scan is clean and current runtime notices are bundled. A separate SAST run was not available. Future MobCat database redistribution requires maintainer clarification.
+8. **#228:** Documentation now records the actual providers, supported Windows caveats, credential storage, and release limitations. Owner must approve final support claims.
+9. **Release approval:** Owner explicitly approves merging PR #222 and PR #229, setting version 1.0.0, tagging, and publishing. None of these actions has been performed.
 
 ## Current conclusion
 
-The deterministic C# build, unit/UI tests and self-contained publish passed on the audited hardening branch. This is a substantial automated baseline, not full 1.0.0 sign-off. Issues #214, #215 and #223–#228 remain open until their acceptance criteria and evidence are complete.
+The current rebased hardening branch passed the Windows build, 232 unit tests, 15 UI tests against the published self-contained executable, the NuGet vulnerability audit, live provider smoke tests, and executable staging/checksum validation. PR #229 is rebased onto the latest PR #222 head and GitHub reports it as mergeable. Both PRs remain draft and unmerged. Issues #214, #215, and #223–#228 remain open until manual acceptance, owner review, and release approval are completed.
