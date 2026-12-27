@@ -280,6 +280,7 @@ public sealed partial class MainForm : Form
         const int buttonHeight = 30;
         var inputMargin = new Padding(3, 2, 3, 2);
         var buttonMargin = new Padding(3, 1, 3, 1);
+        var buttonPadding = new Padding(8, 0, 8, 0);
 
         foreach (Control control in controls)
         {
@@ -333,7 +334,7 @@ public sealed partial class MainForm : Form
                 case Button button when !button.Name.StartsWith("CoverThumbnail_", StringComparison.Ordinal):
                     bool measuredAutoWidth = button.AutoSize;
                     int minimumWidth = button.MinimumSize.Width;
-                    button.Padding = new Padding(6, 1, 5, 1);
+                    button.Padding = buttonPadding;
                     Size preferred = button.GetPreferredSize(Size.Empty);
                     int width = measuredAutoWidth ? preferred.Width : button.Width;
                     width = Math.Max(minimumWidth, width);
@@ -377,7 +378,7 @@ public sealed partial class MainForm : Form
         button.ImageAlign = ContentAlignment.MiddleLeft;
         button.TextImageRelation = TextImageRelation.ImageBeforeText;
         button.TextAlign = ContentAlignment.MiddleCenter;
-        button.Padding = new Padding(6, 1, 5, 1);
+        button.Padding = new Padding(8, 0, 8, 0);
         _buttonIconControls[button] = (icon, images, imageIndex, 16);
 
         button.MouseEnter += (_, _) =>
