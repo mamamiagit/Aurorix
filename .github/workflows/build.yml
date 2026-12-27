@@ -231,8 +231,10 @@ jobs:
           $testProcess.StartInfo.WorkingDirectory = $env:GITHUB_WORKSPACE
           $testProcess.StartInfo.UseShellExecute = $false
           $testProcess.StartInfo.CreateNoWindow = $true
-          $testProcess.StartInfo.RedirectStandardOutput = $true
-          $testProcess.StartInfo.RedirectStandardError = $true
+          # Write test output directly to the Actions log. Redirected pipes can stay open
+          # when spawned WinForms test processes inherit the handles, which can deadlock ReadToEnd.
+          $testProcess.StartInfo.RedirectStandardOutput = $false
+          $testProcess.StartInfo.RedirectStandardError = $false
           foreach ($arg in @(
             "test", "tests/Aurorix.UiTests/Aurorix.UiTests.csproj", "-c", "Release",
             "--logger", "trx;LogFileName=windows-ui-tests.trx",
@@ -241,22 +243,13 @@ jobs:
 
           try {
             if (-not $testProcess.Start()) { throw "The dotnet UI test process did not start." }
-            $stdoutTask = $testProcess.StandardOutput.ReadToEndAsync()
-            $stderrTask = $testProcess.StandardError.ReadToEndAsync()
-            if (-not $testProcess.WaitForExit(240000)) {
+            Write-Host "Running the standalone Windows UI test suite with an eight-minute process watchdog."
+            if (-not $testProcess.WaitForExit(480000)) {
               try { $testProcess.Kill($true) } catch { }
               $testProcess.WaitForExit()
-              $timedOutOutput = $stdoutTask.GetAwaiter().GetResult()
-              $timedOutError = $stderrTask.GetAwaiter().GetResult()
-              if ($timedOutOutput) { Write-Host $timedOutOutput }
-              if ($timedOutError) { Write-Host $timedOutError }
-              throw "Windows UI automation exceeded the four-minute process timeout. The test process tree was terminated."
+              throw "Windows UI automation exceeded the eight-minute process timeout. The test process tree was terminated."
             }
 
-            $testOutput = $stdoutTask.GetAwaiter().GetResult()
-            $testError = $stderrTask.GetAwaiter().GetResult()
-            if ($testOutput) { Write-Host $testOutput }
-            if ($testError) { Write-Host $testError }
             $testExitCode = $testProcess.ExitCode
           }
           finally {
