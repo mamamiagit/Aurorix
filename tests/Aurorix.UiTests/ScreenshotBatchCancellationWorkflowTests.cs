@@ -195,7 +195,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
             var progressWindow = WaitForElement(
                 desktop,
-                cf => cf.ByName("Batch Screenshot Download").And(cf.ByControlType(ControlType.Window)),
+                cf => cf.ByName("Batch screenshot download progress").And(cf.ByControlType(ControlType.Window)),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(progressWindow);
 
