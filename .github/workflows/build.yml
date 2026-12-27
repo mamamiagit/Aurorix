@@ -149,10 +149,88 @@ jobs:
       - name: Publish single-file Windows release
         run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
 
-      - name: Run Windows UI automation tests against published executable
+      - name: Install FFmpeg for UI test recording
+        shell: pwsh
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Set UI test desktop to 1920x1080
+        shell: pwsh
+        run: |
+          if (-not (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue)) {
+            throw "Set-DisplayResolution is unavailable on this Windows runner."
+          }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep -Seconds 2
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class DisplayMetrics {
+            [DllImport("user32.dll")]
+            public static extern int GetSystemMetrics(int index);
+          }
+          '@
+          $width = [DisplayMetrics]::GetSystemMetrics(0)
+          $height = [DisplayMetrics]::GetSystemMetrics(1)
+          Write-Host "Desktop resolution: ${width}x${height}"
+          if ($width -ne 1920 -or $height -ne 1080) {
+            throw "Expected a 1920x1080 desktop, got ${width}x${height}."
+          }
+
+      - name: Record and run Windows UI automation tests
+        shell: pwsh
         env:
           AURORIX_UI_TEST_EXE: ${{ github.workspace }}/publish-single-file/Aurorix.exe
-        run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Path TestResults -Force | Out-Null
+          $ffmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source
+          $video = Join-Path $env:GITHUB_WORKSPACE "TestResults\Aurorix-ui-testing-1920x1080.mp4"
+          $recorder = [System.Diagnostics.Process]::new()
+          $recorder.StartInfo.FileName = $ffmpeg
+          $recorder.StartInfo.UseShellExecute = $false
+          $recorder.StartInfo.CreateNoWindow = $true
+          $recorder.StartInfo.RedirectStandardInput = $true
+          $recorder.StartInfo.RedirectStandardError = $true
+          foreach ($arg in @(
+            "-hide_banner", "-loglevel", "warning",
+            "-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1",
+            "-video_size", "1920x1080", "-i", "desktop",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", $video
+          )) { $recorder.StartInfo.ArgumentList.Add($arg) }
+
+          if (-not $recorder.Start()) { throw "FFmpeg did not start." }
+          Start-Sleep -Seconds 3
+          if ($recorder.HasExited) {
+            $recordingError = $recorder.StandardError.ReadToEnd()
+            throw "FFmpeg exited before UI testing began: $recordingError"
+          }
+
+          $testExitCode = 1
+          try {
+            & dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+            $testExitCode = $LASTEXITCODE
+          }
+          finally {
+            if (-not $recorder.HasExited) {
+              $recorder.StandardInput.WriteLine("q")
+              $recorder.StandardInput.Flush()
+              if (-not $recorder.WaitForExit(15000)) {
+                $recorder.Kill()
+                throw "FFmpeg did not finalize the UI test recording."
+              }
+            }
+            $recorder.Dispose()
+          }
+
+          if ($testExitCode -ne 0) {
+            throw "Windows UI automation tests failed with exit code $testExitCode."
+          }
+          if (-not (Test-Path $video) -or (Get-Item $video).Length -lt 100KB) {
+            throw "The UI test recording is missing or unexpectedly small."
+          }
+          Write-Host "Recorded UI test video: $video"
+          Get-Item $video | Select-Object Name, Length
 
       - name: Upload Windows UI test results
         if: always()
@@ -160,6 +238,14 @@ jobs:
         with:
           name: Aurorix-windows-ui-test-results
           path: TestResults
+          if-no-files-found: ignore
+
+      - name: Upload 1920x1080 UI test video
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Aurorix-ui-test-video-1920x1080
+          path: TestResults/Aurorix-ui-testing-1920x1080.mp4
           if-no-files-found: ignore
 
       - name: Verify and stage the standalone executable
