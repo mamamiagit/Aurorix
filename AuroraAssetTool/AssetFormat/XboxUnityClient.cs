@@ -417,15 +417,15 @@ public sealed class XboxUnityClient : IDisposable
                     $"The cover provider returned an invalid redirect URL '{locationText}' for {currentUri}.", ex);
             }
 
-            if (!IsAllowedRedirect(nextUri, initialUri))
+            if (!TryNormalizeRedirect(nextUri, initialUri, out Uri safeUri))
             {
                 response.Dispose();
                 throw new HttpRequestException(
-                    $"The cover provider redirected to an unsupported URL '{nextUri}'. The target must remain on the originating provider's host or subdomain.");
+                    $"The cover provider redirected to an unsupported or insecure URL '{nextUri}'. Redirects must remain on the originating provider's host or subdomain and use HTTPS.");
             }
 
             response.Dispose();
-            currentUri = nextUri;
+            currentUri = safeUri;
         }
     }
 
@@ -446,15 +446,42 @@ public sealed class XboxUnityClient : IDisposable
         return value;
     }
 
-    private bool IsAllowedRedirect(Uri uri, Uri initialUri)
+    private bool TryNormalizeRedirect(Uri uri, Uri initialUri, out Uri normalizedUri)
     {
+        normalizedUri = uri;
         if (!uri.IsAbsoluteUri || string.IsNullOrWhiteSpace(uri.Host) ||
             uri.UserInfo.Length != 0 || !uri.IsDefaultPort)
             return false;
 
-        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+        // Some legacy XboxUnity CDN responses still point at HTTP URLs. Upgrade only
+        // known provider/archive hosts to HTTPS. Never follow an HTTP redirect to another host.
+        if (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!IsAllowedRedirectHost(uri, initialUri))
+                return false;
+
+            normalizedUri = new UriBuilder(uri)
+            {
+                Scheme = Uri.UriSchemeHttps,
+                Port = -1
+            }.Uri;
+        }
+
+        return IsAllowedRedirect(normalizedUri, initialUri);
+    }
+
+    private bool IsAllowedRedirect(Uri uri, Uri initialUri)
+    {
+        if (!uri.IsAbsoluteUri || string.IsNullOrWhiteSpace(uri.Host) ||
+            uri.UserInfo.Length != 0 || !uri.IsDefaultPort ||
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             return false;
 
+        return IsAllowedRedirectHost(uri, initialUri);
+    }
+
+    private bool IsAllowedRedirectHost(Uri uri, Uri initialUri)
+    {
         string trustedRoot = IsArchiveHost(initialUri.Host) ? GetArchiveTrustedRoot(initialUri.Host) : _providerHost;
         return uri.Host.Equals(trustedRoot, StringComparison.OrdinalIgnoreCase) ||
                uri.Host.EndsWith("." + trustedRoot, StringComparison.OrdinalIgnoreCase);

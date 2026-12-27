@@ -91,7 +91,7 @@ public sealed class XboxUnityClientTests
 
 
     [Fact]
-    public async Task DownloadCoverAsync_NormalizesMalformedHttpRedirectToTrustedAssetHost()
+    public async Task DownloadCoverAsync_UpgradesMalformedHttpRedirectToHttpsOnTrustedAssetHost()
     {
         var handler = new MalformedHttpRedirectHandler();
         using var client = new XboxUnityClient(new Uri("https://fixture.test/Resources/Lib/"), handler);
@@ -100,7 +100,7 @@ public sealed class XboxUnityClientTests
 
         Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
         Assert.Equal(2, handler.RequestUris.Count);
-        Assert.Equal("http://assets.fixture.test/image/cover.png", handler.RequestUris[1].AbsoluteUri);
+        Assert.Equal("https://assets.fixture.test/image/cover.png", handler.RequestUris[1].AbsoluteUri);
     }
 
     [Fact]
@@ -111,6 +111,16 @@ public sealed class XboxUnityClientTests
             new ExternalRedirectHandler());
 
         await Assert.ThrowsAsync<HttpRequestException>(() => client.DownloadCoverAsync("5777", "large"));
+    }
+
+    [Fact]
+    public async Task DownloadCoverAsync_RejectsHttpRedirectsToUntrustedHosts()
+    {
+        var handler = new ExternalHttpRedirectHandler();
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), handler);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.DownloadCoverAsync("5777", "large"));
+        Assert.Equal(1, handler.RequestCount);
     }
 
     [Fact]
@@ -383,6 +393,21 @@ public sealed class XboxUnityClientTests
         {
             var redirect = new HttpResponseMessage(HttpStatusCode.Found);
             redirect.Headers.Location = new Uri("https://untrusted.example/cover.png");
+            return Task.FromResult(redirect);
+        }
+    }
+
+    private sealed class ExternalHttpRedirectHandler : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("http://untrusted.example/cover.png");
             return Task.FromResult(redirect);
         }
     }

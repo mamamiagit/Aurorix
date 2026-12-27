@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -25,6 +26,7 @@ public sealed record OriginalXboxTitleMatch(string TitleId, string Name);
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
     private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
+    private const int MaxMetadataRedirects = 5;
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
@@ -52,7 +54,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     public OriginalXboxMetadataClient(HttpClient? httpClient, string? cacheDirectory)
     {
         _ownsHttpClient = httpClient is null;
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        _http = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(45)
+        };
         if (!_http.DefaultRequestHeaders.UserAgent.Any())
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
 
@@ -82,7 +87,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (id.Length != 8 || !id.All(Uri.IsHexDigit))
             throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetMobCatDatabasePathAsync(cancellationToken);
         MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
         if (string.IsNullOrWhiteSpace(title?.Name)) return null;
 
@@ -107,7 +112,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (id.Length != 8 || !id.All(Uri.IsHexDigit))
             throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetMobCatDatabasePathAsync(cancellationToken);
         MobCatTitle? preferred = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
         IReadOnlyList<string> aliases = await LookupEnglishNamesAsync(databasePath, id, cancellationToken);
         if (string.IsNullOrWhiteSpace(preferred?.Name))
@@ -141,7 +146,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (string.IsNullOrWhiteSpace(gameName))
             throw new ArgumentException("A game name is required.", nameof(gameName));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetMobCatDatabasePathAsync(cancellationToken);
         return await LookupTitleIdsByNameAsync(databasePath, gameName, cancellationToken);
     }
 
@@ -285,6 +290,12 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             .ToArray();
     }
 
+    private Task<string> GetMobCatDatabasePathAsync(CancellationToken cancellationToken) =>
+        GetCachedFileAsync(
+            "MobCatsOGXboxTitleIDs-v2.db",
+            MobCatUrl,
+            cancellationToken);
+
     private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
     {
         // Multiple Title ID lookups can request the same cache file at once. Serialize the
@@ -333,7 +344,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         attemptTimeout.CancelAfter(_http.Timeout);
                         CancellationToken attemptToken = attemptTimeout.Token;
 
-                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
+                        using var response = await SendGetFollowingRedirectsAsync(new Uri(url, UriKind.Absolute), attemptToken);
                         retryDelay = GetRetryDelay(response, attempt);
                         string finalUrl = response.RequestMessage?.RequestUri is Uri finalUri
                             ? finalUri.GetLeftPart(UriPartial.Path)
@@ -443,6 +454,79 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         string classification = isSqlite ? "SQLite database header" : "non-SQLite/unknown header";
         return $"File signature: {classification}; first {read} bytes (hex): {hex}.";
     }
+
+    private async Task<HttpResponseMessage> SendGetFollowingRedirectsAsync(
+        Uri initialUri,
+        CancellationToken cancellationToken)
+    {
+        if (!initialUri.IsAbsoluteUri ||
+            !initialUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !initialUri.IsDefaultPort ||
+            !string.IsNullOrEmpty(initialUri.UserInfo))
+        {
+            throw new InvalidDataException(
+                "Original Xbox metadata resources must use HTTPS on the default port without URL credentials.");
+        }
+
+        Uri currentUri = initialUri;
+        for (int redirectCount = 0; ; redirectCount++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            HttpResponseMessage response = await _http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (!IsMetadataRedirect(response.StatusCode))
+                return response;
+
+            if (response.Headers.Location is null)
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider returned HTTP {(int)response.StatusCode} without a redirect location.");
+            }
+
+            Uri nextUri;
+            try
+            {
+                nextUri = response.Headers.Location.IsAbsoluteUri
+                    ? response.Headers.Location
+                    : new Uri(currentUri, response.Headers.Location);
+            }
+            catch (UriFormatException ex)
+            {
+                response.Dispose();
+                throw new InvalidDataException("Original Xbox metadata provider returned an invalid redirect URL.", ex);
+            }
+
+            if (redirectCount >= MaxMetadataRedirects)
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider exceeded {MaxMetadataRedirects} redirects.");
+            }
+
+            if (!IsAllowedMetadataRedirect(nextUri, initialUri))
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider redirected to an untrusted URL '{nextUri}'. " +
+                    $"Redirects must remain on HTTPS at '{initialUri.IdnHost}'.");
+            }
+
+            response.Dispose();
+            currentUri = nextUri;
+        }
+    }
+
+    private static bool IsAllowedMetadataRedirect(Uri uri, Uri initialUri) =>
+        uri.IsAbsoluteUri &&
+        uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+        uri.IsDefaultPort &&
+        string.IsNullOrEmpty(uri.UserInfo) &&
+        string.Equals(uri.IdnHost, initialUri.IdnHost, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMetadataRedirect(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+            HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
     private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
     {

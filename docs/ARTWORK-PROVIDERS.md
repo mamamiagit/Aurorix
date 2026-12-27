@@ -7,7 +7,7 @@ This document records the runtime artwork and screenshot providers used by Auror
 | Provider | Console/platform | Artwork used | Matching key | Authentication |
 |---|---|---|---|---|
 | [x360db](https://github.com/xenia-manager/x360db) | Xbox 360 | Icon, Banner, Background, screenshot gallery URLs | Exact eight-character Xbox 360 Title ID | None |
-| [MobCat Original Xbox Title ID database and artwork archive](https://github.com/MobCat/MobCats-original-xbox-game-list) | Original Xbox | Icon, Background, numbered in-game screenshots | Exact eight-character Original Xbox Title ID, including regional variants in its title database | None |
+| [MobCat XboxIDs database service](https://www.mobcat.zip/XboxIDs/) and [Original Xbox artwork archive](https://github.com/MobCat/MobCats-original-xbox-game-list) | Original Xbox | Title ID/name mapping, Icon, Background, numbered in-game screenshots | Exact eight-character Original Xbox Title ID, including regional variants | None |
 | [IGDB](https://api-docs.igdb.com/) | Xbox 360 and Original Xbox | Fallback in-game screenshots | Exact provider game/alternative name plus explicit IGDB platform ID | Twitch Client ID and Client Secret |
 | [XboxUnity](https://phoenix.xboxunity.net/) | Xbox 360 | Cover search and Icon fallback | Exact Title ID | No account required |
 
@@ -32,6 +32,8 @@ Source documentation: [x360db usage](https://github.com/xenia-manager/x360db/blo
 ## Original Xbox: MobCat
 
 MobCat's Title ID database contains regional and edition rows. Aurorix resolves all distinct names associated with the exact Title ID and carries those names forward as exact aliases for IGDB fallback. It does not make a fuzzy name-only decision between console platforms.
+
+Aurorix downloads the Title ID database from the MobCat XboxIDs service only. Responses are subject to the 64 MiB download cap, SQLite header/schema checks, and `PRAGMA quick_check` validation before they are cached. HTML pages returned with HTTP 200 are rejected as invalid data. Aurorix does not silently switch to a separate repository mirror when the service fails, because that mirror has no standard license file. Provider failure is reported to the user. The database is downloaded at runtime and is not bundled with Aurorix.
 
 The artwork archive uses these paths:
 
@@ -105,6 +107,7 @@ The source projects and image collections are separate things:
 
 - x360db's repository code/data structure does not grant Aurorix a blanket right to redistribute Xbox Marketplace images.
 - MobCat's repository does not provide a general image redistribution licence in the inspected files. Its extracted artwork remains associated with the original game publishers.
+- MobCat's repository does not include a standard license file. Its README states that the database is made available to be downloaded and used in Xbox projects. Aurorix uses the MobCat XboxIDs website endpoint for runtime lookups, attributes the source, and does not bundle, mirror, or redistribute the database. That README statement is not a formal open-source license. Obtain direct clarification from the maintainer before any future bundling, mirroring, or other redistribution.
 - IGDB API access is subject to the [Twitch Developer Services Agreement](https://www.twitch.tv/p/en/legal/developer-agreement/), IGDB's terms, and the rights attached to each image.
 - XboxUnity cover images remain subject to their respective owners' rights.
 

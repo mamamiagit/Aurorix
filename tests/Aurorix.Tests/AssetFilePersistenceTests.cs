@@ -138,6 +138,34 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void Save_WhenDestinationIsLocked_PreservesOriginalAndRemovesTemporaryFile()
+    {
+        var initial = AssetFile.CreateNew();
+        initial.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+
+        var updated = AssetFile.Load(_assetPath);
+        using var replacement = new Bitmap(2, 2);
+        replacement.SetPixel(0, 0, Color.OrangeRed);
+        updated.ReplaceImage(AssetType.Icon, replacement, useCompression: false);
+
+        using (var lockedFile = new FileStream(
+            _assetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Exception? saveError = Record.Exception(() => updated.Save(_assetPath));
+            Assert.NotNull(saveError);
+            Assert.True(
+                saveError is IOException or UnauthorizedAccessException,
+                $"Expected a file-system access error, got {saveError.GetType().Name}.");
+        }
+
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
     public void LoadOrCreate_RejectsUnsupportedVersionWithoutTreatingFileAsDamage()
     {
         byte[] header = new byte[2048];

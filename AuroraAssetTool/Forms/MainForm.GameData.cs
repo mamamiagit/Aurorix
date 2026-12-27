@@ -1,7 +1,6 @@
 using System.Data;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Threading;
 using System.Windows.Forms;
 using AuroraAssetTool.AssetFormat;
@@ -975,7 +974,7 @@ public sealed partial class MainForm
             return names;
 
         Dictionary<string, string>? configured =
-            JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+            System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json);
         if (configured is null)
             return names;
 

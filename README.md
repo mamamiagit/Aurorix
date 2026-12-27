@@ -64,13 +64,26 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 **Rating fields:** x360db's average user rating can populate Aurora's `LiveRating` field. The current provider does not supply a rating count, so `LiveRaters` is preserved. The tool does not write to `GenreFlag`, whose Aurora bit encoding has not been verified.
 
+## Supported Windows versions
+
+Aurorix is a 64-bit Windows desktop application built for .NET 10.
+
+| Windows edition | Support status |
+|---|---|
+| Windows 11 x64 | Supported by .NET 10 on the Windows 11 releases listed in Microsoft's current support table. Aurorix still requires release-candidate smoke testing. |
+| Windows 10 Enterprise/LTSC x64 | .NET 10 runtime compatibility is listed for Windows 10 21H2, 1809, and 1607 LTSC/Enterprise. Only editions still within Microsoft's servicing lifecycle should be advertised as supported. |
+| Windows 10 Home or Pro | Not listed as a supported Windows 10 edition for .NET 10. Windows 10 Home/Pro 22H2 also reached end of servicing on October 14, 2025. Do not advertise these editions as supported for Aurorix 1.0.0. |
+
+**Windows 10 lifecycle caveat:** Windows 10 LTSC 2019 (1809) remains in extended support until January 9, 2029. Windows 10 Enterprise LTSC 2021 (21H2) reaches end of updates on January 12, 2027, while IoT Enterprise LTSC 2021 has a longer lifecycle. Windows 10 LTSB 2016 (1607) reached end of updates on October 13, 2026, so it should not be advertised as a currently supported Windows baseline. See Microsoft's [.NET on Windows support table](https://learn.microsoft.com/dotnet/core/install/windows?tabs=netcore2x) and [Windows client lifecycle table](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client).
+
 ## Requirements
 
 | Use | Requirement |
 |---|---|
-| Run the Windows x64 release | Windows x64. No separate .NET installation required. |
+| Run the Windows x64 release | 64-bit Windows version listed above. No separate .NET installation is required for the self-contained executable. |
 | Build from source | Windows and .NET 10 SDK |
 | Retrieve IGDB screenshots | Twitch developer Client ID and Client Secret |
+
 
 Internet access is needed for online artwork and metadata lookups. Local asset editing and database editing do not require the online providers.
 
@@ -103,7 +116,7 @@ IGDB credentials are entered under **Settings** and stored locally in:
 %AppData%\\AuroraAssetTool\\settings.json
 ```
 
-Other preferences, including dark mode and image-processing options, are stored in the same settings file. Credentials and settings are not committed to this repository.
+Other preferences, including dark mode and image-processing options, are stored in the same settings file. The IGDB Client Secret is protected with Windows DPAPI for the current Windows user. It is not stored as plaintext. The Client ID is stored as a normal setting. The protected secret is tied to the Windows user profile that saved it, so re-enter it after moving the settings file to another Windows account or installation. Credentials and settings are not committed to this repository.
 
 > [!NOTE]
 > XboxUnity can experience intermittent downtime. If a lookup fails, try again later. A failed online request does not necessarily mean the local asset or database is damaged.
@@ -112,7 +125,7 @@ Other preferences, including dark mode and image-processing options, are stored 
 
 The Original Xbox metadata lookup uses two datasets:
 
-- [MobCat's Original Xbox Title ID database](https://www.mobcat.zip/XboxIDs/) resolves Title IDs to game names and publisher information.
+- [MobCat's Original Xbox Title ID database](https://www.mobcat.zip/XboxIDs/) resolves Title IDs to game names and publisher information. Aurorix downloads it from the MobCat XboxIDs service at runtime and validates it as SQLite before caching. The upstream repository README says its data is intended to be downloaded and used in Xbox projects, but the repository has no standard license file. Aurorix attributes the source and does not bundle or mirror the database. If the provider returns invalid or unavailable data, lookup reports the failure rather than silently switching to an unaudited source.
 - [XBMC4Gamers Synopsis Information](https://github.com/jazzycian/XBMC4Gamers-Synopsis-Information) provides descriptions, developers, release dates, and genre information.
 
 The workbook is matched by normalized game title rather than Title ID. If no matching synopsis entry is found, the tool can still identify the game from MobCat, but unavailable descriptive fields are left unchanged. Regional workbook entries are combined so a partial row does not hide fields available in another region.

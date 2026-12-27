@@ -344,12 +344,39 @@ public static class ContentDbUpdater
         string directory = Path.GetDirectoryName(databasePath) ?? ".";
         string baseName = Path.GetFileNameWithoutExtension(databasePath);
         string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
+        string temporaryBackupPath = backupPath + $".{Guid.NewGuid():N}.tmp";
 
-        using var source = new SqliteConnection($"Data Source={databasePath};Pooling=False");
-        using var destination = new SqliteConnection($"Data Source={backupPath};Pooling=False");
-        source.Open();
-        destination.Open();
-        source.BackupDatabase(destination);
-        return backupPath;
+        try
+        {
+            // Build the backup under a temporary name. A failed backup or validation must
+            // never leave a partial file that looks like a completed recovery point.
+            using (var source = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            using (var destination = new SqliteConnection($"Data Source={temporaryBackupPath};Pooling=False"))
+            {
+                source.Open();
+                destination.Open();
+                source.BackupDatabase(destination);
+            }
+
+            using (var verification = new SqliteConnection(
+                $"Data Source={temporaryBackupPath};Mode=ReadOnly;Pooling=False"))
+            {
+                verification.Open();
+                using var command = verification.CreateCommand();
+                command.CommandText = "PRAGMA quick_check";
+                object? result = command.ExecuteScalar();
+                if (!string.Equals(Convert.ToString(result), "ok", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The SQLite backup did not pass PRAGMA quick_check.");
+            }
+
+            File.Move(temporaryBackupPath, backupPath);
+            return backupPath;
+        }
+        catch
+        {
+            try { if (File.Exists(temporaryBackupPath)) File.Delete(temporaryBackupPath); }
+            catch { /* preserve the original backup failure */ }
+            throw;
+        }
     }
 }

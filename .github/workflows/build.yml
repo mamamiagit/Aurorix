@@ -79,9 +79,79 @@ jobs:
       - name: Test
         run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 
-      - name: Run Windows UI automation tests
+      - name: Audit restored NuGet dependencies
+        shell: pwsh
+        run: |
+          $reportDirectory = "dependency-audit"
+          New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
+          $projects = @(
+            @{ Name = "application"; Path = "AuroraAssetTool/AuroraAssetTool.csproj" },
+            @{ Name = "unit-tests"; Path = "tests/Aurorix.Tests/Aurorix.Tests.csproj" },
+            @{ Name = "ui-tests"; Path = "tests/Aurorix.UiTests/Aurorix.UiTests.csproj" },
+            @{ Name = "integration-tests"; Path = "Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj" }
+          )
+
+          $highOrCriticalCount = 0
+          $otherFindingCount = 0
+          foreach ($project in $projects) {
+            $reportPath = Join-Path $reportDirectory "$($project.Name).json"
+            dotnet package list --project $project.Path --include-transitive --vulnerable --format json --output-version 1 |
+              Set-Content -Path $reportPath -Encoding utf8
+            if ($LASTEXITCODE -ne 0) {
+              throw "NuGet vulnerability audit failed for $($project.Path)."
+            }
+
+            $inventoryPath = Join-Path $reportDirectory "$($project.Name)-packages.json"
+            dotnet package list --project $project.Path --include-transitive --format json --output-version 1 |
+              Set-Content -Path $inventoryPath -Encoding utf8
+            if ($LASTEXITCODE -ne 0) {
+              throw "NuGet package inventory failed for $($project.Path)."
+            }
+
+            $inventory = Get-Content -Path $inventoryPath -Raw
+            try {
+              $null = $inventory | ConvertFrom-Json -ErrorAction Stop
+            }
+            catch {
+              throw "NuGet package inventory for $($project.Path) is not valid JSON."
+            }
+
+            $report = Get-Content -Path $reportPath -Raw
+            $highOrCritical = [regex]::Matches(
+              $report,
+              '"severity"\s*:\s*"(critical|high)"',
+              [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+            ).Count
+            $allSeverities = [regex]::Matches(
+              $report,
+              '"severity"\s*:\s*"(critical|high|moderate|medium|low)"',
+              [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+            ).Count
+            $highOrCriticalCount += $highOrCritical
+            $otherFindingCount += [Math]::Max(0, $allSeverities - $highOrCritical)
+            Write-Host "$($project.Name): $allSeverities vulnerable package advisory entries; $highOrCritical high/critical."
+          }
+
+          "NuGet audit: $otherFindingCount moderate/low advisory entries; $highOrCriticalCount high/critical entries." |
+            Tee-Object -FilePath "$reportDirectory/summary.txt"
+          if ($highOrCriticalCount -gt 0) {
+            throw "The 1.0.0 dependency gate found $highOrCriticalCount high or critical NuGet vulnerability entries."
+          }
+
+      - name: Upload NuGet dependency audit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Aurorix-nuget-dependency-audit
+          path: dependency-audit
+          if-no-files-found: warn
+
+      - name: Publish single-file Windows release
+        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
+
+      - name: Run Windows UI automation tests against published executable
         env:
-          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/AuroraAssetTool/bin/Release/net10.0-windows/Aurorix.exe
+          AURORIX_UI_TEST_EXE: ${{ github.workspace }}/publish-single-file/Aurorix.exe
         run: dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
 
       - name: Upload Windows UI test results
@@ -91,9 +161,6 @@ jobs:
           name: Aurorix-windows-ui-test-results
           path: TestResults
           if-no-files-found: ignore
-
-      - name: Publish single-file Windows release
-        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
 
       - name: Verify and stage the standalone executable
         shell: pwsh
@@ -107,12 +174,20 @@ jobs:
           if ((Get-Item Aurorix-win-x64.exe).Length -lt 10MB) {
             throw "Aurorix.exe is unexpectedly small. The single-file publish may be incomplete."
           }
+          $sha256 = (Get-FileHash Aurorix-win-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path Aurorix-win-x64.exe.sha256 -Value "$sha256  Aurorix-win-x64.exe" -NoNewline -Encoding ascii
           Get-Item Aurorix-win-x64.exe | Select-Object Name, Length
+          Write-Host "SHA-256: $sha256"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Aurorix-win-x64-single-file
-          path: Aurorix-win-x64.exe
+          path: |
+            Aurorix-win-x64.exe
+            Aurorix-win-x64.exe.sha256
+            LICENSE
+            THIRD-PARTY-NOTICES.md
+            licenses/*.txt
           if-no-files-found: error
 
   # Live third-party provider checks are visible but do not gate the application build
@@ -235,4 +310,8 @@ jobs:
           name: Aurorix ${{ steps.tag.outputs.name }}
           files: |
             Aurorix-win-x64.exe
+            Aurorix-win-x64.exe.sha256
+            LICENSE
+            THIRD-PARTY-NOTICES.md
+            licenses/*.txt
           generate_release_notes: true

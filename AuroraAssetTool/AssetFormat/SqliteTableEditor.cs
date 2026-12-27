@@ -86,6 +86,12 @@ public sealed class SqliteTableEditor : IDisposable
             table.Rows.Add(row);
         }
 
+        // Rows created with DataTable.Rows.Add begin in the Added state. The rows were
+        // loaded from SQLite, not created by the user, so accept that baseline immediately.
+        // Without this, the editor asks users to save/discard changes when they leave a
+        // freshly loaded table even though they have not edited a cell.
+        table.AcceptChanges();
+
         // Keep the hidden row key and binary values visible but non-editable. Converting every
         // SQLite value to text can silently change numeric values and corrupt BLOB fields.
         table.Columns["rowid"]!.ReadOnly = true;

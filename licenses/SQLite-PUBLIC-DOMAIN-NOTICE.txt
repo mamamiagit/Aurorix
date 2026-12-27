@@ -1,0 +1,6 @@
+SQLite is public-domain software. The native SQLite engine is provided through the SQLitePCLRaw e_sqlite3 provider and is not Aurorix-authored code.
+
+Official SQLite copyright and public-domain dedication:
+https://sqlite.org/copyright.html
+
+SQLitePCLRaw is separately licensed under Apache License 2.0. See SQLitePCLRaw-LICENSE.TXT.

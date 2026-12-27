@@ -53,6 +53,133 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
+    public void BackupDatabase_IncludesCommittedWalDataAndProducesHealthyCopy()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"aurorix-content-wal-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var writer = new SqliteConnection($"Data Source={path};Pooling=False");
+            writer.Open();
+
+            using (var journal = writer.CreateCommand())
+            {
+                journal.CommandText = "PRAGMA journal_mode=WAL";
+                Assert.Equal("wal", Convert.ToString(journal.ExecuteScalar()));
+            }
+            using (var checkpoint = writer.CreateCommand())
+            {
+                checkpoint.CommandText = "PRAGMA wal_autocheckpoint=0";
+                checkpoint.ExecuteNonQuery();
+            }
+            using (var write = writer.CreateCommand())
+            {
+                write.CommandText = """
+                    CREATE TABLE WalData (Id INTEGER PRIMARY KEY, Value TEXT NOT NULL);
+                    INSERT INTO WalData (Value) VALUES ('committed but not checkpointed');
+                    """;
+                write.ExecuteNonQuery();
+            }
+
+            Assert.True(File.Exists(path + "-wal"));
+            Assert.True(new FileInfo(path + "-wal").Length > 0);
+
+            string backupPath = ContentDbUpdater.BackupDatabase(path);
+
+            using var backup = new SqliteConnection(
+                $"Data Source={backupPath};Mode=ReadOnly;Pooling=False");
+            backup.Open();
+            using (var integrity = backup.CreateCommand())
+            {
+                integrity.CommandText = "PRAGMA quick_check";
+                Assert.Equal("ok", Convert.ToString(integrity.ExecuteScalar()));
+            }
+            using (var read = backup.CreateCommand())
+            {
+                read.CommandText = "SELECT Value FROM WalData WHERE Id = 1";
+                Assert.Equal("committed but not checkpointed", Convert.ToString(read.ExecuteScalar()));
+            }
+            Assert.True(File.Exists(backupPath));
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    [Fact]
+    public void BackupDatabase_CanRestoreTheExactPreChangeDatabase()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"aurorix-content-restore-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string databasePath = Path.Combine(directory, "content.db");
+        string restoredPath = Path.Combine(directory, "content-restored.db");
+
+        try
+        {
+            using (var database = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                database.Open();
+                using var command = database.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE Metadata (Id INTEGER PRIMARY KEY, Value TEXT NOT NULL);
+                    INSERT INTO Metadata (Value) VALUES ('before update');
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            string backupPath = ContentDbUpdater.BackupDatabase(databasePath);
+            Assert.True(File.Exists(backupPath));
+
+            using (var database = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                database.Open();
+                using var update = database.CreateCommand();
+                update.CommandText = "UPDATE Metadata SET Value = 'after update' WHERE Id = 1";
+                Assert.Equal(1, update.ExecuteNonQuery());
+            }
+
+            using (var backup = new SqliteConnection(
+                $"Data Source={backupPath};Mode=ReadOnly;Pooling=False"))
+            using (var restored = new SqliteConnection(
+                $"Data Source={restoredPath};Mode=ReadWriteCreate;Pooling=False"))
+            {
+                backup.Open();
+                restored.Open();
+                backup.BackupDatabase(restored);
+            }
+
+            using (var restored = new SqliteConnection(
+                $"Data Source={restoredPath};Mode=ReadOnly;Pooling=False"))
+            {
+                restored.Open();
+                using var integrity = restored.CreateCommand();
+                integrity.CommandText = "PRAGMA quick_check";
+                Assert.Equal("ok", Convert.ToString(integrity.ExecuteScalar()));
+
+                using var read = restored.CreateCommand();
+                read.CommandText = "SELECT Value FROM Metadata WHERE Id = 1";
+                Assert.Equal("before update", Convert.ToString(read.ExecuteScalar()));
+            }
+
+            using (var original = new SqliteConnection(
+                $"Data Source={databasePath};Mode=ReadOnly;Pooling=False"))
+            {
+                original.Open();
+                using var read = original.CreateCommand();
+                read.CommandText = "SELECT Value FROM Metadata WHERE Id = 1";
+                Assert.Equal("after update", Convert.ToString(read.ExecuteScalar()));
+            }
+        }
+        finally
+        {
+            CleanupDatabaseFiles(databasePath);
+            CleanupDatabaseFiles(restoredPath);
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void PreviewAndApply_SkipMetadataTablesThatDoNotExist()
     {
         string path = CreateDatabase(includeContentItems: false, includeDvdCache: true);
@@ -200,7 +327,8 @@ public sealed class ContentDbUpdaterTests
     {
         string directory = Path.GetDirectoryName(path)!;
         string baseName = Path.GetFileNameWithoutExtension(path);
-        foreach (string file in Directory.GetFiles(directory, $"{baseName}.backup-*.db").Append(path))
+        string[] sidecars = { path, path + "-wal", path + "-shm" };
+        foreach (string file in Directory.GetFiles(directory, $"{baseName}.backup-*.db").Concat(sidecars))
         {
             try { if (File.Exists(file)) File.Delete(file); }
             catch (IOException) { }

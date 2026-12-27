@@ -1,13 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
-using System.Windows.Forms;
 using SkiaSharp;
-using FluentIcons.Common;
-using FluentIcons.WinForms;
-using FluentIconGlyph = FluentIcons.Common.Icon;
-using FluentIconSize = FluentIcons.Common.IconSize;
-using FluentIconVariant = FluentIcons.Common.IconVariant;
 
 namespace AuroraAssetTool.Forms;
 
@@ -23,111 +16,230 @@ public enum AurorixIcon
 }
 
 /// <summary>
-/// Fluent System Icons rendered from the bundled FluentIcons WinForms font resources.
-/// Artwork stays vector-based until it is rasterized at the exact size needed by WinForms.
+/// Draws Aurorix's interface icons as transparent 24-unit vector shapes, then rasterizes
+/// them at the requested size. This avoids optional system-font or icon-package dependencies.
+/// The repository mark uses its separately attributed Simple Icons path.
 /// </summary>
 public static class AurorixIcons
 {
     public static IReadOnlyList<AurorixIcon> All { get; } = Enum.GetValues<AurorixIcon>();
 
-    private static readonly IReadOnlyDictionary<AurorixIcon, FluentIconGlyph> Glyphs =
-        new Dictionary<AurorixIcon, FluentIconGlyph>
-        {
-            [AurorixIcon.GameLibrary] = FluentIconGlyph.Games,
-            [AurorixIcon.Database] = FluentIconGlyph.Database,
-            [AurorixIcon.Folder] = FluentIconGlyph.Folder,
-            [AurorixIcon.Settings] = FluentIconGlyph.Settings,
-            [AurorixIcon.Backup] = FluentIconGlyph.ArrowUpload,
-            [AurorixIcon.Restore] = FluentIconGlyph.ArrowDownload,
-            [AurorixIcon.Import] = FluentIconGlyph.ArrowImport,
-            [AurorixIcon.Export] = FluentIconGlyph.ArrowExport,
-            [AurorixIcon.CoverArt] = FluentIconGlyph.FilmstripImage,
-            [AurorixIcon.Screenshot] = FluentIconGlyph.Camera,
-            [AurorixIcon.Preview] = FluentIconGlyph.Eye,
-            [AurorixIcon.Metadata] = FluentIconGlyph.DocumentText,
-            [AurorixIcon.BatchEdit] = FluentIconGlyph.Edit,
-            [AurorixIcon.Search] = FluentIconGlyph.Search,
-            [AurorixIcon.Download] = FluentIconGlyph.CloudArrowDown,
-            [AurorixIcon.Refresh] = FluentIconGlyph.ArrowSync,
-            [AurorixIcon.Warning] = FluentIconGlyph.Warning,
-            [AurorixIcon.Information] = FluentIconGlyph.Info,
-            [AurorixIcon.IconBanner] = FluentIconGlyph.Collections,
-            [AurorixIcon.UsbDrive] = FluentIconGlyph.UsbStick,
-            [AurorixIcon.Feedback] = FluentIconGlyph.Chat,
-        };
-
     public static Bitmap CreateBitmap(AurorixIcon icon, int size, Color? color = null, bool filled = false)
     {
         if (size is not (16 or 20 or 24 or 32))
-            throw new ArgumentOutOfRangeException(nameof(size), "Fluent icons are rendered at 16, 20, 24, or 32 pixels.");
+            throw new ArgumentOutOfRangeException(nameof(size), "Icons are rendered at 16, 20, 24, or 32 pixels.");
 
         Color foreground = color ?? Color.FromArgb(72, 82, 96);
-        if (icon == AurorixIcon.GitHub)
-            return CreateGitHubMarkBitmap(size, foreground);
-
-        Color matte = Color.FromArgb(240, 240, 240);
-
-        using var glyph = new FluentIcon
-        {
-            Icon = Glyphs[icon],
-            IconSize = FluentIconSize.Resizable,
-            IconVariant = filled ? FluentIconVariant.Filled : FluentIconVariant.Regular,
-            FontSize = size,
-            ForeColor = foreground,
-            BackColor = matte,
-            Size = new Size(size, size),
-            Padding = Padding.Empty,
-            Margin = Padding.Empty,
-        };
-
-        glyph.CreateControl();
-        var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-        glyph.DrawToBitmap(bitmap, new Rectangle(0, 0, size, size));
-        ConvertMatteToAlpha(bitmap, foreground, matte);
-        if (icon == AurorixIcon.Database)
-        {
-            Bitmap centered = CenterVisibleGlyph(bitmap);
-            bitmap.Dispose();
-            return centered;
-        }
-        return bitmap;
+        return icon == AurorixIcon.GitHub
+            ? CreateGitHubMarkBitmap(size, foreground)
+            : CreateFallbackBitmap(icon, size, foreground, filled);
     }
 
-    /// <summary>
-    /// The Database glyph has an asymmetric transparent inset in its font cell. Crop only
-    /// transparent pixels and center the original raster without scaling or distorting it.
-    /// </summary>
-    private static Bitmap CenterVisibleGlyph(Bitmap source)
+    private static Bitmap CreateFallbackBitmap(AurorixIcon icon, int size, Color foreground, bool filled)
     {
-        int left = source.Width;
-        int top = source.Height;
-        int right = -1;
-        int bottom = -1;
+        var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using Graphics graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.Transparent);
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        graphics.ScaleTransform(size / 24f, size / 24f);
 
-        for (int y = 0; y < source.Height; y++)
-        for (int x = 0; x < source.Width; x++)
+        using var pen = new Pen(foreground, 2.0f)
         {
-            if (source.GetPixel(x, y).A <= 12)
-                continue;
+            StartCap = System.Drawing.Drawing2D.LineCap.Round,
+            EndCap = System.Drawing.Drawing2D.LineCap.Round,
+            LineJoin = System.Drawing.Drawing2D.LineJoin.Round,
+        };
+        using var brush = new SolidBrush(foreground);
 
-            left = Math.Min(left, x);
-            top = Math.Min(top, y);
-            right = Math.Max(right, x);
-            bottom = Math.Max(bottom, y);
+        void Line(float x1, float y1, float x2, float y2) => graphics.DrawLine(pen, x1, y1, x2, y2);
+        void Circle(float x, float y, float diameter) => graphics.DrawEllipse(pen, x, y, diameter, diameter);
+        void FilledCircle(float x, float y, float diameter) => graphics.FillEllipse(brush, x, y, diameter, diameter);
+        void ArrowDown(float x, float top, float bottom)
+        {
+            Line(x, top, x, bottom);
+            Line(x, bottom, x - 4, bottom - 4);
+            Line(x, bottom, x + 4, bottom - 4);
+        }
+        void Tray()
+        {
+            Line(4, 16, 4, 20);
+            Line(4, 20, 20, 20);
+            Line(20, 20, 20, 16);
+            Line(4, 16, 9, 16);
+            Line(9, 16, 11, 18);
+            Line(11, 18, 13, 18);
+            Line(13, 18, 15, 16);
+            Line(15, 16, 20, 16);
+        }
+        void ImageFrame()
+        {
+            graphics.DrawRectangle(pen, 3, 4, 18, 16);
+            Circle(7, 7, 3);
+            Line(5, 18, 11, 12);
+            Line(11, 12, 15, 16);
+            Line(15, 16, 18, 13);
+        }
+        void Document()
+        {
+            graphics.DrawRectangle(pen, 5, 3, 14, 18);
+            Line(8, 9, 16, 9);
+            Line(8, 13, 16, 13);
+            Line(8, 17, 14, 17);
         }
 
-        if (right < left || bottom < top)
-            return new Bitmap(source);
+        switch (icon)
+        {
+            case AurorixIcon.GameLibrary:
+                if (filled)
+                {
+                    graphics.FillRectangle(brush, 3, 5, 8, 14);
+                    graphics.FillRectangle(brush, 13, 5, 8, 14);
+                }
+                else
+                {
+                    graphics.DrawRectangle(pen, 3, 5, 8, 14);
+                    graphics.DrawRectangle(pen, 13, 5, 8, 14);
+                    Line(5, 9, 9, 9);
+                    Line(15, 9, 19, 9);
+                }
+                break;
+            case AurorixIcon.Database:
+                graphics.DrawEllipse(pen, 4, 3, 16, 6);
+                Line(4, 6, 4, 18);
+                Line(20, 6, 20, 18);
+                graphics.DrawArc(pen, 4, 15, 16, 6, 0, 180);
+                graphics.DrawArc(pen, 4, 9, 16, 6, 0, 180);
+                break;
+            case AurorixIcon.Folder:
+                PointF[] folderPoints =
+                {
+                    new(2.5f, 7), new(9, 7), new(11, 9),
+                    new(21.5f, 9), new(20, 19), new(3, 19)
+                };
+                if (filled)
+                    graphics.FillPolygon(brush, folderPoints);
+                else
+                {
+                    graphics.DrawPolygon(pen, folderPoints);
+                    Line(2.5f, 7, 3, 19);
+                }
+                break;
+            case AurorixIcon.Settings:
+                var gear = new PointF[16];
+                for (int i = 0; i < gear.Length; i++)
+                {
+                    double angle = Math.PI * 2 * i / gear.Length - Math.PI / 2;
+                    float radius = i % 2 == 0 ? 9f : 7f;
+                    gear[i] = new PointF(12 + (float)Math.Cos(angle) * radius,
+                        12 + (float)Math.Sin(angle) * radius);
+                }
+                graphics.DrawPolygon(pen, gear);
+                Circle(9, 9, 6);
+                break;
+            case AurorixIcon.Backup:
+                graphics.DrawRectangle(pen, 4, 9, 16, 11);
+                Line(8, 9, 8, 5);
+                Line(8, 5, 16, 5);
+                Line(16, 5, 16, 9);
+                Line(12, 3, 12, 12);
+                Line(12, 3, 9, 6);
+                Line(12, 3, 15, 6);
+                break;
+            case AurorixIcon.Restore:
+                graphics.DrawArc(pen, 4, 4, 16, 16, 35, 290);
+                Line(4, 5, 4, 11);
+                Line(4, 5, 10, 5);
+                Line(12, 8, 12, 13);
+                Line(12, 13, 16, 16);
+                break;
+            case AurorixIcon.Import:
+                ArrowDown(12, 3, 15);
+                Tray();
+                break;
+            case AurorixIcon.Export:
+                graphics.DrawRectangle(pen, 4, 11, 16, 9);
+                Line(12, 16, 12, 4);
+                Line(12, 4, 8, 8);
+                Line(12, 4, 16, 8);
+                break;
+            case AurorixIcon.CoverArt:
+                ImageFrame();
+                break;
+            case AurorixIcon.Screenshot:
+                graphics.DrawRectangle(pen, 3, 5, 18, 14);
+                Circle(8, 8, 8);
+                FilledCircle(10.5f, 10.5f, 3);
+                Circle(17, 6, 1.5f);
+                break;
+            case AurorixIcon.Preview:
+                graphics.DrawBezier(pen, new PointF(2, 12), new PointF(7, 4), new PointF(17, 4), new PointF(22, 12));
+                graphics.DrawBezier(pen, new PointF(2, 12), new PointF(7, 20), new PointF(17, 20), new PointF(22, 12));
+                Circle(9, 9, 6);
+                break;
+            case AurorixIcon.Metadata:
+                Document();
+                break;
+            case AurorixIcon.BatchEdit:
+                for (int y = 6; y <= 18; y += 6)
+                {
+                    graphics.DrawRectangle(pen, 3, y - 2, 4, 4);
+                    Line(10, y, 20, y);
+                }
+                break;
+            case AurorixIcon.Search:
+                Circle(3, 3, 13);
+                Line(15, 15, 21, 21);
+                break;
+            case AurorixIcon.Download:
+                ArrowDown(12, 3, 15);
+                Tray();
+                break;
+            case AurorixIcon.Refresh:
+                graphics.DrawArc(pen, 4, 4, 16, 16, 35, 290);
+                Line(16, 4, 21, 5);
+                Line(21, 5, 20, 10);
+                break;
+            case AurorixIcon.Warning:
+                graphics.DrawPolygon(pen, new[] { new PointF(12, 2), new PointF(22, 21), new PointF(2, 21) });
+                Line(12, 8, 12, 14);
+                FilledCircle(11, 17, 2);
+                break;
+            case AurorixIcon.Information:
+                Circle(3, 3, 18);
+                FilledCircle(11, 7, 2);
+                Line(12, 11, 12, 17);
+                break;
+            case AurorixIcon.IconBanner:
+                graphics.DrawRectangle(pen, 2, 5, 20, 14);
+                Line(10, 5, 10, 19);
+                Circle(4, 7, 4);
+                Line(12, 9, 20, 9);
+                Line(12, 13, 19, 13);
+                break;
+            case AurorixIcon.UsbDrive:
+                Line(12, 20, 12, 7);
+                Line(12, 7, 8, 11);
+                Line(12, 7, 16, 11);
+                Line(12, 7, 12, 3);
+                graphics.DrawRectangle(pen, 9, 17, 6, 5);
+                FilledCircle(7, 10, 3);
+                FilledCircle(14.5f, 10, 3);
+                break;
+            case AurorixIcon.Feedback:
+                graphics.DrawRectangle(pen, 3, 4, 18, 13);
+                Line(7, 17, 4, 21);
+                Line(4, 21, 12, 17);
+                FilledCircle(7, 9, 2);
+                FilledCircle(11, 9, 2);
+                FilledCircle(15, 9, 2);
+                break;
+            default:
+                ImageFrame();
+                break;
+        }
 
-        var visibleBounds = Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
-        using var cropped = source.Clone(visibleBounds, PixelFormat.Format32bppArgb);
-        var centered = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
-        using Graphics graphics = Graphics.FromImage(centered);
-        graphics.Clear(Color.Transparent);
-        int xOffset = (source.Width - cropped.Width) / 2;
-        int yOffset = (source.Height - cropped.Height) / 2;
-        graphics.DrawImageUnscaled(cropped, xOffset, yOffset);
-        return centered;
+        return bitmap;
     }
 
     // GitHub mark path sourced from simple-icons/icons/github.svg (CC0 1.0).
@@ -159,70 +271,6 @@ public static class AurorixIcons
         using var stream = new MemoryStream(encoded.ToArray());
         using var decoded = new Bitmap(stream);
         return new Bitmap(decoded);
-    }
-
-    /// <summary>
-    /// DrawToBitmap flattens the WinForms icon control onto its control background.
-    /// Reconstruct a proper alpha channel so icons stay transparent on both light and dark UI surfaces.
-    /// </summary>
-    private static void ConvertMatteToAlpha(Bitmap bitmap, Color foreground, Color matte)
-    {
-        double redDelta = matte.R - foreground.R;
-        double greenDelta = matte.G - foreground.G;
-        double blueDelta = matte.B - foreground.B;
-        double denominator = redDelta * redDelta + greenDelta * greenDelta + blueDelta * blueDelta;
-        if (denominator <= 0)
-            throw new ArgumentException("The icon foreground must differ from its rendering matte.", nameof(foreground));
-
-        BitmapData data = bitmap.LockBits(
-            new Rectangle(0, 0, bitmap.Width, bitmap.Height),
-            ImageLockMode.ReadWrite,
-            PixelFormat.Format32bppArgb);
-
-        try
-        {
-            byte[] row = new byte[bitmap.Width * 4];
-            for (int y = 0; y < bitmap.Height; y++)
-            {
-                IntPtr rowAddress = IntPtr.Add(data.Scan0, y * data.Stride);
-                Marshal.Copy(rowAddress, row, 0, row.Length);
-
-                for (int x = 0; x < bitmap.Width; x++)
-                {
-                    int offset = x * 4;
-                    double red = row[offset + 2];
-                    double green = row[offset + 1];
-                    double blue = row[offset];
-
-                    double alpha = (
-                        (matte.R - red) * redDelta +
-                        (matte.G - green) * greenDelta +
-                        (matte.B - blue) * blueDelta) / denominator;
-                    byte alphaByte = (byte)Math.Round(Math.Clamp(alpha, 0d, 1d) * 255d);
-
-                    if (alphaByte == 0)
-                    {
-                        row[offset] = 0;
-                        row[offset + 1] = 0;
-                        row[offset + 2] = 0;
-                    }
-                    else
-                    {
-                        row[offset] = foreground.B;
-                        row[offset + 1] = foreground.G;
-                        row[offset + 2] = foreground.R;
-                    }
-
-                    row[offset + 3] = alphaByte;
-                }
-
-                Marshal.Copy(row, 0, rowAddress, row.Length);
-            }
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
-        }
     }
 
     public static Bitmap CreateContactSheet()

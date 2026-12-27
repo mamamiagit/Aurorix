@@ -56,8 +56,17 @@ public sealed partial class MainForm : Form
         OriginalXboxArtworkClient? originalXboxArtworkClient = null)
     {
         _settings = settings;
-        _xboxUnity = xboxUnityClient ?? new XboxUnityClient();
-        _x360Db = x360DbClient ?? new X360DbClient();
+
+        Uri? uiTestXboxUnityBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
+        Uri? uiTestXboxUnityArchive = GetUiTestLoopbackUri("AURORIX_UI_TEST_ARCHIVE_BASE_URL");
+        Uri? uiTestX360DbBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_X360DB_BASE_URL");
+
+        _xboxUnity = xboxUnityClient ?? (uiTestXboxUnityBase is not null && uiTestXboxUnityArchive is not null
+            ? new XboxUnityClient(baseUri: uiTestXboxUnityBase, archiveBaseUri: uiTestXboxUnityArchive)
+            : new XboxUnityClient());
+        _x360Db = x360DbClient ?? (uiTestX360DbBase is not null
+            ? new X360DbClient(primaryBaseUri: uiTestX360DbBase, fallbackBaseUri: uiTestX360DbBase)
+            : new X360DbClient());
         _originalXbox = originalXboxMetadataClient ?? new OriginalXboxMetadataClient();
         _originalXboxArtwork = originalXboxArtworkClient ?? new OriginalXboxArtworkClient();
         _darkMode = settings.DarkMode;
