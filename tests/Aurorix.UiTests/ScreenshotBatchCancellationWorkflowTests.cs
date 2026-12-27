@@ -193,35 +193,46 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
             requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
 
-            // The progress form is modal and owned by the main window. Its native
-            // top-level UIA name varies across Windows builds, so locate its uniquely
-            // identified controls from the desktop instead of depending on the window title.
-            var cancelButton = WaitForElement(
-                desktop,
-                cf => cf.ByAutomationId("BatchCancelOrClose").And(cf.ByControlType(ControlType.Button)),
-                TimeSpan.FromSeconds(20));
-            Assert.NotNull(cancelButton);
-            cancelButton!.Click();
-
-            var summary = WaitForElement(
-                desktop,
-                cf => cf.ByAutomationId("BatchSummary"),
-                TimeSpan.FromSeconds(20));
-            Assert.NotNull(summary);
+            // The modal progress dialog is a real WinForms window, but UIA does not
+            // consistently expose its child controls on hosted Windows runner images.
+            // Drive the actual Cancel/Close button on the UI thread instead of relying
+            // on a runner-specific AutomationId mapping.
             Assert.True(WaitUntil(
-                () => summary!.Name.Contains("1 cancelled, 1 not started", StringComparison.OrdinalIgnoreCase),
+                () => InvokeOnUiThread(formInstance!, () => FindProgressForm() is not null),
                 TimeSpan.FromSeconds(20)),
-                $"Batch did not report the current game as cancelled and the next game as not started. Summary: {summary!.Name}");
-            string summaryText = summary!.Name;
+                "The screenshot batch progress dialog was not shown after the provider request started.");
+
+            InvokeOnUiThread(formInstance!, () =>
+            {
+                Form progress = FindProgressForm()
+                    ?? throw new InvalidOperationException("The screenshot batch progress dialog disappeared before cancellation.");
+                GetPrivateField<Button>(progress, "_cancelButton").PerformClick();
+                return true;
+            });
+
+            Assert.True(WaitUntil(
+                () => InvokeOnUiThread(formInstance!, () =>
+                {
+                    Form? progress = FindProgressForm();
+                    return progress is not null &&
+                        GetPrivateField<Label>(progress, "_summaryLabel").Text.Contains(
+                            "1 cancelled, 1 not started", StringComparison.OrdinalIgnoreCase);
+                }),
+                TimeSpan.FromSeconds(20)),
+                "Batch did not report the current game as cancelled and the next game as not started.");
+
+            string summaryText = InvokeOnUiThread(formInstance!, () =>
+                GetPrivateField<Label>(FindProgressForm()!, "_summaryLabel").Text);
             Assert.Contains("cancelled", summaryText, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("1 not started", summaryText, StringComparison.OrdinalIgnoreCase);
 
-            var closeButton = WaitForElement(
-                desktop,
-                cf => cf.ByAutomationId("BatchCancelOrClose").And(cf.ByControlType(ControlType.Button)),
-                TimeSpan.FromSeconds(5));
-            Assert.NotNull(closeButton);
-            closeButton!.Click();
+            InvokeOnUiThread(formInstance!, () =>
+            {
+                Form progress = FindProgressForm()
+                    ?? throw new InvalidOperationException("The completed screenshot batch dialog was not available to close.");
+                GetPrivateField<Button>(progress, "_cancelButton").PerformClick();
+                return true;
+            });
 
             if (formInstance is not null && !formInstance.IsDisposed)
                 formInstance.BeginInvoke((MethodInvoker)(() => formInstance.Close()));
@@ -273,6 +284,21 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
     private static T GetPrivateField<T>(object instance, string name) where T : class =>
         (T)(instance.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(instance)
             ?? throw new InvalidOperationException($"Field '{name}' was not found."));
+
+    private static Form? FindProgressForm() =>
+        Application.OpenForms.Cast<Form>()
+            .FirstOrDefault(form => form.GetType().Name.Equals(
+                "ScreenshotBatchProgressForm", StringComparison.Ordinal));
+
+    private static T InvokeOnUiThread<T>(MainForm form, Func<T> action)
+    {
+        if (form.IsDisposed || !form.IsHandleCreated)
+            throw new InvalidOperationException("The Aurorix main window closed during the batch cancellation test.");
+
+        T? result = default;
+        form.Invoke((MethodInvoker)(() => result = action()));
+        return result!;
+    }
 
     private static FlaUI.Core.AutomationElements.AutomationElement? WaitForElement(
         FlaUI.Core.AutomationElements.AutomationElement parent,
