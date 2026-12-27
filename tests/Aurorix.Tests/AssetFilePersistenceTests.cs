@@ -166,6 +166,54 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void Save_WhenTemporaryWriteIsInterrupted_PreservesOriginalAndRemovesTemporaryFile()
+    {
+        var initial = AssetFile.CreateNew();
+        initial.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+        var updated = AssetFile.Load(_assetPath);
+
+        var error = Assert.Throws<IOException>(() => updated.Save(_assetPath, temporaryPath =>
+        {
+            File.WriteAllBytes(temporaryPath, new byte[] { 0x52, 0x58, 0x45 });
+            throw new IOException("Simulated interrupted write.");
+        }));
+
+        Assert.Contains("interrupted", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public void Save_WhenDestinationDirectoryIsUnavailable_PreservesExistingDirectoryAndCleansTemporaryFile()
+    {
+        string destinationDirectory = Path.Combine(
+            Path.GetTempPath(), $"aurorix-asset-destination-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(destinationDirectory);
+
+        try
+        {
+            var asset = AssetFile.CreateNew();
+            Exception? error = Record.Exception(() => asset.Save(destinationDirectory));
+
+            Assert.NotNull(error);
+            Assert.True(error is IOException or UnauthorizedAccessException,
+                $"Expected a destination access error, got {error.GetType().Name}.");
+            Assert.True(Directory.Exists(destinationDirectory));
+            Assert.Empty(Directory.GetFiles(
+                Path.GetDirectoryName(destinationDirectory)!,
+                Path.GetFileName(destinationDirectory) + ".*.tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(destinationDirectory))
+                Directory.Delete(destinationDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void LoadOrCreate_RejectsUnsupportedVersionWithoutTreatingFileAsDamage()
     {
         byte[] header = new byte[2048];
