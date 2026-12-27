@@ -6,7 +6,6 @@
 
 **A Windows desktop tool for managing artwork and metadata in the Aurora dashboard on modded Xbox 360 consoles.**
 
-
 Aurorix works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
 
 > [!WARNING]
@@ -66,15 +65,15 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 ## Supported Windows versions
 
-Aurorix is a 64-bit Windows desktop application built for .NET 10.
+Aurorix is a 64-bit Windows desktop application targeting .NET 10. The application is intended for Windows 11 x64. The exact 1.0.0 executable still requires owner smoke testing before the project can claim a verified Windows baseline.
 
-| Windows edition | Support status |
-|---|---|
-| Windows 11 x64 | Supported by .NET 10 on the Windows 11 releases listed in Microsoft's current support table. Aurorix still requires release-candidate smoke testing. |
-| Windows 10 Enterprise/LTSC x64 | .NET 10 runtime compatibility is listed for Windows 10 21H2, 1809, and 1607 LTSC/Enterprise. Only editions still within Microsoft's servicing lifecycle should be advertised as supported. |
-| Windows 10 Home or Pro | Not listed as a supported Windows 10 edition for .NET 10. Windows 10 Home/Pro 22H2 also reached end of servicing on October 14, 2025. Do not advertise these editions as supported for Aurorix 1.0.0. |
+| Windows edition | .NET 10 compatibility | Aurorix 1.0.0 status |
+|---|---|---|
+| Windows 11 x64 | Listed by Microsoft as supported | Intended target. Final executable verification is pending. |
+| Windows 10 Enterprise/LTSC x64 | Only specific Enterprise/LTSC releases are listed by Microsoft | Not yet verified with the release candidate. Support must be limited to editions that remain in Microsoft's servicing lifecycle. |
+| Windows 10 Home/Pro 22H2 | Not listed as a supported .NET 10 baseline. Standard servicing ended October 14, 2025. | Not an officially supported 1.0.0 baseline. |
 
-**Windows 10 lifecycle caveat:** Windows 10 LTSC 2019 (1809) remains in extended support until January 9, 2029. Windows 10 Enterprise LTSC 2021 (21H2) reaches end of updates on January 12, 2027, while IoT Enterprise LTSC 2021 has a longer lifecycle. Windows 10 LTSB 2016 (1607) reached end of updates on October 13, 2026, so it should not be advertised as a currently supported Windows baseline. See Microsoft's [.NET on Windows support table](https://learn.microsoft.com/dotnet/core/install/windows?tabs=netcore2x) and [Windows client lifecycle table](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client).
+Windows 10 LTSC releases have different servicing dates. Windows 10 LTSC 2019 (1809) remains in extended support until January 9, 2029. Windows 10 Enterprise LTSC 2021 (21H2) reaches the end of updates on January 12, 2027. Windows 10 LTSB 2016 (1607) reached the end of updates on October 13, 2026. Check Microsoft's [ .NET on Windows support table](https://learn.microsoft.com/dotnet/core/install/windows) and [Windows client lifecycle table](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client) before treating an edition as supported.
 
 ## Requirements
 
