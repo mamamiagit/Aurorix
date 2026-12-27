@@ -1166,9 +1166,9 @@ public sealed partial class MainForm
 
             try
             {
-                    if (match.Platform == ArtworkPlatform.Xbox360)
+                if (match.Platform == ArtworkPlatform.Xbox360)
                 {
-                        source = "x360db Xbox Marketplace gallery";
+                    source = "x360db Xbox Marketplace gallery";
                     X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId, cancellationToken);
                     var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
                     primaryGalleryCount = gallery.Count;
@@ -1230,7 +1230,7 @@ public sealed partial class MainForm
                 }
                 else
                 {
-                        source = "MobCat Original Xbox screenshot archive";
+                    source = "MobCat Original Xbox screenshot archive";
                     _onlineStatusLabel.Text = $"Downloading Original Xbox screenshots for {match.DisplayName} from MobCat...";
                     ReportBatchProgress("Downloading screenshots", 8, detail: "Downloading the Original Xbox screenshot archive...");
                     var batch = await Task.Run(
@@ -1368,11 +1368,15 @@ public sealed partial class MainForm
             cancellationToken.ThrowIfCancellationRequested();
             if (images.Count == 0)
             {
+                string providerIssues = string.Join(" ", new[] { primaryProviderIssue, igdbSupplementIssue }
+                    .Where(issue => !string.IsNullOrWhiteSpace(issue)));
                 _onlineStatusLabel.Text = invalidImages > 0
-                    ? $"No usable screenshots were found from {source}. {invalidImages} image download(s) failed validation."
-                    : !igdbHasCredentials
-                        ? $"No screenshots were available from {source}. IGDB fallback requires a Client ID and Secret in Settings."
-                        : igdbSupplementIssue ?? $"No screenshots are available for {match.DisplayName} from the configured providers.";
+                    ? $"No usable screenshots were found from {source}. {invalidImages} image download(s) failed validation. {providerIssues}".Trim()
+                    : !string.IsNullOrWhiteSpace(providerIssues)
+                        ? $"No screenshots are available for {match.DisplayName}. {providerIssues}"
+                        : !igdbHasCredentials
+                            ? $"No screenshots were available from {source}. IGDB fallback requires a Client ID and Secret in Settings."
+                            : $"No screenshots are available for {match.DisplayName} from the configured providers.";
                 return;
             }
 
