@@ -239,7 +239,47 @@ public static class AurorixIcons
                 break;
         }
 
-        return bitmap;
+        Bitmap centered = CenterVisiblePixels(bitmap);
+        bitmap.Dispose();
+        return centered;
+    }
+
+    /// <summary>
+    /// Centers the visible vector artwork inside its square bitmap. Different icon paths
+    /// occupy slightly different bounds, so centering only the bitmap can leave some glyphs
+    /// looking a few pixels higher or lower than their neighbors in native WinForms buttons.
+    /// </summary>
+    private static Bitmap CenterVisiblePixels(Bitmap source)
+    {
+        int minX = source.Width;
+        int minY = source.Height;
+        int maxX = -1;
+        int maxY = -1;
+
+        for (int y = 0; y < source.Height; y++)
+        {
+            for (int x = 0; x < source.Width; x++)
+            {
+                if (source.GetPixel(x, y).A <= 8)
+                    continue;
+
+                minX = Math.Min(minX, x);
+                minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x);
+                maxY = Math.Max(maxY, y);
+            }
+        }
+
+        var centered = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
+        if (maxX < minX || maxY < minY)
+            return centered;
+
+        int offsetX = (source.Width - (maxX - minX + 1)) / 2 - minX;
+        int offsetY = (source.Height - (maxY - minY + 1)) / 2 - minY;
+        using Graphics graphics = Graphics.FromImage(centered);
+        graphics.Clear(Color.Transparent);
+        graphics.DrawImageUnscaled(source, offsetX, offsetY);
+        return centered;
     }
 
     // GitHub mark path sourced from simple-icons/icons/github.svg (CC0 1.0).
