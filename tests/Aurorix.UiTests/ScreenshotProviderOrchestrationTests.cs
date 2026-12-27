@@ -379,13 +379,15 @@ public sealed class ScreenshotProviderOrchestrationTests
             if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
                 return Task.FromResult(JsonResponse("""{"access_token":"fixture-token","expires_in":3600}"""));
             if (request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
-                return Task.FromResult(JsonResponse($"""
-                    [{
-                      "name":"Fixture Xbox 360 Game",
-                      "platforms":[{"id":12}],
-                      "screenshots":[{"image_id":"{{IgdbImageId}}"}]
-                    }]
-                    """));
+                return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new[]
+                {
+                    new
+                    {
+                        name = "Fixture Xbox 360 Game",
+                        platforms = new[] { new { id = 12 } },
+                        screenshots = new[] { new { image_id = IgdbImageId } },
+                    },
+                })));
             if (request.RequestUri.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
             {
                 beforeImageDownload?.Invoke();
