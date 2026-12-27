@@ -46,6 +46,7 @@ public sealed partial class MainForm : Form
     private readonly HashSet<ToolStripItem> _hoveredToolbarItems = new();
     private readonly Dictionary<ToolStripItem, AurorixIcon> _toolbarIconKinds = new();
     private ToolStrip? _mainToolbar;
+    private ToolStripButton? _themeToggleButton;
 
 
     public MainForm(
@@ -240,6 +241,35 @@ public sealed partial class MainForm : Form
         AddButton("ToolbarFeedback", "Send feedback or report an issue", AurorixIcon.Feedback,
             (_, _) => OpenExternalUrl("https://github.com/mamamiagit/Aurorix/issues/new/choose"),
             ToolStripItemAlignment.Right, "https://github.com/mamamiagit/Aurorix/issues/new/choose");
+
+        _themeToggleButton = new ToolStripButton
+        {
+            Name = "ToolbarThemeToggle",
+            AccessibleName = "Toggle light/dark mode",
+            AccessibleDescription = "Switch between Light Mode and Dark Mode",
+            ToolTipText = "Switch theme",
+            Alignment = ToolStripItemAlignment.Right,
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            Text = _darkMode ? "☾" : "☀",
+            Font = new Font("Segoe UI Symbol", 17F, FontStyle.Regular),
+            TextDirection = ToolStripTextDirection.Horizontal,
+            AutoSize = false,
+            Size = new Size(34, 32),
+            Margin = new Padding(2, 1, 2, 1),
+            Padding = new Padding(4, 1, 4, 1),
+        };
+        _themeToggleButton.Click += (_, _) => SetDarkMode(!_darkMode);
+        _themeToggleButton.MouseEnter += (_, _) => RefreshThemeToggleAppearance(hovered: true);
+        _themeToggleButton.MouseLeave += (_, _) => RefreshThemeToggleAppearance(hovered: false);
+        _themeToggleButton.MouseDown += (_, _) => RefreshThemeToggleAppearance(hovered: true);
+        _themeToggleButton.MouseUp += (_, _) =>
+        {
+            bool pointerOver = _themeToggleButton.IsOnDropDown
+                || _themeToggleButton.Owner?.ClientRectangle.Contains(
+                    _themeToggleButton.Owner.PointToClient(Cursor.Position)) == true;
+            RefreshThemeToggleAppearance(pointerOver);
+        };
+        toolbar.Items.Add(_themeToggleButton);
 
         return toolbar;
     }
@@ -471,19 +501,36 @@ public sealed partial class MainForm : Form
 
         menuStrip.Items.Add(settingsMenu);
 
-        var viewMenu = new ToolStripMenuItem("View");
-        var darkModeItem = new ToolStripMenuItem("Dark Mode") { CheckOnClick = true, Checked = _darkMode };
-        darkModeItem.CheckedChanged += (_, _) =>
-        {
-            _darkMode = darkModeItem.Checked;
-            _settings.DarkMode = _darkMode;
-            _settings.Save();
-            ApplyTheme();
-        };
-        viewMenu.DropDownItems.Add(darkModeItem);
-        menuStrip.Items.Add(viewMenu);
-
         return menuStrip;
+    }
+
+    private void SetDarkMode(bool darkMode)
+    {
+        if (_darkMode == darkMode)
+            return;
+
+        _darkMode = darkMode;
+        _settings.DarkMode = darkMode;
+        _settings.Save();
+        ApplyTheme();
+    }
+
+    private void RefreshThemeToggleAppearance(bool hovered)
+    {
+        if (_themeToggleButton is null)
+            return;
+
+        // The resting glyph describes the active theme. Hover previews the action that
+        // clicking will perform, while using the same green selected state as other icons.
+        _themeToggleButton.Text = hovered
+            ? (_darkMode ? "☀" : "☾")
+            : (_darkMode ? "☾" : "☀");
+        _themeToggleButton.ForeColor = hovered
+            ? AurorixThemeColors.SelectedIcon
+            : GetIconForeground();
+        _themeToggleButton.BackColor = hovered
+            ? AurorixThemeColors.SelectedSurface(_darkMode)
+            : (_darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control);
     }
 
     private Color GetIconForeground(bool selected = false) => selected
@@ -632,6 +679,9 @@ public sealed partial class MainForm : Form
         _tabs.DarkMode = _darkMode;
         RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
+
+        RefreshThemeToggleAppearance(
+            _themeToggleButton?.Selected == true || _themeToggleButton?.Pressed == true);
 
         if (_mainToolbar is not null)
         {
