@@ -95,6 +95,7 @@ public sealed class AssetFile
 
     public static AssetFile Load(string path)
     {
+        CleanupOrphanedTemporaryFiles(path);
         using var stream = File.OpenRead(path);
         using var reader = new BinaryReader(stream);
 
@@ -600,6 +601,37 @@ public sealed class AssetFile
             try { File.Delete(tempPath); } catch { /* best effort */ }
             throw;
         }
+    }
+
+    private static void CleanupOrphanedTemporaryFiles(string path)
+    {
+        string directory = Path.GetDirectoryName(path) ?? ".";
+        if (!Directory.Exists(directory))
+            return;
+
+        string prefix = Path.GetFileName(path) + ".";
+        try
+        {
+            foreach (string candidate in Directory.EnumerateFiles(directory, prefix + "*.tmp"))
+            {
+                string name = Path.GetFileName(candidate);
+                if (!name.StartsWith(prefix, StringComparison.Ordinal) ||
+                    !name.EndsWith(".tmp", StringComparison.Ordinal))
+                    continue;
+
+                string token = name[prefix.Length..^4];
+                if (!Guid.TryParseExact(token, "N", out _))
+                    continue;
+
+                // Active writers hold their temporary file exclusively. On Windows, deletion
+                // fails while that handle is open, but succeeds for an orphan left by a crash.
+                try { File.Delete(candidate); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void WriteTo(string path)
