@@ -1256,7 +1256,7 @@ public sealed partial class MainForm
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (generation == _gameArtworkLoadGeneration && !IsDisposed && IsHandleCreated)
+                if (generation == _gameArtworkLoadGeneration && !IsDisposed && !Disposing && IsHandleCreated)
                 {
                     BeginInvoke((MethodInvoker)(() =>
                     {
