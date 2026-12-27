@@ -9,7 +9,6 @@ using AuroraAssetTool;
 using AuroraAssetTool.AssetFormat;
 using AuroraAssetTool.Forms;
 using FlaUI.Core;
-using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using Xunit;
@@ -138,7 +137,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     originalXboxArtworkClient: originalArtwork,
                     igdbClient: igdb);
                 GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
-                Application.Run(formInstance);
+                System.Windows.Forms.Application.Run(formInstance);
             }
             catch (Exception ex)
             {
@@ -158,6 +157,13 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 TimeSpan.FromSeconds(30));
             Assert.NotNull(mainWindow);
 
+            var onlineAssetsTab = WaitForElement(
+                mainWindow!,
+                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(onlineAssetsTab);
+            onlineAssetsTab!.Click();
+
             var batchButton = WaitForElement(
                 mainWindow!,
                 cf => cf.ByAutomationId("BatchDownloadAllScreenshots"),
@@ -175,8 +181,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             Assert.NotNull(yesButton);
             yesButton!.Click();
 
-            Assert.True(requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult(),
-                $"The '{cancellationStage}' provider stage was not reached.");
+            requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
 
             var progressWindow = WaitForElement(
                 desktop,
@@ -209,7 +214,8 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             Assert.NotNull(closeButton);
             closeButton!.Click();
 
-            mainWindow.Close();
+            if (formInstance is not null && !formInstance.IsDisposed)
+                formInstance.BeginInvoke((MethodInvoker)(() => formInstance.Close()));
             Assert.True(appThread.Join(TimeSpan.FromSeconds(15)),
                 "Aurorix did not close after the screenshot batch completed.");
             if (appFailure is not null)
