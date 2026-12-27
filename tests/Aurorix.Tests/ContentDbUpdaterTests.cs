@@ -287,6 +287,32 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
+    public void BackupDatabase_WhenPromotionFails_PreservesSourceAndRemovesTemporaryBackup()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            byte[] original = File.ReadAllBytes(path);
+            var error = Assert.Throws<IOException>(() =>
+                ContentDbUpdater.BackupDatabase(
+                    path,
+                    (_, _) => throw new IOException("Injected backup promotion failure.")));
+
+            Assert.Contains("Injected backup promotion failure", error.Message, StringComparison.Ordinal);
+            Assert.Equal(original, File.ReadAllBytes(path));
+
+            string directory = Path.GetDirectoryName(path)!;
+            string baseName = Path.GetFileNameWithoutExtension(path);
+            Assert.Empty(Directory.GetFiles(directory, $"{baseName}.backup-*.db"));
+            Assert.Empty(Directory.GetFiles(directory, $"{baseName}.backup-*.db.*.tmp"));
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    [Fact]
     public void ApplyPreviewBatch_WhenDatabaseWriteFails_RollsBackAllChangesAndKeepsRestorableBackup()
     {
         string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
