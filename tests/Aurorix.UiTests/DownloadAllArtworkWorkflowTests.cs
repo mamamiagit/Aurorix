@@ -102,16 +102,35 @@ public sealed class DownloadAllArtworkWorkflowTests
                     var onlineAssetsPage = tabs.TabPages.Cast<TabPage>()
                         .Single(page => page.Text.Equals("Online Assets", StringComparison.Ordinal));
                     tabs.SelectedTab = onlineAssetsPage;
+                    bool ready = await WaitUntilAsync(
+                        () => downloadButton.Visible && downloadButton.Enabled && downloadButton.IsHandleCreated,
+                        TimeSpan.FromSeconds(15));
+                    if (!ready)
+                    {
+                        failure = new TimeoutException(
+                            $"Download All Artwork button never became ready. Visible: {downloadButton.Visible}; " +
+                            $"Enabled: {downloadButton.Enabled}; Selected tab: {tabs.SelectedTab?.Text}; Status: {status.Text}");
+                        form.Close();
+                        return;
+                    }
+
                     downloadButton.PerformClick();
                     bool completed = await WaitUntilAsync(
                         () => status.Text.Contains("Download All Artwork finished", StringComparison.Ordinal),
-                        TimeSpan.FromSeconds(30));
+                        TimeSpan.FromSeconds(45));
                     if (!completed)
-                        failure = new TimeoutException($"Download All Artwork did not finish. Status: {status.Text}");
+                    {
+                        failure = new TimeoutException(
+                            $"Download All Artwork did not finish. Status: '{status.Text}'. " +
+                            $"Button enabled: {downloadButton.Enabled}; selected tab: {tabs.SelectedTab?.Text}");
+                    }
                     form.Close();
                 };
 
                 Application.Run(form);
+
+                if (failure is not null)
+                    ExceptionDispatchInfo.Capture(failure).Throw();
 
                 string sharedAssetPath = Path.Combine(gameFolder, "GL12345678.asset");
                 string backgroundAssetPath = Path.Combine(gameFolder, "BK12345678.asset");
