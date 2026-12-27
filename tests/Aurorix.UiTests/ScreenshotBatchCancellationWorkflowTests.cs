@@ -286,7 +286,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             ?? throw new InvalidOperationException($"Field '{name}' was not found."));
 
     private static Form? FindProgressForm() =>
-        Application.OpenForms.Cast<Form>()
+        System.Windows.Forms.Application.OpenForms.Cast<Form>()
             .FirstOrDefault(form => form.GetType().Name.Equals(
                 "ScreenshotBatchProgressForm", StringComparison.Ordinal));
 
