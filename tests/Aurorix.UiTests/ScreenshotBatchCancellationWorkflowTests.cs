@@ -56,19 +56,13 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
         var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var requests = new ConcurrentQueue<string>();
-        int batchRequestsEnabled = 0;
         var x360Handler = new DelegateHandler(async (request, requestToken) =>
         {
             string uri = request.RequestUri!.ToString();
             string path = request.RequestUri.AbsolutePath;
-            bool batchRequestActive = Volatile.Read(ref batchRequestsEnabled) == 1;
-            if (batchRequestActive)
-                requests.Enqueue(uri);
-            bool targetBatchRequest = batchRequestActive;
+            requests.Enqueue(uri);
 
-            if (targetBatchRequest &&
-                cancellationStage == "primary-lookup" &&
-                path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
+            if (cancellationStage == "primary-lookup" && path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
             {
                 requestStarted.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
@@ -76,7 +70,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
 
             if (path.EndsWith("/info.json", StringComparison.OrdinalIgnoreCase))
             {
-                string gallery = targetBatchRequest && cancellationStage == "primary-image"
+                string gallery = cancellationStage == "primary-image"
                     ? """["https://download.xbox.com/fixture/primary.jpg"]"""
                     : "[]";
                 return JsonResponse($$"""
@@ -87,8 +81,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     """);
             }
 
-            if (Volatile.Read(ref batchRequestsEnabled) == 1 &&
-                cancellationStage == "primary-image" &&
+            if (cancellationStage == "primary-image" &&
                 (request.RequestUri.Host.Equals("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase) ||
                  request.RequestUri.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase)))
             {
@@ -102,13 +95,11 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
         var igdbHandler = new DelegateHandler(async (request, requestToken) =>
         {
             string uri = request.RequestUri!.ToString();
-            if (Volatile.Read(ref batchRequestsEnabled) == 1)
-                requests.Enqueue(uri);
+            requests.Enqueue(uri);
             if (request.RequestUri.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
                 return JsonResponse("""{"access_token":"fixture-token","expires_in":3600}""");
 
-            if (Volatile.Read(ref batchRequestsEnabled) == 1 &&
-                cancellationStage == "igdb-search" &&
+            if (cancellationStage == "igdb-search" &&
                 request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
             {
                 requestStarted.TrySetResult();
@@ -149,24 +140,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     igdbClient: igdb);
                 formInstance.Text = "Aurorix Screenshot Batch Cancellation Fixture";
                 formInstance.Shown += (_, _) =>
-                {
                     GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
-                    Type gameEntryType = typeof(MainForm).GetNestedType(
-                        "GameEntry", System.Reflection.BindingFlags.NonPublic)
-                        ?? throw new InvalidOperationException("The game selector entry type was not found.");
-                    var constructor = gameEntryType.GetConstructors(
-                        System.Reflection.BindingFlags.Instance |
-                        System.Reflection.BindingFlags.Public |
-                        System.Reflection.BindingFlags.NonPublic).Single();
-                    object entry = constructor.Invoke(new object[]
-                    {
-                        "12345678",
-                        "Fixture Xbox 360 Game (12345678)"
-                    });
-                    var selector = GetPrivateField<ComboBox>(formInstance, "_gameSelector");
-                    selector.Items.Add(entry);
-                    selector.SelectedIndex = 0;
-                };
                 System.Windows.Forms.Application.Run(formInstance);
             }
             catch (Exception ex)
@@ -187,18 +161,19 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 TimeSpan.FromSeconds(30));
             Assert.NotNull(mainWindow);
 
-            // Select the tab and invoke the actual WinForms button on its owning
-            // UI thread. The hosted Windows UIA tree intermittently omits controls
-            // inside the tab's wrapped FlowLayoutPanel, even while they are visible.
-            InvokeOnUiThread(formInstance!, () =>
-            {
-                var tabs = GetPrivateField<TabControl>(formInstance!, "_tabs");
-                TabPage onlineAssetsPage = tabs.TabPages.Cast<TabPage>()
-                    .Single(page => page.Text.Equals("Online Assets", StringComparison.Ordinal));
-                tabs.SelectedTab = onlineAssetsPage;
-                GetPrivateField<Button>(formInstance!, "_batchDownloadScreenshotsButton").PerformClick();
-                return true;
-            });
+            var onlineAssetsTab = WaitForElement(
+                mainWindow!,
+                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(onlineAssetsTab);
+            onlineAssetsTab!.Click();
+
+            var batchButton = WaitForElement(
+                mainWindow!,
+                cf => cf.ByName("Batch Download All Games").And(cf.ByControlType(ControlType.Button)),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(batchButton);
+            batchButton!.Click();
 
             var confirmation = WaitForElement(
                 desktop,
@@ -214,7 +189,6 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             var yesButton = confirmation!.FindFirstDescendant(cf =>
                 cf.ByName("Yes").And(cf.ByControlType(ControlType.Button)));
             Assert.NotNull(yesButton);
-            Volatile.Write(ref batchRequestsEnabled, 1);
             yesButton!.Click();
 
             try
