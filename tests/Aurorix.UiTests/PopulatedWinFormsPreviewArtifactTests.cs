@@ -101,6 +101,12 @@ public sealed class PopulatedWinFormsPreviewArtifactTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
+        // Prove the published app is self-contained. The UI test runner still has its own
+        // .NET runtime, but the launched Aurorix process must not discover that installation.
+        string unavailableRuntime = Path.Combine(root, "NoInstalledDotNetRuntime");
+        startInfo.Environment["DOTNET_ROOT"] = unavailableRuntime;
+        startInfo.Environment["DOTNET_ROOT_X64"] = unavailableRuntime;
+        startInfo.Environment["DOTNET_MULTILEVEL_LOOKUP"] = "0";
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
         startInfo.Environment["AURORIX_UI_TEST_GAME_NAMES"] = JsonSerializer.Serialize(
