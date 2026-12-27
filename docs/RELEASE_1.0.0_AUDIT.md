@@ -11,27 +11,30 @@
 
 ## Latest candidate refresh (2026-12-27)
 
-The latest documentation and release-hardening candidate is commit `93bd0147f946d21f1c7c9a73a3208d6b440c0f09`.
+The latest documentation and release-hardening candidate is commit `f192e62d86a4e0b4717cdd8c5f26af0538bc11b0`. Its application source is unchanged from the preceding verified candidate; this commit refreshes the release audit evidence.
 
-- Build run [52149871441](https://github.com/mamamiagit/Aurorix/actions/runs/52149871441): completed successfully.
-- Windows x64 build: passed with 0 warnings and 0 errors.
+- Build run [52150443202](https://github.com/mamamiagit/Aurorix/actions/runs/52150443202): completed successfully. The build and live-integration jobs both passed. The release job was skipped because this was a pull-request run, not an approved release tag or release-dispatch event.
+- Windows x64 build: 0 warnings and 0 errors.
 - Unit tests: 240 passed, 0 failed, 0 skipped.
-- Published-executable Windows UI automation: 16 passed, 0 failed, 0 skipped. The tests exercised the self-contained executable staged in a directory containing spaces.
-- UI test desktop: 1920 × 1080. A full UI test recording was produced.
-- NuGet vulnerability audit: 0 moderate/low and 0 high/critical advisory entries across application, unit-test, UI-test, and integration-test projects.
-- Single-file Windows x64 publish and staging: passed. The staged executable is 58,591,716 bytes.
-- SHA-256: `db2045d7f4a0c8faa264abbc79ea3e173bb1d5899007f751689418393e4d9d62`.
+- Published-executable Windows UI automation: 16 passed, 0 failed, 0 skipped. The self-contained executable was staged in a directory containing spaces and tested at 1920 × 1080. A full UI test recording was produced.
+- NuGet vulnerability audit: 0 moderate/low and 0 high/critical advisory entries across the application, unit-test, UI-test, and integration-test projects.
+- Self-contained Windows x64 publish and artifact staging: passed. `Aurorix-win-x64.exe` is 58,591,715 bytes.
+- Candidate executable SHA-256: `13b998513b5c1a1fd22f4adfeca7a681af7fbb3efa62915a227c79df73225c65`.
 - The staged package contains the executable, checksum sidecar, root MIT license, third-party notices, and license texts for Microsoft.Data.Sqlite, .NET 10 runtime, SkiaSharp, SQLitePCLRaw, and SQLite.
-- CI artifacts: [Windows UI test results and preview captures](https://github.com/mamamiagit/Aurorix/actions/runs/52149871441/artifacts/17991583158), [1920×1080 UI test video](https://github.com/mamamiagit/Aurorix/actions/runs/52149871441/artifacts/17991154161), [single-file Windows executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52149871441/artifacts/17991154171), and [NuGet dependency inventory/audit](https://github.com/mamamiagit/Aurorix/actions/runs/52149871441/artifacts/17992705518).
-- CodeQL v4 run [52149871326](https://github.com/mamamiagit/Aurorix/actions/runs/52149871326): completed successfully with security-extended queries and SARIF upload. The workflow queried repository alerts and reported 0 open alerts, 0 high/critical, and 0 moderate.
-- The workflow above ran build, unit/UI automation, dependency audit, and publish verification. It did not run the live provider integration suite. Prior live-provider evidence remains the separately recorded run [52146489522](https://github.com/mamamiagit/Aurorix/actions/runs/52146489522), and is not represented as a fresh live check for this commit.
-- The CI runner is a hosted Windows environment at 1920 × 1080. This is not a Windows 10 or Windows 11 owner-desktop compatibility test.
-- The release job was skipped because this was a pull-request run, not an approved release tag or release-dispatch event. No GitHub release was published.
-- The project version remains 0.9.5. The 1.0.0 release notes remain a draft until owner approval.
-- Stage 1 security/dependency/license review #227 is complete. Remaining feature/data-safety coverage gaps are explicitly tracked in #230 (end-to-end UI workflows), #231 (screenshot provider orchestration), and #232 (write-path failure injection). These gaps are not counted as passed coverage.
-- The owner has already completed physical Xbox 360 verification and actual `content.db` testing. Windows 10/11 owner verification of the exact release executable remains open under #214.
+- CI artifacts: [Windows UI test results and preview captures](https://github.com/mamamiagit/Aurorix/actions/runs/52150443202/artifacts/17991488865), [1920×1080 UI test video](https://github.com/mamamiagit/Aurorix/actions/runs/52150443202/artifacts/17992566157), [single-file Windows executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52150443202/artifacts/17992401444), and [NuGet dependency inventory/audit](https://github.com/mamamiagit/Aurorix/actions/runs/52150443202/artifacts/17993015346).
+- CodeQL v4 run [52150443230](https://github.com/mamamiagit/Aurorix/actions/runs/52150443230): completed successfully with security-extended queries and SARIF upload. The repository alert export reported 0 open alerts, 0 high/critical, and 0 moderate.
+- Full live-integration job passed:
+  - XboxUnity returned 3 verified live cover images.
+  - Original Xbox metadata resolved Halo: Combat Evolved from live upstream datasets. content.db preview, write, and read-back passed.
+  - Xbox 360 gallery smoke tests verified 3 images each for GTA V (12 gallery URLs), Halo 3 (11 URLs), and Forza Motorsport 4 (8 URLs). Modern Warfare 2 returned 20 verified images, all saved and reopened from `SS41560817.asset`.
+  - Original Xbox screenshot lookups passed for Halo, Fable, and Project Gotham with 0 invalid images and 0 failed requests. Halo's native LaunchBox banner (760 × 140) was verified. Missing background, screenshot, or exact-title banner entries were reported as unavailable rather than treated as successes.
+- The CI runner was hosted Windows 2025 at 1920 × 1080. This is not a Windows 10 or Windows 11 owner-desktop compatibility test.
+- The project version remains 0.9.5. The 1.0.0 release notes remain a draft. No GitHub release was published.
+- Stage 1 security/dependency/license review #227 is complete. Remaining coverage gaps are tracked in #230 (end-to-end UI workflows), #231 (screenshot provider orchestration), and #232 (write-path failure injection). These gaps are not counted as passed coverage.
+- The owner has already completed physical Xbox 360 verification and actual `content.db` testing. Windows 10/11 verification of the exact release executable remains open under #214. Final review of the draft UI PR remains open under #215, and #224 still requires the final audit against merged `main`.
 
-The historical audit and provider results below remain useful as earlier evidence, but the latest CI counts and executable checksum above supersede the previous candidate build numbers.
+The historical audit and provider results below remain useful as earlier evidence. The latest CI counts, live-provider results, and executable checksum above supersede the previous candidate build numbers.
+
 ## Product and release boundary
 
 The 1.0.0 target remains the established C# WinForms application. The Rust rewrite remains separate and is not the 1.0.0 release target. The project and changelog still report version 0.9.5. This work does not bump the version, create a tag, publish a GitHub release, or merge a pull request.
