@@ -226,11 +226,41 @@ jobs:
           }
 
           $testExitCode = 1
+          $testProcess = [System.Diagnostics.Process]::new()
+          $testProcess.StartInfo.FileName = (Get-Command dotnet -ErrorAction Stop).Source
+          $testProcess.StartInfo.WorkingDirectory = $env:GITHUB_WORKSPACE
+          $testProcess.StartInfo.UseShellExecute = $false
+          $testProcess.StartInfo.CreateNoWindow = $true
+          $testProcess.StartInfo.RedirectStandardOutput = $true
+          $testProcess.StartInfo.RedirectStandardError = $true
+          foreach ($arg in @(
+            "test", "tests/Aurorix.UiTests/Aurorix.UiTests.csproj", "-c", "Release",
+            "--logger", "trx;LogFileName=windows-ui-tests.trx",
+            "--results-directory", "TestResults"
+          )) { $testProcess.StartInfo.ArgumentList.Add($arg) }
+
           try {
-            & dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
-            $testExitCode = $LASTEXITCODE
+            if (-not $testProcess.Start()) { throw "The dotnet UI test process did not start." }
+            $stdoutTask = $testProcess.StandardOutput.ReadToEndAsync()
+            $stderrTask = $testProcess.StandardError.ReadToEndAsync()
+            if (-not $testProcess.WaitForExit(240000)) {
+              try { $testProcess.Kill($true) } catch { }
+              $testProcess.WaitForExit()
+              $timedOutOutput = $stdoutTask.GetAwaiter().GetResult()
+              $timedOutError = $stderrTask.GetAwaiter().GetResult()
+              if ($timedOutOutput) { Write-Host $timedOutOutput }
+              if ($timedOutError) { Write-Host $timedOutError }
+              throw "Windows UI automation exceeded the four-minute process timeout. The test process tree was terminated."
+            }
+
+            $testOutput = $stdoutTask.GetAwaiter().GetResult()
+            $testError = $stderrTask.GetAwaiter().GetResult()
+            if ($testOutput) { Write-Host $testOutput }
+            if ($testError) { Write-Host $testError }
+            $testExitCode = $testProcess.ExitCode
           }
           finally {
+            $testProcess.Dispose()
             if (-not $recorder.HasExited) {
               $recorder.StandardInput.WriteLine("q")
               $recorder.StandardInput.Flush()
