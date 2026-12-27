@@ -183,6 +183,67 @@ public sealed class OriginalXboxMetadataClientTests
         }
     }
 
+    [Fact]
+    public async Task MetadataDownload_RejectsRedirectWithoutLocationHeader()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-missing-location-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found)));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Contains("without a redirect location", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(1, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_StopsAfterMaximumRedirectCount()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-redirect-limit-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri($"/redirect-{handlerRequestNumber(request)}", UriKind.Relative);
+                return Task.FromResult(redirect);
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Contains("exceeded 5 redirects", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(6, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+
+        static int handlerRequestNumber(HttpRequestMessage request) =>
+            request.RequestUri!.AbsolutePath == "/titleids.db"
+                ? 1
+                : int.Parse(request.RequestUri.AbsolutePath["/redirect-".Length..],
+                    System.Globalization.CultureInfo.InvariantCulture) + 2;
+    }
+
     [Theory]
     [InlineData("https://untrusted.invalid/titleids.db")]
     [InlineData("http://metadata.invalid/titleids.db")]
