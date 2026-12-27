@@ -52,10 +52,38 @@ jobs:
           category: "/language:csharp"
           output: codeql-results
 
-      - name: Upload CodeQL SARIF evidence
+      - name: Export open repository CodeQL alerts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $reportPath = "codeql-alerts.json"
+          try {
+            $alerts = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/code-scanning/alerts?state=open&per_page=100" -Headers @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = "application/vnd.github+json"
+              "X-GitHub-Api-Version" = "2022-11-28"
+            }
+            $alerts | ConvertTo-Json -Depth 100 | Set-Content -Path $reportPath -Encoding utf8
+            $high = @($alerts | Where-Object { $_.rule.severity -in @("error", "critical", "high") }).Count
+            $warning = @($alerts | Where-Object { $_.rule.severity -in @("warning", "moderate", "medium") }).Count
+            Write-Host "Open repository CodeQL alerts: $($alerts.Count). High/critical: $high. Moderate: $warning."
+          }
+          catch {
+            @{
+              available = $false
+              message = "The GitHub code-scanning alerts API could not be read by this workflow."
+              error = $_.Exception.Message
+            } | ConvertTo-Json -Depth 5 | Set-Content -Path $reportPath -Encoding utf8
+            Write-Warning "Could not export repository CodeQL alerts: $($_.Exception.Message)"
+          }
+
+      - name: Upload CodeQL audit evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Aurorix-codeql-sarif
-          path: codeql-results
+          name: Aurorix-codeql-audit
+          path: |
+            codeql-results
+            codeql-alerts.json
           if-no-files-found: warn
