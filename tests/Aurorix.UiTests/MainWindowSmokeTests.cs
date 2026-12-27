@@ -76,6 +76,7 @@ public sealed class MainWindowSmokeTests
                 "Open Aurorix GitHub repository",
                 "Open Aurorix credits",
                 "Send feedback or report an issue",
+                "Toggle light/dark mode",
             })
             {
                 var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
@@ -150,7 +151,12 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
             Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Browse...")));
 
-            foreach (string menuName in new[] { "File", "Settings", "View" })
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByName("View")));
+
+            var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Toggle light/dark mode"));
+            Assert.NotNull(themeToggle);
+
+            foreach (string menuName in new[] { "File", "Settings" })
             {
                 var menu = window.FindFirstDescendant(cf => cf.ByName(menuName));
                 Assert.NotNull(menu);
