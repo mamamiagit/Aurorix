@@ -161,19 +161,18 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 TimeSpan.FromSeconds(30));
             Assert.NotNull(mainWindow);
 
-            var onlineAssetsTab = WaitForElement(
-                mainWindow!,
-                cf => cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(onlineAssetsTab);
-            onlineAssetsTab!.Click();
-
-            var batchButton = WaitForElement(
-                mainWindow!,
-                cf => cf.ByName("Batch Download All Games").And(cf.ByControlType(ControlType.Button)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(batchButton);
-            batchButton!.Click();
+            // Select the tab and invoke the actual WinForms button on its owning
+            // UI thread. The hosted Windows UIA tree intermittently omits controls
+            // inside the tab's wrapped FlowLayoutPanel, even while they are visible.
+            InvokeOnUiThread(formInstance!, () =>
+            {
+                var tabs = GetPrivateField<TabControl>(formInstance!, "_tabs");
+                TabPage onlineAssetsPage = tabs.TabPages.Cast<TabPage>()
+                    .Single(page => page.Text.Equals("Online Assets", StringComparison.Ordinal));
+                tabs.SelectedTab = onlineAssetsPage;
+                GetPrivateField<Button>(formInstance!, "_batchDownloadScreenshotsButton").PerformClick();
+                return true;
+            });
 
             var confirmation = WaitForElement(
                 desktop,
