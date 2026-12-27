@@ -201,8 +201,8 @@ public sealed class GameTitleDatabase : IDisposable
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or
-            UnauthorizedAccessException or FormatException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or
+            IOException or InvalidDataException or UnauthorizedAccessException or FormatException)
         {
             return new ListRefreshResult(
                 false,
