@@ -9,6 +9,7 @@ using FlaUI.UIA3;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
 
 namespace Aurorix.UiTests;
 
