@@ -23,6 +23,21 @@ public sealed record X360DbGameInfo(
     X360DbArtwork? Artwork,
     string? TitleReduced = null);
 
+public sealed record X360DbLookupAttempt(string Url, HttpStatusCode? StatusCode, string? Error)
+{
+    public bool IsFailure => Error is not null ||
+        (StatusCode is { } status &&
+         (int)status >= 400 &&
+         status is not (HttpStatusCode.NotFound or HttpStatusCode.Gone));
+
+    public string FailureDescription => Error ??
+        (StatusCode is { } status ? "HTTP " + (int)status + " " + status : "Unknown provider error");
+}
+
+public sealed record X360DbLookupResult(
+    X360DbGameInfo? GameInfo,
+    IReadOnlyList<X360DbLookupAttempt> Attempts);
+
 /// <summary>
 /// Talks to x360db (github.com/xenia-manager/x360db) - a free, no-signup, community-maintained
 /// recreation of the Xbox Live Marketplace metadata/artwork database for ~6,000 Xbox 360 games.
@@ -63,32 +78,49 @@ public sealed class X360DbClient : IDisposable
 
     /// <summary>Fetches detailed metadata + artwork URLs for one Title ID, or null if that
     /// title isn't in the database.</summary>
-    public async Task<X360DbGameInfo?> GetGameInfoAsync(string titleId, CancellationToken cancellationToken = default)
+    public async Task<X360DbGameInfo?> GetGameInfoAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
+    {
+        X360DbLookupResult result = await GetGameInfoWithDiagnosticsAsync(titleId, cancellationToken);
+        return result.GameInfo;
+    }
+
+    /// <summary>
+    /// Fetches metadata and retains the result from each host. A missing Title ID can
+    /// therefore be distinguished from a transport, HTTP, timeout, or parsing failure.
+    /// </summary>
+    public async Task<X360DbLookupResult> GetGameInfoWithDiagnosticsAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         titleId = NormalizeTitleId(titleId);
-        string path = $"titles/{titleId}/info.json";
-        using var doc = await GetJsonWithFallbackAsync(path, cancellationToken);
-        if (doc is null) return null;
 
-        var root = doc.RootElement;
+        JsonLookupResult lookup = await GetJsonWithFallbackAsync(
+            "titles/" + titleId + "/info.json", cancellationToken);
 
+        using JsonDocument? doc = lookup.Document;
+        if (doc is null)
+            return new X360DbLookupResult(null, lookup.Attempts);
+
+        JsonElement root = doc.RootElement;
         string? titleFull = GetNestedString(root, "title", "full");
         string? titleReduced = GetNestedString(root, "title", "reduced");
 
-        List<string>? genre = root.TryGetProperty("genre", out var genreEl) && genreEl.ValueKind == JsonValueKind.Array
-            ? genreEl.EnumerateArray()
-                .Where(element => element.ValueKind == JsonValueKind.String)
-                .Select(element => element.GetString()!)
-                .Where(value => value.Length > 0)
-                .ToList()
-            : null;
+        List<string>? genre = root.TryGetProperty("genre", out var genreEl) &&
+            genreEl.ValueKind == JsonValueKind.Array
+                ? genreEl.EnumerateArray()
+                    .Where(element => element.ValueKind == JsonValueKind.String)
+                    .Select(element => element.GetString()!)
+                    .Where(value => value.Length > 0)
+                    .ToList()
+                : null;
 
         string? developer = GetString(root, "developer");
         string? publisher = GetString(root, "publisher");
         string? releaseDate = GetString(root, "release_date");
         string? userRating = GetString(root, "user_rating");
-
         string? descriptionFull = GetNestedString(root, "description", "full");
 
         X360DbArtwork? artwork = null;
@@ -116,7 +148,10 @@ public sealed class X360DbClient : IDisposable
                 gallery);
         }
 
-        return new X360DbGameInfo(titleId, titleFull, genre, developer, publisher, releaseDate, userRating, descriptionFull, artwork, titleReduced);
+        var info = new X360DbGameInfo(
+            titleId, titleFull, genre, developer, publisher, releaseDate, userRating,
+            descriptionFull, artwork, titleReduced);
+        return new X360DbLookupResult(info, lookup.Attempts);
     }
 
     private static string NormalizeTitleId(string titleId)
@@ -330,35 +365,173 @@ public sealed class X360DbClient : IDisposable
         return null;
     }
 
-    private async Task<JsonDocument?> GetJsonWithFallbackAsync(string relativePath, CancellationToken cancellationToken)
+    private sealed record JsonLookupResult(
+        JsonDocument? Document,
+        IReadOnlyList<X360DbLookupAttempt> Attempts);
+
+    private const int MaxMetadataRedirects = 5;
+
+    private async Task<JsonLookupResult> GetJsonWithFallbackAsync(
+        string relativePath,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        foreach (string baseUrl in new[] { _primaryBase, _fallbackBase })
+        var attempts = new List<X360DbLookupAttempt>();
+
+        foreach (string baseUrl in new[] { _primaryBase, _fallbackBase }
+            .Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            Uri requestUri = new Uri(baseUrl + "/" + relativePath, UriKind.Absolute);
             try
             {
-                string url = $"{baseUrl}/{relativePath}";
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(_http.Timeout);
-                using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                if (!response.IsSuccessStatusCode)
+
+                using HttpResponseMessage response =
+                    await SendGetFollowingMetadataRedirectsAsync(requestUri, timeout.Token);
+
+                if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                {
+                    attempts.Add(new X360DbLookupAttempt(
+                        baseUrl, response.StatusCode, null));
                     continue;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    string statusError = "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase;
+                    attempts.Add(new X360DbLookupAttempt(
+                        baseUrl, response.StatusCode, statusError.Trim()));
+                    continue;
+                }
 
                 byte[] bytes = await HttpContentReader.ReadLimitedAsync(
                     response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
-                var document = JsonDocument.Parse(bytes);
+
+                JsonDocument document;
+                try
+                {
+                    document = JsonDocument.Parse(bytes);
+                }
+                catch (JsonException ex)
+                {
+                    attempts.Add(new X360DbLookupAttempt(
+                        baseUrl, response.StatusCode, "Invalid JSON: " + ex.Message));
+                    continue;
+                }
+
                 if (IsValidMetadataDocument(document.RootElement))
-                    return document;
+                {
+                    attempts.Add(new X360DbLookupAttempt(
+                        baseUrl, response.StatusCode, null));
+                    return new JsonLookupResult(document, attempts.ToArray());
+                }
 
                 document.Dispose();
+                attempts.Add(new X360DbLookupAttempt(
+                    baseUrl, response.StatusCode,
+                    "The provider returned JSON with an unexpected metadata structure."));
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
             {
-                // Invalid JSON, oversized content, timeouts, and transport errors all try the fallback host.
+                throw new OperationCanceledException("The x360db lookup was cancelled.", ex, cancellationToken);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or
+                IOException or InvalidDataException or UriFormatException)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    throw new OperationCanceledException("The x360db lookup was cancelled.", ex, cancellationToken);
+
+                attempts.Add(new X360DbLookupAttempt(
+                    baseUrl, null, ex.GetType().Name + ": " + ex.Message));
             }
         }
-        return null;
+
+        return new JsonLookupResult(null, attempts.ToArray());
     }
+
+    private async Task<HttpResponseMessage> SendGetFollowingMetadataRedirectsAsync(
+        Uri initialUri,
+        CancellationToken cancellationToken)
+    {
+        if (!IsAllowedMetadataUri(initialUri))
+            throw new InvalidDataException(
+                "The x360db request URL is not an approved HTTPS metadata provider: " + initialUri);
+
+        Uri currentUri = initialUri;
+        for (int redirectCount = 0; ; redirectCount++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            HttpResponseMessage response = await _http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+
+            if (!IsMetadataRedirect(response.StatusCode))
+                return response;
+
+            if (redirectCount >= MaxMetadataRedirects || response.Headers.Location is null)
+            {
+                HttpStatusCode statusCode = response.StatusCode;
+                response.Dispose();
+                throw new InvalidDataException(
+                    "The x360db provider returned HTTP " + (int)statusCode +
+                    " without a usable redirect, or exceeded " + MaxMetadataRedirects + " redirects.");
+            }
+
+            Uri nextUri;
+            try
+            {
+                nextUri = response.Headers.Location.IsAbsoluteUri
+                    ? response.Headers.Location
+                    : new Uri(currentUri, response.Headers.Location);
+            }
+            catch (UriFormatException ex)
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    "The x360db provider returned an invalid redirect URL.", ex);
+            }
+
+            if (!IsAllowedMetadataUri(nextUri))
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    "The x360db provider redirected to an untrusted URL '" + nextUri +
+                    "'. Metadata redirects must remain on an approved HTTPS host.");
+            }
+
+            response.Dispose();
+            currentUri = nextUri;
+        }
+    }
+
+    private bool IsAllowedMetadataUri(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !uri.IsDefaultPort)
+            return false;
+
+        bool isHttps = uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        bool isLoopbackHttp = uri.IsLoopback &&
+            uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase);
+        if (!isHttps && !isLoopbackHttp)
+            return false;
+
+        // Production metadata is served from GitHub Pages and GitHub Raw. Configured hosts
+        // remain available for isolated UI and unit-test fixtures.
+        return uri.IdnHost.Equals("xenia-manager.github.io", StringComparison.OrdinalIgnoreCase) ||
+            uri.IdnHost.Equals("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+            IsConfiguredProviderHost(uri.IdnHost, _primaryBase) ||
+            IsConfiguredProviderHost(uri.IdnHost, _fallbackBase);
+    }
+
+    private static bool IsConfiguredProviderHost(string host, string configuredBase) =>
+        Uri.TryCreate(configuredBase, UriKind.Absolute, out Uri? configuredUri) &&
+        host.Equals(configuredUri.IdnHost, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMetadataRedirect(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+            HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
     private async Task<byte[]?> GetBytesWithFallbackAsync(string relativePath, CancellationToken cancellationToken = default)
     {
