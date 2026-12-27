@@ -96,6 +96,12 @@ public sealed class DownloadAllArtworkWorkflowTests
                         form.Close();
                         return;
                     }
+                    // Download All Artwork lives on the Online Assets tab. PerformClick
+                    // does nothing for a control on a non-selected tab, so select it first.
+                    var tabs = GetPrivateField<TabControl>(form, "_tabs");
+                    var onlineAssetsPage = tabs.TabPages.Cast<TabPage>()
+                        .Single(page => page.Text.Equals("Online Assets", StringComparison.Ordinal));
+                    tabs.SelectedTab = onlineAssetsPage;
                     downloadButton.PerformClick();
                     bool completed = await WaitUntilAsync(
                         () => status.Text.Contains("Download All Artwork finished", StringComparison.Ordinal),
