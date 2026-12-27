@@ -235,6 +235,31 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void Save_WhenChildProcessTerminatesBeforePromotion_PreservesOriginalAndLeavesUnpromotedTemporaryFile()
+    {
+        var original = AssetFile.CreateNew();
+        original.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+
+        int exitCode = CrashHarnessRunner.Run("--crash-asset-write", _assetPath);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        string temporaryPath = Assert.Single(Directory.GetFiles(directory, fileName + ".*.tmp"));
+        Assert.Equal(
+            new byte[] { 0x41, 0x55, 0x52, 0x4F, 0x52, 0x49, 0x58 },
+            File.ReadAllBytes(temporaryPath));
+
+        var reopened = AssetFile.Load(_assetPath);
+        Assert.False(reopened.HadDamage);
+
+        File.Delete(temporaryPath);
+    }
+
+    [Fact]
     public void LoadOrCreate_RejectsUnsupportedVersionWithoutTreatingFileAsDamage()
     {
         byte[] header = new byte[2048];
