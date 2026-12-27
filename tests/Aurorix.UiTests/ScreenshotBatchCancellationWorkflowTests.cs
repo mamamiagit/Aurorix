@@ -138,6 +138,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     originalXboxMetadataClient: originalMetadata,
                     originalXboxArtworkClient: originalArtwork,
                     igdbClient: igdb);
+                formInstance.Text = "Aurorix Screenshot Batch Cancellation Fixture";
                 formInstance.Shown += (_, _) =>
                     GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
                 System.Windows.Forms.Application.Run(formInstance);
@@ -156,7 +157,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             var desktop = automation.GetDesktop();
             var mainWindow = WaitForElement(
                 desktop,
-                cf => cf.ByName("Aurorix").And(cf.ByControlType(ControlType.Window)),
+                cf => cf.ByName("Aurorix Screenshot Batch Cancellation Fixture").And(cf.ByControlType(ControlType.Window)),
                 TimeSpan.FromSeconds(30));
             Assert.NotNull(mainWindow);
 
