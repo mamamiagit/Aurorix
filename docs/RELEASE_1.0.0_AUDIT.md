@@ -1,9 +1,12 @@
 # Aurorix 1.0.0 Release Audit
 
-**Audit target:** C# WinForms production application  
-**Audited commit:** `ad4bc6dbe89720e957d0b59afb1d096dfc6499e7`  
-**CI workflow:** [Run 52135003568](https://github.com/mamamiagit/Aurorix/actions/runs/52135003568)  
-**Status:** Automated build, unit tests, UI automation, dependency audit, live provider smoke tests, and single-file publish passed. Manual owner and end-user acceptance gates remain open.
+**Audit target:** C# WinForms 1.0.0 candidate on `release/1.0.0-hardening`  
+**Audited source commit:** `16fe8713b95cd4997fb585114e7ce21700a517e4`  
+**Base `main` commit at review:** `1a2429d484ac0b188439f56a153e9618005e7b45`  
+**Branch relationship:** The candidate was 257 commits ahead of `main` and had not been merged. This report audits the release candidate, not the current `main` branch. Repeat the final audit against the merged `main` commit.  
+**Build and integration CI:** [Run 52146489522](https://github.com/mamamiagit/Aurorix/actions/runs/52146489522)  
+**CodeQL CI:** [Run 52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521)  
+**Status:** Windows build, 239 unit tests, 15 UI tests against the published executable, NuGet audit, CodeQL analysis and alert export, live provider smoke tests, and single-file publish passed. Windows 10/11 owner verification and final PR review remain open.
 
 ## Product and release boundary
 
@@ -13,16 +16,16 @@ PR #222 is the UI refinement draft based on `main`. PR #229 is the release-harde
 
 ## Automated evidence
 
-For commit `ad4bc6dbe89720e957d0b59afb1d096dfc6499e7`, CI run [52135003568](https://github.com/mamamiagit/Aurorix/actions/runs/52135003568) reports:
+For commit `16fe8713b95cd4997fb585114e7ce21700a517e4`, CI run [52146489522](https://github.com/mamamiagit/Aurorix/actions/runs/52146489522) reports:
 
 - Windows x64 build: passed, 0 warnings and 0 errors.
-- Unit tests: 232 passed, 0 failed, 0 skipped.
+- Unit tests: 239 passed, 0 failed, 0 skipped.
 - Windows UI automation: 15 passed, 0 failed, 0 skipped. The UI suite ran against the self-contained executable produced by the same publish job, not the ordinary build output.
 - NuGet transitive vulnerability audit: zero vulnerable package advisory entries across the application, unit-test, UI-test, and integration-test projects. Zero moderate/low and zero high/critical advisory entries.
 - Self-contained single-file Windows x64 publish: passed.
 - Live integration job: passed, including XboxUnity, Original Xbox metadata, content.db preview/write/read-back, and artwork-provider smoke tests.
-- Artifact staging: passed. The executable is `Aurorix-win-x64.exe`, 58,590,634 bytes.
-- SHA-256: `24a3aa9a085bd603c247dd45829e6f9ef7ee92b3bf9e1661d791e90d96cabfa8`.
+- Artifact staging: passed. The executable is `Aurorix-win-x64.exe`, 53,152,877 bytes.
+- SHA-256: `e12834c9a5cd2255783a6b18b08ff694213da12b8a5f94c90c70e1959e0f01ea`.
 
 The executable was downloaded from the CI artifact, extracted, and checked independently with SHA-256. Its file signature is PE32+ x86-64 for Windows GUI. The archive was inspected and contains:
 - `Aurorix-win-x64.exe`
@@ -37,7 +40,7 @@ The release job was correctly skipped because this was a branch CI run, not a re
 
 ## Live provider evidence
 
-The successful live-provider job in run 52135003568 reported:
+The successful live-provider job in run 52146489522 reported:
 
 - XboxUnity live cover smoke test: 3 cover images downloaded and verified.
 - Original Xbox metadata integration: passed.
@@ -94,7 +97,7 @@ The NuGet workflow audits transitive dependencies for the application and all th
 
 The application no longer references the prerelease FluentIcons.WinForms package. Its 22 WinForms interface icons are rendered with original vector-style System.Drawing shapes. No external symbol font or icon package is required. SkiaSharp remains a runtime dependency for image processing and rasterization.
 
-A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52135003574](https://github.com/mamamiagit/Aurorix/actions/runs/52135003574) completed successfully and uploaded SARIF. This confirms the scan completed, but it must not be interpreted as proof that the source contains no security findings. Review any reported alerts in GitHub Code Scanning before release approval. The zero-advisory NuGet report is a separate dependency check.
+A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521) completed successfully and uploaded SARIF. This confirms the scan completed, but it must not be interpreted as proof that the source contains no security findings. Review any reported alerts in GitHub Code Scanning before release approval. The zero-advisory NuGet report is a separate dependency check.
 
 MobCat's repository does not publish a standard license file. Its README describes the database as downloadable for use in Xbox projects, but that is not a formal open-source license. The current application attributes the source and uses the website endpoint only. Obtain direct maintainer clarification before any future bundling, mirroring, or redistribution.
 
@@ -120,6 +123,52 @@ References:
 8. **#228:** Documentation now records the actual providers, supported Windows caveats, credential storage, and release limitations. Owner must approve final support claims.
 9. **Release approval:** Owner explicitly approves merging PR #222 and PR #229, setting version 1.0.0, tagging, and publishing. None of these actions has been performed.
 
+## Stage 1 detailed workflow and regression audit
+
+This coverage map distinguishes direct automated evidence from partial coverage and manual-only behavior. A passing CI workflow does not by itself verify every feature.
+
+| User workflow | Expected behavior | Evidence | Coverage status |
+|---|---|---|---|
+| Startup and primary navigation | Launch the WinForms application, show the main tabs, and open core workflows without an installed .NET runtime when using the self-contained executable. | `MainWindowSmokeTests.Application_launches_and_exposes_primary_workflows`; published-executable UI run in 52146489522. | Verified for the CI Windows runner. |
+| Settings and credentials | Persist preferences and protect the IGDB secret with current-user DPAPI. | `AppSettingsTests.ProtectedSecret_RoundTripsForCurrentUser`, legacy migration and corruption tests; `OnlineAssetsWorkflowTests.Igdb_credentials_dialog_saves_client_id_and_protects_secret`. | Unit and UI coverage. Restart persistence in a normal user session remains manual. |
+| Theme behavior | Toggle light/dark mode and apply the selected theme to the main title bar and controls. | `MainFormTitleIdValidationTests.TitleBarTheme_TracksOnlyTheAurorixDarkModeToggle`; populated Light/Dark UI preview artifact. | Automated state and visual-preview coverage. |
+| GameData discovery | Recognize Aurora USB folder layouts and resolve a GameData root. | `MainFormTitleIdValidationTests.FindGameDataRootPath_RecognizesAuroraUsbFolderLayout`. | Helper-level coverage. Browse-dialog behavior and inaccessible/disconnected folders lack full UI automation. |
+| Game scanning and Title IDs | Enumerate valid Title IDs, remove duplicates, sort deterministically, and reject malformed IDs before using them as paths. | `GetGameTitleIds_ReturnsUniqueSortedValidTitleIds`; `FindAllGameFolders_RejectsNonHexTitleIdsBeforeUsingThemAsPaths`. | Unit coverage. A live USB disconnect during scanning is not automated. |
+| Duplicate game installs | Apply artwork to every matching install folder without overwriting unrelated folders. | `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder`; `OnlineAssetsWorkflowTests.XboxUnity_search_browse_and_apply_cover_uses_fixture_server_and_saves_to_all_matching_folders`; x360db UI workflow test. | Covered for tested import and provider paths. |
+| Asset format and preservation | Read/write asset headers and image slots, preserve opaque bytes and unrelated slots, handle aliases, and retain all 20 screenshot slots. | `AssetFilePersistenceTests`, `AssetFileSharedDataTests`, and `AssetFileTextureValidationTests`. | Strong unit coverage, including sparse screenshots and damaged-file rejection. |
+| Local asset import | Import/replace cover, background, icon, banner, and screenshots into matching game folders. | `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder`; `RemainingArtworkWorkflowTests.Background_icon_banner_and_screenshot_imports_save_to_all_matching_folders`. | UI automation covers the main import paths. |
+| Online cover search and selection | Search by Title ID, browse returned covers, preview a result, and apply it to matching folders. | `XboxUnityClientTests`; `OnlineAssetsWorkflowTests.XboxUnity_search_browse_and_apply_cover_uses_fixture_server_and_saves_to_all_matching_folders`. | Provider and UI fixture coverage. Live provider check also passed. |
+| Xbox 360 artwork | Retrieve and validate icon, banner, background, and gallery images, with provider fallback and safe save behavior. | `X360DbClientTests`; `OnlineAssetsWorkflowTests.X360Db_download_saves_background_icon_and_banner_to_every_matching_folder`; live gallery checks. | Provider and selected UI paths verified. |
+| Original Xbox artwork | Resolve exact Title IDs, retrieve valid icons/backgrounds/screenshots, use exact-platform LaunchBox matches, and reject unrelated banners or corrupt images. | `OriginalXboxArtworkClientTests`; live Halo, Fable, Project Gotham, and LaunchBox checks. | Provider tests and live smoke coverage. No dedicated full Original Xbox UI automation test. |
+| Download All Artwork | Process all available asset types, retain partial successes, and report unavailable types and folder errors. | Provider unit tests and the individual artwork UI workflows. | Partial. No dedicated end-to-end UI test exercises the complete Download All orchestration and partial-failure flow. |
+| Single-game screenshots | Gather title-specific gallery images, validate them, suppress duplicates, preserve order, and save to the screenshot asset. | `MainFormTitleIdValidationTests.AppendScreenshotImages_PreservesExistingScreenshotAndAppendsNewImage`; `AppendPreparedScreenshotImages_CopiesEncodedImagesWithoutChangingPixels`; provider tests. | Helper/provider coverage plus live integration. Full UI pipeline coverage remains incomplete. |
+| Batch screenshot progress and cancellation | Show per-game progress and counts, report failures, accept one cancellation request, and finish with an accurate terminal state. | `ScreenshotBatchProgressFormTests.ProgressDialog_ReportsCountsProgressFailuresAndCompletion`; `ProgressDialog_CancelButtonRaisesOneRequestAndWaitsForBatchCompletion`. | Progress-dialog behavior is tested. A full multi-game UI run with a real cancellation during each provider stage is not automated. |
+| Metadata lookup and preview | Retrieve Xbox 360 and Original Xbox metadata, compare current values, and show only proposed changes before writing. | `X360DbClientTests`; `OriginalXboxMetadataClientTests`; `ContentDbBatchTests.PreviewBatch_ListsOnlyGamesThatWouldChange`; `ContentDbUpdaterTests.PreviewChanges_IncludesEveryMatchingRowAcrossBothTables`. | Provider and preview-model coverage. The complete metadata preview UI is not covered end to end. |
+| Metadata field selection and batch apply | Let the user select fields, inspect changes, cancel safely, and apply all selected changes atomically. | `ContentDbBatchTests` and `ContentDbUpdaterTests.ApplyPreviewBatch_RejectsExternalEditsAndRollsBackTheWholeBatch`; `ApplyBatch_FailsAsAWhole_AndLeavesTheDatabaseUnchanged`. | Writer and rollback behavior verified. Full field-selection and batch-apply UI automation remains a gap. |
+| content.db browsing and editing | Load tables, preserve SQLite types, edit only changed cells, detect external changes, and read saved values back. | `SqliteTableEditorTests`; `SqliteTableEditorTypeTests.LoadAndSave_PreservesNumericAndBlobColumnTypes`; `DatabaseWorkflowTests.Database_tab_edits_fixture_and_persists_change`. | Unit and one UI edit workflow verified. |
+| Database backups and recovery | Create a consistent backup including WAL data, validate it, restore the exact pre-change state, and roll back failed transactions. | `ContentDbUpdaterTests.BackupDatabase_IncludesCommittedWalDataAndProducesHealthyCopy`; `BackupDatabase_CanRestoreTheExactPreChangeDatabase`; batch rollback and stale-preview tests. | Automated backup, restore, WAL, and rollback coverage. Owner has already completed real content.db testing. |
+| Asset write failure handling | Preserve the original asset if a replacement cannot be promoted and clean up temporary files. | `AssetFilePersistenceTests.Save_WhenDestinationIsLocked_PreservesOriginalAndRemovesTemporaryFile`. | Automated failure-path coverage. |
+| Unsaved changes and navigation | Save, discard, or cancel when leaving an edited table without losing the user's pending edits. | `SqliteTableEditorTests.LoadTable_MarksDatabaseRowsAsUnchangedUntilTheUserEditsThem`. | Baseline edit tracking is tested. Full UI Save/Discard/Cancel navigation choices are not yet automated. |
+| Provider cancellation | Stop in-flight screenshot metadata, search, and image requests when the screenshot batch is cancelled. | New tests: `IgdbClientTests.SearchScreenshotsAsync_HonorsCallerCancellationDuringTokenRequest`, `DownloadImageAsync_HonorsCallerCancellationDuringRequest`, and `X360DbClientTests.GetGameInfoAsync_HonorsCallerCancellationWithoutTryingFallback`. | IGDB and x360db screenshot request paths now receive caller cancellation. XboxUnity cover search still relies on its bounded timeout and stale-result generation check rather than immediate caller cancellation. |
+
+### Stage 1 defects fixed
+
+- **SQLite path parsing:** database paths were interpolated into SQLite connection strings. A valid path containing a semicolon could be parsed as connection options. `ContentDbUpdater` and `SqliteTableEditor` now use `SqliteConnectionStringBuilder`. Regression tests cover database preview, backup, update, and editor opening with semicolons in the path.
+- **IGDB cancellation propagation:** the screenshot UI did not pass its cancellation token to IGDB search and image requests. The token now flows through Twitch token acquisition, IGDB search, and image download.
+- **x360db screenshot cancellation propagation:** the screenshot UI now passes its cancellation token to x360db metadata and Marketplace gallery downloads. Caller cancellation is not swallowed as a reason to try another provider host.
+
+### Remaining automated coverage gaps
+
+1. No dedicated UI automation for the full Download All Artwork orchestration and its partial-failure reporting.
+2. No full UI automation for metadata preview, field selection, cancellation, and batch apply.
+3. No end-to-end multi-game screenshot batch test that cancels during each provider stage. The progress dialog and provider cancellation paths have separate tests.
+4. No automated simulation of a GameData USB device being disconnected during scanning.
+5. No full UI automation of database Save/Discard/Cancel navigation after edits.
+6. XboxUnity cover search and thumbnail loading still rely on bounded request timeouts and stale-result checks rather than immediate caller cancellation.
+7. Owner verification of the published executable on the Windows 10 PC and Windows 11 main PC remains open. The user has already completed physical Xbox 360 verification and real content.db testing, so those are not outstanding tasks.
+
+The source-level audit is for the release candidate branch and does not close #224's final merged-main requirement. These coverage gaps must be either addressed with tests or explicitly accepted/tracked before the release-readiness issue is closed.
+
 ## Current conclusion
 
-The reviewed source commit `ad4bc6dbe89720e957d0b59afb1d096dfc6499e7` passed the Windows build, 232 unit tests, 15 UI tests against the published self-contained executable, the NuGet vulnerability audit, CodeQL security-extended analysis, live provider smoke tests, and executable staging/checksum validation. The UI preview capture was corrected to show the full application window. PR #229 is stacked on the latest PR #222 head and GitHub reports it as mergeable. Both PRs remain draft and unmerged. Issues #214, #215, and #223–#228 remain open until manual acceptance, owner review, security-alert triage, and release approval are completed.
+The reviewed source commit `16fe8713b95cd4997fb585114e7ce21700a517e4` passed the Windows build, 239 unit tests, 15 UI tests against the published self-contained executable, the NuGet vulnerability audit, CodeQL security-extended analysis, live provider smoke tests, and executable staging/checksum validation. The UI preview capture was corrected to show the full application window. PR #229 is stacked on the latest PR #222 head and GitHub reports it as mergeable. Both PRs remain draft and unmerged. Issues #214, #215, and #223–#228 remain open until manual acceptance, owner review, security-alert triage, and release approval are completed.
