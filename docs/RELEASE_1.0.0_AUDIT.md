@@ -11,29 +11,28 @@
 
 ## Latest candidate refresh (2026-12-27)
 
-The latest release-hardening candidate source is commit `32fd26e7a1034356ea3d8a0757f353a25cdc1ffa`. The audit and release documentation were refreshed on this branch after the new SQLite failure-injection tests were added.
+The latest release-hardening candidate is commit `41b1749e4e289d1c56e9a0da0e64f490092f1ab8`. It includes expanded deterministic UI workflow coverage, screenshot provider orchestration and cancellation tests, database and asset failure-injection tests, and the release documentation refresh.
 
-- Build run [52151284080](https://github.com/mamamiagit/Aurorix/actions/runs/52151284080): completed successfully. Both the Windows build job and full live-integration job passed. The release job was skipped because this was a pull-request run, not an approved release tag or release-dispatch event.
+- Build run [52155380144](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144): completed successfully, including the build, standalone publish, Windows UI automation, and live integration jobs.
 - Windows x64 build: 0 warnings and 0 errors.
-- Unit tests: 245 passed, 0 failed, 0 skipped. This includes the new missing-source, malformed-database preservation, and injected SQLite batch-write failure/backup recovery tests.
-- Published-executable Windows UI automation: 16 passed, 0 failed, 0 skipped. The self-contained executable was staged in a directory containing spaces and tested at 1920 × 1080. A full UI test recording was produced.
+- Unit tests: 246 passed, 0 failed, 0 skipped.
+- Published-executable Windows UI automation: 27 passed, 0 failed, 0 skipped. Tests ran at 1920 × 1080 against the self-contained executable staged in a directory containing spaces. A full UI test recording was produced.
 - NuGet vulnerability audit: 0 moderate/low and 0 high/critical advisory entries across the application, unit-test, UI-test, and integration-test projects.
-- Self-contained Windows x64 publish and artifact staging: passed. `Aurorix-win-x64.exe` is 58,591,825 bytes.
-- Candidate executable SHA-256: `5078964d740f71e07458c36e7314e60be61759f8acd5a07e932febb07ebff902`.
-- The staged package contains the executable, checksum sidecar, root MIT license, third-party notices, and license texts for Microsoft.Data.Sqlite, .NET 10 runtime, SkiaSharp, SQLitePCLRaw, and SQLite.
-- CI artifacts: [NuGet dependency inventory/audit](https://github.com/mamamiagit/Aurorix/actions/runs/52151284080/artifacts/17992264905), [Windows UI test results and preview captures](https://github.com/mamamiagit/Aurorix/actions/runs/52151284080/artifacts/17992394813), [1920×1080 UI test video](https://github.com/mamamiagit/Aurorix/actions/runs/52151284080/artifacts/17992449567), and [single-file Windows executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52151284080/artifacts/17992469417).
-- CodeQL v4 run [52151284105](https://github.com/mamamiagit/Aurorix/actions/runs/52151284105): completed successfully with security-extended queries and SARIF upload. The repository alert export reported 0 open alerts, 0 high/critical, and 0 moderate.
+- Self-contained Windows x64 publish and artifact staging: passed. `Aurorix-win-x64.exe` is 58,592,161 bytes.
+- Candidate executable SHA-256: `82ed6463e7293c32430b019de6e921a080f2daea2ff0cc8235a0ab6a4a35532e`.
+- CodeQL v4 run [52155380142](https://github.com/mamamiagit/Aurorix/actions/runs/52155380142): completed successfully with security-extended queries and SARIF upload. Repository alert export reported 0 open alerts, 0 high/critical, and 0 moderate.
+- CI artifacts: [single-file Windows executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17994990168), [1920×1080 UI test video](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17993529464), [UI test results and preview captures](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17993928261), and [NuGet dependency inventory/audit](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17994173637).
 - Full live-integration job passed:
   - XboxUnity returned 3 verified live cover images.
   - Original Xbox metadata resolved Halo: Combat Evolved from live upstream datasets. content.db preview, write, and read-back passed.
   - Xbox 360 gallery smoke tests verified 3 images each for GTA V (12 gallery URLs), Halo 3 (11 URLs), and Forza Motorsport 4 (8 URLs). Modern Warfare 2 returned 20 verified images, all saved and reopened from `SS41560817.asset`.
   - Original Xbox screenshot lookups passed for Halo, Fable, and Project Gotham with 0 invalid images and 0 failed requests. Halo's native LaunchBox banner (760 × 140) was verified. Missing background, screenshot, or exact-title banner entries were reported as unavailable rather than treated as successes.
-- The CI runner was hosted Windows 2025 at 1920 × 1080. This is not a Windows 10 or Windows 11 owner-desktop compatibility test.
+- The CI runner was hosted Windows 2025. This is not a Windows 10 or Windows 11 owner-desktop compatibility test.
 - The project version remains 0.9.5. The 1.0.0 release notes remain a draft. No GitHub release was published.
-- Stage 1 security/dependency/license review #227 is complete. Additional database recovery tests are now included and passed. Remaining coverage gaps are tracked in #230 (end-to-end UI workflows), #231 (screenshot provider orchestration), and #232 (remaining write-path failure injection). These gaps are not counted as passed coverage.
+- Stage 1 security/dependency/license review #227 is complete. Deterministic end-to-end coverage gaps #230 and screenshot-provider orchestration gaps #231 are now covered by the 27-test published-executable UI suite. Write-path failure-injection coverage is expanded under #232, but abrupt process interruption/recovery remains open.
 - The owner has already completed physical Xbox 360 verification and actual `content.db` testing. Windows 10/11 verification of the exact release executable remains open under #214. Final review of the draft UI PR remains open under #215, and #224 still requires the final audit against merged `main`.
 
-The historical audit and provider results below remain useful as earlier evidence. The latest CI counts, live-provider results, and executable checksum above supersede the previous candidate build numbers.
+The previous candidate and historical provider results below remain useful as earlier evidence. The build, UI, security, live-provider results, and executable checksum above supersede earlier candidate values.
 
 ## Product and release boundary
 
