@@ -68,7 +68,10 @@ public static class ImageIO
             SKAlphaType.Unpremul);
         using var skBitmap = new SKBitmap(outputInfo);
         SKCodecResult decodeResult = codec.GetPixels(
-            outputInfo, skBitmap.GetPixels(), skBitmap.RowBytes);
+            outputInfo,
+            skBitmap.GetPixels(),
+            skBitmap.RowBytes,
+            new SKCodecOptions());
         if (decodeResult != SKCodecResult.Success)
             throw new InvalidDataException($"Couldn't decode image data ({decodeResult}).");
 
