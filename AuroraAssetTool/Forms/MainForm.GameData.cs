@@ -589,7 +589,6 @@ public sealed partial class MainForm
                 return;
 
             _batchDownloadScreenshotsButton.Enabled = false;
-            SetToolbarButtonEnabled("ToolbarBatchScreenshots", enabled: false);
 
             using var cancellation = new CancellationTokenSource();
             using var progressDialog = new ScreenshotBatchProgressForm(games, _darkMode);
@@ -717,7 +716,6 @@ public sealed partial class MainForm
             if (!IsDisposed && !Disposing)
             {
                 _batchDownloadScreenshotsButton.Enabled = true;
-                SetToolbarButtonEnabled("ToolbarBatchScreenshots", enabled: true);
             }
         }
     }
