@@ -119,7 +119,6 @@ public sealed partial class MainForm
             Margin = Padding.Empty,
         };
         _gameScanStatusLabel.Name = "GameScanStatus";
-        _gameScanStatusLabel.AccessibleName = "GameData scan status";
         _gameScanStatusLabel.AutoSize = true;
         _gameScanStatusLabel.MaximumSize = new Size(860, 0);
         _gameScanStatusLabel.Margin = new Padding(2, 5, 0, 0);
