@@ -591,7 +591,8 @@ public sealed partial class MainForm
     private async Task<ArtworkGameMatch?> ResolveArtworkGameAsync(
         string titleId,
         string? fallbackGameName = null,
-        bool allowInteractivePlatformChoice = true)
+        bool allowInteractivePlatformChoice = true,
+        CancellationToken cancellationToken = default)
     {
         X360DbGameInfo? xbox360 = null;
         IReadOnlyList<string> originalNames = Array.Empty<string>();
@@ -601,7 +602,12 @@ public sealed partial class MainForm
 
         try
         {
-            xbox360 = await _x360Db.GetGameInfoAsync(titleId);
+            cancellationToken.ThrowIfCancellationRequested();
+            xbox360 = await _x360Db.GetGameInfoAsync(titleId, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -614,8 +620,12 @@ public sealed partial class MainForm
         {
             try
             {
-                originalNames = await _originalXbox.GetTitleNamesAsync(titleId);
+                originalNames = await _originalXbox.GetTitleNamesAsync(titleId, cancellationToken);
                 originalXbox = originalNames.FirstOrDefault();
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -684,11 +694,11 @@ public sealed partial class MainForm
         {
             try
             {
-                var nameMatches = await _originalXbox.FindTitleIdsByNameAsync(selectedName);
+                var nameMatches = await _originalXbox.FindTitleIdsByNameAsync(selectedName, cancellationToken);
                 if (nameMatches.Count == 1)
                 {
                     var fallback = nameMatches[0];
-                    IReadOnlyList<string> aliases = await _originalXbox.GetTitleNamesAsync(fallback.TitleId);
+                    IReadOnlyList<string> aliases = await _originalXbox.GetTitleNamesAsync(fallback.TitleId, cancellationToken);
                     _onlineStatusLabel.Text =
                         $"Title ID {titleId} was not indexed. Exact game-name match resolved to Original Xbox Title ID {fallback.TitleId}.";
                     return new ArtworkGameMatch(
@@ -706,6 +716,10 @@ public sealed partial class MainForm
                         ". Select or verify the correct Title ID before downloading.";
                     return null;
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -1150,7 +1164,8 @@ public sealed partial class MainForm
             var match = await ResolveArtworkGameAsync(
                 titleId,
                 fallbackGameName,
-                allowInteractivePlatformChoice: !batchMode);
+                allowInteractivePlatformChoice: !batchMode,
+                cancellationToken: cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (match is null)
                 return;
