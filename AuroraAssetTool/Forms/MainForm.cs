@@ -54,7 +54,8 @@ public sealed partial class MainForm : Form
         XboxUnityClient? xboxUnityClient = null,
         X360DbClient? x360DbClient = null,
         OriginalXboxMetadataClient? originalXboxMetadataClient = null,
-        OriginalXboxArtworkClient? originalXboxArtworkClient = null)
+        OriginalXboxArtworkClient? originalXboxArtworkClient = null,
+        IgdbClient? igdbClient = null)
     {
         _settings = settings;
 
@@ -70,6 +71,7 @@ public sealed partial class MainForm : Form
             : new X360DbClient());
         _originalXbox = originalXboxMetadataClient ?? new OriginalXboxMetadataClient();
         _originalXboxArtwork = originalXboxArtworkClient ?? new OriginalXboxArtworkClient();
+        _igdb = igdbClient;
         _darkMode = settings.DarkMode;
         _autoResizeCoverArt = settings.AutoResizeCoverArt;
         _useCompression = settings.UseCompression;
