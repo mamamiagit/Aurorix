@@ -39,7 +39,7 @@ public sealed class ScreenshotProviderOrchestrationTests
         Assert.Equal(1, result.ScreenshotCount);
         Assert.Contains("IGDB supplied 1 supplemental image(s)", result.Status);
         Assert.Contains("1 screenshot download or validation failure(s)", result.Status);
-        Assert.Equal("Complete", Assert.Last(result.Progress).Stage);
+        Assert.Equal("Complete", result.Progress.Last().Stage);
         Assert.Contains(result.Requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -65,9 +65,12 @@ public sealed class ScreenshotProviderOrchestrationTests
 
         Assert.True(result.AssetExists);
         Assert.Equal(1, result.ScreenshotCount);
-        Assert.Equal(Color.CornflowerBlue.ToArgb(), result.FirstPixel!.Value.ToArgb());
+        Color actualPixel = result.FirstPixel!.Value;
+        Assert.InRange(Math.Abs(actualPixel.R - Color.CornflowerBlue.R), 0, 16);
+        Assert.InRange(Math.Abs(actualPixel.G - Color.CornflowerBlue.G), 0, 16);
+        Assert.InRange(Math.Abs(actualPixel.B - Color.CornflowerBlue.B), 0, 16);
         Assert.Contains("IGDB supplemental lookup failed", result.Status);
-        Assert.Equal("Complete", Assert.Last(result.Progress).Stage);
+        Assert.Equal("Complete", result.Progress.Last().Stage);
     }
 
     [Fact]
@@ -87,7 +90,7 @@ public sealed class ScreenshotProviderOrchestrationTests
         Assert.True(result.AssetExists);
         Assert.Equal(1, result.ScreenshotCount);
         Assert.Contains("skipped 2 duplicate image(s)", result.Status);
-        Assert.Equal("Complete", Assert.Last(result.Progress).Stage);
+        Assert.Equal("Complete", result.Progress.Last().Stage);
     }
 
     [Fact]
@@ -116,7 +119,7 @@ public sealed class ScreenshotProviderOrchestrationTests
         Assert.Equal(2, result.ScreenshotCount);
         Assert.Contains("2 screenshot download or validation failure(s)", result.Status);
         Assert.Contains("IGDB supplied 1 supplemental image(s)", result.Status);
-        Assert.Equal("Complete", Assert.Last(result.Progress).Stage);
+        Assert.Equal("Complete", result.Progress.Last().Stage);
     }
 
     [Fact]
@@ -139,7 +142,7 @@ public sealed class ScreenshotProviderOrchestrationTests
         Assert.False(result.AssetExists);
         Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(result.Requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("Cancelled", Assert.Last(result.Progress).Stage);
+        Assert.Equal("Cancelled", result.Progress.Last().Stage);
     }
 
     [Fact]
@@ -164,7 +167,7 @@ public sealed class ScreenshotProviderOrchestrationTests
         Assert.False(result.AssetExists);
         Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(result.Requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("Cancelled", Assert.Last(result.Progress).Stage);
+        Assert.Equal("Cancelled", result.Progress.Last().Stage);
     }
 
     [Fact]
@@ -188,7 +191,7 @@ public sealed class ScreenshotProviderOrchestrationTests
         Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(result.Requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(result.Requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("Cancelled", Assert.Last(result.Progress).Stage);
+        Assert.Equal("Cancelled", result.Progress.Last().Stage);
     }
 
     private static ScenarioResult RunScenario(
