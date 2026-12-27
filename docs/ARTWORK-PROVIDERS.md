@@ -81,7 +81,7 @@ Sources: [MobCat Xbox ID API documentation](https://www.mobcat.zip/XboxIDs/docum
 
 ## IGDB fallback and configuration
 
-IGDB is a supplement, not the primary source for console screenshots. It is queried when the selected platform's primary gallery provides fewer than 20 usable images. Existing primary-provider images are retained if the optional IGDB lookup fails.
+IGDB is a supplement, not the primary source for console screenshots. It is queried when the selected platform's primary gallery provides fewer than 20 usable images, including when the primary archive is unavailable. A primary-provider exception is recorded and does not prevent the configured IGDB fallback from running. Existing primary-provider images are retained if the optional IGDB lookup fails or returns malformed data. Caller-requested cancellation is propagated and does not trigger fallback.
 
 The request uses the IGDB platform identifiers:
 
