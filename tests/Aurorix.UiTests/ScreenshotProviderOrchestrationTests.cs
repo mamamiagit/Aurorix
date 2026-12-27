@@ -153,7 +153,7 @@ public sealed class ScreenshotProviderOrchestrationTests
             {
                 if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
                     return Task.FromResult(JsonResponse(CreateInfoJson(PrimaryImageUrl)));
-                if (request.RequestUri!.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase))
+                if (request.RequestUri!.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase) || request.RequestUri.Host.Equals("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase))
                 {
                     cancellation.Cancel();
                     throw new OperationCanceledException(cancellation.Token);
