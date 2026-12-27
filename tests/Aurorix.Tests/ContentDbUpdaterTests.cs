@@ -240,6 +240,30 @@ public sealed class ContentDbUpdaterTests
     }
 
     [Fact]
+    public void BackupDatabase_WhenPromotionIsDenied_RemovesTemporaryBackupAndPreservesSource()
+    {
+        string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
+        try
+        {
+            byte[] originalBytes = File.ReadAllBytes(path);
+            var error = Assert.Throws<UnauthorizedAccessException>(() =>
+                ContentDbUpdater.BackupDatabase(
+                    path,
+                    (_, _) => throw new UnauthorizedAccessException("Simulated backup promotion denial.")));
+
+            Assert.Contains("promotion denial", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(originalBytes, File.ReadAllBytes(path));
+            string directory = Path.GetDirectoryName(path)!;
+            string baseName = Path.GetFileNameWithoutExtension(path);
+            Assert.Empty(Directory.GetFiles(directory, $"{baseName}.backup-*.db*"));
+        }
+        finally
+        {
+            CleanupDatabaseFiles(path);
+        }
+    }
+
+    [Fact]
     public void BackupDatabase_RejectsMissingSourceWithoutCreatingAnEmptyDatabase()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"aurorix-missing-db-{Guid.NewGuid():N}");
