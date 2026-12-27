@@ -1159,90 +1159,105 @@ public sealed partial class MainForm
             string source;
             int invalidImages = 0;
             int? primaryGalleryCount = null;
+            string? primaryProviderIssue = null;
             int igdbImagesDownloaded = 0;
             bool igdbSupplementAttempted = false;
             string? igdbSupplementIssue = null;
 
-            if (match.Platform == ArtworkPlatform.Xbox360)
+            try
             {
-                source = "x360db Xbox Marketplace gallery";
-                X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId, cancellationToken);
-                var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
-                primaryGalleryCount = gallery.Count;
-                string[] galleryUrls = gallery.Take(20).ToArray();
-                _onlineStatusLabel.Text = $"Downloading Xbox 360 screenshots for {match.DisplayName} from x360db...";
-                ReportBatchProgress(
-                    "Downloading screenshots",
-                    8,
-                    0,
-                    galleryUrls.Length,
-                    galleryUrls.Length == 0 ? "No x360db gallery images were listed." : $"Downloading screenshots 0/{galleryUrls.Length}");
-                using var downloadThrottle = new SemaphoreSlim(4, 4);
-                int galleryDownloadsCompleted = 0;
-                var galleryDownloads = galleryUrls.Select(async imageUrl =>
+                    if (match.Platform == ArtworkPlatform.Xbox360)
                 {
-                    bool entered = false;
-                    try
+                        source = "x360db Xbox Marketplace gallery";
+                    X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId, cancellationToken);
+                    var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
+                    primaryGalleryCount = gallery.Count;
+                    string[] galleryUrls = gallery.Take(20).ToArray();
+                    _onlineStatusLabel.Text = $"Downloading Xbox 360 screenshots for {match.DisplayName} from x360db...";
+                    ReportBatchProgress(
+                        "Downloading screenshots",
+                        8,
+                        0,
+                        galleryUrls.Length,
+                        galleryUrls.Length == 0 ? "No x360db gallery images were listed." : $"Downloading screenshots 0/{galleryUrls.Length}");
+                    using var downloadThrottle = new SemaphoreSlim(4, 4);
+                    int galleryDownloadsCompleted = 0;
+                    var galleryDownloads = galleryUrls.Select(async imageUrl =>
                     {
-                        await downloadThrottle.WaitAsync(cancellationToken);
-                        entered = true;
-                        cancellationToken.ThrowIfCancellationRequested();
-                        byte[]? bytes = await Task.Run(() => _x360Db.DownloadGalleryImageAsync(imageUrl, cancellationToken), cancellationToken);
-                        return (Bytes: bytes, Failed: false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception)
-                    {
-                        // One failed gallery item must not prevent the remaining requests from completing.
-                        return (Bytes: (byte[]?)null, Failed: true);
-                    }
-                    finally
-                    {
-                        if (entered)
-                            downloadThrottle.Release();
-                        int completed = Interlocked.Increment(ref galleryDownloadsCompleted);
-                        int percent = galleryUrls.Length == 0
-                            ? 53
-                            : 8 + (int)Math.Round(45d * completed / galleryUrls.Length);
-                        ReportBatchProgress(
-                            "Downloading screenshots",
-                            percent,
-                            completed,
-                            galleryUrls.Length,
-                            $"Downloading screenshots {completed}/{galleryUrls.Length}");
-                    }
-                }).ToArray();
+                        bool entered = false;
+                        try
+                        {
+                            await downloadThrottle.WaitAsync(cancellationToken);
+                            entered = true;
+                            cancellationToken.ThrowIfCancellationRequested();
+                            byte[]? bytes = await Task.Run(() => _x360Db.DownloadGalleryImageAsync(imageUrl, cancellationToken), cancellationToken);
+                            return (Bytes: bytes, Failed: false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception)
+                        {
+                            // One failed gallery item must not prevent the remaining requests from completing.
+                            return (Bytes: (byte[]?)null, Failed: true);
+                        }
+                        finally
+                        {
+                            if (entered)
+                                downloadThrottle.Release();
+                            int completed = Interlocked.Increment(ref galleryDownloadsCompleted);
+                            int percent = galleryUrls.Length == 0
+                                ? 53
+                                : 8 + (int)Math.Round(45d * completed / galleryUrls.Length);
+                            ReportBatchProgress(
+                                "Downloading screenshots",
+                                percent,
+                                completed,
+                                galleryUrls.Length,
+                                $"Downloading screenshots {completed}/{galleryUrls.Length}");
+                        }
+                    }).ToArray();
 
-                // Task.WhenAll returns results in task-array order, preserving the provider's gallery order.
-                foreach (var result in await Task.WhenAll(galleryDownloads))
-                {
-                    if (result.Bytes is not null)
-                        images.Add(result.Bytes);
-                    if (result.Failed)
-                        invalidImages++;
+                    // Task.WhenAll returns results in task-array order, preserving the provider's gallery order.
+                    foreach (var result in await Task.WhenAll(galleryDownloads))
+                    {
+                        if (result.Bytes is not null)
+                            images.Add(result.Bytes);
+                        if (result.Failed)
+                            invalidImages++;
+                    }
                 }
+                else
+                {
+                        source = "MobCat Original Xbox screenshot archive";
+                    _onlineStatusLabel.Text = $"Downloading Original Xbox screenshots for {match.DisplayName} from MobCat...";
+                    ReportBatchProgress("Downloading screenshots", 8, detail: "Downloading the Original Xbox screenshot archive...");
+                    var batch = await Task.Run(
+                        () => _originalXboxArtwork.DownloadScreenshotsAsync(
+                            match.ProviderTitleId ?? titleId, 20, cancellationToken),
+                        cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    images.AddRange(batch.Images);
+                    invalidImages += batch.InvalidImages + batch.FailedRequests;
+                    ReportBatchProgress(
+                        "Downloading screenshots",
+                        53,
+                        batch.Images.Count,
+                        batch.Images.Count,
+                        $"Downloaded screenshots {batch.Images.Count}/{batch.Images.Count}");
+                }
+
             }
-            else
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                source = "MobCat Original Xbox screenshot archive";
-                _onlineStatusLabel.Text = $"Downloading Original Xbox screenshots for {match.DisplayName} from MobCat...";
-                ReportBatchProgress("Downloading screenshots", 8, detail: "Downloading the Original Xbox screenshot archive...");
-                var batch = await Task.Run(
-                    () => _originalXboxArtwork.DownloadScreenshotsAsync(
-                        match.ProviderTitleId ?? titleId, 20, cancellationToken),
-                    cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-                images.AddRange(batch.Images);
-                invalidImages += batch.InvalidImages + batch.FailedRequests;
-                ReportBatchProgress(
-                    "Downloading screenshots",
-                    53,
-                    batch.Images.Count,
-                    batch.Images.Count,
-                    $"Downloaded screenshots {batch.Images.Count}/{batch.Images.Count}");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // A primary archive outage must not prevent the configured IGDB fallback
+                // from supplying screenshots for the already-resolved platform and title.
+                primaryProviderIssue = $"{match.Platform} primary screenshot provider failed: {ex.Message}";
             }
 
             // Supplement short primary galleries with IGDB when configured. Its results are
@@ -1332,15 +1347,20 @@ public sealed partial class MainForm
                         else
                             igdbSupplementIssue = "IGDB returned no additional verified screenshots.";
                     }
-                    catch (Exception ex) when (
-                        images.Count > 0 &&
-                        ex is HttpRequestException or TaskCanceledException)
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
-                        // Keep valid primary-provider screenshots when the optional IGDB
-                        // supplement is unavailable or its credentials are rejected.
-                        igdbSupplementIssue = ex is HttpRequestException
-                            ? "IGDB supplemental lookup failed. Check its credentials and connection."
-                            : "IGDB supplemental lookup timed out.";
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Keep valid primary-provider screenshots when IGDB is unavailable,
+                        // returns malformed data, or cannot decode a supplemental image.
+                        igdbSupplementIssue = ex switch
+                        {
+                            HttpRequestException => "IGDB supplemental lookup failed. Check its credentials and connection.",
+                            OperationCanceledException => "IGDB supplemental lookup timed out.",
+                            _ => $"IGDB supplemental lookup failed: {ex.Message}"
+                        };
                     }
                 }
             }
@@ -1523,6 +1543,8 @@ public sealed partial class MainForm
                     : $" The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s) from {Path.GetFileName(Path.GetDirectoryName(_loadedScreenshotsPath))}.";
             }
             var sourceNotes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(primaryProviderIssue))
+                sourceNotes.Add(primaryProviderIssue);
             if (primaryGalleryCount is int galleryCount && galleryCount < 20)
                 sourceNotes.Add($"x360db currently lists {galleryCount} Xbox Marketplace gallery screenshot(s)");
             if (igdbImagesDownloaded > 0)
