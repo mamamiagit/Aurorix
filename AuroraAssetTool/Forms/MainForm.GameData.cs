@@ -1061,9 +1061,18 @@ public sealed partial class MainForm
                 // off the UI thread. Game discovery remains local and does not require a connection.
                 Dictionary<string, string> uiTestNames = GetUiTestGameNameOverrides();
                 var entries = await Task.Run(() => GetGameTitleIds(gameData)
-                    .Select(titleId => uiTestNames.TryGetValue(titleId, out string? displayName)
-                        ? new GameEntry(titleId, $"{displayName} ({titleId})")
-                        : new GameEntry(titleId, $"Unknown Title ({titleId})"))
+                    .Select(titleId =>
+                    {
+                        if (uiTestNames.TryGetValue(titleId, out string? testName))
+                            return new GameEntry(titleId, $"{testName} ({titleId})");
+
+                        string? offlineName = _gameTitleDatabase.LookupTitleName(titleId);
+                        return new GameEntry(
+                            titleId,
+                            string.IsNullOrWhiteSpace(offlineName)
+                                ? $"Unknown Title ({titleId})"
+                                : $"{offlineName} ({titleId})");
+                    })
                     .ToList());
 
                 if (IsDisposed || Disposing || !IsHandleCreated)
@@ -1138,6 +1147,11 @@ public sealed partial class MainForm
             await throttle.WaitAsync();
             try
             {
+                // A cached ISO2GOD title list is already authoritative enough for the
+                // dropdown. Avoid unnecessary network calls for titles resolved offline.
+                if (!entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
+                    return;
+
                 string? name = null;
 
                 // x360db is the primary source for Xbox 360 titles. The previous
@@ -1445,5 +1459,158 @@ public sealed partial class MainForm
                 onFileDropped(files[0]);
         };
     }
+
+
+    private void ImportOfflineGameLists()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import ISO2GOD Offline Game Lists",
+            Filter = "ISO2GOD game lists (*.csv)|*.csv|All files (*.*)|*.*",
+            Multiselect = true,
+            CheckFileExists = true,
+            RestoreDirectory = true,
+        };
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            GameListImportResult result = _gameTitleDatabase.ImportFiles(dialog.FileNames);
+            int resolved = ApplyOfflineTitleNamesToCurrentGames();
+
+            string message =
+                "Offline title lists imported successfully.\r\n\r\n" +
+                "Xbox 360 titles: " + result.Xbox360Titles.ToString("N0") + "\r\n" +
+                "Original Xbox titles: " + result.OriginalXboxTitles.ToString("N0") + "\r\n" +
+                "Current dropdown names updated: " + resolved.ToString("N0");
+
+            SetGameScanStatus("Offline game lists imported. The dropdown can now resolve matching Title IDs without Wi-Fi.");
+            MessageBox.Show(this, message, "Offline game lists imported",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Aurorix could not import the selected game lists.\r\n\r\n" + ex.Message,
+                "Game-list import failed",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task UpdateOfflineGameListsAsync(bool silent)
+    {
+        try
+        {
+            GameListRefreshResult result = await _gameTitleDatabase.RefreshAsync();
+            if (IsDisposed || Disposing)
+                return;
+
+            int resolved = ApplyOfflineTitleNamesToCurrentGames();
+            string sourceCounts =
+                "Xbox 360: " + _gameTitleDatabase.Xbox360Count.ToString("N0") +
+                ", Original Xbox: " + _gameTitleDatabase.OriginalXboxCount.ToString("N0");
+
+            if (result.Updated)
+            {
+                string status = "Offline title lists ready (" + sourceCounts + ").";
+                if (resolved > 0)
+                    status += " " + resolved.ToString("N0") + " current game name(s) resolved locally.";
+                SetGameScanStatus(status);
+
+                if (!silent)
+                {
+                    string details = string.Join(Environment.NewLine, result.Failures);
+                    string message = "Offline title lists updated.\r\n\r\n" + sourceCounts;
+                    if (!string.IsNullOrWhiteSpace(details))
+                        message += "\r\n\r\nSome sources could not be refreshed. Existing cached lists were kept:\r\n" + details;
+                    MessageBox.Show(this, message, "Offline game lists",
+                        MessageBoxButtons.OK,
+                        result.Failures.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                }
+            }
+            else
+            {
+                string cachedStatus = _gameTitleDatabase.Xbox360Count + _gameTitleDatabase.OriginalXboxCount > 0
+                    ? "Using cached offline title lists (" + sourceCounts + ")."
+                    : "Offline title lists are not installed. Import the ISO2GOD CSV files or connect to the internet to download them.";
+
+                SetGameScanStatus(cachedStatus);
+
+                if (!silent)
+                {
+                    string failures = result.Failures.Count == 0
+                        ? "No new title-list data was received."
+                        : string.Join(Environment.NewLine, result.Failures);
+                    MessageBox.Show(this,
+                        cachedStatus + "\r\n\r\n" + failures,
+                        "Offline game lists",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            string message = "Offline title-list update failed: " + ex.Message;
+            SetGameScanStatus(message);
+            if (!silent)
+                MessageBox.Show(this, message, "Offline game lists",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private int ApplyOfflineTitleNamesToCurrentGames()
+    {
+        if (_gameSelector.Items.Count == 0)
+            return 0;
+
+        int updatedCount = 0;
+        string? selectedTitleId = _selectedGameTitleId;
+
+        GameEntry[] entries = _gameSelector.Items.Cast<object>()
+            .OfType<GameEntry>()
+            .Select(entry =>
+            {
+                if (!entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
+                    return entry;
+
+                string? name = _gameTitleDatabase.LookupTitleName(entry.TitleId);
+                if (string.IsNullOrWhiteSpace(name))
+                    return entry;
+
+                updatedCount++;
+                return new GameEntry(entry.TitleId, $"{name} ({entry.TitleId})");
+            })
+            .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (updatedCount == 0)
+            return 0;
+
+        _suppressGameSelectionChanged = true;
+        _gameSelector.BeginUpdate();
+        try
+        {
+            _gameSelector.Items.Clear();
+            _gameSelector.Items.AddRange(entries);
+            _gameSelector.SelectedItem = entries.FirstOrDefault(entry =>
+                entry.TitleId.Equals(selectedTitleId, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            _gameSelector.EndUpdate();
+            _suppressGameSelectionChanged = false;
+        }
+
+        return updatedCount;
+    }
+
 
 }
