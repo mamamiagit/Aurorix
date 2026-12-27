@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -1142,6 +1143,16 @@ public sealed partial class MainForm
     {
         using var throttle = new SemaphoreSlim(5);
         int completed = 0;
+        var providerFailureCounts = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var providerFailureExamples = new ConcurrentQueue<string>();
+
+        void RecordProviderFailure(string provider, string titleId, string detail)
+        {
+            providerFailureCounts.AddOrUpdate(provider, 1, (_, count) => count + 1);
+            if (providerFailureExamples.Count < 4)
+                providerFailureExamples.Enqueue(provider + " (" + titleId + "): " + detail);
+        }
+
         var lookups = entries.Select(async entry =>
         {
             await throttle.WaitAsync();
@@ -1159,10 +1170,24 @@ public sealed partial class MainForm
                 // entry with the placeholder name.
                 try
                 {
-                    var xbox360Info = await _x360Db.GetGameInfoAsync(entry.TitleId);
-                    name = xbox360Info?.TitleFull;
+                    X360DbLookupResult lookup =
+                        await _x360Db.GetGameInfoWithDiagnosticsAsync(entry.TitleId);
+                    name = lookup.GameInfo?.TitleFull;
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        string[] failures = lookup.Attempts
+                            .Where(attempt => attempt.IsFailure)
+                            .Select(attempt => attempt.FailureDescription)
+                            .ToArray();
+                        if (failures.Length > 0)
+                            RecordProviderFailure("x360db", entry.TitleId, string.Join("; ", failures));
+                    }
                 }
-                catch { /* Continue to the other title databases. */ }
+                catch (Exception ex)
+                {
+                    RecordProviderFailure("x360db", entry.TitleId,
+                        ex.GetType().Name + ": " + ex.Message);
+                }
 
                 // GameData can also contain Original Xbox titles. MobCat's Title ID
                 // database provides a direct Title ID-to-name mapping for those.
@@ -1172,13 +1197,24 @@ public sealed partial class MainForm
                     {
                         name = await _originalXbox.GetTitleNameAsync(entry.TitleId);
                     }
-                    catch { /* Continue to the final fallback. */ }
+                    catch (Exception ex)
+                    {
+                        RecordProviderFailure("Original Xbox", entry.TitleId,
+                            ex.GetType().Name + ": " + ex.Message);
+                    }
                 }
 
                 if (string.IsNullOrWhiteSpace(name))
                 {
-                    try { name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId); }
-                    catch { /* Local game discovery must still work offline. */ }
+                    try
+                    {
+                        name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId);
+                    }
+                    catch (Exception ex)
+                    {
+                        RecordProviderFailure("XboxUnity", entry.TitleId,
+                            ex.GetType().Name + ": " + ex.Message);
+                    }
                 }
 
                 if (generation == _gameArtworkLoadGeneration && !string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
@@ -1232,9 +1268,38 @@ public sealed partial class MainForm
                             int unresolved = _gameSelector.Items.Cast<object>()
                                 .OfType<GameEntry>()
                                 .Count(item => item.DisplayName.StartsWith("Unknown Title", StringComparison.Ordinal));
-                            SetGameScanStatus(unresolved == 0
-                                ? $"{entries.Count} game(s) loaded and sorted by title."
-                                 : $"{entries.Count} game(s) loaded and sorted. {unresolved} title name(s) could not be resolved.");
+
+                            if (unresolved == 0)
+                            {
+                                SetGameScanStatus($"{entries.Count} game(s) loaded and sorted by title.");
+                            }
+                            else if (!providerFailureCounts.IsEmpty)
+                            {
+                                string counts = string.Join(", ", providerFailureCounts
+                                    .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                                    .Select(pair => pair.Key + ": " + pair.Value));
+                                string details =
+                                    "Some title-name providers failed. " + unresolved +
+                                    " name(s) remain unresolved. Provider failures: " + counts + "." +
+                                    Environment.NewLine +
+                                    string.Join(Environment.NewLine, providerFailureExamples);
+
+                                SetGameScanStatus(
+                                    $"{entries.Count} game(s) loaded. {unresolved} unresolved. Lookup errors detected. Hover for details.");
+                                _gameScanStatusLabel.AccessibleDescription = details;
+                                _tooltips.SetToolTip(_gameScanStatusLabel, details);
+                            }
+                            else
+                            {
+                                const string noMatchDetails =
+                                    "The metadata providers completed without a reported connection or parsing error, " +
+                                    "but did not return a matching title. Check that the GameData folder contains the correct eight-character Title IDs.";
+
+                                SetGameScanStatus(
+                                    $"{entries.Count} game(s) loaded. {unresolved} title name(s) were not found by metadata providers.");
+                                _gameScanStatusLabel.AccessibleDescription = noMatchDetails;
+                                _tooltips.SetToolTip(_gameScanStatusLabel, noMatchDetails);
+                            }
                         }
                     }));
                 }
@@ -1249,6 +1314,8 @@ public sealed partial class MainForm
         _gameScanStatusLabel.Text = message;
         // Keep the live status text available to UI automation and assistive technology.
         _gameScanStatusLabel.AccessibleName = message;
+        _gameScanStatusLabel.AccessibleDescription = string.Empty;
+        _tooltips.SetToolTip(_gameScanStatusLabel, string.Empty);
     }
 
     private void CommitTitleIdLookup()
