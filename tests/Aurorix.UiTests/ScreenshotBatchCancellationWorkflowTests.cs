@@ -61,9 +61,11 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
         {
             string uri = request.RequestUri!.ToString();
             string path = request.RequestUri.AbsolutePath;
-            requests.Enqueue(uri);
+            bool batchRequestActive = Volatile.Read(ref batchRequestsEnabled) == 1;
+            if (batchRequestActive)
+                requests.Enqueue(uri);
             bool targetBatchRequest =
-                Volatile.Read(ref batchRequestsEnabled) == 1 &&
+                batchRequestActive &&
                 uri.Contains("12345678", StringComparison.OrdinalIgnoreCase);
 
             if (targetBatchRequest &&
@@ -102,7 +104,8 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
         var igdbHandler = new DelegateHandler(async (request, requestToken) =>
         {
             string uri = request.RequestUri!.ToString();
-            requests.Enqueue(uri);
+            if (Volatile.Read(ref batchRequestsEnabled) == 1)
+                requests.Enqueue(uri);
             if (request.RequestUri.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
                 return JsonResponse("""{"access_token":"fixture-token","expires_in":3600}""");
 
