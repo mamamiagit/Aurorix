@@ -59,7 +59,6 @@ public sealed class GameDataAvailabilityWorkflowTests
 
             var pathInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
             var scanButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ScanForGames"));
-            var status = window.FindFirstDescendant(cf => cf.ByName("GameData scan status"));
             Assert.NotNull(pathInput);
             Assert.NotNull(scanButton);
             Assert.NotNull(status);
