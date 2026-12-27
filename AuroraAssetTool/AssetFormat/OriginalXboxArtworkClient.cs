@@ -112,7 +112,7 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                 ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 if (string.IsNullOrWhiteSpace(gameName))
-                    throw new InvalidOperationException($"MobCat could not retrieve the Original Xbox {type}: {ex.Message}", ex);
+                    throw;
             }
         }
 
