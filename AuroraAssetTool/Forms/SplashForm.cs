@@ -19,6 +19,7 @@ public sealed class SplashForm : Form
     private readonly Button _retryButton = new();
     private readonly Button _continueButton = new();
     private readonly Button _exitButton = new();
+    private readonly ToolTip _statusToolTip = new();
 
     // Same near-black palette MainForm's ApplyTheme uses, so the splash screen and the main
     // window feel like one consistent app rather than two different shades of "dark".
@@ -42,7 +43,7 @@ public sealed class SplashForm : Form
         BuildLayout();
         if (skipConnectivityCheck)
         {
-            _statusLabel.Text = "Ready. Online Asset search requires an internet connection.";
+            _statusLabel.Text = "Ready. Cached game names and local files work without Wi-Fi.";
             _progressBar.Style = ProgressBarStyle.Blocks;
             _progressBar.Value = 100;
             _continueButton.Enabled = true;
@@ -91,6 +92,7 @@ public sealed class SplashForm : Form
         _statusLabel.Text = "Checking network connectivity...";
         _statusLabel.ForeColor = fore;
         _statusLabel.AutoSize = true;
+        _statusLabel.MaximumSize = new Size(440, 0);
         _statusLabel.Location = new Point(2, 8);
         statusHost.Controls.Add(_statusLabel);
         root.Controls.Add(statusHost, 0, 2);
@@ -143,6 +145,25 @@ public sealed class SplashForm : Form
         Controls.Add(root);
     }
 
+    private sealed record ProviderProbe(string Name, string Url);
+    private sealed record ProviderProbeResult(string Name, bool Available, string Detail);
+
+    private static readonly ProviderProbe[] MetadataProviderProbes =
+    {
+        new("x360db GitHub Pages",
+            "https://xenia-manager.github.io/x360db/titles/5343080B/info.json"),
+        new("x360db GitHub Raw",
+            "https://raw.githubusercontent.com/xenia-manager/x360db/main/titles/5343080B/info.json"),
+        new("XboxUnity title search",
+            "https://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=5&search=5343080B&sort=0&direction=0&category=0&filter=0"),
+        new("XboxUnity cover lookup",
+            "https://xboxunity.net/Resources/Lib/CoverInfo.php?titleid=5343080B"),
+        new("Original Xbox Title ID database",
+            "https://mobcat.zip/XboxIDs/titleIDs.db"),
+        new("XboxUnity Internet Archive mirror",
+            "https://archive.org/download/xboxunity-covers-fulldump_202311/xboxunity-covers-fulldump/"),
+    };
+
     private async Task CheckConnectivityAsync()
     {
         Color fore = _darkMode ? DarkFore : Color.Black;
@@ -150,54 +171,94 @@ public sealed class SplashForm : Form
         _retryButton.Visible = false;
         _continueButton.Enabled = false;
         _progressBar.Style = ProgressBarStyle.Marquee;
-        _statusLabel.Text = "Checking network connectivity...";
+        _statusLabel.Text = "Checking Aurorix metadata providers...";
         _statusLabel.ForeColor = fore;
+        _statusToolTip.SetToolTip(_statusLabel, string.Empty);
 
-        bool online = await IsInternetAvailableAsync();
-        if (IsDisposed || Disposing || !IsHandleCreated) return;
+        ProviderProbeResult[] results;
+        try
+        {
+            results = await CheckMetadataProvidersAsync();
+        }
+        catch (Exception ex)
+        {
+            results = MetadataProviderProbes
+                .Select(probe => new ProviderProbeResult(
+                    probe.Name, false, ex.GetType().Name + ": " + ex.Message))
+                .ToArray();
+        }
+
+        if (IsDisposed || Disposing || !IsHandleCreated)
+            return;
 
         _progressBar.Style = ProgressBarStyle.Continuous;
         _progressBar.Value = 100;
 
-        _statusLabel.Text = online
-            ? "Connected. Online Asset search will work."
-            : "Couldn't reach the internet. Online Asset search will not.";
-        _statusLabel.ForeColor = fore;
-        _retryButton.Visible = !online;
+        ProviderProbeResult[] available = results.Where(result => result.Available).ToArray();
+        ProviderProbeResult[] unavailable = results.Where(result => !result.Available).ToArray();
 
+        if (available.Length == results.Length)
+        {
+            _statusLabel.Text = "Connected. All " + available.Length +
+                " Aurorix metadata services are reachable.";
+        }
+        else if (available.Length > 0)
+        {
+            _statusLabel.Text = available.Length + " of " + results.Length +
+                " metadata services are reachable. Some online features may be unavailable.";
+        }
+        else
+        {
+            _statusLabel.Text =
+                "No metadata services responded. Aurorix can still use cached game lists and local files offline.";
+        }
+
+        string details = string.Join(Environment.NewLine, results.Select(result =>
+            (result.Available ? "Available: " : "Unavailable: ") + result.Name +
+            (string.IsNullOrWhiteSpace(result.Detail) ? string.Empty : " (" + result.Detail + ")")));
+
+        _statusLabel.AccessibleDescription = details;
+        _statusToolTip.SetToolTip(_statusLabel, details);
+        _statusLabel.ForeColor = fore;
+        _retryButton.Visible = unavailable.Length > 0;
         _continueButton.Enabled = true;
         _continueButton.Focus();
     }
 
-    private static async Task<bool> IsInternetAvailableAsync()
+    private static async Task<ProviderProbeResult[]> CheckMetadataProvidersAsync()
     {
-        // Try a few well-known, high-uptime endpoints rather than relying on just one -
-        // a single domain can be blocked by a firewall/DNS filter, or briefly slow, even
-        // when the connection itself is fine.
-        string[] testUrls =
+        using var http = new HttpClient(new HttpClientHandler
         {
-            "https://www.msftconnecttest.com/connecttest.txt",
-            "https://www.gstatic.com/generate_204",
-            "https://www.cloudflare.com",
+            AllowAutoRedirect = true,
+            UseProxy = true,
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(8),
         };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Aurorix/1.0");
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
-
-        foreach (string url in testUrls)
+        Task<ProviderProbeResult>[] checks = MetadataProviderProbes.Select(async probe =>
         {
             try
             {
-                using var response = await http.GetAsync(url);
-                if (response.IsSuccessStatusCode || (int)response.StatusCode == 204)
-                    return true;
-            }
-            catch
-            {
-                // try the next one
-            }
-        }
+                using var request = new HttpRequestMessage(HttpMethod.Get, probe.Url);
+                using HttpResponseMessage response = await http.SendAsync(
+                    request, HttpCompletionOption.ResponseHeadersRead);
 
-        return false;
+                return response.IsSuccessStatusCode
+                    ? new ProviderProbeResult(probe.Name, true, "HTTP " + (int)response.StatusCode)
+                    : new ProviderProbeResult(
+                        probe.Name, false,
+                        "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                return new ProviderProbeResult(
+                    probe.Name, false, ex.GetType().Name + ": " + ex.Message);
+            }
+        }).ToArray();
+
+        return await Task.WhenAll(checks);
     }
 
     /// <summary>
@@ -307,7 +368,11 @@ public sealed class SplashForm : Form
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _marqueeTimer.Dispose();
+            if (disposing)
+            {
+                _marqueeTimer.Dispose();
+                _statusToolTip.Dispose();
+            }
             base.Dispose(disposing);
         }
     }
