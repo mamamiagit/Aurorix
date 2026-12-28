@@ -465,21 +465,29 @@ public sealed class OnlineAssetsWorkflowTests
                 int initiallyDownloadedThumbnails = fixtureServer.Requests.Count(request =>
                     request.Contains("/Cover.php?", StringComparison.Ordinal) &&
                     request.Contains("size=small", StringComparison.Ordinal));
+                Assert.True(initiallyDownloadedThumbnails > 0,
+                    "The visible sidebar viewport did not start any thumbnail downloads.");
                 Assert.True(initiallyDownloadedThumbnails < coverCount,
                     $"The initial search downloaded all {coverCount} thumbnails instead of only visible ones. Requests: {initiallyDownloadedThumbnails}.");
 
-                var lastThumbnail = WaitForElement(window,
-                    cf => cf.ByAutomationId($"CoverThumbnail_{coverCount}"),
-                    TimeSpan.FromSeconds(10));
-                Assert.NotNull(lastThumbnail);
-                lastThumbnail!.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
+                // Navigate through the slideshow to the final result. ShowSlide scrolls the
+                // matching sidebar button into view, which must trigger its lazy thumbnail.
+                for (int index = 2; index <= coverCount; index++)
+                {
+                    nextButton!.Click();
+                    Assert.True(WaitUntil(
+                        () => SafeName(counter!) == $"{index} of {coverCount}" && useButton!.IsEnabled,
+                        TimeSpan.FromSeconds(10)),
+                        $"The slideshow did not finish displaying result {index} of {coverCount}.");
+                }
+
                 Assert.True(WaitUntil(
                     () => fixtureServer.Requests.Any(request =>
                         request.Contains("/Cover.php?", StringComparison.Ordinal) &&
                         request.Contains("size=small", StringComparison.Ordinal) &&
                         request.Contains($"cid={100 + coverCount}", StringComparison.Ordinal)),
                     TimeSpan.FromSeconds(10)),
-                    "Scrolling to the last result did not trigger its lazy thumbnail download.");
+                    "Navigating to the last result did not trigger its lazy thumbnail download.");
                 return;
             }
 
