@@ -1,0 +1,63 @@
+# C# workflow audit snapshot
+
+**Reviewed branch:** `main`  
+**Reviewed commit:** `a1bd4b324e6fcfb0007f9ab9b1836315a5d6374e`  
+**Project version:** `0.9.5`  
+**Audit date:** 2026-12-28  
+**Scope:** Automated evidence and static workflow review of the production C# WinForms application. This snapshot does not claim that every manual or hardware-dependent behavior has been verified.
+
+## Automated baseline
+
+The exact reviewed `main` commit has successful Windows CI and CodeQL runs:
+
+- [Build and live integration, run 52237606457](https://github.com/mamamiagit/Aurorix/actions/runs/52237606457)
+  - Application restore and Release build: passed, 0 warnings and 0 errors.
+  - Unit tests: 296 passed, 0 failed, 0 skipped.
+  - Windows UI automation: 35 passed, 0 failed, 0 skipped.
+  - NuGet vulnerability audit: 0 advisory entries across the application, unit tests, UI tests, and integration tests.
+  - Self-contained single-file Windows x64 publish, staging in a path containing spaces, and SHA-256 verification: passed.
+  - Live provider integration: XboxUnity cover, Internet Archive fallback, Original Xbox metadata, and Xbox 360 / Original Xbox artwork smoke tests all passed.
+- [CodeQL, run 52237606470](https://github.com/mamamiagit/Aurorix/actions/runs/52237606470): passed.
+
+These results establish that the reviewed commit builds, passes its current automated suites, packages, and completes the configured live-provider checks. They do not prove that every workflow or every Windows installation environment has been manually exercised.
+
+## Workflow coverage inventory
+
+| Area | Evidence on reviewed commit | Assessment |
+|---|---|---|
+| Startup and primary navigation | `MainWindowSmokeTests.Application_launches_and_exposes_primary_workflows` | Verified by UI automation for launch and primary workflow availability. |
+| Settings and provider credentials | `AppSettingsTests.ProtectedSecret_RoundTripsForCurrentUser`, `Deserialize_LegacyPlaintextSecretCanBeMigratedOnNextSave`, `Load_ImmediatelyMigratesLegacyPlaintextSecret`, `Deserialize_MissingOrCorruptProtectedSecretDoesNotThrow`; `OnlineAssetsWorkflowTests.Igdb_credentials_dialog_saves_client_id_and_protects_secret` | Settings serialization, secret protection, legacy migration, and the credential dialog are covered. Full preference UX and every filesystem/DPAPI failure mode are not exhaustively covered. |
+| Theme and visual layout | `IconContactSheetTests`, `WinFormsPreviewArtifactTests.Captures_light_dark_advanced_and_game_selector_previews`, `PopulatedWinFormsPreviewArtifactTests.Captures_populated_game_artwork_online_assets_and_advanced_views_in_both_themes` | Theme rendering and populated preview artifacts are covered. The latest main commit predates open theme-toggle PR #239. |
+| GameData discovery and scanning | `GameDataAvailabilityWorkflowTests.Scan_reports_a_GameData_path_that_disappears_after_a_successful_scan`; grouped selector and launch coverage in the UI suite | Disconnected-path handling is covered. Auto-detection, malformed layouts, duplicate installs, every scan failure, and all Title ID resolution cases are not fully represented by UI tests. |
+| Local artwork import and save | `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder`; `RemainingArtworkWorkflowTests.Background_icon_banner_and_screenshot_imports_save_to_all_matching_folders` | Cover, background, icon, banner, screenshot, and multi-install import paths have UI coverage. |
+| Asset file integrity | `AssetFilePersistenceTests`, `AssetFileRepairWorkflowTests`, `AssetFileSharedDataTests`, `AssetFileTextureValidationTests`, and BC3 codec/alpha/color tests | Persistence, interruption, temporary-file handling, damaged-file recovery, slot preservation, and codec behavior have focused unit coverage. Physical console interpretation of uncompressed artwork remains outside automated verification. |
+| Online artwork and provider reliability | `OnlineAssetsWorkflowTests`, `DownloadAllArtworkWorkflowTests.DownloadAllArtwork_keeps_successful_slots_and_reports_the_failed_slot`, `ArtworkNetworkCacheTests`, and provider client unit tests | Search, selection, provider artwork, lazy thumbnails, retry, caching, cancellation, partial failures, and screenshot fallback have automated coverage. Live provider checks also passed in the baseline run. |
+| Screenshot workflows | `ScreenshotProviderOrchestrationTests` (primary failure, IGDB fallback, malformed data, duplicates, mixed failures, cancellation); `ScreenshotBatchCancellationWorkflowTests.Multi_game_batch_cancel_button_stops_the_active_provider_stage`; `ScreenshotMergeTests) | Provider orchestration, duplicate handling, partial failures, and cancellation stages are covered. |
+| Metadata preview and batch apply | `MetadataWorkflowTests.Metadata_preview_can_be_cancelled_and_batch_field_selection_applies_only_selected_fields`; `ContentDbBatchTests`; `ContentDbUpdaterTests); Original Xbox metadata client tests | Preview, selected-field application, duplicate rows, stale-preview detection, provider parsing, and batch rollback are covered. |
+| content.db editing and recovery | `DatabaseWorkflowTests.Database_tab_edits_fixture_and_persists_change`; `DatabaseNavigationWorkflowTests.Unsaved_database_navigation_supports_cancel_discard_and_save`; `ContentDbUpdaterTests`; `SqliteTableEditorTests` | Fixture editing, navigation decisions, backups, WAL consistency, rollback, and optimistic conflict checks have automated coverage. |
+| Application shutdown and cancellation | Main form teardown and cancellation hardening are part of the reviewed source history; provider and batch cancellation tests cover active operations | Active provider cancellation and teardown paths are covered. A complete UI matrix for every unsaved asset edit across navigation and application close is not established by the current named UI tests. |
+
+## Findings and tracked follow-up
+
+1. **Uncompressed texture channel order (#234):** This is explicitly a physical Xbox 360 verification task and is not safe to mark fixed from a round-trip unit test alone. The issue states that another agent owns the investigation. No duplicate implementation change is made here.
+2. **Exact standalone executable smoke test (#214):** The CI publish and staging checks pass, but they do not replace the owner's Windows 10/11 desktop launch and disposable-data smoke test.
+3. **Final end-to-end audit (#224):** This document records the automated coverage snapshot against the named `main` commit. The uncovered GameData and unsaved-asset interaction cases above remain gaps rather than being marked verified.
+4. **Release documentation and metadata (#228):** The project file currently reports `0.9.5`. This audit does not change the version, changelog, release tag, or published release. Final 1.0.0 metadata must be reconciled against an owner-approved release candidate.
+5. **Rust rewrite:** Rust feature parity remains a separate paused workstream and is not part of this C# production audit.
+
+## Open pull requests reviewed separately
+
+These changes are not included in the reviewed `main` commit and are not counted as baseline evidence:
+
+- [#239 Fix compressed moon icon in theme toggle](https://github.com/mamamiagit/Aurorix/pull/239): Build and CodeQL passed on its latest head.
+- [#240 Add official MobCat database fallback](https://github.com/mamamiagit/Aurorix/pull/240): Build and CodeQL passed.
+- [#241 Update softprops/action-gh-release](https://github.com/mamamiagit/Aurorix/pull/241): Build and CodeQL passed.
+- [#242 Update xunit.runner.visualstudio](https://github.com/mamamiagit/Aurorix/pull/242): Build and CodeQL passed.
+
+No pull request is merged by this audit. No release version, tag, or publication is changed.
+
+## Overall result
+
+**Automated baseline: PASS.** No build, unit-test, UI-test, packaging, dependency-audit, live-provider, or CodeQL failure was found on the reviewed `main` commit.
+
+**Full release sign-off: NOT CLAIMED.** The specific manual Windows executable check, hardware-only texture verification, final documentation/metadata review, and owner approval remain separate gates. The audit distinguishes these from automated software failures and does not request physical console testing as part of this work.
