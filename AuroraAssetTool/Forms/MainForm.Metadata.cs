@@ -64,6 +64,12 @@ public sealed partial class MainForm
             }
         }
 
+        if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            _x360DbStatusLabel.Text = "Metadata lookup discarded because the selected Title ID changed.";
+            return;
+        }
+
         if (originalInfo is null && x360Info is null)
         {
             _x360DbStatusLabel.Text = originalError is null
