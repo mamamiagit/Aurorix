@@ -231,7 +231,7 @@ public sealed class XboxUnityClient : IDisposable
             {
                 // Probe one image, not only the metadata endpoint. CoverInfo.php can work
                 // while assets.xboxunity.net is unavailable.
-                await ProbeCoverImageAsync(xboxUnityCovers[0], "small", cancellationToken);
+                await ProbeCoverImageAsync(xboxUnityCovers[0], "large", cancellationToken);
                 return (xboxUnityCovers, false);
             }
         }
