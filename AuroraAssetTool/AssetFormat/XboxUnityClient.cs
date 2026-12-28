@@ -191,7 +191,7 @@ public sealed class XboxUnityClient : IDisposable
                 }
                 return (archiveCovers, true);
             }
-            catch (Exception ex) when (IsFallbackEligible(ex))
+            catch (Exception ex) when (IsFallbackEligible(ex) && !cancellationToken.IsCancellationRequested)
             {
                 archiveImageFailure = ex;
             }
