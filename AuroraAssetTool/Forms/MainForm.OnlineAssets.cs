@@ -332,9 +332,12 @@ public sealed partial class MainForm
                 ? $"XboxUnity images are unavailable. Showing {covers.Count} archived cover(s) from the Internet Archive."
                 : $"Found {covers.Count} cover(s). Browse with Prev/Next or the list on the right.";
 
-            Task<int> thumbnailTask = BuildSidebarThumbnailsAsync(cancellation.Token);
+            // Load and display the selected large preview first. If its direct image URL
+            // is also used by the first sidebar thumbnail, the bounded memory cache can satisfy
+            // that thumbnail without a second network request.
             bool previewLoaded = await ShowSlide(0, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
+            Task<int> thumbnailTask = BuildSidebarThumbnailsAsync(cancellation.Token);
 
             if (previewLoaded)
             {
@@ -431,8 +434,11 @@ public sealed partial class MainForm
                 Cursor = Cursors.Hand,
                 BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke,
             };
-            thumb.FlatAppearance.BorderSize = 1;
-            thumb.FlatAppearance.BorderColor = _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
+            bool selected = index == _currentCoverIndex;
+            thumb.FlatAppearance.BorderSize = selected ? 2 : 1;
+            thumb.FlatAppearance.BorderColor = selected
+                ? SystemColors.Highlight
+                : _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
             var tip = new ToolTip();
             thumb.Disposed += (_, _) => tip.Dispose();
             tip.SetToolTip(thumb, cover.IsArchive ? "Internet Archive backup cover" :
