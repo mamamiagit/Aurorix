@@ -35,6 +35,8 @@ public sealed partial class MainForm
     private int _allArtworkDownloadRunning;
     private CancellationTokenSource? _artworkDownloadCts;
     private CancellationTokenSource? _coverSearchCts;
+    private CancellationTokenSource? _sidebarThumbnailCts;
+    private readonly HashSet<Button> _sidebarThumbnailLoadsStarted = new();
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _artworkAssetFileLocks =
         new(StringComparer.OrdinalIgnoreCase);
     private Label _igdbStatusLabel => _onlineStatusLabel;
@@ -142,6 +144,15 @@ public sealed partial class MainForm
         _coverSidebar.Padding = new Padding(4);
         _coverSidebar.BackColor = Color.Gainsboro;
         slideArea.Controls.Add(_coverSidebar);
+        _coverSidebar.Scroll += async (_, _) =>
+        {
+            CancellationTokenSource? thumbnailCancellation = _sidebarThumbnailCts;
+            if (thumbnailCancellation is null || thumbnailCancellation.IsCancellationRequested ||
+                IsDisposed || Disposing)
+                return;
+
+            await LoadVisibleSidebarThumbnailsAsync(thumbnailCancellation.Token);
+        };
         layout.Controls.Add(slideArea, 0, 1);
 
         var navRow = new TableLayoutPanel
@@ -282,6 +293,7 @@ public sealed partial class MainForm
         _slidePreview.Image = null;
         previousSlideImage?.Dispose();
         ClearSidebarThumbnails();
+        _sidebarThumbnailCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
         _slideCounterLabel.Text = "No covers loaded";
         _slideCaptionLabel.Text = "";
         _slidePrevButton.Enabled = false;
@@ -403,7 +415,6 @@ public sealed partial class MainForm
     /// than waiting on every download.</summary>
     private async Task<int> BuildSidebarThumbnailsAsync(CancellationToken cancellationToken)
     {
-        var thumbnailTasks = new List<Task<bool>>(_searchResults.Count);
         for (int i = 0; i < _searchResults.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -439,16 +450,50 @@ public sealed partial class MainForm
 
             _coverSidebar.Controls.Add(thumb);
             _sidebarThumbnails.Add(thumb);
-            thumbnailTasks.Add(LoadSidebarThumbnailAsync(thumb, cover, cancellationToken));
         }
 
-        bool[] results = await Task.WhenAll(thumbnailTasks);
+        _coverSidebar.PerformLayout();
+        return await LoadVisibleSidebarThumbnailsAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Loads only thumbnails intersecting the sidebar viewport. Additional images are fetched
+    /// when scrolling exposes their buttons, avoiding downloads for unseen results.
+    /// </summary>
+    private async Task<int> LoadVisibleSidebarThumbnailsAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Rectangle viewport = _coverSidebar.ClientRectangle;
+        if (viewport.Width <= 0 || viewport.Height <= 0)
+            return 0;
+
+        var visibleTasks = new List<Task<bool>>();
+        for (int i = 0; i < _sidebarThumbnails.Count; i++)
+        {
+            Button thumbnail = _sidebarThumbnails[i];
+            if (thumbnail.IsDisposed || !thumbnail.Bounds.IntersectsWith(viewport) ||
+                !_sidebarThumbnailLoadsStarted.Add(thumbnail))
+                continue;
+
+            visibleTasks.Add(LoadSidebarThumbnailAsync(
+                thumbnail, _searchResults[i], cancellationToken));
+        }
+
+        if (visibleTasks.Count == 0)
+            return 0;
+
+        bool[] results = await Task.WhenAll(visibleTasks);
         return results.Count(success => !success);
     }
 
     /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
     private void ClearSidebarThumbnails()
     {
+        _sidebarThumbnailCts?.Cancel();
+        _sidebarThumbnailCts?.Dispose();
+        _sidebarThumbnailCts = null;
+        _sidebarThumbnailLoadsStarted.Clear();
+
         foreach (Button thumbnail in _sidebarThumbnails)
         {
             Image? image = thumbnail.BackgroundImage;
