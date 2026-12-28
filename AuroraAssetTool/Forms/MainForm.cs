@@ -587,32 +587,12 @@ public sealed partial class MainForm : Form
         }
         else
         {
-            // Use Microsoft's Fluent UI WeatherMoon24Regular silhouette at its native
-            // 24-unit proportions, scaled uniformly into the existing 20px toolbar canvas.
-            // Alternate fill preserves the transparent inner crescent cutout.
+            // Build the crescent from two overlapping circles. Keeping the circles round
+            // avoids the distorted path geometry that made the previous moon look flattened.
             using var moonPath = new System.Drawing.Drawing2D.GraphicsPath(
                 System.Drawing.Drawing2D.FillMode.Alternate);
-            moonPath.AddBezier(20.0258f, 17.0014f, 17.2639f, 21.7851f, 11.1471f, 23.4241f, 6.3634f, 20.6622f);
-            moonPath.AddBezier(6.3634f, 20.6622f, 5.06068f, 19.9101f, 3.964f, 18.8924f, 3.12872f, 17.6797f);
-            moonPath.AddBezier(3.12872f, 17.6797f, 2.84945f, 17.2741f, 3.0301f, 16.7141f, 3.49369f, 16.5482f);
-            moonPath.AddBezier(3.49369f, 16.5482f, 7.26112f, 15.1997f, 9.27892f, 13.6372f, 10.4498f, 11.4021f);
-            moonPath.AddBezier(10.4498f, 11.4021f, 11.6825f, 9.04908f, 12.001f, 6.47162f, 11.1387f, 2.93862f);
-            moonPath.AddBezier(11.1387f, 2.93862f, 11.0195f, 2.45008f, 11.4053f, 1.98492f, 11.9075f, 2.01186f);
-            moonPath.AddBezier(11.9075f, 2.01186f, 13.4645f, 2.09539f, 14.9856f, 2.54263f, 16.3649f, 3.33903f);
-            moonPath.AddBezier(16.3649f, 3.33903f, 21.1486f, 6.10088f, 22.7876f, 12.2177f, 20.0258f, 17.0014f);
-            moonPath.CloseFigure();
-
-            moonPath.AddBezier(11.7785f, 12.0981f, 10.5272f, 14.4867f, 8.46706f, 16.1972f, 4.96104f, 17.597f);
-            moonPath.AddBezier(4.96104f, 17.597f, 5.5693f, 18.2929f, 6.2923f, 18.8891f, 7.1134f, 19.3632f);
-            moonPath.AddBezier(7.1134f, 19.3632f, 11.1796f, 21.7108f, 16.3791f, 20.3176f, 18.7267f, 16.2514f);
-            moonPath.AddBezier(18.7267f, 16.2514f, 21.0744f, 12.1852f, 19.6812f, 6.98571f, 15.6149f, 4.63807f);
-            moonPath.AddBezier(15.6149f, 4.63807f, 14.7379f, 4.13157f, 13.7956f, 3.79157f, 12.8228f, 3.62253f);
-            moonPath.AddBezier(12.8228f, 3.62253f, 13.4699f, 7.00652f, 13.2249f, 9.66622f, 11.7785f, 12.0981f);
-            moonPath.CloseFigure();
-
-            using var transform = new System.Drawing.Drawing2D.Matrix();
-            transform.Scale(size / 24f, size / 24f);
-            moonPath.Transform(transform);
+            moonPath.AddEllipse(1.5f, 1.5f, 17f, 17f);
+            moonPath.AddEllipse(7.5f, -2.5f, 17f, 17f);
             graphics.FillPath(iconBrush, moonPath);
         }
 
