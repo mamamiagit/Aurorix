@@ -2,21 +2,30 @@
 
 ## Current C# priority review (2026-12-28)
 
-The current review snapshot is `ui/csharp-priority-finalization-v2`, based on `ui/artwork-pipeline-review` at `f21ed4e7f88621653d2ab812b9e581eb13ee4f74`. It remains separate from PR #229 and is not merged into `main`.
+The validation snapshot is `ui/csharp-priority-finalization-v2` at `3f7950de31cf1d569c68abbef71ae919e264862f`. It is a fast-forward descendant of PR #229's release-hardening branch. The successful CI run tested this exact code commit.
 
-- The C# data-safety, provider retry/concurrency, cache isolation, title-list refresh, thumbnail retry, metadata, database, and UI workflow improvements are included from the review branch.
-- Multi-game screenshot-batch cancellation now includes the IGDB image-download stage in addition to primary lookup, primary image download, and IGDB lookup.
-- FluentIcons package and upstream Microsoft icon licenses are now listed and bundled. The WinForms package remains a prerelease dependency.
-- Routine UI video recordings are not required or generated. Existing historical recording evidence remains historical only.
-- Build, UI automation, live integration, dependency audit, and CodeQL validation for this snapshot are pending.
+- Unit tests: **286 passed, 0 failed, 0 skipped**.
+- Windows UI automation: **34 passed, 0 failed, 0 skipped**. The four multi-game screenshot-batch cancellation stages all passed: `primary-lookup`, `primary-image`, `igdb-search`, and `igdb-image`. The mixed-result Download All Artwork workflow also passed.
+- NuGet vulnerability audit: **0 moderate/low and 0 high/critical advisory entries** across the application, unit-test, UI-test, and integration-test projects.
+- CodeQL: completed successfully. The exported SARIF contains **0 findings**, and the repository alert export reports 0 open alerts.
+- Single-file Windows x64 publish and staging passed. `Aurorix-win-x64.exe` is 62,010,777 bytes. SHA-256: `2e7db27ffc19da7605cd70609eba29afa549fd7e5a8d03965c5ab2bf23436d25`. The checksum was independently recomputed and matched the staged `.sha256` file.
+- Live integration passed: XboxUnity live cover retrieval, Internet Archive fallback, Original Xbox metadata integration, and the multi-provider Xbox 360/Original Xbox artwork smoke tests.
+  - XboxUnity cover smoke: 2.55 seconds, 7 requests, 7 responses, no transport or HTTP failures, 1 cache hit.
+  - Internet Archive fallback: 8.42 seconds, 11 request attempts, 6 responses, 1 retry. The smoke intentionally disables XboxUnity via localhost port 1. The two XboxUnity connection failures and three redundant Archive probes cancelled after a result was found were expected. Fallback completed successfully.
+  - Multi-provider smoke: 7.88 seconds, 80 requests, 80 responses, no transport failures or retries. Nine 404s were expected missing MobCat screenshot files; the overall smoke passed.
+- FluentIcons.WinForms 2.1.348-preview and FluentIcons.Common 2.1.348 remain pinned dependencies. Both the wrapper and upstream Microsoft Fluent UI System Icons have MIT license files bundled in the executable package. The WinForms package remains prerelease, with no stable WinForms version listed on NuGet at audit time.
+- Routine UI video recordings are not generated or required. The UI artifact contains the TRX results and selected screenshots only. The historical one-time recording remains historical evidence.
+- CI evidence: [Build and live integration](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299), [CodeQL](https://github.com/mamamiagit/Aurorix/actions/runs/52221904355), [Windows UI results and screenshots](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18020936193), [NuGet audit](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18021430583), [network diagnostics](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18021705053), [Windows x64 executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18020342598), and [CodeQL SARIF audit](https://github.com/mamamiagit/Aurorix/actions/runs/52221904355/artifacts/18019254563).
+- The current branch remains unmerged. No version bump, tag, GitHub release, or merge to `main` was performed. Windows 10/11 owner-desktop verification and final visual review still require your PC.
 
-**Audit target:** C# WinForms 1.0.0 candidate on `release/1.0.0-hardening`  
-**Audited source commit:** `41b1749e4e289d1c56e9a0da0e64f490092f1ab8`  
+**Audit target:** C# WinForms 1.0.0 candidate, validated on `ui/csharp-priority-finalization-v2`  
+**Validated code commit:** `3f7950de31cf1d569c68abbef71ae919e264862f`  
+**Release-hardening base:** `release/1.0.0-hardening` at `d86b72d8f61386d6832be206555dddaf4596081e` before this fast-forward  
 **Base `main` commit at review:** `1a2429d484ac0b188439f56a153e9618005e7b45`  
-**Branch relationship:** PR #229 is stacked on PR #222 (`ui/215-winforms-refinement`) and remains unmerged. This report audits the release candidate, not the current `main` branch. Repeat the final audit against the merged `main` commit.  
-**Build and integration CI:** [Run 52155380144](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144)  
-**CodeQL CI:** [Run 52155380142](https://github.com/mamamiagit/Aurorix/actions/runs/52155380142)  
-**Status:** Windows build, 246 unit tests, 27 UI tests, NuGet audit, CodeQL analysis and alert export, live provider smoke tests, and single-file publish passed. Windows 10/11 owner verification and final PR review remain open.
+**Branch relationship:** The validation branch is a fast-forward descendant of PR #229's release-hardening branch and includes the C# priority fixes. PR #229 remains draft and unmerged. No changes are merged into `main`.  
+**Build and live-integration CI:** [Run 52221904299](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299)  
+**CodeQL CI:** [Run 52221904355](https://github.com/mamamiagit/Aurorix/actions/runs/52221904355)  
+**Status:** 286 unit tests, 34 Windows UI tests, NuGet audit, CodeQL, single-file publish, and all live-provider integration smoke tests passed. Windows 10/11 owner-desktop verification and final visual review remain open.
 
 ## Additional review-branch verification (2026-12-28)
 
@@ -29,11 +38,11 @@ The separate `ui/artwork-pipeline-review` branch adds regression coverage withou
 - End-to-end UI coverage includes `DownloadAllArtwork_keeps_successful_slots_and_reports_the_failed_slot`, four multi-game cancellation stages (`primary-lookup`, `primary-image`, `igdb-search`, and `igdb-image`), and screenshot-provider orchestration for primary failure, IGDB fallback, malformed IGDB data, duplicate merging, mixed failures, and cancellation during primary/IGDB lookup and image download.
 - The prior one-time UI recording is historical evidence only. Video or UI-session recordings are not required for routine future builds or reviews.
 
-The latest review-branch CI result is recorded in the branch's Actions history. Repeat the full build, unit/UI tests, dependency audit, single-file publish, and CodeQL after the final review-branch edits. This addendum does not replace the owner Windows 10/11 compatibility check or final audit against merged `main`.
+The current review-branch CI and artifact evidence are recorded in the 2026-12-28 priority-review section above. The data-safety and network changes passed the full automated suite and live integration checks. This does not replace the owner Windows 10/11 compatibility check or final audit against merged `main`.
 
 
 
-## Latest candidate refresh (2026-12-27)
+## Historical candidate refresh (2026-12-27)
 
 The latest release-hardening candidate is commit `41b1749e4e289d1c56e9a0da0e64f490092f1ab8`. It includes expanded deterministic UI workflow coverage, screenshot provider orchestration and cancellation tests, database and asset failure-injection tests, and the release documentation refresh.
 
