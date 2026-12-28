@@ -144,9 +144,19 @@ public sealed partial class MainForm
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
             SetPreviewImage(preview, _loadedIconBannerFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
+            AssetFileRepairResult saveResult = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
-            _iconBannerStatusLabel.Text = ArtworkSaveStatus.Format(slotName, savedCount);
+            int savedCount = saveResult.SavedCount;
+            _iconBannerStatusLabel.Text = saveResult.Cancelled
+                ? "Repair cancelled. No files were changed."
+                : ArtworkSaveStatus.Format(slotName, savedCount) + GetRepairStatusSuffix(saveResult);
+            if (saveResult.Cancelled)
+            {
+                LoadIconBannerAsset();
+                SelectIconOrBanner(type);
+                _iconBannerStatusLabel.Text = "Repair cancelled. No files were changed.";
+                return;
+            }
             if (savedCount == 0)
             {
                 // No destination was written. Restore the on-disk previews instead of
