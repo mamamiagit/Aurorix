@@ -55,6 +55,24 @@ public sealed class OnlineAssetsWorkflowTests
     }
 
     [Fact]
+    public void XboxUnity_sidebar_thumbnail_retries_after_a_transient_failure()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunOnlineAssetsWorkflow(8, failThumbnailOnce: true); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Thumbnail retry UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void X360Db_download_saves_background_icon_and_banner_to_every_matching_folder()
     {
         Exception? failure = null;
@@ -307,7 +325,7 @@ public sealed class OnlineAssetsWorkflowTests
         Assert.Equal(expectedColor.A, pixel.A);
     }
 
-    private static void RunOnlineAssetsWorkflow(int coverCount = 3)
+    private static void RunOnlineAssetsWorkflow(int coverCount = 3, bool failThumbnailOnce = false)
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
@@ -326,7 +344,7 @@ public sealed class OnlineAssetsWorkflowTests
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
 
-        using var fixtureServer = new XboxUnityFixtureServer { CoverCount = coverCount };
+        using var fixtureServer = new XboxUnityFixtureServer\n        {\n            CoverCount = coverCount,\n            FailThumbnailOnceForCoverId = failThumbnailOnce ? (100 + coverCount).ToString() : null\n        };
         fixtureServer.Start();
 
         var startInfo = new ProcessStartInfo(executable)
@@ -489,6 +507,35 @@ public sealed class OnlineAssetsWorkflowTests
                         request.Contains($"cid={100 + coverCount}", StringComparison.Ordinal)),
                     TimeSpan.FromSeconds(10)),
                     "Navigating to the last result did not trigger its lazy thumbnail download.");
+
+                if (failThumbnailOnce)
+                {
+                    string targetCoverId = (100 + coverCount).ToString();
+                    Assert.True(WaitUntil(
+                        () => fixtureServer.ThumbnailFailureCount == 1,
+                        TimeSpan.FromSeconds(10)),
+                        "The fixture did not inject the planned one-time thumbnail failure.");
+
+                    // Move away and back. The failed request must no longer be marked as
+                    // permanently started, so the newly visible thumbnail is requested again.
+                    previousButton!.Click();
+                    Assert.True(WaitUntil(
+                        () => SafeName(counter!) == $"{coverCount - 1} of {coverCount}",
+                        TimeSpan.FromSeconds(10)),
+                        "The slideshow did not move away from the failed thumbnail.");
+                    nextButton!.Click();
+                    Assert.True(WaitUntil(
+                        () => SafeName(counter!) == $"{coverCount} of {coverCount}",
+                        TimeSpan.FromSeconds(10)),
+                        "The slideshow did not return to the failed thumbnail.");
+                    Assert.True(WaitUntil(
+                        () => fixtureServer.Requests.Count(request =>
+                            request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                            request.Contains("size=small", StringComparison.Ordinal) &&
+                            request.Contains($"cid={targetCoverId}", StringComparison.Ordinal)) >= 2,
+                        TimeSpan.FromSeconds(10)),
+                        "The failed thumbnail was not requested again after it became visible.");
+                }
                 return;
             }
 
@@ -793,6 +840,10 @@ public sealed class OnlineAssetsWorkflowTests
         public string[] Requests => _requests.ToArray();
         public string[] ServerErrors => _serverErrors.ToArray();
         public bool FailBackground { get; set; }
+        public string? FailThumbnailOnceForCoverId { get; set; }
+        private int _thumbnailFailureCount;
+        private int _thumbnailFailureSent;
+        public int ThumbnailFailureCount => Volatile.Read(ref _thumbnailFailureCount);
         public int CoverCount { get; set; } = 3;
 
         public void ClearRequests()
@@ -917,6 +968,15 @@ public sealed class OnlineAssetsWorkflowTests
                                 statusCode = 404;
                                 statusText = "Not Found";
                                 body = [];
+                            }
+                            else if (GetQueryValue(requestUri, "size") == "small" &&
+                                string.Equals(coverId, FailThumbnailOnceForCoverId, StringComparison.Ordinal) &&
+                                Interlocked.CompareExchange(ref _thumbnailFailureSent, 1, 0) == 0)
+                            {
+                                Interlocked.Increment(ref _thumbnailFailureCount);
+                                statusCode = 503;
+                                statusText = "Service Unavailable";
+                                body = Encoding.UTF8.GetBytes("temporary fixture failure");
                             }
                             else
                             {
