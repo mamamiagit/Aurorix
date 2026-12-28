@@ -456,9 +456,12 @@ public sealed class OriginalXboxArtworkClient : IDisposable
 
         try
         {
-            using var decoded = ImageIO.LoadBitmap(bytes);
-            if (decoded.Width <= 0 || decoded.Height <= 0)
-                throw new InvalidDataException("The LaunchBox image has empty dimensions.");
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException("The LaunchBox image has empty dimensions.");
+            }, cancellationToken);
         }
         catch (ArgumentException ex)
         {
@@ -554,9 +557,12 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             "Original Xbox artwork image");
         try
         {
-            using var decoded = ImageIO.LoadBitmap(bytes);
-            if (decoded.Width <= 0 || decoded.Height <= 0)
-                throw new InvalidDataException($"{providerName} returned an image with empty dimensions.");
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException($"{providerName} returned an image with empty dimensions.");
+            }, cancellationToken);
         }
         catch (ArgumentException ex)
         {
