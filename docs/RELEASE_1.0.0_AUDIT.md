@@ -1,15 +1,26 @@
 # Aurorix 1.0.0 Release Audit
 
-**Audit target:** C# WinForms 1.0.0 candidate on `release/1.0.0-hardening`  
-**Audited source commit:** `41b1749e4e289d1c56e9a0da0e64f490092f1ab8`  
+**Audit target:** C# WinForms 1.0.0 candidate on `release/1.0.0-hardening`, with additional validation on `ui/csharp-priority-finalization`  
+**Audited source commit:** `5dbaae454cf40460b91a89230c3c5ec30e7738e9` (validation branch snapshot; not yet incorporated into PR #229)  
 **Base `main` commit at review:** `1a2429d484ac0b188439f56a153e9618005e7b45`  
-**Branch relationship:** PR #229 is stacked on PR #222 (`ui/215-winforms-refinement`) and remains unmerged. This report audits the release candidate, not the current `main` branch. Repeat the final audit against the merged `main` commit.  
-**Build and integration CI:** [Run 52155380144](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144)  
-**CodeQL CI:** [Run 52155380142](https://github.com/mamamiagit/Aurorix/actions/runs/52155380142)  
-**Status:** Windows build, 246 unit tests, 27 UI tests, NuGet audit, CodeQL analysis and alert export, live provider smoke tests, and single-file publish passed. Windows 10/11 owner verification and final PR review remain open.
+**Branch relationship:** PR #229 remains stacked on PR #222 (`ui/215-winforms-refinement`). The validation branch contains additional C# network, cache, and UI regression work. It is not merged into `main` or the release PR yet.  
+**Build and integration CI:** pending for the current validation snapshot  
+**CodeQL CI:** pending for the current validation snapshot  
+**Status:** The previous candidate has successful build, unit-test, dependency-audit, and CodeQL evidence. Final UI, integration, and validation-branch CI remain pending. Windows 10/11 owner verification and final PR review remain open.
 
 
-## Latest candidate refresh (2026-12-27)
+## Latest validation refresh (2026-12-28)
+
+The current validation snapshot is `ui/csharp-priority-finalization` at `5dbaae454cf40460b91a89230c3c5ec30e7738e9`. It is based on the release-hardening candidate plus the network and UI validation work on `ui/thumbnail-retry-validation`.
+
+- Added multi-game screenshot-batch cancellation coverage for the IGDB image-download stage. The test now exercises cancellation during primary lookup, primary image download, IGDB lookup, and IGDB image download.
+- Corrected third-party notices for `FluentIcons.WinForms` 2.1.348-preview and transitive `FluentIcons.Common` 2.1.348. The wrapper and upstream Microsoft Fluent UI System Icons are MIT-licensed, and both full license texts are bundled.
+- The WinForms package remains prerelease. The NuGet version index checked for this audit listed only prerelease WinForms versions. The package is pinned and included in the dependency audit.
+- Removed routine UI video-recording deliverables. The build workflow retains test results and selected screenshots, but does not generate or require UI-session recordings.
+- CI for this exact validation snapshot is pending. Do not treat the previous commit's results as validation of this snapshot.
+- PR #229 remains on `release/1.0.0-hardening` until the validation changes are reviewed and incorporated. No merge to `main`, version bump, tag, or release is authorized.
+
+## Historical candidate refresh (2026-12-27)
 
 The latest release-hardening candidate is commit `41b1749e4e289d1c56e9a0da0e64f490092f1ab8`. It includes expanded deterministic UI workflow coverage, screenshot provider orchestration and cancellation tests, database and asset failure-injection tests, and the release documentation refresh.
 
