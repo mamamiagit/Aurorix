@@ -99,10 +99,11 @@ public sealed class GameTitleDatabase : IDisposable
 
         lock (_indexGate)
         {
-            if (_originalXboxTitles.ContainsKey(normalized))
-                return true;
+            // Match LookupTitleName: Xbox 360 wins when an ID exists in both lists.
             if (_xbox360Titles.ContainsKey(normalized))
                 return false;
+            if (_originalXboxTitles.ContainsKey(normalized))
+                return true;
             return null;
         }
     }
