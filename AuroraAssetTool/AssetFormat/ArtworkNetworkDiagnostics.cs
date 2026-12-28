@@ -55,6 +55,19 @@ internal sealed class ArtworkNetworkOperation
     internal void Record(string name, object? details = null) =>
         _events.Enqueue(new DiagnosticEvent(DateTimeOffset.UtcNow, _elapsed.Elapsed.TotalMilliseconds, name, details));
 
+    internal void RecordQueueWait(string provider, Uri? uri, double elapsedMs)
+    {
+        ProviderMetrics metrics = GetProviderMetrics(provider);
+        Interlocked.Increment(ref metrics.QueuedRequests);
+        Interlocked.Add(ref metrics.QueueTimeMicroseconds, (long)Math.Max(0, elapsedMs * 1000));
+        Record("ProviderRequestQueued", new
+        {
+            provider,
+            endpoint = SanitizeEndpoint(uri),
+            queueWaitMilliseconds = elapsedMs
+        });
+    }
+
     internal void RequestStarted(string provider, Uri? uri, int attempt)
     {
         ProviderMetrics metrics = GetProviderMetrics(provider);
@@ -276,6 +289,8 @@ internal sealed class ArtworkNetworkOperation
         internal int BodyDownloadFailures;
         internal int CacheHits;
         internal int CacheMisses;
+        internal int QueuedRequests;
+        internal long QueueTimeMicroseconds;
         internal long ResponseTimeMicroseconds;
         internal long BodyTimeMicroseconds;
         internal long DeclaredResponseBytes;
@@ -301,6 +316,11 @@ internal sealed class ArtworkNetworkOperation
                 bodyDownloadFailures = Volatile.Read(ref BodyDownloadFailures),
                 cacheHits = Volatile.Read(ref CacheHits),
                 cacheMisses = Volatile.Read(ref CacheMisses),
+                queuedRequests = Volatile.Read(ref QueuedRequests),
+                averageQueueWaitMilliseconds = Volatile.Read(ref QueuedRequests) == 0
+                    ? 0
+                    : Volatile.Read(ref QueueTimeMicroseconds) / 1000.0 / Volatile.Read(ref QueuedRequests),
+                totalQueueWaitMilliseconds = Volatile.Read(ref QueueTimeMicroseconds) / 1000.0,
                 averageResponseMilliseconds = responses == 0
                     ? 0
                     : responseMicroseconds / 1000.0 / responses,
