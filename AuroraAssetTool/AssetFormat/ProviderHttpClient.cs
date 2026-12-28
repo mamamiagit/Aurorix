@@ -193,13 +193,6 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
         }
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-            _requestGate.Dispose();
-        base.Dispose(disposing);
-    }
-
     private TimeSpan? GetRetryDelay(HttpResponseMessage response, int attempt)
     {
         if (response.Headers.RetryAfter is { } retryAfter)
