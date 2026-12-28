@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
 using AuroraAssetTool;
 using AuroraAssetTool.Forms;
@@ -92,23 +93,28 @@ public sealed class MainFormStabilityWorkflowTests
             Name = "Aurorix repeated navigation and resize stability test",
         };
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromMinutes(2)),
-            "Repeated resizing and tab navigation did not finish within two minutes.");
-
-        Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY", previousSettingsDirectory);
-        AppSettings.IsUiTestMode = previousUiTestMode;
         try
         {
-            if (Directory.Exists(settingsDirectory))
-                Directory.Delete(settingsDirectory, recursive: true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            Assert.True(thread.Join(TimeSpan.FromMinutes(2)),
+                "Repeated resizing and tab navigation did not finish within two minutes.");
 
-        if (failure is not null)
-            ExceptionDispatchInfo.Capture(failure).Throw();
+            if (failure is not null)
+                ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY", previousSettingsDirectory);
+            AppSettings.IsUiTestMode = previousUiTestMode;
+            try
+            {
+                if (Directory.Exists(settingsDirectory))
+                    Directory.Delete(settingsDirectory, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static T GetPrivateField<T>(object instance, string name) where T : class =>
