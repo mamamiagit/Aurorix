@@ -121,6 +121,10 @@ public sealed class MainWindowSmokeTests
                 Assert.True(toolbarButton is not null, $"Missing accessible toolbar action: {toolbarAction}");
             }
 
+            var themeToggleButton = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
+                ?? window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"));
+            Assert.NotNull(themeToggleButton);
+
             reportStep("checking the main navigation tabs");
             var tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
                 .Select(tab => tab.Name)
