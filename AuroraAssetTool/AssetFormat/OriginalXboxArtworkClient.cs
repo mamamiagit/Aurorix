@@ -229,30 +229,82 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             if (_launchBoxImageCache.TryGetValue(cacheKey, out IReadOnlyDictionary<AssetType, Uri>? cached))
                 return cached;
 
-            var discovered = new Dictionary<AssetType, Uri>();
-            foreach (string title in titleAliases)
+            // Search independent exact-title aliases concurrently, but cap this provider at
+            // three active alias searches. Each alias keeps its own ordered detail-page
+            // traversal. Results are merged in the original alias order so the most specific
+            // title continues to win when multiple aliases return different artwork.
+            const int maxConcurrentAliasSearches = 3;
+            using var aliasThrottle = new SemaphoreSlim(maxConcurrentAliasSearches, maxConcurrentAliasSearches);
+            var aliasResults = new IReadOnlyDictionary<AssetType, Uri>[titleAliases.Count];
+            int successfulAliasRequests = 0;
+            Exception? firstAliasFailure = null;
+
+            Task[] aliasTasks = titleAliases.Select(async (title, index) =>
             {
-                string? searchHtml = await DownloadLaunchBoxPageAsync(BuildLaunchBoxSearchUri(title), cancellationToken);
-                if (searchHtml is null)
-                    continue;
-
-                IReadOnlyList<Uri> detailPages = FindExactOriginalXboxGamePages(searchHtml, title);
-                foreach (Uri detailPage in detailPages)
+                await aliasThrottle.WaitAsync(cancellationToken);
+                try
                 {
-                    string imagesPath = detailPage.AbsolutePath.Replace(
-                        "/games/details/", "/games/images/", StringComparison.OrdinalIgnoreCase);
-                    string? imagesHtml = await DownloadLaunchBoxPageAsync(
-                        new Uri(_launchBoxBaseUri, imagesPath), cancellationToken);
-                    if (imagesHtml is null)
-                        continue;
+                    var discoveredForAlias = new Dictionary<AssetType, Uri>();
+                    string? searchHtml = await DownloadLaunchBoxPageAsync(
+                        BuildLaunchBoxSearchUri(title), cancellationToken);
+                    Interlocked.Increment(ref successfulAliasRequests);
 
-                    foreach ((AssetType type, Uri imageUri) in FindLaunchBoxArtwork(imagesHtml, title))
-                        discovered.TryAdd(type, imageUri);
+                    if (searchHtml is not null)
+                    {
+                        IReadOnlyList<Uri> detailPages = FindExactOriginalXboxGamePages(searchHtml, title);
+                        foreach (Uri detailPage in detailPages)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            string imagesPath = detailPage.AbsolutePath.Replace(
+                                "/games/details/", "/games/images/", StringComparison.OrdinalIgnoreCase);
+                            string? imagesHtml = await DownloadLaunchBoxPageAsync(
+                                new Uri(_launchBoxBaseUri, imagesPath), cancellationToken);
+                            Interlocked.Increment(ref successfulAliasRequests);
+                            if (imagesHtml is null)
+                                continue;
 
-                    if (discovered.Count == 3)
-                        break;
+                            foreach ((AssetType type, Uri imageUri) in FindLaunchBoxArtwork(imagesHtml, title))
+                                discoveredForAlias.TryAdd(type, imageUri);
+
+                            if (discoveredForAlias.Count == 3)
+                                break;
+                        }
+                    }
+
+                    aliasResults[index] = discoveredForAlias;
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (
+                    ex is HttpRequestException or TimeoutException or TaskCanceledException or IOException or InvalidDataException)
+                {
+                    Interlocked.CompareExchange(ref firstAliasFailure, ex, null);
+                    ArtworkNetworkDiagnostics.Current?.Record("LaunchBoxAliasSearchFailed", new
+                    {
+                        titleAlias = title,
+                        failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+                    });
+                    aliasResults[index] = new Dictionary<AssetType, Uri>();
+                }
+                finally
+                {
+                    aliasThrottle.Release();
+                }
+            }).ToArray();
 
+            await Task.WhenAll(aliasTasks);
+            if (successfulAliasRequests == 0 && firstAliasFailure is not null)
+                throw new HttpRequestException(
+                    "LaunchBox artwork lookup failed for every exact Original Xbox title alias.",
+                    firstAliasFailure);
+
+            var discovered = new Dictionary<AssetType, Uri>();
+            foreach (IReadOnlyDictionary<AssetType, Uri> aliasResult in aliasResults)
+            {
+                foreach ((AssetType type, Uri imageUri) in aliasResult)
+                    discovered.TryAdd(type, imageUri);
                 if (discovered.Count == 3)
                     break;
             }
