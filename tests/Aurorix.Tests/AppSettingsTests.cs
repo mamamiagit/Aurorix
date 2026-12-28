@@ -7,6 +7,62 @@ namespace AuroraAssetTool.Tests;
 public sealed class AppSettingsTests
 {
     [Fact]
+    public void SaveAndLoad_PreservesPreferencesAndProtectedSecretInPathContainingSpaces()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "Aurorix Settings Upgrade Test", Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(root, "User Profile With Spaces", "settings.json");
+        const string secret = "settings-round-trip-secret";
+        try
+        {
+            var settings = new AppSettings
+            {
+                DarkMode = true,
+                AutoResizeCoverArt = false,
+                UseCompression = false,
+                IgdbClientId = "fixture-client-id",
+                IgdbClientSecret = secret,
+            };
+
+            settings.SaveToFile(path);
+
+            Assert.True(File.Exists(path));
+            string storedJson = File.ReadAllText(path);
+            Assert.DoesNotContain(secret, storedJson);
+            Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.tmp"));
+
+            AppSettings loaded = AppSettings.LoadFromFile(path);
+            Assert.True(loaded.DarkMode);
+            Assert.False(loaded.AutoResizeCoverArt);
+            Assert.False(loaded.UseCompression);
+            Assert.Equal("fixture-client-id", loaded.IgdbClientId);
+            Assert.Equal(secret, loaded.IgdbClientSecret);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadFromFile_MissingSettingsUsesFirstRunDefaults()
+    {
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            "Aurorix First Run Settings",
+            Guid.NewGuid().ToString("N"),
+            "settings.json");
+
+        AppSettings settings = AppSettings.LoadFromFile(path);
+
+        Assert.False(settings.DarkMode);
+        Assert.True(settings.AutoResizeCoverArt);
+        Assert.True(settings.UseCompression);
+        Assert.Equal("", settings.IgdbClientId);
+        Assert.Equal("", settings.IgdbClientSecret);
+    }
+
+    [Fact]
     public void ProtectedSecret_RoundTripsForCurrentUser()
     {
         const string secret = "test-igdb-client-secret";
