@@ -400,7 +400,8 @@ public sealed class XboxUnityClient : IDisposable
         Uri uri = new(_archiveBaseUri, $"{titleId}/");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_http.Timeout);
-        using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
+        using var response = await SendGetFollowingRedirectsAsync(
+            uri, timeout.Token, providerName: "Internet Archive");
 
         if (response.StatusCode == HttpStatusCode.NotFound)
             return [];
@@ -505,7 +506,7 @@ public sealed class XboxUnityClient : IDisposable
             !IsAllowedRedirect(imageUri, _archiveBaseUri))
             throw new ArgumentException("Archive cover URL must use the configured Internet Archive host.", nameof(cover));
 
-        return DownloadBytesAsync(imageUri, cancellationToken);
+        return DownloadBytesAsync(imageUri, cancellationToken, "Internet Archive");
     }
 
     /// <summary>Downloads the raw PNG icon (64x64) for the given Title ID.</summary>
@@ -552,7 +553,10 @@ public sealed class XboxUnityClient : IDisposable
         return null;
     }
 
-    private async Task<byte[]> DownloadBytesAsync(Uri uri, CancellationToken cancellationToken = default)
+    private async Task<byte[]> DownloadBytesAsync(
+        Uri uri,
+        CancellationToken cancellationToken = default,
+        string providerName = "XboxUnity")
     {
         string cacheKey = uri.AbsoluteUri;
         lock (_downloadCacheLock)
@@ -561,19 +565,20 @@ public sealed class XboxUnityClient : IDisposable
             {
                 _downloadCache[cacheKey] = cached with { LastAccessTicks = DateTime.UtcNow.Ticks };
                 ArtworkNetworkDiagnostics.Current?.CacheHit(
-                    "XboxUnity",
+                    providerName,
                     ArtworkNetworkDiagnostics.SanitizeEndpoint(uri));
                 return cached.Bytes;
             }
         }
 
         ArtworkNetworkDiagnostics.Current?.CacheMiss(
-            "XboxUnity",
+            providerName,
             ArtworkNetworkDiagnostics.SanitizeEndpoint(uri));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_http.Timeout);
-        using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
+        using var response = await SendGetFollowingRedirectsAsync(
+            uri, timeout.Token, providerName);
         response.EnsureSuccessStatusCode();
 
         string? mediaType = response.Content.Headers.ContentType?.MediaType;
@@ -587,7 +592,7 @@ public sealed class XboxUnityClient : IDisposable
         }
 
         byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
-            "XboxUnity",
+            providerName,
             response.RequestMessage?.RequestUri ?? uri,
             response.Content,
             HttpContentReader.MaxArtworkResponseBytes,
@@ -632,7 +637,10 @@ public sealed class XboxUnityClient : IDisposable
     /// Follows redirects explicitly, repairs XboxUnity's malformed one-slash scheme, and limits
     /// redirect targets to the originating provider (XboxUnity or Internet Archive).
     /// </summary>
-    private async Task<HttpResponseMessage> SendGetFollowingRedirectsAsync(Uri initialUri, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendGetFollowingRedirectsAsync(
+        Uri initialUri,
+        CancellationToken cancellationToken,
+        string? providerName = null)
     {
         if (!initialUri.IsAbsoluteUri || string.IsNullOrWhiteSpace(initialUri.Host))
             throw new UriFormatException($"Cover provider request URI is invalid: '{initialUri}'.");
@@ -641,6 +649,8 @@ public sealed class XboxUnityClient : IDisposable
         for (int redirectCount = 0; ; redirectCount++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            if (!string.IsNullOrWhiteSpace(providerName))
+                request.Options.Set(ProviderHttpClient.ProviderNameOption, providerName);
             var response = await _http.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
