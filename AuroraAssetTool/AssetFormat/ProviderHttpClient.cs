@@ -1,0 +1,166 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+
+namespace AuroraAssetTool.AssetFormat;
+
+internal static class ProviderHttpClient
+{
+    internal static HttpClient Create(
+        string providerName,
+        TimeSpan timeout,
+        HttpMessageHandler? innerHandler = null,
+        bool useProxy = true,
+        bool enableRetries = true)
+    {
+        HttpMessageHandler transport = innerHandler ?? new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = useProxy,
+            AutomaticDecompression = DecompressionMethods.GZip |
+                DecompressionMethods.Deflate |
+                DecompressionMethods.Brotli,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(8),
+            MaxConnectionsPerServer = 8,
+            ResponseDrainTimeout = TimeSpan.FromSeconds(2)
+        };
+
+        var diagnostics = new ProviderDiagnosticsHandler(
+            providerName,
+            enableRetries: enableRetries && innerHandler is null)
+        {
+            InnerHandler = transport
+        };
+        return new HttpClient(diagnostics, disposeHandler: true) { Timeout = timeout };
+    }
+}
+
+internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
+{
+    private readonly string _providerName;
+    private readonly bool _enableRetries;
+
+    internal ProviderDiagnosticsHandler(
+        string providerName,
+        bool enableRetries = true,
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<int, int>? jitterMilliseconds = null)
+    {
+        _providerName = providerName;
+        _enableRetries = enableRetries;
+        DelayAsync = delay ?? ((duration, token) => Task.Delay(duration, token));
+        JitterMilliseconds = jitterMilliseconds ?? (_ => Random.Shared.Next(50, 201));
+    }
+
+    internal Func<TimeSpan, CancellationToken, Task> DelayAsync { get; }
+    internal Func<int, int> JitterMilliseconds { get; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        bool retrySafe = request.Method == HttpMethod.Get || request.Method == HttpMethod.Head;
+        int maxAttempts = _enableRetries && retrySafe ? 2 : 1;
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            using var attemptRequest = CloneRequest(request);
+            DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
+            Stopwatch timer = Stopwatch.StartNew();
+            ArtworkNetworkOperation? operation = ArtworkNetworkDiagnostics.Current;
+            operation?.RequestStarted(_providerName, attemptRequest.RequestUri, attempt);
+
+            try
+            {
+                HttpResponseMessage response = await base.SendAsync(attemptRequest, cancellationToken);
+                timer.Stop();
+                operation?.ResponseReceived(
+                    _providerName,
+                    response.RequestMessage?.RequestUri ?? attemptRequest.RequestUri,
+                    attempt,
+                    startedAtUtc,
+                    timer.Elapsed.TotalMilliseconds,
+                    response.StatusCode,
+                    response.Content.Headers.ContentLength);
+
+                if (attempt < maxAttempts && IsTransientStatus(response.StatusCode))
+                {
+                    TimeSpan? retryDelay = GetRetryDelay(response, attempt);
+                    if (retryDelay is TimeSpan delay)
+                    {
+                        response.Dispose();
+                        await DelayAsync(delay, cancellationToken);
+                        continue;
+                    }
+                }
+                return response;
+            }
+            catch (Exception exception) when (
+                attempt < maxAttempts &&
+                !cancellationToken.IsCancellationRequested &&
+                (exception is HttpRequestException or IOException))
+            {
+                timer.Stop();
+                operation?.RequestFailed(
+                    _providerName, attemptRequest.RequestUri, attempt,
+                    startedAtUtc, timer.Elapsed.TotalMilliseconds, exception);
+                await DelayAsync(GetBackoff(attempt), cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                timer.Stop();
+                operation?.RequestFailed(
+                    _providerName, attemptRequest.RequestUri, attempt,
+                    startedAtUtc, timer.Elapsed.TotalMilliseconds, exception);
+                throw;
+            }
+        }
+        throw new InvalidOperationException("The provider HTTP retry loop ended without a response.");
+    }
+
+    private TimeSpan? GetRetryDelay(HttpResponseMessage response, int attempt)
+    {
+        if (response.Headers.RetryAfter is { } retryAfter)
+        {
+            TimeSpan? requested = retryAfter.Delta;
+            if (requested is null && retryAfter.Date is DateTimeOffset retryDate)
+                requested = retryDate - DateTimeOffset.UtcNow;
+            if (requested is TimeSpan delay)
+            {
+                if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+                return delay <= TimeSpan.FromSeconds(30) ? delay : null;
+            }
+        }
+        return GetBackoff(attempt);
+    }
+
+    private TimeSpan GetBackoff(int attempt)
+    {
+        double baseMilliseconds = Math.Min(2_000, 200 * Math.Pow(2, attempt - 1));
+        int jitter = Math.Clamp(JitterMilliseconds(attempt), 0, 1_000);
+        return TimeSpan.FromMilliseconds(baseMilliseconds + jitter);
+    }
+
+    private static bool IsTransientStatus(HttpStatusCode status) =>
+        status is HttpStatusCode.RequestTimeout or
+            HttpStatusCode.TooManyRequests or
+            HttpStatusCode.InternalServerError or
+            HttpStatusCode.BadGateway or
+            HttpStatusCode.ServiceUnavailable or
+            HttpStatusCode.GatewayTimeout;
+
+    private static HttpRequestMessage CloneRequest(HttpRequestMessage source)
+    {
+        var clone = new HttpRequestMessage(source.Method, source.RequestUri)
+        {
+            Version = source.Version,
+            VersionPolicy = source.VersionPolicy
+        };
+        foreach (var header in source.Headers)
+            clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        foreach (var option in source.Options)
+            clone.Options.Set(new HttpRequestOptionsKey<object?>(option.Key), option.Value);
+        return clone;
+    }
+}
