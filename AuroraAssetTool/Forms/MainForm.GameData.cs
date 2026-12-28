@@ -15,7 +15,7 @@ public sealed partial class MainForm
     private int _missingArtworkScanRunning;
     private int _gameScanRunning;
     private int _batchScreenshotDownloadRunning;
-    private CancellationTokenSource? _gameNameResolutionCts;
+    private CancellationTokenSource? _gameBackgroundLoadCts;
 
     private Control BuildSharedHeader()
     {
@@ -804,21 +804,38 @@ public sealed partial class MainForm
         public override string ToString() => DisplayName;
     }
 
-    private async Task LoadGameArtworkInBackgroundAsync(string gameData, List<GameEntry> entries, int generation)
+    private async Task LoadGameArtworkInBackgroundAsync(
+        string gameData,
+        List<GameEntry> entries,
+        int generation,
+        CancellationToken cancellationToken)
     {
         // Resolve the local GL asset paths in one background directory pass instead of
         // rescanning GameData once per title. This keeps large libraries predictable and offline.
         Dictionary<string, string> iconPaths;
         try
         {
-            iconPaths = await Task.Run(() => Directory.GetDirectories(gameData)
-                .Select(path => (Path: path, Name: Path.GetFileName(path)))
-                .Where(item => item.Name is { Length: > 9 } && item.Name[8] == '_' && IsHex8(item.Name[..8]))
-                .GroupBy(item => item.Name![..8], StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key,
-                    group => Path.Combine(group.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase).First().Path,
-                        $"GL{group.Key}.asset"),
-                    StringComparer.OrdinalIgnoreCase));
+            iconPaths = await Task.Run(() =>
+            {
+                var directories = new List<(string Path, string? Name)>();
+                foreach (string directory in Directory.EnumerateDirectories(gameData))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    directories.Add((directory, Path.GetFileName(directory)));
+                }
+
+                return directories
+                    .Where(item => item.Name is { Length: > 9 } && item.Name[8] == '_' && IsHex8(item.Name[..8]))
+                    .GroupBy(item => item.Name![..8], StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key,
+                        group => Path.Combine(group.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase).First().Path,
+                            $"GL{group.Key}.asset"),
+                        StringComparer.OrdinalIgnoreCase);
+            }, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
         }
         catch
         {
@@ -828,15 +845,25 @@ public sealed partial class MainForm
         using var throttle = new SemaphoreSlim(4);
         var loads = entries.Select(async entry =>
         {
-            await throttle.WaitAsync();
             try
             {
+                await throttle.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 Bitmap? image = iconPaths.TryGetValue(entry.TitleId, out string? iconPath)
-                    ? await Task.Run(() => LoadLocalGameIcon(iconPath))
+                    ? await Task.Run(() => LoadLocalGameIcon(iconPath), cancellationToken)
                     : null;
                 if (image is null) return;
 
-                if (IsDisposed || !IsHandleCreated || generation != _gameArtworkLoadGeneration)
+                if (cancellationToken.IsCancellationRequested || IsDisposed ||
+                    !IsHandleCreated || generation != _gameArtworkLoadGeneration)
                 {
                     image.Dispose();
                     return;
@@ -846,7 +873,8 @@ public sealed partial class MainForm
                 {
                     BeginInvoke((MethodInvoker)(() =>
                     {
-                        if (IsDisposed || generation != _gameArtworkLoadGeneration)
+                        if (cancellationToken.IsCancellationRequested || IsDisposed ||
+                            generation != _gameArtworkLoadGeneration)
                             image.Dispose();
                         else
                             _gameSelector.SetGameImage(entry.TitleId, image);
@@ -856,6 +884,10 @@ public sealed partial class MainForm
                 {
                     image.Dispose();
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A newer scan or form shutdown cancelled local icon loading.
             }
             catch
             {
@@ -1032,9 +1064,9 @@ public sealed partial class MainForm
 
             _scanGamesButton.Enabled = false;
             SetToolbarButtonEnabled("ToolbarScanGames", enabled: false);
-            _gameNameResolutionCts?.Cancel();
-            _gameNameResolutionCts?.Dispose();
-            _gameNameResolutionCts = null;
+            _gameBackgroundLoadCts?.Cancel();
+            _gameBackgroundLoadCts?.Dispose();
+            _gameBackgroundLoadCts = null;
             int artworkGeneration = ++_gameArtworkLoadGeneration;
             _suppressGameSelectionChanged = true;
             _gameSelector.BeginUpdate();
@@ -1121,12 +1153,11 @@ public sealed partial class MainForm
 
                 if (entries.Count > 0)
                 {
-                    _ = LoadGameArtworkInBackgroundAsync(gameData, entries, artworkGeneration);
+                    _gameBackgroundLoadCts = new CancellationTokenSource();
+                    CancellationToken backgroundToken = _gameBackgroundLoadCts.Token;
+                    _ = LoadGameArtworkInBackgroundAsync(gameData, entries, artworkGeneration, backgroundToken);
                     if (!AppSettings.IsUiTestMode)
-                    {
-                        _gameNameResolutionCts = new CancellationTokenSource();
-                        _ = ResolveGameNamesInBackgroundAsync(entries, artworkGeneration, _gameNameResolutionCts.Token);
-                    }
+                        _ = ResolveGameNamesInBackgroundAsync(entries, artworkGeneration, backgroundToken);
                 }
             }
             catch (Exception ex)
