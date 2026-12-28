@@ -224,7 +224,7 @@ public sealed class XboxUnityClient : IDisposable
                 return (archiveCovers, true);
             }
 
-            archiveImageFailure = probeResults.LastOrDefault()?.Failure ?? archiveImageFailure;
+            archiveImageFailure = probeResults.Last().Failure ?? archiveImageFailure;
         }
 
         throw new HttpRequestException(
