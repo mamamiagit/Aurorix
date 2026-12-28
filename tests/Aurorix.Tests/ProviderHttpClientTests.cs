@@ -200,6 +200,52 @@ public sealed class ProviderHttpClientTests
     }
 
     [Fact]
+    public async Task ProviderRequestGateLimitsConcurrentRequestsToEight()
+    {
+        int active = 0;
+        int maximumActive = 0;
+        var handler = new ProviderDiagnosticsHandler(
+            "Concurrency fixture",
+            enableRetries: false)
+        {
+            InnerHandler = new DelegateHandler(async (_, cancellationToken) =>
+            {
+                int current = Interlocked.Increment(ref active);
+                int seen;
+                do
+                {
+                    seen = Volatile.Read(ref maximumActive);
+                    if (current <= seen)
+                        break;
+                }
+                while (Interlocked.CompareExchange(ref maximumActive, current, seen) != seen);
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(30), cancellationToken);
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref active);
+                }
+            })
+        };
+        using var client = new HttpClient(handler);
+
+        HttpResponseMessage[] responses = await Task.WhenAll(
+            Enumerable.Range(0, 24).Select(_ => client.GetAsync("https://provider.test/concurrency")));
+
+        Assert.All(responses, response =>
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            response.Dispose();
+        });
+        Assert.InRange(maximumActive, 2, 8);
+        Assert.Equal(0, active);
+    }
+
+    [Fact]
     public async Task CallerCancellationStopsAnOutstandingRequestWithoutRetry()
     {
         int requests = 0;
