@@ -326,7 +326,12 @@ public sealed class IgdbClient : IDisposable
                 HttpContentReader.MaxArtworkResponseBytes,
                 timeout.Token,
                 "screenshot image");
-            using var decoded = ImageIO.LoadBitmap(bytes);
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException("The IGDB screenshot has empty dimensions.");
+            }, timeout.Token);
             return bytes;
         }
 
