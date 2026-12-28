@@ -318,15 +318,43 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                 if (isValidCache)
                 {
-                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+                    TimeSpan cacheAge = DateTime.UtcNow - File.GetLastWriteTimeUtc(path);
+                    if (cacheAge < TimeSpan.FromDays(7))
+                    {
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheHit", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            cacheFile = fileName,
+                            cacheAgeHours = cacheAge.TotalHours
+                        });
                         return path;
+                    }
 
+                    ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheStale", new
+                    {
+                        provider = "MobCat Original Xbox metadata",
+                        cacheFile = fileName,
+                        cacheAgeHours = cacheAge.TotalHours
+                    });
                     hasStaleValidCache = true;
                 }
                 else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
                 {
+                    ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheInvalid", new
+                    {
+                        provider = "MobCat Original Xbox metadata",
+                        cacheFile = fileName
+                    });
                     File.Delete(path);
                 }
+            }
+            else
+            {
+                ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheMiss", new
+                {
+                    provider = "MobCat Original Xbox metadata",
+                    cacheFile = fileName
+                });
             }
 
             string temp = path + ".download";
@@ -391,6 +419,12 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         {
                             File.Move(temp, path, true);
                         }
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheUpdated", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            cacheFile = fileName,
+                            attempt
+                        });
                         return path;
                     }
                     catch (Exception ex) when (IsTransientDownloadFailure(ex, cancellationToken) && attempt < 2)
@@ -418,6 +452,12 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 // Keep the last known-good copy available when the provider is down or
                 // returns an invalid file. A failed refresh must never replace that copy.
                 if (File.Exists(temp)) File.Delete(temp);
+                ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheFallback", new
+                {
+                    provider = "MobCat Original Xbox metadata",
+                    cacheFile = fileName,
+                    reason = "Provider refresh failed. Last known-good metadata was retained."
+                });
                 return path;
             }
             catch (HttpRequestException ex)
