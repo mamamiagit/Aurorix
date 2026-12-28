@@ -537,12 +537,16 @@ public sealed class XboxUnityClient : IDisposable
     }
 
     /// <summary>Looks up the display name for a Title ID.</summary>
-    public async Task<string?> LookupTitleNameAsync(string titleId)
+    public async Task<string?> LookupTitleNameAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         titleId = NormalizeTitleId(titleId);
         string query = $"TitleList.php?page=0&count=5&search={Uri.EscapeDataString(titleId)}" +
                        "&sort=0&direction=0&category=0&filter=0";
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var response = await SendGetFollowingRedirectsAsync(new Uri(_baseUri, query), timeout.Token);
         response.EnsureSuccessStatusCode();
 
