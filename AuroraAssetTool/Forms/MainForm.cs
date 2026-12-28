@@ -772,7 +772,7 @@ public sealed partial class MainForm : Form
             _mainToolbar.BackColor = back;
             _mainToolbar.ForeColor = fore;
             _mainToolbar.Renderer = new BorderlessToolStripRenderer(
-                _darkMode ? new DarkMenuColorTable() : new ProfessionalColorTable());
+                _darkMode ? new DarkMenuColorTable() : new LightMenuColorTable());
             foreach (ToolStripItem item in _mainToolbar.Items)
                 item.ForeColor = fore;
             _mainToolbar.Invalidate();
