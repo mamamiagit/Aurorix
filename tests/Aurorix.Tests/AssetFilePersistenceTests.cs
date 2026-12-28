@@ -258,9 +258,26 @@ public sealed class AssetFilePersistenceTests : IDisposable
             new byte[] { 0x41, 0x55, 0x52, 0x4F, 0x52, 0x49, 0x58 },
             File.ReadAllBytes(temporaryPath));
 
+        File.SetLastWriteTimeUtc(temporaryPath, DateTime.UtcNow.AddDays(-8));
+
         var reopened = AssetFile.Load(_assetPath);
         Assert.False(reopened.HadDamage);
         Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public void Load_DoesNotDeleteRecentlyWrittenTemporaryFile()
+    {
+        var asset = AssetFile.CreateNew();
+        asset.Save(_assetPath);
+
+        string temporaryPath = _assetPath + $".{Guid.NewGuid():N}.tmp";
+        File.WriteAllBytes(temporaryPath, new byte[] { 0x41, 0x55, 0x52, 0x4F });
+
+        var loaded = AssetFile.Load(_assetPath);
+
+        Assert.False(loaded.HadDamage);
+        Assert.True(File.Exists(temporaryPath));
     }
 
     [Fact]
