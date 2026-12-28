@@ -104,11 +104,7 @@ public sealed class XboxUnityClient : IDisposable
                 return cachedCovers.ToList();
             }
 
-            ArtworkNetworkDiagnostics.Current?.Record("ArtworkMemoryCacheMiss", new
-            {
-                provider = "XboxUnity",
-                cacheKey = $"CoverInfo/{titleId}"
-            });
+            ArtworkNetworkDiagnostics.Current?.CacheMiss("XboxUnity", $"CoverInfo/{titleId}");
 
             Uri uri = new(_baseUri, $"CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -575,11 +571,9 @@ public sealed class XboxUnityClient : IDisposable
             }
         }
 
-        ArtworkNetworkDiagnostics.Current?.Record("ArtworkMemoryCacheMiss", new
-        {
-            provider = "XboxUnity",
-            cacheKey = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri)
-        });
+        ArtworkNetworkDiagnostics.Current?.CacheMiss(
+            "XboxUnity",
+            ArtworkNetworkDiagnostics.SanitizeEndpoint(uri));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_http.Timeout);
