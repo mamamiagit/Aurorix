@@ -529,18 +529,19 @@ public sealed partial class MainForm
         return loadTask;
     }
 
-    private async Task LoadSidebarThumbnailSafelyAsync(
+    private async Task<bool> LoadSidebarThumbnailSafelyAsync(
         Button thumbnail,
         CoverInfo cover,
         CancellationToken cancellationToken)
     {
         try
         {
-            await LoadSidebarThumbnailAsync(thumbnail, cover, cancellationToken);
+            return await LoadSidebarThumbnailAsync(thumbnail, cover, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // A newer search or a cleared result list owns this thumbnail now.
+            return false;
         }
     }
 
@@ -698,7 +699,7 @@ public sealed partial class MainForm
                 // The selected cover is guaranteed to be in the viewport after scrolling.
                 // Start it directly, then queue a viewport scan after WinForms applies the
                 // new AutoScrollPosition so adjacent visible thumbnails are picked up too.
-                StartSidebarThumbnailLoad(index, thumbnailCancellation.Token);
+                _ = StartSidebarThumbnailLoad(index, thumbnailCancellation.Token);
                 QueueVisibleSidebarThumbnailLoad();
             }
         }
