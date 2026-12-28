@@ -297,10 +297,12 @@ public sealed class OnlineAssetsWorkflowTests
 
         string root = Path.Combine(Path.GetTempPath(), "AurorixOnlineAssetsUiTest", Guid.NewGuid().ToString("N"));
         string appData = Path.Combine(root, "AppData");
+        string localAppData = Path.Combine(root, "LocalAppData");
         string gameData = Path.Combine(root, "GameData");
         string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
         string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");
         Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(localAppData);
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
 
@@ -314,6 +316,7 @@ public sealed class OnlineAssetsWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["LOCALAPPDATA"] = localAppData;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_ARCHIVE_BASE_URL"] = fixtureServer.ArchiveBaseUri.ToString();
@@ -366,6 +369,44 @@ public sealed class OnlineAssetsWorkflowTests
                 $"The first result was not displayed. Counter: {SafeName(counter!)}");
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
                 "The first cover preview did not finish loading.");
+
+            // Verify the measured duration is anchored to the actual Search Covers click,
+            // and ends only after the main preview and requested thumbnails have completed.
+            string networkLog = Path.Combine(
+                localAppData, "AuroraAssetTool", "Logs", "artwork-network.log");
+            Assert.True(WaitUntil(
+                    () => File.Exists(networkLog) &&
+                        File.ReadAllText(networkLog).Contains("GetArtCoversClicked", StringComparison.Ordinal) &&
+                        File.ReadAllText(networkLog).Contains("ArtworkOperationCompleted", StringComparison.Ordinal),
+                    TimeSpan.FromSeconds(20)),
+                "The Search Covers click-to-display network timing record was not written.");
+
+            var operationEvents = new List<(string OperationId, string EventName, double ElapsedMs, JsonElement Details)>();
+            foreach (string line in File.ReadLines(networkLog))
+            {
+                using JsonDocument document = JsonDocument.Parse(line);
+                JsonElement record = document.RootElement;
+                operationEvents.Add((
+                    record.GetProperty("operationId").GetString() ?? string.Empty,
+                    record.GetProperty("eventName").GetString() ?? string.Empty,
+                    record.GetProperty("elapsedMilliseconds").GetDouble(),
+                    record.TryGetProperty("details", out JsonElement details) ? details.Clone() : default));
+            }
+
+            var clickEvent = operationEvents.LastOrDefault(item => item.EventName == "GetArtCoversClicked");
+            Assert.False(string.IsNullOrWhiteSpace(clickEvent.OperationId),
+                "The network log did not contain the actual Get Art Covers click event.");
+            var completionEvent = operationEvents.LastOrDefault(item =>
+                item.OperationId == clickEvent.OperationId &&
+                item.EventName == "ArtworkOperationCompleted");
+            Assert.False(string.IsNullOrWhiteSpace(completionEvent.OperationId),
+                "The click operation did not write a matching completion event.");
+            double totalElapsedMs = completionEvent.Details.GetProperty("totalElapsedMilliseconds").GetDouble();
+            Assert.True(totalElapsedMs > 0 && totalElapsedMs < 15_000,
+                $"The fixture-backed Get Art Covers operation should complete within 15 seconds. Measured {totalElapsedMs:F1} ms.");
+            Assert.Contains(operationEvents, item =>
+                item.OperationId == clickEvent.OperationId &&
+                item.EventName == "ArtworkDisplayedInApplication");
 
             Assert.False(previousButton!.IsEnabled, "Previous should be disabled on the first result.");
             Assert.True(nextButton!.IsEnabled, "Next should be enabled when multiple results exist.");
