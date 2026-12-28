@@ -151,14 +151,7 @@ public sealed partial class MainForm
                 IsDisposed || Disposing)
                 return;
 
-            try
-            {
-                await LoadVisibleSidebarThumbnailsAsync(thumbnailCancellation.Token);
-            }
-            catch (OperationCanceledException) when (thumbnailCancellation.IsCancellationRequested)
-            {
-                // A newer search or a cleared result list owns the sidebar now.
-            }
+            await LoadVisibleSidebarThumbnailsSafelyAsync(thumbnailCancellation.Token);
         };
         layout.Controls.Add(slideArea, 0, 1);
 
@@ -478,7 +471,12 @@ public sealed partial class MainForm
         for (int i = 0; i < _sidebarThumbnails.Count; i++)
         {
             Button thumbnail = _sidebarThumbnails[i];
-            if (thumbnail.IsDisposed || !thumbnail.Bounds.IntersectsWith(viewport) ||
+            if (thumbnail.IsDisposed)
+                continue;
+
+            Rectangle visibleBounds = _coverSidebar.RectangleToClient(
+                thumbnail.RectangleToScreen(thumbnail.ClientRectangle));
+            if (!visibleBounds.IntersectsWith(viewport) ||
                 !_sidebarThumbnailLoadsStarted.Add(thumbnail))
                 continue;
 
@@ -491,6 +489,18 @@ public sealed partial class MainForm
 
         bool[] results = await Task.WhenAll(visibleTasks);
         return results.Count(success => !success);
+    }
+
+    private async Task LoadVisibleSidebarThumbnailsSafelyAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await LoadVisibleSidebarThumbnailsAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // A newer search or a cleared result list owns the sidebar now.
+        }
     }
 
     /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
@@ -597,7 +607,12 @@ public sealed partial class MainForm
                 : _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
         }
         if (index < _sidebarThumbnails.Count)
+        {
             _coverSidebar.ScrollControlIntoView(_sidebarThumbnails[index]);
+            CancellationTokenSource? thumbnailCancellation = _sidebarThumbnailCts;
+            if (thumbnailCancellation is not null && !thumbnailCancellation.IsCancellationRequested)
+                _ = LoadVisibleSidebarThumbnailsSafelyAsync(thumbnailCancellation.Token);
+        }
 
         var cover = _searchResults[index];
         _slideCounterLabel.Text = $"{index + 1} of {_searchResults.Count}";
