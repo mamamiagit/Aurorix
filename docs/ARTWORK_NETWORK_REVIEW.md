@@ -45,7 +45,13 @@ Use the matching `GetArtCoversClicked` and `ArtworkOperationCompleted` records t
 
 **Measurement limitation:** provider response timing includes DNS lookup and connection establishment when a new connection is required. The current application-level HTTP instrumentation cannot separate DNS and TLS handshake durations. CI fixture timings are synthetic and must not be presented as live-provider or user-PC performance. A before/after real-world comparison still requires fresh logs from the same Windows PC and network.
 
-## 5. Regression coverage and verification
+## 5. Additional cache and title-list resilience checks
+
+The review also found that XboxUnity's in-memory artwork cache retained a mutable byte array and returned that same array to callers. A caller that modified its downloaded bytes could silently corrupt later cache hits. Cache entries now retain a private copy, and cache hits return a fresh copy. The regression test `XboxUnityCoverCache_CallerMutationDoesNotCorruptCachedImageBytes` mutates the first result and verifies that a subsequent cache hit still returns the original image without issuing another request.
+
+The game-title database refresh is verified against independent upstream failures. A failed Original Xbox list refresh must not discard a previously imported valid list while a successful Xbox 360 refresh is applied. Caller cancellation must propagate and preserve both cached indexes. These cases are covered by `Failed_refresh_preserves_the_last_valid_list_for_that_console` and `Refresh_propagates_caller_cancellation_without_replacing_cached_lists`.
+
+## 6. Regression coverage and verification
 
 Relevant automated coverage includes:
 - Provider transient status and connection retry behavior.
@@ -54,6 +60,7 @@ Relevant automated coverage includes:
 - XboxUnity response parsing, cover limits, redirect validation, HTML rejection, archive fallback, and initial-preview cache reuse.
 - Online Assets UI search, slideshow navigation, lazy thumbnail loading, transient thumbnail retry, click-to-display timing, and artwork saving.
 - Exact duplicate-cover metadata handling added by this review.
+- Cache byte-array isolation and independent game-list refresh fallback/cancellation.
 
 **CI verification completed successfully** on source commit `7b0ff596d92d04e6256fb8fe99998826a7e0b68f`:
 - Build workflow run `52218752729`: build, 283 unit tests, dependency audit, single-file publish, Windows UI automation, live XboxUnity cover smoke test, Internet Archive fallback, Original Xbox metadata, and multi-provider smoke tests all passed.
