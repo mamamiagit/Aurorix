@@ -42,6 +42,8 @@ internal static class ProviderHttpClient
 
 internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
 {
+    private const int MaxConcurrentRequestsPerProvider = 8;
+    private readonly SemaphoreSlim _requestGate = new(MaxConcurrentRequestsPerProvider, MaxConcurrentRequestsPerProvider);
     private readonly string _providerName;
     private readonly bool _enableRetries;
 
@@ -63,6 +65,12 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        // MaxConnectionsPerServer bounds transport connections, but HTTP/2 can multiplex
+        // many streams over one connection. This request gate enforces a real per-client
+        // concurrency ceiling regardless of negotiated HTTP version.
+        await _requestGate.WaitAsync(cancellationToken);
+        try
+        {
         bool retrySafe = request.Method == HttpMethod.Get || request.Method == HttpMethod.Head;
         int maxAttempts = _enableRetries && retrySafe ? 2 : 1;
         string providerName =
@@ -178,6 +186,18 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
             }
         }
         throw new InvalidOperationException("The provider HTTP retry loop ended without a response.");
+        }
+        finally
+        {
+            _requestGate.Release();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            _requestGate.Dispose();
+        base.Dispose(disposing);
     }
 
     private TimeSpan? GetRetryDelay(HttpResponseMessage response, int attempt)
