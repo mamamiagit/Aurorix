@@ -623,8 +623,13 @@ public sealed class AssetFile
                 if (!Guid.TryParseExact(token, "N", out _))
                     continue;
 
-                // Active writers hold their temporary file exclusively. On Windows, deletion
-                // fails while that handle is open, but succeeds for an orphan left by a crash.
+                // A writer closes the temporary file just before promoting it. Do not
+                // delete a recently written file during that small hand-off window, or a concurrent
+                // reader could remove the file before File.Move. Crash leftovers are still cleaned
+                // on a later load once they are at least seven days old.
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(candidate) < TimeSpan.FromDays(7))
+                    continue;
+
                 try { File.Delete(candidate); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
