@@ -255,6 +255,11 @@ public sealed partial class MainForm
         using ArtworkNetworkOperationScope diagnosticScope =
             ArtworkNetworkDiagnostics.Begin(titleId, workflow: "GetArtCovers");
         ArtworkNetworkOperation operation = diagnosticScope.Operation;
+        operation.Record("GetArtCoversClicked", new
+        {
+            titleId,
+            source = "WinForms"
+        });
         string outcome = "failed";
 
         if (!IsHex8(titleId))
@@ -1238,6 +1243,11 @@ public sealed partial class MainForm
         _artworkDownloadCts = cancellation;
         ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(clickedTitleId);
         ArtworkNetworkOperation operation = diagnosticScope.Operation;
+        operation.Record("DownloadAllArtworkClicked", new
+        {
+            titleId = clickedTitleId,
+            source = "WinForms"
+        });
         string outcome = "failed";
 
         _downloadAllArtworkButton.Enabled = true;
