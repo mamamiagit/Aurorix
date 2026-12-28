@@ -65,7 +65,10 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            using var attemptRequest = CloneRequest(request);
+            // Retried GET/HEAD requests are cloned so each attempt has a fresh request.
+            // Non-idempotent requests are sent unchanged, including their body and content headers.
+            HttpRequestMessage? clone = retrySafe ? CloneRequest(request) : null;
+            HttpRequestMessage attemptRequest = clone ?? request;
             DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
             Stopwatch timer = Stopwatch.StartNew();
             ArtworkNetworkOperation? operation = ArtworkNetworkDiagnostics.Current;
@@ -84,16 +87,31 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                     response.StatusCode,
                     response.Content.Headers.ContentLength);
 
+                if (!response.IsSuccessStatusCode)
+                {
+                    operation?.Record("ProviderHttpStatusFailure", new
+                    {
+                        provider = _providerName,
+                        endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
+                        statusCode = (int)response.StatusCode,
+                        status = response.StatusCode.ToString(),
+                        retryAfter = response.Headers.RetryAfter?.ToString(),
+                        attempt
+                    });
+                }
+
                 if (attempt < maxAttempts && IsTransientStatus(response.StatusCode))
                 {
                     TimeSpan? retryDelay = GetRetryDelay(response, attempt);
                     if (retryDelay is TimeSpan delay)
                     {
                         response.Dispose();
+                        clone?.Dispose();
                         await DelayAsync(delay, cancellationToken);
                         continue;
                     }
                 }
+                clone?.Dispose();
                 return response;
             }
             catch (Exception exception) when (
@@ -105,6 +123,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                 operation?.RequestFailed(
                     _providerName, attemptRequest.RequestUri, attempt,
                     startedAtUtc, timer.Elapsed.TotalMilliseconds, exception);
+                clone?.Dispose();
                 await DelayAsync(GetBackoff(attempt), cancellationToken);
             }
             catch (Exception exception)
@@ -113,6 +132,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                 operation?.RequestFailed(
                     _providerName, attemptRequest.RequestUri, attempt,
                     startedAtUtc, timer.Elapsed.TotalMilliseconds, exception);
+                clone?.Dispose();
                 throw;
             }
         }
