@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using SkiaSharp;
 
 namespace AuroraAssetTool.Forms;
 
@@ -31,6 +32,9 @@ public static class AurorixIcons
             throw new ArgumentOutOfRangeException(nameof(icon));
 
         Color foreground = color ?? Color.FromArgb(72, 82, 96);
+        if (icon == AurorixIcon.GitHub)
+            return CreateGitHubMarkBitmap(size, foreground);
+
         var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         using Graphics graphics = Graphics.FromImage(bitmap);
         graphics.Clear(Color.Transparent);
@@ -212,7 +216,8 @@ public static class AurorixIcons
                 using (var contrast = new Pen(filled ? Color.FromArgb(240, 240, 240) : previous, 1.8f))
                 {
                     StrokeLine(g, contrast, 12, 8, 12, 14);
-                    FillEllipse(g, new SolidBrush(contrast.Color), 11.2f, 16.5f, 1.6f, 1.6f);
+                    using var dot = new SolidBrush(contrast.Color);
+                    FillEllipse(g, dot, 11.2f, 16.5f, 1.6f, 1.6f);
                 }
                 break;
 
@@ -275,7 +280,6 @@ public static class AurorixIcons
         path.AddPolygon(points);
         if (filled) g.FillPath(brush, path);
         else g.DrawPath(pen, path);
-        using var center = new SolidBrush(filled ? Color.Transparent : pen.Color);
         if (filled)
         {
             using var cutout = new SolidBrush(Color.Transparent);
@@ -316,31 +320,35 @@ public static class AurorixIcons
         }
     }
 
-    private static void DrawGitHubMark(Graphics g, Pen pen, Brush brush, bool filled)
+    // GitHub mark path sourced from simple-icons/icons/github.svg (CC0 1.0).
+    // It is used only for the repository-link toolbar action.
+    private const string GitHubMarkPath =
+        "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12";
+
+    private static Bitmap CreateGitHubMarkBitmap(int size, Color foreground)
     {
-        // Original compact cat-head mark. It intentionally avoids a bundled icon font.
-        PointF[] head =
+        using var bitmap = new SKBitmap(size, size, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+
+        using var path = SKPath.ParseSvgPathData(GitHubMarkPath)
+            ?? throw new InvalidOperationException("The GitHub mark path could not be parsed.");
+        using var paint = new SKPaint
         {
-            new(4, 8), new(3, 3), new(9, 5), new(12, 4),
-            new(15, 5), new(21, 3), new(20, 9), new(22, 13),
-            new(20, 18), new(16, 20), new(8, 20), new(4, 17),
-            new(2, 13)
+            Color = new SKColor(foreground.R, foreground.G, foreground.B, foreground.A),
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
         };
-        if (filled)
-        {
-            g.FillPolygon(brush, head);
-            using var eyes = new SolidBrush(Color.FromArgb(240, 240, 240));
-            g.FillEllipse(eyes, 8, 10, 2, 2);
-            g.FillEllipse(eyes, 14, 10, 2, 2);
-            using var mouth = new Pen(Color.FromArgb(240, 240, 240), 1.2f);
-            g.DrawLine(mouth, 10, 15, 14, 15);
-        }
-        else
-        {
-            g.DrawPolygon(pen, head);
-            g.DrawArc(pen, 6, 11, 12, 8, 5, 170);
-            g.DrawLine(pen, 9, 15, 15, 15);
-        }
+
+        canvas.Scale(size / 24f, size / 24f);
+        canvas.DrawPath(path, paint);
+        canvas.Flush();
+
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("The GitHub mark could not be encoded.");
+        using var stream = new MemoryStream(encoded.ToArray());
+        using var decoded = new Bitmap(stream);
+        return new Bitmap(decoded);
     }
 
     private static void StrokeLine(Graphics g, Pen pen, float x1, float y1, float x2, float y2) =>
