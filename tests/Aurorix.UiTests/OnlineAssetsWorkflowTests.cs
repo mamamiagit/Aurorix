@@ -47,6 +47,7 @@ public sealed class OnlineAssetsWorkflowTests
         });
 
         thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Lazy thumbnail UI workflow did not finish within three minutes.");
         if (failure is not null)
