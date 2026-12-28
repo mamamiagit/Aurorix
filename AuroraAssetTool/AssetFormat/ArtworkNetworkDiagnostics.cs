@@ -53,7 +53,7 @@ internal sealed class ArtworkNetworkOperation
         double elapsedMs, System.Net.HttpStatusCode status, long? bytes)
     {
         Interlocked.Increment(ref _responses);
-        if ((int)status is < 200 or >= 300)
+        if ((int)status is < 200 or >= 400)
             Interlocked.Increment(ref _httpStatusFailures);
         Record("ProviderResponseReceived", new
         {
