@@ -327,8 +327,13 @@ public sealed class X360DbClient : IDisposable
                 !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"The Xbox Marketplace gallery returned '{mediaType}', not an image.");
 
-            byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+            byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                "Xbox Marketplace",
+                response.RequestMessage?.RequestUri ?? current,
+                response.Content,
+                HttpContentReader.MaxArtworkResponseBytes,
+                timeout.Token,
+                "Marketplace artwork image");
             using var decoded = ImageIO.LoadBitmap(bytes);
             return bytes;
         }
@@ -357,8 +362,13 @@ public sealed class X360DbClient : IDisposable
                     !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"x360db returned '{mediaType}' for artwork, not an image.");
 
-                byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-                    response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+                byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                    "x360db",
+                    response.RequestMessage?.RequestUri ?? new Uri(url),
+                    response.Content,
+                    HttpContentReader.MaxArtworkResponseBytes,
+                    timeout.Token,
+                    "x360db artwork image");
                 using var decoded = ImageIO.LoadBitmap(bytes);
                 return bytes;
             }
@@ -414,8 +424,13 @@ public sealed class X360DbClient : IDisposable
                     continue;
                 }
 
-                byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-                    response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+                byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                    "x360db",
+                    response.RequestMessage?.RequestUri ?? new Uri(baseUrl),
+                    response.Content,
+                    HttpContentReader.MaxJsonResponseBytes,
+                    timeout.Token,
+                    "x360db game metadata JSON");
 
                 JsonDocument document;
                 try
@@ -555,8 +570,13 @@ public sealed class X360DbClient : IDisposable
                 timeout.CancelAfter(_http.Timeout);
                 using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.IsSuccessStatusCode)
-                    return await HttpContentReader.ReadLimitedAsync(
-                        response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+                    return await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                        "Xbox Marketplace",
+                        response.RequestMessage?.RequestUri ?? new Uri(url),
+                        response.Content,
+                        HttpContentReader.MaxArtworkResponseBytes,
+                        timeout.Token,
+                        "Marketplace screenshot image");
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
