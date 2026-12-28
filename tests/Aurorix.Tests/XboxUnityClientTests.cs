@@ -34,6 +34,19 @@ public sealed class XboxUnityClientTests
     }
 
     [Fact]
+    public async Task GetCoversAsync_DeduplicatesRepeatedCoverIds()
+    {
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/"),
+            new StaticResponseHandler("""{"Covers":[{"CoverID":"5777","Username":"first"},{"CoverID":"5777","Username":"duplicate"},{"CoverID":"5778"}]}"""));
+
+        var covers = await client.GetCoversAsync("4D5307E6");
+
+        Assert.Equal(new[] { "5777", "5778" }, covers.Select(cover => cover.CoverId));
+        Assert.Equal("first", covers[0].Username);
+    }
+
+    [Fact]
     public async Task GetCoversWithFallbackAsync_UsesLargeProbeForTheInitialPreviewAndCachesIt()
     {
         byte[] imageBytes = CreatePng();
