@@ -44,17 +44,6 @@ updates:
         patterns:
           - "*"
 
-  - package-ecosystem: cargo
-    directory: /rust
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 10
-    groups:
-      rust-dependencies:
-        patterns:
-          - "*"
-
   - package-ecosystem: github-actions
     directory: /
     schedule:
