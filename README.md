@@ -36,16 +36,18 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ### Online artwork
 
-- **XboxUnity:** search and download cover art and icons.
-- **x360db:** retrieve backgrounds, icons, and banners.
-- **IGDB:** retrieve screenshots by game name. Requires a free Twitch developer Client ID and Client Secret configured in Settings.
+- **XboxUnity:** search and download cover art and provide an Xbox 360 Icon fallback.
+- **x360db:** retrieve Xbox 360 backgrounds, icons, banners, and Title ID-linked in-game screenshot galleries.
+- **MobCat Original Xbox archive:** retrieve available Original Xbox icons, backgrounds, and in-game screenshots by exact Title ID.
+- **IGDB:** fallback screenshot source for Xbox 360 and Original Xbox. Requires a Twitch developer Client ID and Client Secret configured in Settings.
+- **Download All Artwork:** retrieve the selected game's Icon, Banner, and Background in one operation. Valid local slots are skipped, and successful downloads are retained when another slot fails.
 - Browse cover results before choosing which one to save.
 - Download artwork for all detected games and check which assets are missing.
 - Cover downloads handle XboxUnity redirects and display artwork in the main interface and game sidebar.
 
 ### Game browser
 
-Scan the selected `GameData` folder and resolve Title IDs to recognizable Xbox 360 and Original Xbox game names. Game names are sorted alphabetically, and their Title IDs remain visible. The local scan remains usable when online title-name providers cannot be reached.
+Scan the selected `GameData` folder and resolve Title IDs using bundled Original Xbox and Xbox 360 game lists. Known names and platform groups load locally without an internet connection. Only Title IDs missing from both lists use online name providers. Game names are sorted alphabetically, and their Title IDs remain visible.
 
 ### Database editor
 
@@ -66,7 +68,7 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 | Use | Requirement |
 |---|---|
-| Run the v0.9.4 Windows release | Windows x64. No separate .NET installation required. |
+| Run the Windows x64 release | Windows x64. No separate .NET installation required. |
 | Build from source | Windows and .NET 10 SDK |
 | Retrieve IGDB screenshots | Twitch developer Client ID and Client Secret |
 
@@ -86,6 +88,8 @@ dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 The project targets .NET 10 WinForms. GitHub Actions runs the test suite and builds the Windows x64 single-file release executable.
 
 ## Online providers and credentials
+
+See [Artwork Providers](docs/ARTWORK-PROVIDERS.md) for screenshot-source selection, Xbox 360 and Original Xbox coverage, authentication, matching rules, and image-licensing limitations.
 
 | Provider | Used for | Setup |
 |---|---|---|
@@ -127,8 +131,8 @@ Use **Browse** to select the folder manually. For a USB drive, check that it con
 **An online search returns no results.**  
 Check your internet connection and try again later. XboxUnity may be temporarily unavailable. Also confirm that the selected game has the correct Title ID.
 
-**IGDB screenshots do not load.**  
-Add a valid Twitch developer Client ID and Client Secret under Settings. IGDB searches by game name, so similarly named games can return unrelated results.
+**Screenshots are unavailable.**  
+Aurorix checks the selected console's Title ID archive first. Xbox 360 games use x360db's Marketplace gallery, and Original Xbox games use MobCat's screenshot archive. IGDB is a fallback and requires a valid Twitch developer Client ID and Client Secret under Settings. A provider can legitimately have no in-game images for a title. Aurorix will report this instead of claiming that empty results were loaded.
 
 **A metadata field was not filled.**  
 The providers do not have complete records for every title. The tool does not replace a field with an empty value. Original Xbox synopsis matching also depends on finding a normalized title match in the workbook.

@@ -12,6 +12,59 @@ namespace AuroraAssetTool.Tests;
 public sealed class OriginalXboxMetadataClientTests
 {
     [Fact]
+    public async Task FindTitleIdsByNameAsync_UsesExactNormalizedNameAndReturnsAmbiguousIds()
+    {
+        string cache = Path.Combine(Path.GetTempPath(), $"og-xbox-name-lookup-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cache);
+        string dbPath = Path.Combine(cache, "fixture.db");
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = dbPath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            await using (var db = new SqliteConnection(builder.ToString()))
+            {
+                await db.OpenAsync();
+                await using var command = db.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE TitleIDs (TitleID TEXT NOT NULL, EnglishName TEXT NOT NULL);
+                    INSERT INTO TitleIDs VALUES
+                        ('4D530004', 'Halo: Combat Evolved'),
+                        ('54540086', 'Halo Combat Evolved'),
+                        ('4D53000D', 'Fable');
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            byte[] databaseBytes = await File.ReadAllBytesAsync(dbPath);
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(databaseBytes)
+                }));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, Path.Combine(cache, "client-cache"));
+
+            var ambiguous = await client.FindTitleIdsByNameAsync("HALO Combat Evolved");
+            Assert.Equal(new[] { "4D530004", "54540086" }, ambiguous.Select(match => match.TitleId).ToArray());
+
+            var fable = await client.FindTitleIdsByNameAsync("Fable");
+            Assert.Equal("4D53000D", Assert.Single(fable).TitleId);
+
+            var partial = await client.FindTitleIdsByNameAsync("Halo");
+            Assert.Empty(partial);
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+                Directory.Delete(cache, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task SqliteCacheValidation_RejectsNonDatabaseContent()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-invalid-{Guid.NewGuid():N}.db");

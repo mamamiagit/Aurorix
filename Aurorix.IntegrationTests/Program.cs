@@ -26,6 +26,172 @@ if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
 }
 
 
+if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
+{
+    Console.WriteLine("Xbox 360 screenshot gallery and Original Xbox artwork smoke tests");
+
+    using (var x360 = new X360DbClient())
+    {
+        var xbox360Games = new[]
+        {
+            (Id: "545408A7", Name: "Grand Theft Auto V", MinimumGallery: 1),
+            (Id: "4D5307E6", Name: "Halo 3", MinimumGallery: 1),
+            (Id: "4D530910", Name: "Forza Motorsport 4", MinimumGallery: 1),
+            (Id: "41560817", Name: "Call of Duty: Modern Warfare 2", MinimumGallery: 20),
+        };
+
+        foreach (var game in xbox360Games)
+        {
+            X360DbGameInfo info = await x360.GetGameInfoAsync(game.Id)
+                ?? throw new InvalidOperationException($"x360db has no metadata for {game.Name} ({game.Id}).");
+            Require(!string.IsNullOrWhiteSpace(info.TitleFull), $"x360db did not return a title for {game.Id}.");
+
+            var gallery = info.Artwork?.Gallery ?? Array.Empty<string>();
+            Require(gallery.Count >= game.MinimumGallery,
+                $"x360db returned only {gallery.Count} screenshot URL(s) for {game.Name} ({game.Id}).");
+
+            int screenshotLimit = game.Id == "41560817" ? 20 : 3;
+            int verified = 0;
+            var verifiedScreenshotBytes = new List<byte[]>();
+            foreach (string url in gallery.Take(screenshotLimit))
+            {
+                byte[]? imageBytes = await x360.DownloadGalleryImageAsync(url);
+                if (imageBytes is null)
+                    throw new InvalidOperationException($"Marketplace screenshot was not found for {game.Name} ({game.Id}): {url}");
+                using var image = ImageIO.LoadBitmap(imageBytes);
+                Require(image.Width > 0 && image.Height > 0,
+                    $"x360db gallery screenshot did not decode for {game.Name} ({game.Id}).");
+                if (game.Id == "41560817")
+                    verifiedScreenshotBytes.Add(imageBytes);
+                verified++;
+            }
+
+            Console.WriteLine($"{info.TitleFull} ({game.Id}): {gallery.Count} gallery URL(s), {verified} verified image(s).");
+
+            if (game.Id == "41560817")
+            {
+                Require(verifiedScreenshotBytes.Count == 20,
+                    $"Modern Warfare 2 should produce 20 verified screenshot images, got {verifiedScreenshotBytes.Count}.");
+
+                string screenshotPath = Path.Combine(
+                    Path.GetTempPath(), $"aurorix-mw2-screenshots-{Guid.NewGuid():N}.asset");
+                try
+                {
+                    var screenshotAsset = AssetFile.CreateNew();
+                    for (int index = 0; index < verifiedScreenshotBytes.Count; index++)
+                    {
+                        using var image = ImageIO.LoadBitmap(verifiedScreenshotBytes[index]);
+                        AssetType slot = (AssetType)(1u << (5 + index));
+                        screenshotAsset.ReplaceImage(slot, image);
+                    }
+
+                    screenshotAsset.Save(screenshotPath);
+                    var reopened = AssetFile.Load(screenshotPath);
+                    Require(!reopened.HadDamage, "The saved MW2 screenshot asset was damaged when reopened.");
+
+                    for (int index = 0; index < 20; index++)
+                    {
+                        AssetType slot = (AssetType)(1u << (5 + index));
+                        using var reopenedImage = reopened.GetImage(slot);
+                        Require(reopenedImage is not null,
+                            $"Modern Warfare 2 Screenshot {index + 1} was missing after the asset was reopened.");
+                    }
+
+                    Console.WriteLine("Modern Warfare 2: all 20 screenshots were saved and reopened from SS41560817.asset.");
+                }
+                finally
+                {
+                    if (File.Exists(screenshotPath))
+                        File.Delete(screenshotPath);
+                }
+            }
+        }
+    }
+
+    using (var metadata = new OriginalXboxMetadataClient())
+    using (var artwork = new OriginalXboxArtworkClient())
+    {
+        var originalXboxGames = new[]
+        {
+            (Id: "4D530004", Name: "Halo", HasBackground: true, HasScreenshots: true),
+            (Id: "4D53000D", Name: "Fable", HasBackground: true, HasScreenshots: true),
+            (Id: "4D530003", Name: "Project Gotham", HasBackground: true, HasScreenshots: true),
+            (Id: "54540086", Name: "Grand Theft Auto", HasBackground: false, HasScreenshots: false),
+        };
+
+        foreach (var game in originalXboxGames)
+        {
+            IReadOnlyList<string> names = await metadata.GetTitleNamesAsync(game.Id);
+            Require(names.Any(name => name.Contains(game.Name, StringComparison.OrdinalIgnoreCase)),
+                $"MobCat did not resolve {game.Name} for Original Xbox Title ID {game.Id}. Names: {string.Join(" | ", names)}");
+
+            byte[]? iconBytes = await artwork.DownloadArtworkAsync(game.Id, AssetType.Icon);
+            Require(iconBytes is not null, $"MobCat has no Original Xbox icon for {game.Name} ({game.Id}).");
+            using (var icon = ImageIO.LoadBitmap(iconBytes!))
+                Require(icon.Width > 0 && icon.Height > 0, $"Original Xbox icon did not decode for {game.Name}.");
+
+            byte[]? backgroundBytes = await artwork.DownloadArtworkAsync(game.Id, AssetType.Background);
+            if (game.HasBackground)
+            {
+                Require(backgroundBytes is not null, $"MobCat has no Original Xbox background for {game.Name} ({game.Id}).");
+                using var background = ImageIO.LoadBitmap(backgroundBytes!);
+                Require(background.Width > 0 && background.Height > 0, $"Original Xbox background did not decode for {game.Name}.");
+            }
+            else if (backgroundBytes is not null)
+            {
+                using var background = ImageIO.LoadBitmap(backgroundBytes);
+                Require(background.Width > 0 && background.Height > 0, $"Original Xbox background did not decode for {game.Name}.");
+                Console.WriteLine($"{game.Name}: optional background is available and decoded.");
+            }
+            else
+            {
+                Console.WriteLine($"{game.Name}: no background asset is currently listed for this Title ID.");
+            }
+
+            OriginalXboxScreenshotBatch screenshots = await artwork.DownloadScreenshotsAsync(game.Id, 8);
+            if (game.HasScreenshots)
+            {
+                Require(screenshots.Images.Count > 0,
+                    $"MobCat returned no valid Original Xbox screenshots for {game.Name} ({game.Id}).");
+                Console.WriteLine($"{game.Name} ({game.Id}): {screenshots.Images.Count} screenshot(s), {screenshots.InvalidImages} invalid, {screenshots.FailedRequests} failed request(s).");
+            }
+            else if (screenshots.Images.Count > 0)
+            {
+                Console.WriteLine($"{game.Name}: {screenshots.Images.Count} optional screenshot(s) were found and decoded.");
+            }
+            else
+            {
+                Console.WriteLine($"{game.Name}: no in-game screenshot files are currently listed for this Title ID.");
+            }
+
+            string preferredTitle = names[0];
+            byte[]? banner = await artwork.DownloadArtworkAsync(
+                game.Id, AssetType.Banner, preferredTitle, names);
+            if (game.Id == "4D530004")
+                Require(banner is not null,
+                    "LaunchBox Games Database did not return a native Microsoft Xbox banner for Halo: Combat Evolved.");
+            if (banner is not null)
+            {
+                using var bannerImage = ImageIO.LoadBitmap(banner);
+                Require(bannerImage.Width > 0 && bannerImage.Height > 0,
+                    $"LaunchBox banner did not decode for {game.Name}.");
+                Require(bannerImage.Width > bannerImage.Height,
+                    $"LaunchBox banner has unexpected non-wide dimensions for {game.Name}.");
+                Console.WriteLine($"{game.Name}: native LaunchBox banner {bannerImage.Width}x{bannerImage.Height} verified.");
+            }
+            else
+            {
+                Console.WriteLine($"{game.Name}: no exact-title Original Xbox banner is currently listed.");
+            }
+        }
+
+        Console.WriteLine("Original Xbox artwork lookup uses MobCat Title ID assets first, then exact-title Microsoft Xbox LaunchBox artwork. No cover or disc scans are relabeled as banners.");
+    }
+
+    Console.WriteLine("Artwork provider smoke tests passed.");
+    return;
+}
+
 static void Require(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);

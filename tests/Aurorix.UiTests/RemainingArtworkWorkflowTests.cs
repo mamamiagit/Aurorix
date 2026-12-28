@@ -4,6 +4,7 @@ using System.Drawing.Imaging;
 using System.Runtime.ExceptionServices;
 using AuroraAssetTool.AssetFormat;
 using FlaUI.Core;
+using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;

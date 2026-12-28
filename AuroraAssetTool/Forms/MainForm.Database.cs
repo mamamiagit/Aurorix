@@ -7,7 +7,7 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Database (content.db) editor tab
-    private readonly ComboBox _dbTableSelector = new();
+    private readonly ThemedComboBox _dbTableSelector = new();
     private readonly DataGridView _dbGrid = new();
     private readonly Label _dbStatusLabel = new();
     private SqliteTableEditor? _dbEditor;
@@ -28,7 +28,8 @@ public sealed partial class MainForm
 
         var topRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
 
-        var loadButton = new Button { Name = "LoadContentDatabase", Text = "Load content.db", AutoSize = true };
+                var loadButton = new Button { Name = "LoadContentDatabase", Text = "Load content.db", AutoSize = true };
+        SetCompactButtonIcon(loadButton, AurorixIcon.Database);
         loadButton.Click += (_, _) => LoadContentDatabase();
         topRow.Controls.Add(loadButton);
 
@@ -43,7 +44,7 @@ public sealed partial class MainForm
         var noteLabel = new Label
         {
             AutoSize = true,
-            Text = "Edits apply to cells directly in the grid. Nothing is written to content.db until you click Save Changes.",
+            Text = "Edit cells, then select Save Changes.",
             Margin = new Padding(0, 0, 0, 4),
         };
         layout.Controls.Add(noteLabel, 0, 1);
@@ -99,13 +100,22 @@ public sealed partial class MainForm
         layout.Controls.Add(_dbGrid, 0, 2);
 
         var bottomRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var saveButton = new Button { Name = "SaveDatabaseChanges", Text = "Save Changes", AutoSize = true };
+                var saveButton = new Button
+        {
+            Name = "SaveDatabaseChanges",
+            Text = "Save Changes",
+            AutoSize = true,
+            AccessibleName = "Save pending content.db edits",
+            MinimumSize = new Size(132, 30),
+        };
+        SetCompactButtonIcon(saveButton, AurorixIcon.Backup);
+        _tooltips.SetToolTip(saveButton, "Write the pending database edits to content.db. A backup is created before changes are saved.");
         saveButton.Click += (_, _) => SaveDatabaseChanges();
         bottomRow.Controls.Add(saveButton);
 
         _dbStatusLabel.AutoSize = true;
         _dbStatusLabel.Margin = new Padding(12, 8, 0, 0);
-        _dbStatusLabel.Text = "content.db lives at GameData's sibling folder: {AuroraRoot}\\Data\\Databases\\content.db.";
+        _dbStatusLabel.Text = "Not loaded.";
         bottomRow.Controls.Add(_dbStatusLabel);
 
         layout.Controls.Add(bottomRow, 0, 3);
@@ -274,7 +284,7 @@ public sealed partial class MainForm
             }
 
             previousEditor?.Dispose();
-            _dbStatusLabel.Text = $"Loaded {dbPath}";
+            _dbStatusLabel.Text = "Loaded.";
             if (_dbTableSelector.SelectedIndex >= 0)
                 LoadSelectedTable();
         }

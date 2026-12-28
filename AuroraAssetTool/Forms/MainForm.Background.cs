@@ -10,7 +10,7 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Background tab
-    private readonly PictureBox _backgroundPreview = new();
+    private readonly ThemedPreviewBox _backgroundPreview = new();
     private readonly Label _backgroundStatusLabel = new();
     private AssetFile? _loadedBackgroundFile;
     private string? _loadedBackgroundPath;
@@ -27,11 +27,11 @@ public sealed partial class MainForm
 
         var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var loadButton = new Button { Text = "Load Background", AutoSize = true };
+        SetCompactButtonIcon(loadButton, AurorixIcon.Folder);
         loadButton.Click += (_, _) => LoadBackgroundAsset();
         loadRow.Controls.Add(loadButton);
         layout.Controls.Add(loadRow, 0, 0);
 
-        _backgroundPreview.BorderStyle = BorderStyle.FixedSingle;
         _backgroundPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _backgroundPreview.Dock = DockStyle.Fill;
         _backgroundPreview.BackColor = Color.WhiteSmoke;
@@ -40,6 +40,7 @@ public sealed partial class MainForm
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var replaceButton = new Button { Name = "ReplaceBackgroundFromFile", Text = "Replace Background from file...", AutoSize = true };
+        SetCompactButtonIcon(replaceButton, AurorixIcon.Import);
         replaceButton.Click += (_, _) => ReplaceBackgroundFromFile();
         buttonRow.Controls.Add(replaceButton);
 
@@ -53,7 +54,7 @@ public sealed partial class MainForm
         return page;
     }
 
-    private void LoadBackgroundAsset()
+    private void LoadBackgroundAsset(bool createIfMissing = true)
     {
         _loadedBackgroundFile = null;
         _loadedBackgroundPath = null;
@@ -64,6 +65,12 @@ public sealed partial class MainForm
 
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"BK{titleId}.asset");
+
+        if (!createIfMissing && !File.Exists(assetPath))
+        {
+            _backgroundStatusLabel.Text = "No background artwork for the selected game.";
+            return;
+        }
 
         try
         {

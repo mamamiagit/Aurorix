@@ -46,7 +46,7 @@ public sealed partial class MainForm
         bool needsFallback = MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfo);
         if (needsFallback)
         {
-            _x360DbStatusLabel.Text = "Checking x360db for missing metadata and ratings...";
+            _x360DbStatusLabel.Text = "Checking x360db...";
             try { x360Info = await _x360Db.GetGameInfoAsync(titleId); }
             catch (Exception ex)
             {
@@ -185,7 +185,7 @@ public sealed partial class MainForm
                         throttle.Release();
                         int done = Interlocked.Increment(ref originalCompleted);
                         if (IsHandleCreated)
-                            BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text =
+                            BeginInvoke((MethodInvoker)(() => _metadataStatusLabel.Text =
                                 $"Checking Original Xbox metadata... {done}/{titleIds.Count}"));
                     }
                 });
@@ -216,7 +216,7 @@ public sealed partial class MainForm
                         throttle.Release();
                         int done = Interlocked.Increment(ref x360Completed);
                         if (IsHandleCreated)
-                            BeginInvoke((MethodInvoker)(() => _toolsStatusLabel.Text =
+                            BeginInvoke((MethodInvoker)(() => _metadataStatusLabel.Text =
                                 $"Checking Xbox 360 metadata... {done}/{x360Indexes.Count}"));
                     }
                 });
@@ -275,7 +275,7 @@ public sealed partial class MainForm
                 metadataFound, originalLookupFailed, x360LookupFailed);
             if (items.Count == 0)
             {
-                _toolsStatusLabel.Text = lookupErrorGames > 0
+                _metadataStatusLabel.Text = lookupErrorGames > 0
                     ? $"No metadata was returned for {titleIds.Count} games. {unresolvedErrorGames} game(s) had lookup errors, so absence from the databases could not be confirmed."
                     : $"Neither metadata source found these {titleIds.Count} games. If you're online, try again later.";
                 return;
@@ -305,7 +305,7 @@ public sealed partial class MainForm
             fieldLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             fieldLayout.Controls.Add(new Label
             {
-                Text = "Select the fields batch metadata is allowed to update. Unchecked fields will be left unchanged.",
+                Text = "Choose fields to update. Unchecked fields stay unchanged.",
                 AutoSize = true,
                 MaximumSize = new Size(340, 0),
                 Margin = new Padding(0, 0, 0, 10),
@@ -355,7 +355,7 @@ public sealed partial class MainForm
             }
             if (fieldDialog.ShowDialog(this) != DialogResult.OK)
             {
-                _toolsStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                _metadataStatusLabel.Text = "Cancelled. No changes made.";
                 return;
             }
             if (!titleNameCheck.Checked && !descriptionCheck.Checked && !publisherCheck.Checked &&
@@ -363,7 +363,7 @@ public sealed partial class MainForm
             {
                 MessageBox.Show(this, "Select at least one metadata field to continue.", "No fields selected",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
-                _toolsStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                _metadataStatusLabel.Text = "Cancelled. No changes made.";
                 return;
             }
 
@@ -379,12 +379,12 @@ public sealed partial class MainForm
                     liveRatersCheck.Checked ? item.Metadata.LiveRaters : null)
             }).ToList();
 
-            _toolsStatusLabel.Text = "Comparing selected metadata fields with content.db...";
+            _metadataStatusLabel.Text = "Comparing selected metadata fields with content.db...";
             List<ContentDbBatchChange> changes = await Task.Run(() => ContentDbUpdater.PreviewBatch(dbPath, items));
 
             if (changes.Count == 0)
             {
-                _toolsStatusLabel.Text = $"No changes to make. Original Xbox: {originalCount}, Xbox 360: {x360Count}.";
+                _metadataStatusLabel.Text = $"No changes to make. Original Xbox: {originalCount}, Xbox 360: {x360Count}.";
                 return;
             }
 
@@ -414,24 +414,24 @@ public sealed partial class MainForm
 
             if (!ConfirmReportDialog("Apply metadata to all games", report.ToString(), $"Apply to {changes.Count} game(s)"))
             {
-                _toolsStatusLabel.Text = "Batch metadata update cancelled. Nothing was changed.";
+                _metadataStatusLabel.Text = "Cancelled. No changes made.";
                 return;
             }
 
-            _toolsStatusLabel.Text = "Saving a backup of content.db...";
+            _metadataStatusLabel.Text = "Saving a backup of content.db...";
             string backupPath = await Task.Run(() => ContentDbUpdater.BackupDatabase(dbPath));
 
-            _toolsStatusLabel.Text = "Writing changes...";
+            _metadataStatusLabel.Text = "Writing changes...";
             int rows = await Task.Run(() => ContentDbUpdater.ApplyPreviewBatch(dbPath, changes, createBackup: false));
 
-            _toolsStatusLabel.Text = $"Updated {changes.Count} game(s) ({rows} row(s)) in content.db.";
+            _metadataStatusLabel.Text = $"Updated {changes.Count} game(s) ({rows} row(s)) in content.db.";
             MessageBox.Show(this,
                 $"Updated {changes.Count} game(s) in content.db.\n\nA backup of the old database was saved as:\n{Path.GetFileName(backupPath)}\n(in the same folder as content.db). Delete it whenever you're happy with the result.",
                 "Metadata applied", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            _toolsStatusLabel.Text = $"Batch metadata update failed: {ex.Message}";
+            _metadataStatusLabel.Text = $"Batch metadata update failed: {ex.Message}";
         }
         finally
         {
@@ -511,7 +511,7 @@ public sealed partial class MainForm
         string? dbPath = LocateContentDb();
         if (dbPath is null) return;
 
-        _x360DbStatusLabel.Text = "Fetching Original Xbox metadata (first run downloads the source databases)...";
+        _x360DbStatusLabel.Text = "Fetching Original Xbox metadata...";
         OriginalXboxGameInfo? info;
         try
         {

@@ -1,4 +1,7 @@
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Net;
+using System.Net.Http.Headers;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
 
@@ -25,20 +28,25 @@ public sealed class X360DbClientTests
                     {
                         Content = new StringContent("{\"artwork\":{\"boxart\":\"http://download.xbox.com/content/images/test/boxartlg.jpg\"}}")
                     };
-                if (uri.Host == "download.xbox.com")
+                if (uri.Host == "download-ssl.xbox.com")
                 {
                     marketplaceRequest = uri;
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 1, 2, 3 }) };
+                    return ImageResponse(CreatePng(), "image/png");
                 }
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             }));
 
         var bytes = await client.DownloadArtworkAsync("4D5307E6", "boxart");
 
-        Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
+        Assert.NotNull(bytes);
+        using (var decoded = ImageIO.LoadBitmap(bytes!))
+        {
+            Assert.Equal(4, decoded.Width);
+            Assert.Equal(3, decoded.Height);
+        }
         Assert.NotNull(marketplaceRequest);
         Assert.Equal(Uri.UriSchemeHttps, marketplaceRequest!.Scheme);
-        Assert.Equal("download.xbox.com", marketplaceRequest.Host);
+        Assert.Equal("download-ssl.xbox.com", marketplaceRequest.Host);
         Assert.True(marketplaceRequest.IsDefaultPort);
     }
 
@@ -131,7 +139,7 @@ public sealed class X360DbClientTests
                     {
                         Content = new StringContent("""{"artwork":{"boxart":"https://download.xbox.com/content/images/test/boxartlg.jpg"}}""")
                     };
-                if (uri.Host == "download.xbox.com")
+                if (uri.Host == "download-ssl.xbox.com")
                 {
                     marketplaceRequests++;
                     var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
@@ -141,12 +149,95 @@ public sealed class X360DbClientTests
                 throw new InvalidOperationException($"Unexpected request to {uri}");
             }));
 
-        var bytes = await client.DownloadArtworkAsync("4D5307E6", "boxart");
-
-        Assert.Null(bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.DownloadArtworkAsync("4D5307E6", "boxart"));
         Assert.Equal(1, marketplaceRequests);
     }
 
+
+    [Fact]
+    public async Task GetGameInfoAsync_ParsesGalleryAndReducedTitle()
+    {
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                if (request.RequestUri!.Host == "fixture-primary.test")
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                            {
+                              "title":{"full":"Grand Theft Auto V","reduced":"GTA V"},
+                              "artwork":{"gallery":[
+                                "http://download.xbox.com/content/images/a/screenlg1.jpg",
+                                "",
+                                "http://download.xbox.com/content/images/a/screenlg2.jpg"
+                              ]}
+                            }
+                            """)
+                    };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+
+        X360DbGameInfo? info = await client.GetGameInfoAsync("545408A7");
+
+        Assert.NotNull(info);
+        Assert.Equal("Grand Theft Auto V", info!.TitleFull);
+        Assert.Equal("GTA V", info.TitleReduced);
+        Assert.Equal(new[]
+        {
+            "http://download.xbox.com/content/images/a/screenlg1.jpg",
+            "http://download.xbox.com/content/images/a/screenlg2.jpg"
+        }, info.Artwork!.Gallery);
+    }
+
+    [Fact]
+    public async Task DownloadGalleryImageAsync_UpgradesHttpAndValidatesImage()
+    {
+        Uri? requestedUri = null;
+        byte[] png = CreatePng();
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(request =>
+            {
+                requestedUri = request.RequestUri;
+                return ImageResponse(png, "image/png");
+            }));
+
+        byte[]? bytes = await client.DownloadGalleryImageAsync(
+            "http://download.xbox.com/content/images/66acd000-77fe-1000-9115-d802545408a7/1033/screenlg1.jpg");
+
+        Assert.NotNull(bytes);
+        Assert.Equal("download-ssl.xbox.com", requestedUri!.Host);
+        Assert.Equal(Uri.UriSchemeHttps, requestedUri.Scheme);
+        using var decoded = ImageIO.LoadBitmap(bytes!);
+        Assert.Equal(4, decoded.Width);
+    }
+
+    [Fact]
+    public async Task DownloadGalleryImageAsync_RejectsUntrustedHostsAndHtmlPayloads()
+    {
+        int requests = 0;
+        using var client = new X360DbClient(
+            new Uri("https://fixture-primary.test/"),
+            new Uri("https://fixture-fallback.test/"),
+            new RecordingHandler(_ =>
+            {
+                requests++;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>not found</html>", System.Text.Encoding.UTF8, "text/html")
+                };
+            }));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.DownloadGalleryImageAsync("https://example.com/screenshot.jpg"));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.DownloadGalleryImageAsync("https://download.xbox.com/screenshot.jpg"));
+        Assert.Equal(1, requests);
+    }
 
     [Fact]
     public async Task GetGameInfoAsync_FallsBackWhenPrimaryReturnsMalformedJson()
@@ -211,6 +302,25 @@ public sealed class X360DbClientTests
         Assert.NotNull(result);
         Assert.Equal("Fallback after timeout", result!.TitleFull);
     }
+
+    private static byte[] CreatePng()
+    {
+        using var bitmap = new Bitmap(4, 3, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+            graphics.Clear(Color.CornflowerBlue);
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, ImageFormat.Png);
+        return stream.ToArray();
+    }
+
+    private static HttpResponseMessage ImageResponse(byte[] bytes, string mediaType) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(bytes)
+            {
+                Headers = { ContentType = new MediaTypeHeaderValue(mediaType) }
+            }
+        };
 
     private sealed class PrimaryTimeoutFallbackHandler : HttpMessageHandler
     {

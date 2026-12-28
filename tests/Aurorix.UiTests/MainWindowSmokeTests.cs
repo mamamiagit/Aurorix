@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using FlaUI.Core;
+using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using Xunit;
@@ -62,6 +63,25 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(window);
             Assert.Equal("Aurorix", window!.Name);
 
+            foreach (string toolbarAction in new[]
+            {
+                "Browse for GameData folder",
+                "Scan GameData for games",
+                "Check missing artwork",
+                "Batch download all artwork",
+                "Load cover asset",
+                "Load background asset",
+                "Load icon and banner assets",
+                "Load screenshot assets",
+                "Open Aurorix GitHub repository",
+                "Open Aurorix credits",
+                "Send feedback or report an issue",
+            })
+            {
+                var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
+                Assert.NotNull(toolbarButton);
+            }
+
             var tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
                 .Select(tab => tab.Name)
                 .ToHashSet(StringComparer.Ordinal);
@@ -73,7 +93,7 @@ public sealed class MainWindowSmokeTests
                 "Icon/Banner",
                 "Screenshots",
                 "Online Assets",
-                "Database",
+                "Advanced",
             };
 
             foreach (string tab in expectedTabs)
@@ -84,7 +104,6 @@ public sealed class MainWindowSmokeTests
                 "Scan For Games",
                 "Check Missing Artwork",
                 "Batch Download All Artwork",
-                "Batch Apply Metadata (OG Xbox + Xbox 360)",
             };
 
             foreach (string controlName in expectedControls)
@@ -93,11 +112,67 @@ public sealed class MainWindowSmokeTests
                 Assert.NotNull(control);
             }
 
+            var advancedTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Advanced").And(cf.ByControlType(ControlType.TabItem)));
+            Assert.NotNull(advancedTab);
+            advancedTab!.Click();
+
+            var databaseTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Database").And(cf.ByControlType(ControlType.TabItem)));
+            Assert.NotNull(databaseTab);
+            databaseTab!.Click();
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("LoadContentDatabase")));
+
+            var metadataTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Metadata").And(cf.ByControlType(ControlType.TabItem)));
+            Assert.NotNull(metadataTab);
+            metadataTab!.Click();
+
+            foreach (string controlName in new[] { "Apply Metadata to Selected Game", "Batch Apply Metadata" })
+            {
+                var control = window.FindFirstDescendant(cf => cf.ByName(controlName));
+                Assert.NotNull(control);
+            }
+
+            var onlineAssetsTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)));
+            Assert.NotNull(onlineAssetsTab);
+            onlineAssetsTab!.Click();
+            foreach (string automationId in new[]
+            {
+                "SearchCovers", "DownloadAllArtwork", "GetScreenshots"
+            })
+            {
+                var control = window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+                Assert.NotNull(control);
+            }
+
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Browse...")));
+
             foreach (string menuName in new[] { "File", "Settings", "View" })
             {
                 var menu = window.FindFirstDescendant(cf => cf.ByName(menuName));
                 Assert.NotNull(menu);
             }
+
+            var creditsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix credits"));
+            Assert.NotNull(creditsButton);
+            creditsButton!.Click();
+
+            var desktop = automation.GetDesktop();
+            Assert.True(WaitUntil(() =>
+                desktop.FindFirstDescendant(cf => cf.ByName("About Aurorix").And(cf.ByControlType(ControlType.Window))) is not null,
+                TimeSpan.FromSeconds(5)),
+                "The Credits window did not appear in the desktop window tree after its toolbar action.");
+
+            var creditsWindow = desktop.FindFirstDescendant(
+                cf => cf.ByName("About Aurorix").And(cf.ByControlType(ControlType.Window)));
+            Assert.NotNull(creditsWindow);
+            Assert.NotNull(creditsWindow!.FindFirstDescendant(cf => cf.ByAutomationId("CreditsDetails")));
+            var closeCredits = creditsWindow.FindFirstDescendant(cf => cf.ByAutomationId("CreditsClose"));
+            Assert.NotNull(closeCredits);
+            closeCredits!.Click();
         }
         finally
         {
@@ -121,4 +196,17 @@ public sealed class MainWindowSmokeTests
         }
     }
 
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < timeout)
+        {
+            if (condition())
+                return true;
+
+            Thread.Sleep(50);
+        }
+
+        return condition();
+    }
 }

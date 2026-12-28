@@ -5,19 +5,24 @@ using System.Text.Json;
 
 namespace AuroraAssetTool.AssetFormat;
 
-public sealed record IgdbScreenshot(string ImageId);
+public sealed record IgdbScreenshot(
+    string ImageId,
+    string? Url = null,
+    int? Width = null,
+    int? Height = null,
+    string? MatchedGameName = null,
+    int PlatformId = 12);
 
 /// <summary>
-/// Talks to IGDB (api.igdb.com), the video-game database owned/run by Twitch. Unlike XboxUnity
-/// and x360db, this one genuinely needs credentials: a free Twitch developer account gets you a
-/// Client ID + Client Secret (self-service, instant - no waiting on anyone's approval, unlike
-/// some other scraper APIs). Screenshots are searched by game NAME rather than Title ID, since
-/// IGDB has no concept of Xbox Title IDs - filtered to platform ID 12 (Xbox 360, verified
-/// against IGDB's own platform list) so results don't leak in ports/remasters on other systems.
+/// Uses the IGDB v4 API as a credentialed fallback for screenshots. IGDB has no Xbox Title ID
+/// field, so searches are constrained to the selected console platform and accepted only when
+/// the returned canonical or alternative title matches an exact provider-backed name.
+/// Original Xbox uses platform ID 11 and Xbox 360 uses platform ID 12.
 /// </summary>
 public sealed class IgdbClient : IDisposable
 {
-    private const int Xbox360PlatformId = 12;
+    public const int OriginalXboxPlatformId = 11;
+    public const int Xbox360PlatformId = 12;
     private const string TwitchTokenUrl = "https://id.twitch.tv/oauth2/token";
     private const string IgdbBaseUrl = "https://api.igdb.com/v4";
 
@@ -91,46 +96,153 @@ public sealed class IgdbClient : IDisposable
     /// Searches for screenshots of the Xbox 360 release of a game by name. Returns up to
     /// maxResults screenshot image IDs (use BuildImageUrl to turn one into a downloadable URL).
     /// </summary>
-    public async Task<List<IgdbScreenshot>> SearchScreenshotsAsync(string gameName, int maxResults = 10)
+    public async Task<List<IgdbScreenshot>> SearchScreenshotsAsync(
+        string gameName,
+        int maxResults = 10,
+        int platformId = Xbox360PlatformId,
+        IReadOnlyCollection<string>? candidateNames = null)
     {
         if (string.IsNullOrWhiteSpace(gameName))
             throw new ArgumentException("A game name is required.", nameof(gameName));
         if (maxResults is <= 0 or > 500)
             throw new ArgumentOutOfRangeException(nameof(maxResults), "Screenshot result limits must be between 1 and 500.");
+        if (platformId is not (OriginalXboxPlatformId or Xbox360PlatformId))
+            throw new ArgumentOutOfRangeException(nameof(platformId), "Only Original Xbox and Xbox 360 platforms are supported for screenshot retrieval.");
 
-        string normalizedName = NormalizeSearchName(gameName);
-        if (normalizedName.Length == 0)
-            throw new ArgumentException("A game name is required.", nameof(gameName));
-        string escapedName = EscapeSearchName(normalizedName);
-        string body = $"search \"{escapedName}\"; fields name, screenshots.image_id; " +
-                       $"where platforms = ({Xbox360PlatformId}); limit {maxResults};";
-
-        using var doc = await QueryAsync("games", body);
-
-        // IGDB search can return similarly named games and editions. Use screenshots
-        // from the first exact Xbox 360 title match only, never flatten results across games.
-        foreach (var game in doc.RootElement.EnumerateArray())
+        var searchNames = new List<string>();
+        void AddSearchName(string? value)
         {
-            if (!game.TryGetProperty("name", out var nameElement) ||
-                nameElement.ValueKind != JsonValueKind.String ||
-                !string.Equals(nameElement.GetString(), normalizedName, StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (string.IsNullOrWhiteSpace(value))
+                return;
 
-            var results = new List<IgdbScreenshot>();
-            if (!game.TryGetProperty("screenshots", out var screenshotsEl) ||
-                screenshotsEl.ValueKind != JsonValueKind.Array)
-                return results;
-
-            foreach (var shot in screenshotsEl.EnumerateArray())
-            {
-                if (shot.TryGetProperty("image_id", out var idEl) && idEl.GetString() is { } imageId)
-                    results.Add(new IgdbScreenshot(imageId));
-                if (results.Count >= maxResults) break;
-            }
-            return results;
+            string normalized = NormalizeSearchName(value);
+            if (normalized.Length > 0 &&
+                !searchNames.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                searchNames.Add(normalized);
         }
+
+        AddSearchName(gameName);
+        if (candidateNames is not null)
+        {
+            foreach (string candidate in candidateNames)
+                AddSearchName(candidate);
+        }
+
+        var acceptedNames = searchNames
+            .Select(NormalizeMatchName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Query each exact, provider-backed title alias independently. A search on the
+        // primary title does not necessarily return an IGDB record indexed under an alias.
+        foreach (string searchName in searchNames)
+        {
+            string escapedName = EscapeSearchName(searchName);
+            string body = $"search \"{escapedName}\"; " +
+                          "fields name, alternative_names.name, platforms.id, screenshots.image_id, screenshots.url, screenshots.width, screenshots.height; " +
+                          $"where platforms = ({platformId}); limit {maxResults};";
+
+            using var doc = await QueryAsync("games", body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("IGDB screenshot search returned a non-array response.");
+
+            foreach (var game in doc.RootElement.EnumerateArray())
+            {
+                if (game.ValueKind != JsonValueKind.Object ||
+                    !TryGetPlatformMatch(game, platformId) ||
+                    !TryGetMatchingGameName(game, acceptedNames, out string? matchedName))
+                    continue;
+
+                if (!game.TryGetProperty("screenshots", out var screenshotsElement) ||
+                    screenshotsElement.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                var results = new List<IgdbScreenshot>();
+                foreach (var screenshot in screenshotsElement.EnumerateArray())
+                {
+                    if (screenshot.ValueKind != JsonValueKind.Object ||
+                        !screenshot.TryGetProperty("image_id", out var idElement) ||
+                        idElement.ValueKind != JsonValueKind.String ||
+                        idElement.GetString() is not { Length: > 0 } imageId ||
+                        imageId.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-')))
+                        continue;
+
+                    string? url = GetOptionalString(screenshot, "url");
+                    int? width = GetOptionalPositiveInt(screenshot, "width");
+                    int? height = GetOptionalPositiveInt(screenshot, "height");
+                    results.Add(new IgdbScreenshot(imageId, url, width, height, matchedName, platformId));
+                    if (results.Count >= maxResults)
+                        break;
+                }
+
+                if (results.Count > 0)
+                    return results;
+            }
+        }
+
         return new List<IgdbScreenshot>();
     }
+
+    private static bool TryGetPlatformMatch(JsonElement game, int platformId)
+    {
+        if (!game.TryGetProperty("platforms", out var platforms) ||
+            platforms.ValueKind != JsonValueKind.Array)
+            return false;
+
+        return platforms.EnumerateArray().Any(platform =>
+            platform.ValueKind == JsonValueKind.Object &&
+            platform.TryGetProperty("id", out var id) &&
+            id.ValueKind == JsonValueKind.Number &&
+            id.TryGetInt32(out int value) &&
+            value == platformId);
+    }
+
+    private static bool TryGetMatchingGameName(JsonElement game, HashSet<string> acceptedNames, out string? matchedName)
+    {
+        matchedName = null;
+        if (game.TryGetProperty("name", out var nameElement) &&
+            nameElement.ValueKind == JsonValueKind.String &&
+            nameElement.GetString() is { } name &&
+            acceptedNames.Contains(NormalizeMatchName(name)))
+        {
+            matchedName = name;
+            return true;
+        }
+
+        if (!game.TryGetProperty("alternative_names", out var alternatives) ||
+            alternatives.ValueKind != JsonValueKind.Array)
+            return false;
+
+        foreach (var alternative in alternatives.EnumerateArray())
+        {
+            if (alternative.ValueKind == JsonValueKind.Object &&
+                alternative.TryGetProperty("name", out var alternativeName) &&
+                alternativeName.ValueKind == JsonValueKind.String &&
+                alternativeName.GetString() is { } value &&
+                acceptedNames.Contains(NormalizeMatchName(value)))
+            {
+                matchedName = value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string NormalizeMatchName(string value) =>
+        NormalizeSearchName(value).Normalize(NormalizationForm.FormKC);
+
+    private static string? GetOptionalString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static int? GetOptionalPositiveInt(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out int result) &&
+        result > 0
+            ? result
+            : null;
 
     private static string NormalizeSearchName(string value)
     {
@@ -143,22 +255,60 @@ public sealed class IgdbClient : IDisposable
         value.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal);
 
-    /// <summary>Downloads one screenshot image at a given IGDB size (e.g. "screenshot_huge").</summary>
-    public async Task<byte[]> DownloadImageAsync(string imageId, string size = "screenshot_huge")
+    /// <summary>
+    /// Downloads and decodes one IGDB screenshot. Only the IGDB image CDN is accepted,
+    /// redirects are followed manually within that host, and HTML/error payloads are rejected.
+    /// </summary>
+    public async Task<byte[]> DownloadImageAsync(
+        string imageId,
+        string size = "screenshot_huge",
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(imageId) ||
-            imageId.Any(ch => !char.IsLetterOrDigit(ch) && ch != '_' && ch != '-'))
+            imageId.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-')))
             throw new ArgumentException("The IGDB image ID contains invalid characters.", nameof(imageId));
         if (string.IsNullOrWhiteSpace(size) ||
-            size.Any(ch => !char.IsLetterOrDigit(ch) && ch != '_' && ch != '-'))
+            size.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-')))
             throw new ArgumentException("The IGDB image size contains invalid characters.", nameof(size));
 
         string url = $"https://images.igdb.com/igdb/image/upload/t_{Uri.EscapeDataString(size)}/{Uri.EscapeDataString(imageId)}.jpg";
-        using var timeout = new CancellationTokenSource(_http.Timeout);
-        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        response.EnsureSuccessStatusCode();
-        return await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+        Uri current = new(url);
+        for (int redirect = 0; redirect <= 3; redirect++)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(_http.Timeout);
+            using var response = await _http.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+
+            if ((int)response.StatusCode is >= 300 and < 400)
+            {
+                if (redirect == 3 || response.Headers.Location is null)
+                    throw new HttpRequestException("IGDB image CDN redirected too many times or omitted its Location header.");
+
+                Uri next = response.Headers.Location.IsAbsoluteUri
+                    ? response.Headers.Location
+                    : new Uri(current, response.Headers.Location);
+                if (!string.Equals(next.Host, "images.igdb.com", StringComparison.OrdinalIgnoreCase) ||
+                    !next.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                    !next.IsDefaultPort || !string.IsNullOrEmpty(next.UserInfo))
+                    throw new InvalidDataException("IGDB image redirected outside its trusted image CDN.");
+                current = next;
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+            string? mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (!string.IsNullOrWhiteSpace(mediaType) &&
+                !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
+                !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"IGDB image CDN returned '{mediaType}', not an image.");
+
+            byte[] bytes = await HttpContentReader.ReadLimitedAsync(
+                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+            using var decoded = ImageIO.LoadBitmap(bytes);
+            return bytes;
+        }
+
+        throw new HttpRequestException("IGDB image could not be downloaded.");
     }
 
     public void Dispose() => _http.Dispose();

@@ -10,7 +10,7 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Boxart/Cover tab
-    private readonly PictureBox _coverPreview = new();
+    private readonly ThemedPreviewBox _coverPreview = new();
     private readonly Label _coverStatusLabel = new();
     private AssetFile? _loadedCoverFile;
     private string? _loadedCoverPath;
@@ -27,11 +27,11 @@ public sealed partial class MainForm
 
         var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var loadButton = new Button { Text = "Load Cover", AutoSize = true };
+        SetCompactButtonIcon(loadButton, AurorixIcon.Folder);
         loadButton.Click += (_, _) => LoadCoverAsset();
         loadRow.Controls.Add(loadButton);
         layout.Controls.Add(loadRow, 0, 0);
 
-        _coverPreview.BorderStyle = BorderStyle.FixedSingle;
         _coverPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _coverPreview.Dock = DockStyle.Fill;
         _coverPreview.BackColor = Color.WhiteSmoke;
@@ -40,6 +40,7 @@ public sealed partial class MainForm
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var replaceButton = new Button { Name = "ReplaceCoverFromFile", Text = "Replace Cover from file...", AutoSize = true };
+        SetCompactButtonIcon(replaceButton, AurorixIcon.Import);
         replaceButton.Click += (_, _) => ReplaceCoverFromFile();        buttonRow.Controls.Add(replaceButton);
 
         _coverStatusLabel.Name = "CoverStatus";
@@ -50,7 +51,7 @@ public sealed partial class MainForm
 
         page.Controls.Add(layout);
         return page;
-    }    private void LoadCoverAsset()
+    }    private void LoadCoverAsset(bool createIfMissing = true)
     {
         _loadedCoverFile = null;
         _loadedCoverPath = null;
@@ -61,6 +62,12 @@ public sealed partial class MainForm
 
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"GC{titleId}.asset");
+
+        if (!createIfMissing && !File.Exists(assetPath))
+        {
+            _coverStatusLabel.Text = "No cover artwork for the selected game.";
+            return;
+        }
 
         try
         {

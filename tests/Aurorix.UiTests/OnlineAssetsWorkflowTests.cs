@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using AuroraAssetTool.AssetFormat;
 using FlaUI.Core;
+using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.UIA3;
@@ -82,6 +83,7 @@ public sealed class OnlineAssetsWorkflowTests
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_ARCHIVE_BASE_URL"] = fixtureServer.ArchiveBaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_X360DB_BASE_URL"] = fixtureServer.BaseUri.ToString();
+        startInfo.Environment["AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA"] = "1";
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
@@ -109,26 +111,28 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.NotNull(onlineTab);
             onlineTab!.Click();
 
-            var downloadButton = WaitForElement(window, cf => cf.ByAutomationId("GetX360DbArtwork"), TimeSpan.FromSeconds(10));
             var status = WaitForElement(window, cf => cf.ByAutomationId("OnlineAssetsStatus"), TimeSpan.FromSeconds(10));
-            Assert.NotNull(downloadButton);
             Assert.NotNull(status);
-            downloadButton!.Click();
 
-            const string expectedStatus =
-                "Done for 12345678. Saved: Background (2/2 folders), Icon (2/2 folders), Banner (2/2 folders).";
-            Assert.True(WaitUntil(() => SafeName(status!) == expectedStatus, TimeSpan.FromSeconds(30)),
-                $"x360db artwork download did not complete. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
+            var downloadAllButton = WaitForElement(window,
+                cf => cf.ByAutomationId("DownloadAllArtwork"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(downloadAllButton);
 
-            VerifySavedArtwork(Path.Combine(firstFolder, "BK12345678.asset"), AssetType.Background,
-                Color.FromArgb(255, 32, 160, 224));
+            // Fail one of the three independent requests. The other two must be saved,
+            // and the UI must report partial failure rather than success.
+            fixtureServer.FailBackground = true;
+            downloadAllButton!.Click();
+            Assert.True(WaitUntil(
+                () => SafeName(status!).Contains("2 downloaded, 0 already valid, 1 unavailable or failed.", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(30)),
+                $"The partial artwork download did not report its failure accurately. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
+
+            Assert.False(File.Exists(Path.Combine(firstFolder, "BK12345678.asset")),
+                "A failed Background response must not create an empty asset file.");
             VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Icon,
                 Color.FromArgb(255, 220, 80, 40));
             VerifySavedArtwork(Path.Combine(firstFolder, "GL12345678.asset"), AssetType.Banner,
                 Color.FromArgb(255, 40, 190, 90));
-
-            VerifySavedArtwork(Path.Combine(secondFolder, "BK12345678.asset"), AssetType.Background,
-                Color.FromArgb(255, 32, 160, 224));
             VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Icon,
                 Color.FromArgb(255, 220, 80, 40));
             VerifySavedArtwork(Path.Combine(secondFolder, "GL12345678.asset"), AssetType.Banner,
@@ -137,6 +141,35 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/background.jpg", StringComparison.Ordinal));
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/icon.png", StringComparison.Ordinal));
             Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/banner.png", StringComparison.Ordinal));
+
+            // Retry with Background restored. The valid Icon and Banner slots are cached and
+            // must not be downloaded again.
+            fixtureServer.FailBackground = false;
+            fixtureServer.ClearRequests();
+            downloadAllButton.Click();
+            Assert.True(WaitUntil(
+                () => SafeName(status!).Contains("1 downloaded, 2 already valid, 0 unavailable or failed.", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(30)),
+                $"The retry did not skip the two valid slots. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}.");
+
+            VerifySavedArtwork(Path.Combine(firstFolder, "BK12345678.asset"), AssetType.Background,
+                Color.FromArgb(255, 32, 160, 224));
+            VerifySavedArtwork(Path.Combine(secondFolder, "BK12345678.asset"), AssetType.Background,
+                Color.FromArgb(255, 32, 160, 224));
+            Assert.Contains(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/background.jpg", StringComparison.Ordinal));
+            Assert.DoesNotContain(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/icon.png", StringComparison.Ordinal));
+            Assert.DoesNotContain(fixtureServer.Requests, request => request.Contains("/titles/12345678/artwork/banner.png", StringComparison.Ordinal));
+
+            // Once all three images are valid, a new click should perform metadata matching
+            // but no artwork downloads.
+            fixtureServer.ClearRequests();
+            downloadAllButton.Click();
+            Assert.True(WaitUntil(
+                () => SafeName(status!).Contains("0 downloaded, 3 already valid, 0 unavailable or failed.", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(30)),
+                $"The complete artwork cache was not reused. Status: {SafeName(status!)}.");
+            Assert.DoesNotContain(fixtureServer.Requests, request => request.Contains("/artwork/", StringComparison.Ordinal));
+
         }
         finally
         {
@@ -158,29 +191,29 @@ public sealed class OnlineAssetsWorkflowTests
     }
 
     [Fact]
-    public void Igdb_screenshot_action_prompts_for_credentials_before_network_access()
+    public void Screenshot_fetch_without_title_id_reports_validation_instead_of_false_success()
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { RunIgdbCredentialPromptWorkflow(); }
+            try { RunScreenshotTitleIdValidationWorkflow(); }
             catch (Exception ex) { failure = ex; }
         });
 
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "IGDB credential prompt UI workflow did not finish within two minutes.");
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "Screenshot validation UI workflow did not finish within two minutes.");
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static void RunIgdbCredentialPromptWorkflow()
+    private static void RunScreenshotTitleIdValidationWorkflow()
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
         Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
 
-        string appData = Path.Combine(Path.GetTempPath(), "AurorixIgdbUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(Path.GetTempPath(), "AurorixScreenshotValidationUiTest", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(appData);
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -190,6 +223,7 @@ public sealed class OnlineAssetsWorkflowTests
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA"] = "1";
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
@@ -198,9 +232,6 @@ public sealed class OnlineAssetsWorkflowTests
         {
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
-            var desktop = automation.GetDesktop();
-            // Scope the main window to the process started by this test. Searching the
-            // global desktop can accidentally attach to a leftover window from another test.
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
@@ -210,22 +241,18 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.NotNull(onlineTab);
             onlineTab!.Click();
 
-            var screenshotsButton = WaitForElement(window, cf => cf.ByAutomationId("GetIgdbScreenshots"), TimeSpan.FromSeconds(10));
-            Assert.NotNull(screenshotsButton);
-            screenshotsButton!.Click();
+            var button = WaitForElement(window, cf => cf.ByAutomationId("GetScreenshots"), TimeSpan.FromSeconds(10));
+            var status = WaitForElement(window, cf => cf.ByAutomationId("OnlineAssetsStatus"), TimeSpan.FromSeconds(10));
+            Assert.NotNull(button);
+            Assert.NotNull(status);
 
-            var dialog = WaitForElement(desktop,
-                cf => cf.ByName("IGDB not configured").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(dialog);
-            var okButton = WaitForElement(dialog!,
-                cf => cf.ByName("OK").And(cf.ByControlType(ControlType.Button)),
-                TimeSpan.FromSeconds(5));
-            Assert.NotNull(okButton);
-            okButton!.Click();
-            Assert.True(WaitUntil(() =>
-                desktop.FindFirstDescendant(cf => cf.ByName("IGDB not configured").And(cf.ByControlType(ControlType.Window))) is null,
-                TimeSpan.FromSeconds(5)), "The IGDB credentials prompt did not close.");
+            button!.Click();
+            Assert.True(WaitUntil(
+                () => SafeName(status!).Contains("8-character hexadecimal Title ID", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5)),
+                $"Screenshot lookup did not report the missing Title ID. Status: {SafeName(status!)}.");
+            Assert.DoesNotContain("loaded successfully", SafeName(status!), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Saved", SafeName(status!), StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -355,7 +382,15 @@ public sealed class OnlineAssetsWorkflowTests
                 cf => cf.ByAutomationId("CoverThumbnail_3"),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(thirdThumbnail);
-            thirdThumbnail!.Click();
+            thirdThumbnail!.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
+            Assert.False(thirdThumbnail.IsOffscreen, "The third cover thumbnail should be brought into the visible sidebar before clicking.");
+
+            var thumbnailInvoke = thirdThumbnail.Patterns.Invoke.PatternOrDefault;
+            if (thumbnailInvoke is not null)
+                thumbnailInvoke.Invoke();
+            else
+                thirdThumbnail.Click();
+
             Assert.True(WaitUntil(() => SafeName(counter!) == "3 of 3", TimeSpan.FromSeconds(10)),
                 $"Selecting a sidebar thumbnail did not show result 3. Counter: {SafeName(counter!)}");
             Assert.False(nextButton.IsEnabled, "Next should be disabled on the final result.");
@@ -396,7 +431,7 @@ public sealed class OnlineAssetsWorkflowTests
             // A later search with no results must clear the previous slideshow and disable saving.
             titleIdInput.Patterns.Value.Pattern.SetValue("87654321");
             searchButton.Click();
-            Assert.True(WaitUntil(() => SafeName(status!) == "No covers found for this Title ID.",
+            Assert.True(WaitUntil(() => SafeName(status!) == "No covers found.",
                 TimeSpan.FromSeconds(15)), $"Empty search did not clear the previous results. Status: {SafeName(status!)}");
             Assert.Equal("No covers found", SafeName(counter!));
             Assert.False(useButton.IsEnabled, "Use this cover must be disabled after an empty search.");
@@ -632,6 +667,7 @@ public sealed class OnlineAssetsWorkflowTests
         public Uri ArchiveBaseUri => new(BaseUri, "/archive/");
         public string[] Requests => _requests.ToArray();
         public string[] ServerErrors => _serverErrors.ToArray();
+        public bool FailBackground { get; set; }
 
         public void ClearRequests()
         {
@@ -703,10 +739,25 @@ public sealed class OnlineAssetsWorkflowTests
                                 contentType = "application/json";
                             }
                         }
+                        else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/info.json", StringComparison.OrdinalIgnoreCase))
+                        {
+                            body = Encoding.UTF8.GetBytes("""
+                                {"title":{"full":"Fixture Xbox 360 Game","reduced":"Fixture Game"},"artwork":{"gallery":[]}}
+                                """);
+                            contentType = "application/json";
+                        }
                         else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/background.jpg", StringComparison.OrdinalIgnoreCase))
                         {
-                            body = _x360DbBackground;
-                            contentType = "image/jpeg";
+                            if (FailBackground)
+                            {
+                                body = Encoding.UTF8.GetBytes("<html>temporarily unavailable</html>");
+                                contentType = "text/html";
+                            }
+                            else
+                            {
+                                body = _x360DbBackground;
+                                contentType = "image/jpeg";
+                            }
                         }
                         else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/artwork/icon.png", StringComparison.OrdinalIgnoreCase))
                         {

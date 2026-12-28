@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using FlaUI.Core;
+using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
@@ -72,6 +73,11 @@ public sealed class DatabaseWorkflowTests
             Assert.NotNull(titleIdInput);
             gameDataInput!.Patterns.Value.Pattern.SetValue(gameData);
             titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
+
+            var advancedTab = window.FindFirstDescendant(cf =>
+                cf.ByName("Advanced").And(cf.ByControlType(ControlType.TabItem)));
+            Assert.NotNull(advancedTab);
+            advancedTab!.Click();
 
             var databaseTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Database").And(cf.ByControlType(ControlType.TabItem)));

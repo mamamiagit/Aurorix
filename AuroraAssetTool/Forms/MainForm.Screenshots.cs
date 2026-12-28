@@ -1,17 +1,28 @@
 using System.Data;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Windows.Forms;
 using AuroraAssetTool.AssetFormat;
 
 namespace AuroraAssetTool.Forms;
 
+internal sealed record ScreenshotBatchGame(string TitleId, string DisplayName);
+
+internal sealed record ScreenshotBatchProgressUpdate(
+    string TitleId,
+    string Stage,
+    int Percent,
+    int ProcessedItems,
+    int TotalItems,
+    string Detail);
+
 public sealed partial class MainForm
 {
     // Screenshots tab
-    private readonly ComboBox _screenshotSelector = new();
-    private readonly PictureBox _screenshotPreview = new();
+    private readonly ThemedComboBox _screenshotSelector = new();
+    private readonly ThemedPreviewBox _screenshotPreview = new();
     private readonly Label _screenshotStatusLabel = new();
     private AssetFile? _loadedScreenshotsFile;
     private string? _loadedScreenshotsPath;
@@ -29,8 +40,10 @@ public sealed partial class MainForm
 
         var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var loadButton = new Button { Text = "Load Screenshots", AutoSize = true };
+        SetCompactButtonIcon(loadButton, AurorixIcon.Folder);
         loadButton.Click += (_, _) => LoadScreenshotsAsset();
         loadRow.Controls.Add(loadButton);
+
         layout.Controls.Add(loadRow, 0, 0);
 
         var selectRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
@@ -45,7 +58,6 @@ public sealed partial class MainForm
         selectRow.Controls.Add(_screenshotSelector);
         layout.Controls.Add(selectRow, 0, 1);
 
-        _screenshotPreview.BorderStyle = BorderStyle.FixedSingle;
         _screenshotPreview.SizeMode = PictureBoxSizeMode.Zoom;
         _screenshotPreview.Dock = DockStyle.Fill;
         _screenshotPreview.BackColor = Color.WhiteSmoke;
@@ -54,6 +66,7 @@ public sealed partial class MainForm
 
         var buttonRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var replaceButton = new Button { Name = "ReplaceSelectedScreenshot", Text = "Replace selected screenshot from file...", AutoSize = true };
+        SetCompactButtonIcon(replaceButton, AurorixIcon.Import);
         replaceButton.Click += (_, _) => ReplaceScreenshotFromFile();
         buttonRow.Controls.Add(replaceButton);
 
@@ -69,7 +82,213 @@ public sealed partial class MainForm
 
     private static AssetType ScreenshotTypeForIndex(int index) => (AssetType)(1u << (5 + index)); // 0-based index -> Screenshot1..20
 
-    private void LoadScreenshotsAsset()
+    private static int CountScreenshotSlots(AssetFile file)
+    {
+        int count = 0;
+        for (int index = 0; index < 20; index++)
+        {
+            using var image = file.GetImage(ScreenshotTypeForIndex(index));
+            if (image is not null)
+                count++;
+        }
+        return count;
+    }
+
+    private static int CountPresentScreenshotSlots(AssetFile file)
+    {
+        int count = 0;
+        for (int index = 0; index < 20; index++)
+        {
+            if (file.HasImage(ScreenshotTypeForIndex(index)))
+                count++;
+        }
+        return count;
+    }
+
+    private static int FindFirstPopulatedScreenshotIndex(AssetFile file)
+    {
+        for (int index = 0; index < 20; index++)
+        {
+            using var image = file.GetImage(ScreenshotTypeForIndex(index));
+            if (image is not null)
+                return index;
+        }
+        return -1;
+    }
+
+    private sealed record PreparedScreenshotSet(
+        AssetFile Asset,
+        int Count,
+        int InvalidImages,
+        int DuplicateImages,
+        IReadOnlyList<(string SourcePixels, string AssetPixels)> Fingerprints);
+
+    private sealed record ScreenshotMergeResult(int TotalCount, int AddedCount, int DuplicateCount);
+
+    private static string ComputeScreenshotFingerprint(Bitmap bitmap)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] dimensions = new byte[8];
+        BitConverter.GetBytes(bitmap.Width).CopyTo(dimensions, 0);
+        BitConverter.GetBytes(bitmap.Height).CopyTo(dimensions, 4);
+        hash.AppendData(dimensions);
+
+        var rectangle = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(
+            rectangle,
+            System.Drawing.Imaging.ImageLockMode.ReadOnly,
+            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            byte[] row = new byte[checked(bitmap.Width * 4)];
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                IntPtr rowPointer = IntPtr.Add(data.Scan0, checked(y * data.Stride));
+                Marshal.Copy(rowPointer, row, 0, row.Length);
+                hash.AppendData(row);
+            }
+
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    private static PreparedScreenshotSet PrepareScreenshotImages(
+        IReadOnlyList<byte[]> images,
+        bool useCompression,
+        Action<int, int>? reportFormattingProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var prepared = AssetFile.CreateNew();
+        var fingerprints = new List<(string SourcePixels, string AssetPixels)>();
+        var seenSourceFingerprints = new HashSet<string>(StringComparer.Ordinal);
+        int invalidImages = 0;
+        int duplicateImages = 0;
+
+        int processedImages = 0;
+        foreach (byte[] imageBytes in images)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                // The Aurora asset format supports 20 screenshots. Continue counting and
+                // reporting any additional provider results without storing beyond that limit.
+                if (fingerprints.Count >= 20)
+                    continue;
+
+                using var bitmap = ImageIO.LoadBitmap(imageBytes);
+                string sourceFingerprint = ComputeScreenshotFingerprint(bitmap);
+                if (seenSourceFingerprints.Contains(sourceFingerprint))
+                {
+                    duplicateImages++;
+                    continue;
+                }
+
+                AssetType slot = ScreenshotTypeForIndex(fingerprints.Count);
+                prepared.ReplaceImage(slot, bitmap, useCompression);
+
+                // BC3 is lossy. Store a second fingerprint of the exact pixels produced by
+                // the Aurora texture so a saved BC3 screenshot matches on the next retry.
+                using var encodedBitmap = prepared.GetImage(slot)
+                    ?? throw new InvalidDataException("The prepared screenshot could not be reopened.");
+                string assetFingerprint = ComputeScreenshotFingerprint(encodedBitmap);
+
+                fingerprints.Add((sourceFingerprint, assetFingerprint));
+                seenSourceFingerprints.Add(sourceFingerprint);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Keep valid gallery entries even when one downloaded response cannot be converted.
+                invalidImages++;
+            }
+            finally
+            {
+                processedImages++;
+                reportFormattingProgress?.Invoke(processedImages, images.Count);
+            }
+        }
+
+        return new PreparedScreenshotSet(
+            prepared,
+            fingerprints.Count,
+            invalidImages,
+            duplicateImages,
+            fingerprints);
+    }
+
+    private static int AppendScreenshotImages(
+        AssetFile asset,
+        IReadOnlyList<byte[]> images,
+        bool useCompression)
+    {
+        PreparedScreenshotSet prepared = PrepareScreenshotImages(images, useCompression);
+        return AppendPreparedScreenshotImages(
+            asset,
+            prepared.Asset,
+            prepared.Fingerprints).TotalCount;
+    }
+
+    private static ScreenshotMergeResult AppendPreparedScreenshotImages(
+        AssetFile asset,
+        AssetFile preparedImages,
+        IReadOnlyList<(string SourcePixels, string AssetPixels)> preparedFingerprints)
+    {
+        asset.CompactScreenshots();
+
+        // Fingerprint decoded pixels instead of .asset bytes. The prepared image carries both
+        // its source-pixel hash and its encoded-pixel hash to cover RGBA8 and lossy BC3 assets.
+        var seenFingerprints = new HashSet<string>(StringComparer.Ordinal);
+        int existingCount = 0;
+        for (int index = 0; index < 20; index++)
+        {
+            using var existingImage = asset.GetImage(ScreenshotTypeForIndex(index));
+            if (existingImage is null)
+                continue;
+
+            existingCount++;
+            seenFingerprints.Add(ComputeScreenshotFingerprint(existingImage));
+        }
+
+        int addedCount = 0;
+        int duplicateCount = 0;
+        var mappings = new List<(AssetType SourceType, AssetType TargetType)>(
+            Math.Min(preparedFingerprints.Count, 20 - existingCount));
+
+        for (int index = 0; index < preparedFingerprints.Count; index++)
+        {
+            var fingerprint = preparedFingerprints[index];
+            if (seenFingerprints.Contains(fingerprint.SourcePixels) ||
+                seenFingerprints.Contains(fingerprint.AssetPixels))
+            {
+                duplicateCount++;
+                continue;
+            }
+
+            if (addedCount >= 20 - existingCount)
+                break;
+
+            seenFingerprints.Add(fingerprint.SourcePixels);
+            seenFingerprints.Add(fingerprint.AssetPixels);
+            mappings.Add((
+                ScreenshotTypeForIndex(index),
+                ScreenshotTypeForIndex(existingCount + addedCount)));
+            addedCount++;
+        }
+
+        asset.CopyImagesFrom(preparedImages, mappings);
+        return new ScreenshotMergeResult(existingCount + addedCount, addedCount, duplicateCount);
+    }
+
+    private void LoadScreenshotsAsset(bool createIfMissing = true)
     {
         _loadedScreenshotsFile = null;
         _loadedScreenshotsPath = null;
@@ -81,16 +300,33 @@ public sealed partial class MainForm
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"SS{titleId}.asset");
 
+        _tooltips.SetToolTip(_screenshotStatusLabel, assetPath);
+        if (!createIfMissing && !File.Exists(assetPath))
+        {
+            _screenshotStatusLabel.Text = $"No screenshots for the selected game in {Path.GetFileName(folder)}.";
+            return;
+        }
+
         try
         {
             _loadedScreenshotsFile = AssetFile.LoadOrCreate(assetPath, out bool damaged);
             _loadedScreenshotsPath = assetPath;
-            _screenshotStatusLabel.Text = "Loaded.";
-            if (_screenshotSelector.SelectedIndex < 0)
-                _screenshotSelector.SelectedIndex = 0;
-            else
-                ShowSelectedScreenshot();
-            if (damaged) _screenshotStatusLabel.Text = DamagedFileNote;
+            int screenshotCount = CountPresentScreenshotSlots(_loadedScreenshotsFile);
+            int firstPopulatedIndex = FindFirstPopulatedScreenshotIndex(_loadedScreenshotsFile);
+
+            // Existing assets can have sparse slots. Select the first actual image rather
+            // than leaving the preview on an empty Screenshot 1 slot.
+            _screenshotSelector.SelectedIndex = firstPopulatedIndex >= 0
+                ? firstPopulatedIndex
+                : 0;
+            ShowSelectedScreenshot();
+
+            _tooltips.SetToolTip(_screenshotStatusLabel, assetPath);
+            _screenshotStatusLabel.Text = damaged
+                ? $"{DamagedFileNote} {screenshotCount} valid screenshot slot(s) remain."
+                : screenshotCount == 0
+                    ? $"The screenshot asset in {Path.GetFileName(folder)} contains no valid screenshots."
+                    : $"Loaded {screenshotCount} screenshot(s) from {Path.GetFileName(folder)}.";
         }
         catch (Exception ex)
         {

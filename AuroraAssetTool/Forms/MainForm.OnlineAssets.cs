@@ -1,5 +1,7 @@
 using System.Data;
 using System.Drawing;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -10,22 +12,26 @@ namespace AuroraAssetTool.Forms;
 public sealed partial class MainForm
 {
     // Online Assets tab (slideshow cover browser)
-    private readonly PictureBox _slidePreview = new();
+    private readonly ThemedPreviewBox _slidePreview = new();
     private readonly FlowLayoutPanel _coverSidebar = new();
-    private readonly List<PictureBox> _sidebarThumbnails = new();
+    private readonly List<Button> _sidebarThumbnails = new();
     private readonly Label _slideCaptionLabel = new();
     private readonly Label _slideCounterLabel = new();
     private readonly Button _slidePrevButton = new();
     private readonly Button _slideNextButton = new();
     private readonly Button _useThisCoverButton = new();
     private readonly Label _onlineStatusLabel = new();
-    private readonly Button _getArtworkButton = new();
+    private readonly Button _downloadAllArtworkButton = new();
+    private readonly Button _getScreenshotsButton = new();
+    private bool _downloadAllArtworkSucceeded;
     private readonly ToolTip _tooltips = new();
     // The Online Assets tab has ONE status line; these two names just point at it.
-    private Label _x360DbStatusLabel => _onlineStatusLabel;
+    private Label _x360DbStatusLabel => _metadataStatusLabel;
     private readonly XboxUnityClient _xboxUnity;
     private readonly X360DbClient _x360Db;
-    private readonly OriginalXboxMetadataClient _originalXbox = new();
+    private readonly OriginalXboxMetadataClient _originalXbox;
+    private readonly OriginalXboxArtworkClient _originalXboxArtwork;
+    private int _allArtworkDownloadRunning;
     private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
@@ -39,39 +45,101 @@ public sealed partial class MainForm
     private TabPage BuildOnlineAssetsTab()
     {
         var page = new TabPage("Online Assets");
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10) };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 0: covers heading + search
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // 1: cover viewer
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 2: prev / next / use
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 3: x360db
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 4: IGDB
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));      // 5: the one status line
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 5,
+            Padding = new Padding(10),
+            Margin = Padding.Empty,
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // source actions
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // screenshot batch action
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // cover viewer
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // slideshow controls
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // status
 
         var tips = _tooltips;
         var headingFont = new Font(Font, FontStyle.Bold);
-        Label Heading(string text) => new Label { Text = text, Font = headingFont, AutoSize = true, Margin = new Padding(0, 7, 12, 0) };
+        Label Heading(string text) => new Label
+        {
+            Text = text,
+            Font = headingFont,
+            AutoSize = true,
+            Margin = new Padding(0, 6, 6, 0),
+        };
 
-        // --- Covers (XboxUnity) ---
-        var searchRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        searchRow.Controls.Add(Heading("Covers (XboxUnity)"));
+        var sourceRow = new FlowLayoutPanel
+        {
+            Name = "OnlineSourceActions",
+            AutoSize = true,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty,
+        };
+
+        // Use one compact, non-wrapping row so every source control shares the same
+        // horizontal baseline at the default window size and when resized wider.
+        sourceRow.Controls.Add(Heading("Artwork Sources"));
+
         var searchButton = new Button { Name = "SearchCovers", Text = "Search Covers", AutoSize = true };
+        SetCompactButtonIcon(searchButton, AurorixIcon.Search);
         searchButton.Click += async (_, _) => await SearchCoversAsync();
-        tips.SetToolTip(searchButton, "Finds covers for the Title ID above. Browse them below, then click \"Use this cover\".");
-        searchRow.Controls.Add(searchButton);
-        layout.Controls.Add(searchRow, 0, 0);
+        tips.SetToolTip(searchButton, "Search XboxUnity for covers for the selected Title ID.");
+        sourceRow.Controls.Add(searchButton);
 
-        // --- slideshow ---
-        var slideArea = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
+        _downloadAllArtworkButton.Name = "DownloadAllArtwork";
+        _downloadAllArtworkButton.Text = "Download All Artwork";
+        _downloadAllArtworkButton.AutoSize = true;
+        // The image list contributes to preferred width differently across Windows themes.
+        // Keep enough horizontal room for the full label instead of clipping the final word.
+        _downloadAllArtworkButton.MinimumSize = new Size(190, 0);
+        SetCompactButtonIcon(_downloadAllArtworkButton, AurorixIcon.Download);
+        _downloadAllArtworkButton.Click += async (_, _) => await DownloadAllArtworkAsync();
+        tips.SetToolTip(_downloadAllArtworkButton,
+            "Fetch missing Icon, Banner and Background artwork for the current Title ID. Existing valid images are kept.");
+        sourceRow.Controls.Add(_downloadAllArtworkButton);
 
+        _getScreenshotsButton.Name = "GetScreenshots";
+        _getScreenshotsButton.Text = "Get Screenshots";
+        _getScreenshotsButton.AutoSize = true;
+        SetCompactButtonIcon(_getScreenshotsButton, AurorixIcon.Screenshot);
+        _getScreenshotsButton.Click += async (_, _) => await FetchScreenshotsAsync();
+        tips.SetToolTip(_getScreenshotsButton,
+            "Fetch verified in-game screenshots by the selected platform's Title ID. IGDB is used as a fallback when configured.");
+        sourceRow.Controls.Add(_getScreenshotsButton);
+
+        layout.Controls.Add(sourceRow, 0, 0);
+
+        var screenshotActionsRow = new FlowLayoutPanel
+        {
+            Name = "OnlineScreenshotActions",
+            AutoSize = true,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty,
+        };
+        screenshotActionsRow.Controls.Add(Heading("Screenshots"));
+
+        _batchDownloadScreenshotsButton.Name = "BatchDownloadAllScreenshots";
+        _batchDownloadScreenshotsButton.Text = "Batch Download All Games";
+        _batchDownloadScreenshotsButton.AutoSize = true;
+        SetCompactButtonIcon(_batchDownloadScreenshotsButton, AurorixIcon.Screenshot);
+        _batchDownloadScreenshotsButton.Click += async (_, _) => await BatchDownloadAllScreenshotsAsync();
+        tips.SetToolTip(_batchDownloadScreenshotsButton,
+            "Download and save screenshots for every valid game in the selected GameData folder. Existing screenshots are kept and duplicates are skipped.");
+        screenshotActionsRow.Controls.Add(_batchDownloadScreenshotsButton);
+        layout.Controls.Add(screenshotActionsRow, 0, 1);
+
+        var slideArea = new ThemedBorderPanel { Name = "CoverSlideArea", Dock = DockStyle.Fill };
         _slidePreview.Name = "CoverPreview";
         _slidePreview.SizeMode = PictureBoxSizeMode.Zoom;
         _slidePreview.BackColor = Color.WhiteSmoke;
         _slidePreview.Dock = DockStyle.Fill;
         slideArea.Controls.Add(_slidePreview);
 
-        // Sidebar of every cover found, so you can jump straight to one instead of stepping
-        // through with Prev/Next. AutoScroll gives a vertical scrollbar automatically once the
-        // thumbnails overflow the panel's height.
         _coverSidebar.Name = "CoverSidebar";
         _coverSidebar.Dock = DockStyle.Right;
         _coverSidebar.Width = 130;
@@ -81,86 +149,111 @@ public sealed partial class MainForm
         _coverSidebar.Padding = new Padding(4);
         _coverSidebar.BackColor = Color.Gainsboro;
         slideArea.Controls.Add(_coverSidebar);
+        layout.Controls.Add(slideArea, 0, 2);
 
-        layout.Controls.Add(slideArea, 0, 1);
+        var navRow = new TableLayoutPanel
+        {
+            Name = "CoverNavigationRow",
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            RowCount = 1,
+            Height = 36,
+            Margin = new Padding(0, 4, 0, 4),
+            Padding = Padding.Empty,
+        };
+        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        navRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var navRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-
+        var navigationButtons = new FlowLayoutPanel
+        {
+            Name = "CoverNavigationButtons",
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+        };
         _slidePrevButton.Name = "PreviousCover";
         _slidePrevButton.Text = "< Prev";
         _slidePrevButton.AutoSize = true;
         _slidePrevButton.Enabled = false;
         _slidePrevButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex - 1);
-        navRow.Controls.Add(_slidePrevButton);
+        navigationButtons.Controls.Add(_slidePrevButton);
 
         _slideCounterLabel.Name = "CoverCounter";
         _slideCounterLabel.AutoSize = true;
         _slideCounterLabel.Margin = new Padding(8, 8, 8, 0);
         _slideCounterLabel.Text = "No covers loaded";
-        navRow.Controls.Add(_slideCounterLabel);
+        navigationButtons.Controls.Add(_slideCounterLabel);
 
         _slideNextButton.Name = "NextCover";
         _slideNextButton.Text = "Next >";
         _slideNextButton.AutoSize = true;
         _slideNextButton.Enabled = false;
         _slideNextButton.Click += async (_, _) => await ShowSlide(_currentCoverIndex + 1);
-        navRow.Controls.Add(_slideNextButton);
+        navigationButtons.Controls.Add(_slideNextButton);
+        navRow.Controls.Add(navigationButtons, 0, 0);
 
         _slideCaptionLabel.Name = "CoverCaption";
-        _slideCaptionLabel.AutoSize = true;
-        _slideCaptionLabel.Margin = new Padding(20, 8, 8, 0);
-        navRow.Controls.Add(_slideCaptionLabel);
+        _slideCaptionLabel.AutoSize = false;
+        _slideCaptionLabel.Dock = DockStyle.Fill;
+        _slideCaptionLabel.TextAlign = ContentAlignment.MiddleLeft;
+        _slideCaptionLabel.Margin = new Padding(8, 0, 8, 0);
+        _slideCaptionLabel.AutoEllipsis = true;
+        navRow.Controls.Add(_slideCaptionLabel, 1, 0);
 
+        var coverActionPanel = new FlowLayoutPanel
+        {
+            Name = "CoverActionPanel",
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            WrapContents = false,
+            FlowDirection = FlowDirection.RightToLeft,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+        };
         _useThisCoverButton.Name = "UseThisCover";
         _useThisCoverButton.Text = "Use this cover";
         _useThisCoverButton.AutoSize = true;
-        _useThisCoverButton.Margin = new Padding(20, 3, 0, 0);
+        _useThisCoverButton.Margin = Padding.Empty;
         _useThisCoverButton.Enabled = false;
+        SetCompactButtonIcon(_useThisCoverButton, AurorixIcon.CoverArt);
         _useThisCoverButton.Click += async (_, _) => await UseCurrentSlideAsync();
-        navRow.Controls.Add(_useThisCoverButton);
+        coverActionPanel.Controls.Add(_useThisCoverButton);
+        navRow.Controls.Add(coverActionPanel, 2, 0);
 
-        layout.Controls.Add(navRow, 0, 2);
+        layout.Controls.Add(navRow, 0, 3);
 
-
-        // --- x360db: Background + Icon + Banner in one click, and game info ---
-        var x360DbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 10, 0, 0) };
-        x360DbRow.Controls.Add(Heading("Artwork and info (x360db)"));
-
-        _getArtworkButton.Name = "GetX360DbArtwork";
-        _getArtworkButton.Text = "Get Background, Icon + Banner";
-        _getArtworkButton.AutoSize = true;
-        _getArtworkButton.Click += async (_, _) => await FetchAllX360DbArtworkAsync();
-        tips.SetToolTip(_getArtworkButton, "Downloads the Background, Icon and Banner for the Title ID above from x360db and saves them. " +
-            "If x360db has no icon, XboxUnity's icon is used.");
-        x360DbRow.Controls.Add(_getArtworkButton);
-
-        var applyMetadataButton = new Button { Text = "Apply Metadata (this game)", AutoSize = true };
-        applyMetadataButton.Click += async (_, _) => await ApplyX360DbMetadataToContentDbAsync();
-        tips.SetToolTip(applyMetadataButton, "Fills in title, description, publisher, developer and release date in content.db. " +
-            "Shows exactly what will change and asks first. For every game at once, use \"Batch Apply Metadata\" at the top.");
-        x360DbRow.Controls.Add(applyMetadataButton);
-        layout.Controls.Add(x360DbRow, 0, 3);
-
-        // --- Screenshots (IGDB) ---
-        var igdbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
-        igdbRow.Controls.Add(Heading("Screenshots (IGDB)"));        var screenshotsButton = new Button { Text = "Get Screenshots", AutoSize = true };
-        screenshotsButton.Name = "GetIgdbScreenshots";
-        screenshotsButton.Click += async (_, _) => await FetchIgdbScreenshotsAsync();
-        tips.SetToolTip(screenshotsButton, "Downloads screenshots from IGDB. Needs a free Twitch Client ID/Secret (Settings > IGDB API Credentials...) " +
-            "and works best after \"Scan For Games\", so IGDB has a real game name to search for.");
-        igdbRow.Controls.Add(screenshotsButton);
-        layout.Controls.Add(igdbRow, 0, 4);
-
-        // --- The one status line for this whole tab: always says what just happened ---
         _onlineStatusLabel.Name = "OnlineAssetsStatus";
-        _onlineStatusLabel.AutoSize = false;
-        _onlineStatusLabel.Dock = DockStyle.Fill;
-        _onlineStatusLabel.Margin = new Padding(0, 8, 0, 0);
-        _onlineStatusLabel.Text = "Pick a game at the top, then use a button above.";
-        layout.Controls.Add(_onlineStatusLabel, 0, 5);
+        _onlineStatusLabel.AutoSize = true;
+        _onlineStatusLabel.MaximumSize = new Size(860, 0);
+        _onlineStatusLabel.Margin = new Padding(0, 2, 0, 0);
+        _onlineStatusLabel.Text = "Select a game to search.";
+        layout.Controls.Add(_onlineStatusLabel, 0, 4);
 
         page.Controls.Add(layout);
         return page;
+    }
+
+    private void ResetOnlineAssetsForGameChange()
+    {
+        _coverSearchGeneration++;
+        _searchResults.Clear();
+        _searchTitleId = null;
+        _currentCoverIndex = -1;
+        SetPreviewImage(_slidePreview, null);
+        ClearSidebarThumbnails();
+        _slideCounterLabel.Text = "No covers loaded";
+        _slideCaptionLabel.Text = string.Empty;
+        _slidePrevButton.Enabled = false;
+        _slideNextButton.Enabled = false;
+        _useThisCoverButton.Enabled = false;
+        _onlineStatusLabel.Text = IsHex8(_titleIdBox.Text.Trim())
+            ? "Search again to find covers for the selected game."
+            : "Select a game to search.";
     }
 
     private async Task SearchCoversAsync()
@@ -194,13 +287,13 @@ public sealed partial class MainForm
             if (searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _onlineStatusLabel.Text = "Game changed. Search cancelled.";
                 _slideCounterLabel.Text = "Search cancelled";
                 return;
             }
             if (covers.Count == 0)
             {
-                _onlineStatusLabel.Text = "No covers found for this Title ID.";
+                _onlineStatusLabel.Text = "No covers found.";
                 _slideCounterLabel.Text = "No covers found";
                 return;
             }
@@ -217,7 +310,7 @@ public sealed partial class MainForm
             if (searchGeneration != _coverSearchGeneration) return;
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                _onlineStatusLabel.Text = "The Title ID changed during the search. Results were discarded.";
+                _onlineStatusLabel.Text = "Game changed. Search cancelled.";
                 _slideCounterLabel.Text = "Search cancelled";
                 return;
             }
@@ -238,18 +331,24 @@ public sealed partial class MainForm
             int index = i; // capture for the click handler
             var cover = _searchResults[i];
 
-            var thumb = new PictureBox
+            var thumb = new Button
             {
                 Name = $"CoverThumbnail_{index + 1}",
                 AccessibleName = $"Cover thumbnail {index + 1}",
-                Width = 100,
-                Height = 130,
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BorderStyle = BorderStyle.FixedSingle,
+                AccessibleDescription = $"Select cover {index + 1}",
+                Width = 84,
+                Height = 108,
+                Text = "",
+                Padding = Padding.Empty,
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+                BackgroundImageLayout = ImageLayout.Zoom,
                 Margin = new Padding(4),
                 Cursor = Cursors.Hand,
                 BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke,
             };
+            thumb.FlatAppearance.BorderSize = 1;
+            thumb.FlatAppearance.BorderColor = _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
             var tip = new ToolTip();
             thumb.Disposed += (_, _) => tip.Dispose();
             tip.SetToolTip(thumb, cover.IsArchive ? "Internet Archive backup cover" :
@@ -266,10 +365,10 @@ public sealed partial class MainForm
     /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
     private void ClearSidebarThumbnails()
     {
-        foreach (PictureBox thumbnail in _sidebarThumbnails)
+        foreach (Button thumbnail in _sidebarThumbnails)
         {
-            Image? image = thumbnail.Image;
-            thumbnail.Image = null;
+            Image? image = thumbnail.BackgroundImage;
+            thumbnail.BackgroundImage = null;
             image?.Dispose();
             thumbnail.Dispose();
         }
@@ -278,7 +377,7 @@ public sealed partial class MainForm
         _coverSidebar.Controls.Clear();
     }
 
-    private async Task LoadSidebarThumbnailAsync(PictureBox box, CoverInfo cover)
+    private async Task LoadSidebarThumbnailAsync(Button box, CoverInfo cover)
     {
         if (IsDisposed || box.IsDisposed) return;
 
@@ -296,8 +395,8 @@ public sealed partial class MainForm
                 image.Dispose();
                 return;
             }
-            var previous = box.Image;
-            box.Image = image;
+            var previous = box.BackgroundImage;
+            box.BackgroundImage = image;
             previous?.Dispose();
         }
         catch (Exception ex)
@@ -327,7 +426,14 @@ public sealed partial class MainForm
         // Highlight the matching sidebar thumbnail and make sure it's scrolled into view -
         // keeps the sidebar in sync whether you got here via a thumbnail click or Prev/Next.
         for (int i = 0; i < _sidebarThumbnails.Count; i++)
-            _sidebarThumbnails[i].BorderStyle = i == index ? BorderStyle.Fixed3D : BorderStyle.FixedSingle;
+        {
+            Button thumbnail = _sidebarThumbnails[i];
+            bool selected = i == index;
+            thumbnail.FlatAppearance.BorderSize = selected ? 2 : 1;
+            thumbnail.FlatAppearance.BorderColor = selected
+                ? AurorixThemeColors.Xbox360Green
+                : _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
+        }
         if (index < _sidebarThumbnails.Count)
             _coverSidebar.ScrollControlIntoView(_sidebarThumbnails[index]);
 
@@ -467,13 +573,465 @@ public sealed partial class MainForm
     /// existing one (rebuilt automatically if the credentials dialog just changed them).</summary>
     private IgdbClient GetIgdbClient() => _igdb ??= new IgdbClient(_settings.IgdbClientId, _settings.IgdbClientSecret);
 
+    private enum ArtworkPlatform
+    {
+        Xbox360,
+        OriginalXbox,
+    }
+
+    private sealed record ArtworkGameMatch(
+        ArtworkPlatform Platform,
+        string DisplayName,
+        IReadOnlyList<string>? AlternateNames = null,
+        string? ProviderTitleId = null);
+
+    private sealed record ArtworkSlotResult(
+        string Label,
+        int SavedFolders,
+        int TargetFolders,
+        int SkippedFolders,
+        string Source,
+        string? Error)
+    {
+        public bool Succeeded =>
+            Error is null && TargetFolders > 0 && SavedFolders + SkippedFolders == TargetFolders;
+    }
+
     /// <summary>
-    /// Figures out a game NAME for IGDB to search on, since IGDB has no concept of Xbox Title
-    /// IDs. Prefers the already-resolved name from the Games dropdown (if it matches the
-    /// current Title ID and isn't an "Unknown Title" placeholder), then falls back to asking
-    /// x360db, since both of those are already-verified name sources rather than a guess.
+    /// Uses exact platform-specific Title ID indexes. If the same ID exists in both archives,
+    /// the user must choose the intended platform. A title-name guess is never used to decide
+    /// between an Xbox 360 game and an Original Xbox game.
     /// </summary>
-    private async Task<string?> ResolveGameNameAsync(string titleId)
+    private async Task<ArtworkGameMatch?> ResolveArtworkGameAsync(
+        string titleId,
+        string? fallbackGameName = null,
+        bool allowInteractivePlatformChoice = true)
+    {
+        X360DbGameInfo? xbox360 = null;
+        IReadOnlyList<string> originalNames = Array.Empty<string>();
+        string? originalXbox = null;
+        Exception? xbox360Error = null;
+        Exception? originalError = null;
+
+        try
+        {
+            xbox360 = await _x360Db.GetGameInfoAsync(titleId);
+        }
+        catch (Exception ex)
+        {
+            xbox360Error = ex;
+        }
+
+        bool skipOriginalMetadata = AppSettings.IsUiTestMode &&
+            string.Equals(Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA"), "1", StringComparison.Ordinal);
+        if (!skipOriginalMetadata)
+        {
+            try
+            {
+                originalNames = await _originalXbox.GetTitleNamesAsync(titleId);
+                originalXbox = originalNames.FirstOrDefault();
+            }
+            catch (Exception ex)
+            {
+                originalError = ex;
+            }
+        }
+
+        bool has360 = !string.IsNullOrWhiteSpace(xbox360?.TitleFull);
+        bool hasOriginal = !string.IsNullOrWhiteSpace(originalXbox);
+
+        if (has360 && hasOriginal)
+        {
+            if (!allowInteractivePlatformChoice)
+            {
+                _onlineStatusLabel.Text =
+                    $"Title ID {titleId} appears in both Xbox 360 and Original Xbox archives. " +
+                    "This game was skipped in batch mode because its platform needs to be chosen manually.";
+                return null;
+            }
+
+            var choice = MessageBox.Show(this,
+                $"Title ID {titleId} appears in both platform archives:{Environment.NewLine}{Environment.NewLine}" +
+                $"Yes: Xbox 360 - {xbox360!.TitleFull}{Environment.NewLine}" +
+                $"No: Original Xbox - {originalXbox}{Environment.NewLine}" +
+                "Cancel: stop without downloading.",
+                "Choose game platform",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question);
+            return choice switch
+            {
+                DialogResult.Yes => new ArtworkGameMatch(
+                    ArtworkPlatform.Xbox360, xbox360!.TitleFull!,
+                    string.IsNullOrWhiteSpace(xbox360.TitleReduced) ? Array.Empty<string>() : new[] { xbox360.TitleReduced! }),
+                DialogResult.No => new ArtworkGameMatch(ArtworkPlatform.OriginalXbox, originalXbox!, originalNames),
+                _ => null,
+            };
+        }
+
+        if (has360)
+            return new ArtworkGameMatch(
+                ArtworkPlatform.Xbox360, xbox360!.TitleFull!,
+                string.IsNullOrWhiteSpace(xbox360.TitleReduced) ? Array.Empty<string>() : new[] { xbox360.TitleReduced! });
+        if (hasOriginal)
+            return new ArtworkGameMatch(ArtworkPlatform.OriginalXbox, originalXbox!, originalNames);
+
+        // The Title ID remains the first choice. If both ID indexes miss, use only an
+        // already-resolved exact title name. Batch mode supplies this without changing selection.
+        string? selectedName = fallbackGameName;
+        if (!string.IsNullOrWhiteSpace(selectedName))
+        {
+            string suffix = $" ({titleId})";
+            if (selectedName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                selectedName = selectedName[..^suffix.Length];
+        }
+
+        if (string.IsNullOrWhiteSpace(selectedName) &&
+            _gameSelector.SelectedItem is GameEntry selected &&
+            selected.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase) &&
+            !selected.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
+        {
+            int split = selected.DisplayName.LastIndexOf(" (", StringComparison.Ordinal);
+            selectedName = split > 0 ? selected.DisplayName[..split] : selected.DisplayName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedName))
+        {
+            try
+            {
+                var nameMatches = await _originalXbox.FindTitleIdsByNameAsync(selectedName);
+                if (nameMatches.Count == 1)
+                {
+                    var fallback = nameMatches[0];
+                    IReadOnlyList<string> aliases = await _originalXbox.GetTitleNamesAsync(fallback.TitleId);
+                    _onlineStatusLabel.Text =
+                        $"Title ID {titleId} was not indexed. Exact game-name match resolved to Original Xbox Title ID {fallback.TitleId}.";
+                    return new ArtworkGameMatch(
+                        ArtworkPlatform.OriginalXbox,
+                        aliases.FirstOrDefault() ?? fallback.Name,
+                        aliases,
+                        fallback.TitleId);
+                }
+
+                if (nameMatches.Count > 1)
+                {
+                    _onlineStatusLabel.Text =
+                        $"Title ID {titleId} was not indexed. The exact name '{selectedName}' matches multiple Original Xbox IDs: " +
+                        string.Join(", ", nameMatches.Select(match => match.TitleId)) +
+                        ". Select or verify the correct Title ID before downloading.";
+                    return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                _onlineStatusLabel.Text =
+                    $"Title ID {titleId} was not indexed, and Original Xbox name lookup failed: {ex.Message}";
+                return null;
+            }
+        }
+
+        if (xbox360Error is not null || originalError is not null)
+        {
+            string detail = string.Join(" | ", new[]
+            {
+                xbox360Error is null ? null : $"x360db: {xbox360Error.Message}",
+                originalError is null ? null : $"MobCat: {originalError.Message}"
+            }.Where(value => value is not null));
+            _onlineStatusLabel.Text = $"Platform lookup failed for {titleId}. {detail}";
+        }
+        else
+        {
+            _onlineStatusLabel.Text =
+                $"Title ID {titleId} was not found in the Xbox 360 or Original Xbox title indexes. No artwork was requested.";
+        }
+
+        return null;
+    }
+
+    private static string ArtworkFileName(string titleId, AssetType type) => type switch
+    {
+        AssetType.Background => $"BK{titleId}.asset",
+        AssetType.Icon or AssetType.Banner => $"GL{titleId}.asset",
+        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Only Icon, Banner and Background can be downloaded here.")
+    };
+
+    private static string ArtworkLabel(AssetType type) => type switch
+    {
+        AssetType.Icon => "Icon",
+        AssetType.Banner => "Banner",
+        AssetType.Background => "Background",
+        _ => type.ToString()
+    };
+
+    private static bool HasValidArtworkSlot(string path, AssetType type)
+    {
+        if (!File.Exists(path))
+            return false;
+
+        var asset = AssetFile.LoadOrCreatePreservingExisting(path);
+        using var image = asset.GetImage(type);
+        return image is not null;
+    }
+
+    private async Task<ArtworkSlotResult> DownloadArtworkSlotAsync(
+        string titleId,
+        string providerTitleId,
+        ArtworkPlatform platform,
+        IReadOnlyList<string> folders,
+        AssetType type,
+        int stepNumber,
+        string? providerGameName = null,
+        IReadOnlyList<string>? alternateNames = null)
+    {
+        string label = ArtworkLabel(type);
+        string fileName = ArtworkFileName(titleId, type);
+        var missingFolders = new List<string>();
+        int skipped = 0;
+
+        foreach (string folder in folders)
+        {
+            string path = Path.Combine(folder, fileName);
+            try
+            {
+                if (HasValidArtworkSlot(path, type))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                missingFolders.Add(folder);
+            }
+            catch (Exception ex)
+            {
+                return new ArtworkSlotResult(label, 0, folders.Count, skipped, "", 
+                    $"Cannot verify the existing {label.ToLowerInvariant()} in {Path.GetFileName(folder)}: {ex.Message}");
+            }
+        }
+
+        if (missingFolders.Count == 0)
+            return new ArtworkSlotResult(label, 0, folders.Count, skipped, "local cache", null);
+
+        _onlineStatusLabel.Text = $"Downloading {label.ToLowerInvariant()} ({stepNumber}/3) for {titleId}...";
+        await Task.Yield();
+
+        byte[]? bytes;
+        string source;
+        if (platform == ArtworkPlatform.Xbox360)
+        {
+            string providerType = type switch
+            {
+                AssetType.Icon => "icon",
+                AssetType.Banner => "banner",
+                AssetType.Background => "background",
+                _ => throw new ArgumentOutOfRangeException(nameof(type))
+            };
+            Exception? x360DbFailure = null;
+            try
+            {
+                bytes = await _x360Db.DownloadArtworkAsync(providerTitleId, providerType);
+            }
+            catch (Exception ex)
+            {
+                bytes = null;
+                x360DbFailure = ex;
+            }
+            source = "x360db / Xbox Marketplace archive";
+
+            if ((bytes is null || x360DbFailure is not null) && type == AssetType.Icon)
+            {
+                try
+                {
+                    bytes = await _xboxUnity.DownloadIconAsync(providerTitleId);
+                    if (bytes is not null)
+                        source = "XboxUnity fallback";
+                }
+                catch (Exception ex)
+                {
+                    string x360Detail = x360DbFailure is null ? "x360db had no icon" : $"x360db failed: {x360DbFailure.Message}";
+                    return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
+                        $"{x360Detail}; XboxUnity fallback failed: {ex.Message}");
+                }
+            }
+            else if (x360DbFailure is not null)
+            {
+                return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
+                    $"x360db could not retrieve {label.ToLowerInvariant()}: {x360DbFailure.Message}");
+            }
+        }
+        else
+        {
+            bytes = await _originalXboxArtwork.DownloadArtworkAsync(
+                providerTitleId, type, providerGameName, alternateNames);
+            source = type == AssetType.Banner
+                ? "LaunchBox Games Database"
+                : "MobCat Original Xbox archive with LaunchBox fallback";
+        }
+
+        if (bytes is null)
+        {
+            string error = platform == ArtworkPlatform.OriginalXbox && type == AssetType.Banner
+                ? "No exact-platform Original Xbox banner was found in the LaunchBox Games Database. No cover or disc scan was substituted."
+                : $"No {label.ToLowerInvariant()} image is listed by the available {platform} artwork sources.";
+            return new ArtworkSlotResult(label, 0, folders.Count, skipped, source, error);
+        }
+
+        using (var decoded = ImageIO.LoadBitmap(bytes))
+        {
+            if (decoded.Width <= 0 || decoded.Height <= 0)
+                return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
+                    "The provider response decoded to an empty image.");
+        }
+
+        int saved = 0;
+        var failures = new List<string>();
+        foreach (string folder in missingFolders)
+        {
+            string path = Path.Combine(folder, fileName);
+            try
+            {
+                var target = AssetFile.LoadOrCreatePreservingExisting(path);
+                using var image = ImageIO.LoadBitmap(bytes);
+                target.ReplaceImage(type, image, _useCompression);
+                target.Save(path);
+                saved++;
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{Path.GetFileName(folder)} ({ex.Message})");
+            }
+        }
+
+        string? detail = failures.Count == 0
+            ? null
+            : $"Failed: {string.Join("; ", failures.Take(3))}";
+        return new ArtworkSlotResult(label, saved, folders.Count, skipped, source, detail);
+    }
+
+    private async Task DownloadAllArtworkAsync()
+    {
+        if (Interlocked.CompareExchange(ref _allArtworkDownloadRunning, 1, 0) != 0)
+            return;
+
+        _downloadAllArtworkSucceeded = false;
+        bool showSuccessState = false;
+        _downloadAllArtworkButton.Enabled = false;
+        _getScreenshotsButton.Enabled = false;
+        try
+        {
+            string titleId = _titleIdBox.Text.Trim();
+            if (!IsHex8(titleId))
+            {
+                _onlineStatusLabel.Text = "Enter an 8-character hexadecimal Title ID before downloading artwork.";
+                return;
+            }
+
+            var folders = FindAllGameFolders(out string error);
+            if (folders.Count == 0)
+            {
+                _onlineStatusLabel.Text = error;
+                return;
+            }
+
+            _onlineStatusLabel.Text = $"Checking Xbox platform and artwork providers for {titleId}...";
+            var match = await ResolveArtworkGameAsync(titleId);
+            if (match is null)
+                return;
+
+            var results = new List<ArtworkSlotResult>();
+            AssetType[] slots = { AssetType.Icon, AssetType.Banner, AssetType.Background };
+            bool cancelledForGameChange = false;
+            _downloadAllArtworkButton.Text = "Downloading artwork...";
+            for (int index = 0; index < slots.Length; index++)
+            {
+                if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    cancelledForGameChange = true;
+                    break;
+                }
+
+                AssetType type = slots[index];
+                _downloadAllArtworkButton.Text = $"Downloading {ArtworkLabel(type)} ({index + 1}/3)...";
+                try
+                {
+                    var result = await DownloadArtworkSlotAsync(
+                        titleId, match.ProviderTitleId ?? titleId, match.Platform, folders, type, index + 1,
+                        match.DisplayName, match.AlternateNames);
+                    results.Add(result);
+                    _onlineStatusLabel.Text = result.Error is null
+                        ? $"{result.Label}: {(result.SavedFolders > 0 ? $"saved to {result.SavedFolders} folder(s)" : "already valid")}. {index + 1}/3 complete."
+                        : $"{result.Label}: {result.Error} ({index + 1}/3).";
+                    await Task.Yield();
+                }
+                catch (Exception ex)
+                {
+                    results.Add(new ArtworkSlotResult(ArtworkLabel(type), 0, folders.Count, 0, "", ex.Message));
+                }
+            }
+
+            // Refresh the in-memory previews only after all three independent slot operations
+            // have finished. This keeps successful slots visible even when another provider fails.
+            LoadBackgroundAsset(createIfMissing: false);
+            LoadIconBannerAsset(createIfMissing: false);
+
+            int savedSlots = results.Count(result => result.SavedFolders > 0);
+            int skippedSlots = results.Count(result => result.SkippedFolders == result.TargetFolders && result.TargetFolders > 0);
+            int failedSlots = results.Count(result => !result.Succeeded);
+            showSuccessState = !cancelledForGameChange &&
+                results.Count == slots.Length &&
+                failedSlots == 0;
+            string summary = $"Download All Artwork finished for {match.DisplayName} ({titleId}): " +
+                $"{savedSlots} downloaded, {skippedSlots} already valid, {failedSlots} unavailable or failed.";
+            var failures = results.Where(result => !result.Succeeded)
+                .Select(result => $"{result.Label}: {result.Error ?? "No valid image was saved."}")
+                .ToArray();
+            if (cancelledForGameChange)
+            {
+                _onlineStatusLabel.Text =
+                    $"Download All Artwork was cancelled because the selected Title ID changed. " +
+                    $"{savedSlots} artwork type(s) downloaded, {skippedSlots} were already valid, and {failedSlots} were unavailable or failed. " +
+                    "Completed downloads were kept.";
+            }
+            else
+            {
+                _onlineStatusLabel.Text = failures.Length == 0
+                    ? summary
+                    : summary + " " + string.Join(" | ", failures);
+            }
+        }
+        catch (Exception ex)
+        {
+            showSuccessState = false;
+            _onlineStatusLabel.Text = FileOperationError.Format(ex, "download all artwork");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _allArtworkDownloadRunning, 0);
+            if (!IsDisposed && !Disposing)
+            {
+                _downloadAllArtworkSucceeded = showSuccessState;
+                _downloadAllArtworkButton.Enabled = true;
+                _downloadAllArtworkButton.Text = showSuccessState
+                    ? "Download Complete"
+                    : "Download All Artwork";
+                ApplyButtonTheme(_downloadAllArtworkButton);
+                _getScreenshotsButton.Enabled = true;
+            }
+        }
+
+        if (showSuccessState)
+        {
+            // Keep the green result visible long enough to register, then restore the
+            // normal neutral action appearance without requiring another interaction.
+            await Task.Delay(TimeSpan.FromMilliseconds(1800));
+            if (!IsDisposed && !Disposing)
+            {
+                _downloadAllArtworkSucceeded = false;
+                _downloadAllArtworkButton.Text = "Download All Artwork";
+                ApplyButtonTheme(_downloadAllArtworkButton);
+            }
+        }
+    }
+
+    private async Task<string?> ResolveGameNameAsync(string titleId, ArtworkPlatform platform)
     {
         if (_gameSelector.SelectedItem is GameEntry entry &&
             entry.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase) &&
@@ -483,264 +1041,591 @@ public sealed partial class MainForm
             return splitIndex > 0 ? entry.DisplayName[..splitIndex] : entry.DisplayName;
         }
 
-        try
+        if (platform == ArtworkPlatform.Xbox360)
         {
             var info = await _x360Db.GetGameInfoAsync(titleId);
-            if (!string.IsNullOrWhiteSpace(info?.TitleFull)) return info!.TitleFull;
-        }
-        catch
-        {
-            // fall through to null below
+            return info?.TitleFull;
         }
 
-        return null;
+        return await _originalXbox.GetTitleNameAsync(titleId);
     }
 
-    /// <summary>Searches IGDB for the current Title ID's Xbox 360 screenshots and saves them
-    /// into Screenshot1..N slots of SS{TitleId}.asset, across every matching GameData folder.</summary>
-    private async Task FetchIgdbScreenshotsAsync()
+    /// <summary>
+    /// Uses the platform-specific screenshot archive first (x360db/Marketplace gallery or
+    /// MobCat Original Xbox screenshot archive). IGDB is a credentialed fallback, not the
+    /// primary Xbox screenshot provider.
+    /// </summary>
+    private async Task FetchScreenshotsAsync(
+        string? requestedTitleId = null,
+        IReadOnlyList<string>? requestedFolders = null,
+        Action<ScreenshotBatchProgressUpdate>? reportProgress = null,
+        CancellationToken cancellationToken = default,
+        string? fallbackGameName = null)
     {
-        var igdb = GetIgdbClient();
-        if (!igdb.HasCredentials)
+        string titleId = requestedTitleId ?? _titleIdBox.Text.Trim();
+        bool batchMode = reportProgress is not null;
+        bool batchProgressFinished = false;
+
+        void ReportBatchProgress(
+            string stage,
+            int percent,
+            int processedItems = 0,
+            int totalItems = 0,
+            string? detail = null,
+            bool terminal = false)
         {
-            MessageBox.Show(this, "Set your IGDB Client ID and Secret first (Settings > IGDB API Credentials...).",
-                "IGDB not configured", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (reportProgress is null)
+                return;
+
+            reportProgress(new ScreenshotBatchProgressUpdate(
+                titleId,
+                stage,
+                Math.Clamp(percent, 0, 100),
+                processedItems,
+                totalItems,
+                detail ?? stage));
+            if (terminal)
+                batchProgressFinished = true;
+        }
+
+        if (!IsHex8(titleId))
+        {
+            _onlineStatusLabel.Text = "Enter an 8-character hexadecimal Title ID before fetching screenshots.";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
             return;
         }
 
-        var targetFolders = FindAllGameFolders(out string error);
-        if (targetFolders.Count == 0)
+        List<string> folders;
+        if (requestedFolders is not null)
         {
-            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
+            folders = requestedFolders.ToList();
         }
-
-        string folder = targetFolders[0];
-        string titleId = _titleIdBox.Text.Trim();
-        _igdbStatusLabel.Text = "Resolving game name...";
-        string? gameName = await ResolveGameNameAsync(titleId);
-        if (gameName is null)
+        else
         {
-            _igdbStatusLabel.Text = "Couldn't resolve a game name for this Title ID - " +
-                "pick it from the Games dropdown (Scan GameData for games) first, so IGDB knows what to search for.";
-            return;
-        }
-
-        _igdbStatusLabel.Text = $"Searching IGDB for \"{gameName}\" screenshots...";
-        try
-        {
-            var screenshots = await igdb.SearchScreenshotsAsync(gameName);
-            if (screenshots.Count == 0)
+            folders = FindAllGameFolders(out string error);
+            if (folders.Count == 0)
             {
-                _igdbStatusLabel.Text = $"No Xbox 360 screenshots found on IGDB for \"{gameName}\".";
+                _onlineStatusLabel.Text = error;
+                ReportBatchProgress("Failed", 100, detail: error, terminal: true);
                 return;
             }
+        }
 
-            string fileName = $"SS{titleId}.asset";
-            var screenshotSlots = Enumerable.Range(0, Math.Min(screenshots.Count, 20)).Select(ScreenshotTypeForIndex).ToArray();
-            if (!ConfirmArtworkOverwrite(targetFolders, fileName, screenshotSlots))
+        if (folders.Count == 0)
+        {
+            _onlineStatusLabel.Text = $"No GameData folders were found for {titleId}.";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
+            return;
+        }
+
+        var foldersNeedingScreenshots = new List<string>();
+        var expectedScreenshotCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int existingScreenshotFolders = 0;
+        int checkedFolders = 0;
+        foreach (string folder in folders)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string path = Path.Combine(folder, $"SS{titleId}.asset");
+            if (!File.Exists(path))
             {
-                _igdbStatusLabel.Text = "Screenshot download cancelled. Existing artwork was left unchanged.";
+                expectedScreenshotCounts[folder] = 0;
+                foldersNeedingScreenshots.Add(folder);
+                continue;
+            }
+
+            try
+            {
+                var existing = AssetFile.LoadOrCreatePreservingExisting(path);
+                int screenshotCount = CountScreenshotSlots(existing);
+                expectedScreenshotCounts[folder] = screenshotCount;
+
+                // A folder is complete only when all 20 slots contain decodable images.
+                // Keep partial assets in the update list so missing screenshots are filled.
+                if (screenshotCount == 20)
+                    existingScreenshotFolders++;
+                else
+                    foldersNeedingScreenshots.Add(folder);
+
+                checkedFolders++;
+                ReportBatchProgress(
+                    "Checking existing screenshot assets",
+                    2 + (int)Math.Round(3d * checkedFolders / folders.Count),
+                    checkedFolders,
+                    folders.Count,
+                    $"Checking screenshot assets {checkedFolders}/{folders.Count} folders");
+            }
+            catch (Exception ex)
+            {
+                _onlineStatusLabel.Text = $"Existing screenshot asset could not be verified in {Path.GetFileName(folder)}: {ex.Message}";
+                ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
                 return;
             }
-            string assetPath = Path.Combine(folder, fileName);
-            var expectedFingerprints = targetFolders.ToDictionary(
-                targetFolder => Path.Combine(targetFolder, fileName),
-                targetPath => FileFingerprint.Compute(targetPath),
-                StringComparer.OrdinalIgnoreCase);
-
-            var downloadedImages = new List<byte[]>();
-            for (int i = 0; i < screenshots.Count && i < 20; i++)
-                downloadedImages.Add(await igdb.DownloadImageAsync(screenshots[i].ImageId));
-            int saved = downloadedImages.Count;
-
-            foreach (var (targetPath, expectedFingerprint) in expectedFingerprints)
-            {
-                if (!string.Equals(expectedFingerprint, FileFingerprint.Compute(targetPath), StringComparison.Ordinal))
-                {
-                    _igdbStatusLabel.Text =
-                        $"Screenshot asset {Path.GetFileName(targetPath)} changed while IGDB was downloading. " +
-                        "The downloaded screenshots were not saved. Retry the download to avoid overwriting newer artwork.";
-                    return;
-                }
-            }
-
-            // Load the current asset only after confirming it has not changed during network awaits.
-            var assetFile = AssetFile.LoadOrCreatePreservingExisting(assetPath);
-            for (int i = 0; i < saved; i++)
-            {
-                using var bitmap = ImageIO.LoadBitmap(downloadedImages[i]);
-                assetFile.ReplaceImage(ScreenshotTypeForIndex(i), bitmap, _useCompression);
-            }
-
-            int savedFolders = SaveImagesToFolders(assetFile, fileName, targetFolders, Enumerable.Range(0, saved).Select(ScreenshotTypeForIndex).ToArray());
-            _igdbStatusLabel.Text = savedFolders > 1
-                ? $"Saved {saved} screenshot(s) to {savedFolders} matching folders (Title ID {titleId})."
-                : $"Saved {saved} screenshot(s) to {assetPath}";
         }
-        catch (Exception ex)
-        {
-            _igdbStatusLabel.Text = FileOperationError.Format(ex, "fetch and save screenshots");
-        }
-    }
 
-    private async Task FetchAllX360DbArtworkAsync()
-    {
-        // Capture the matching folders before any network awaits. The Title ID or selected
-        // game can change while downloads are running, so never re-read the shared controls later.
-        var targetFolders = FindAllGameFolders(out string error);
-        if (targetFolders.Count == 0)
+        if (foldersNeedingScreenshots.Count == 0)
         {
-            MessageBox.Show(this, error, "Can't save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (!batchMode)
+                LoadScreenshotsAsset(createIfMissing: false);
+            int visibleCount = !batchMode && _loadedScreenshotsFile is not null
+                ? CountScreenshotSlots(_loadedScreenshotsFile)
+                : 20;
+            _onlineStatusLabel.Text = batchMode
+                ? $"All 20 screenshot slots are already populated for {titleId}."
+                : $"All 20 screenshot slots are populated in all {existingScreenshotFolders} matching folders. " +
+                    $"The Screenshot tab reopened {visibleCount} screenshot(s).";
+            ReportBatchProgress("Already complete", 100, 20, 20, _onlineStatusLabel.Text, terminal: true);
             return;
         }
 
-        string titleId = _titleIdBox.Text.Trim();
-        if (!ConfirmArtworkOverwrite(targetFolders, $"BK{titleId}.asset", AssetType.Background) ||
-            !ConfirmArtworkOverwrite(targetFolders, $"GL{titleId}.asset", AssetType.Icon, AssetType.Banner))
-        {
-            _onlineStatusLabel.Text = "Artwork download cancelled. Existing assets were left unchanged.";
-            return;
-        }
-
-        _getArtworkButton.Enabled = false;
-        _onlineStatusLabel.Text = $"Downloading Background, Icon and Banner for {titleId} from x360db...";
+        if (!batchMode)
+            _getScreenshotsButton.Enabled = false;
         try
         {
-            var backgroundTask = TryDownloadX360DbAsync(titleId, "background");
-            var iconTask = TryDownloadX360DbAsync(titleId, "icon");
-            var bannerTask = TryDownloadX360DbAsync(titleId, "banner");
-            byte[]? background = await backgroundTask;
-            byte[]? icon = await iconTask;
-            byte[]? banner = await bannerTask;
+            cancellationToken.ThrowIfCancellationRequested();
+            _onlineStatusLabel.Text = $"Resolving platform for {titleId}...";
+            ReportBatchProgress("Resolving platform", 6, detail: _onlineStatusLabel.Text);
+            var match = await ResolveArtworkGameAsync(
+                titleId,
+                fallbackGameName,
+                allowInteractivePlatformChoice: !batchMode);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (match is null)
+                return;
 
-            bool iconFromXboxUnity = false;
-            if (icon is null)
+            var images = new List<byte[]>();
+            string source;
+            int invalidImages = 0;
+            int? primaryGalleryCount = null;
+            int igdbImagesDownloaded = 0;
+            bool igdbSupplementAttempted = false;
+            string? igdbSupplementIssue = null;
+
+            if (match.Platform == ArtworkPlatform.Xbox360)
             {
-                try
+                source = "x360db Xbox Marketplace gallery";
+                X360DbGameInfo? info = await _x360Db.GetGameInfoAsync(titleId);
+                var gallery = info?.Artwork?.Gallery ?? Array.Empty<string>();
+                primaryGalleryCount = gallery.Count;
+                string[] galleryUrls = gallery.Take(20).ToArray();
+                _onlineStatusLabel.Text = $"Downloading Xbox 360 screenshots for {match.DisplayName} from x360db...";
+                ReportBatchProgress(
+                    "Downloading screenshots",
+                    8,
+                    0,
+                    galleryUrls.Length,
+                    galleryUrls.Length == 0 ? "No x360db gallery images were listed." : $"Downloading screenshots 0/{galleryUrls.Length}");
+                using var downloadThrottle = new SemaphoreSlim(4, 4);
+                int galleryDownloadsCompleted = 0;
+                var galleryDownloads = galleryUrls.Select(async imageUrl =>
                 {
-                    icon = await _xboxUnity.DownloadIconAsync(titleId);
-                    iconFromXboxUnity = icon is not null;
-                }
-                catch
-                {
-                    // XboxUnity has no icon either
-                }
-            }
-
-            _onlineStatusLabel.Text = "Saving...";
-            int backgroundSaved = 0;
-            int iconSaved = 0;
-            int bannerSaved = 0;
-            var failures = new List<string>();
-
-            // Each GameData folder can contain different existing GL slots. Load and update
-            // each folder's own file instead of copying the first folder's GL file everywhere.
-            foreach (string targetFolder in targetFolders)
-            {
-                if (background is not null)
-                {
+                    bool entered = false;
                     try
                     {
-                        string path = Path.Combine(targetFolder, $"BK{titleId}.asset");
-                        var file = AssetFile.LoadOrCreatePreservingExisting(path);
-                        if (TryReplaceImage(file, AssetType.Background, background))
+                        await downloadThrottle.WaitAsync(cancellationToken);
+                        entered = true;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        byte[]? bytes = await Task.Run(() => _x360Db.DownloadGalleryImageAsync(imageUrl));
+                        return (Bytes: bytes, Failed: false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        // One failed gallery item must not prevent the remaining requests from completing.
+                        return (Bytes: (byte[]?)null, Failed: true);
+                    }
+                    finally
+                    {
+                        if (entered)
+                            downloadThrottle.Release();
+                        int completed = Interlocked.Increment(ref galleryDownloadsCompleted);
+                        int percent = galleryUrls.Length == 0
+                            ? 53
+                            : 8 + (int)Math.Round(45d * completed / galleryUrls.Length);
+                        ReportBatchProgress(
+                            "Downloading screenshots",
+                            percent,
+                            completed,
+                            galleryUrls.Length,
+                            $"Downloading screenshots {completed}/{galleryUrls.Length}");
+                    }
+                }).ToArray();
+
+                // Task.WhenAll returns results in task-array order, preserving the provider's gallery order.
+                foreach (var result in await Task.WhenAll(galleryDownloads))
+                {
+                    if (result.Bytes is not null)
+                        images.Add(result.Bytes);
+                    if (result.Failed)
+                        invalidImages++;
+                }
+            }
+            else
+            {
+                source = "MobCat Original Xbox screenshot archive";
+                _onlineStatusLabel.Text = $"Downloading Original Xbox screenshots for {match.DisplayName} from MobCat...";
+                ReportBatchProgress("Downloading screenshots", 8, detail: "Downloading the Original Xbox screenshot archive...");
+                var batch = await Task.Run(
+                    () => _originalXboxArtwork.DownloadScreenshotsAsync(match.ProviderTitleId ?? titleId, 20));
+                cancellationToken.ThrowIfCancellationRequested();
+                images.AddRange(batch.Images);
+                invalidImages += batch.InvalidImages + batch.FailedRequests;
+                ReportBatchProgress(
+                    "Downloading screenshots",
+                    53,
+                    batch.Images.Count,
+                    batch.Images.Count,
+                    $"Downloaded screenshots {batch.Images.Count}/{batch.Images.Count}");
+            }
+
+            // Supplement short primary galleries with IGDB when configured. Its results are
+            // still restricted to the selected Xbox platform and exact provider-backed names.
+            var igdb = GetIgdbClient();
+            bool igdbHasCredentials = igdb.HasCredentials;
+            if (images.Count < 20 && igdbHasCredentials)
+            {
+                string gameName = match.DisplayName;
+                if (string.IsNullOrWhiteSpace(gameName))
+                {
+                    igdbSupplementIssue =
+                        $"The {match.Platform} title name could not be resolved for IGDB supplemental screenshots.";
+                }
+                else
+                {
+                    igdbSupplementAttempted = true;
+                    _onlineStatusLabel.Text = $"Searching IGDB for additional {match.Platform} screenshots of {gameName}...";
+                    int platformId = match.Platform == ArtworkPlatform.Xbox360
+                        ? IgdbClient.Xbox360PlatformId
+                        : IgdbClient.OriginalXboxPlatformId;
+                    var candidateNames = new List<string> { gameName };
+                    if (match.AlternateNames is not null)
+                        candidateNames.AddRange(match.AlternateNames);
+
+                    try
+                    {
+                        var igdbResults = await igdb.SearchScreenshotsAsync(
+                            gameName,
+                            maxResults: 20,
+                            platformId: platformId,
+                            candidateNames: candidateNames);
+
+                        using var igdbThrottle = new SemaphoreSlim(4, 4);
+                        int igdbDownloadsCompleted = 0;
+                        var igdbDownloads = igdbResults.Select(async shot =>
                         {
-                            file.Save(path);
-                            backgroundSaved++;
+                            bool entered = false;
+                            try
+                            {
+                                await igdbThrottle.WaitAsync(cancellationToken);
+                                entered = true;
+                                cancellationToken.ThrowIfCancellationRequested();
+                                byte[] bytes = await igdb.DownloadImageAsync(shot.ImageId);
+                                return (Bytes: (byte[]?)bytes, Failed: false);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
+                            }
+                            catch (Exception)
+                            {
+                                // One unavailable IGDB image must not discard valid gallery results.
+                                return (Bytes: (byte[]?)null, Failed: true);
+                            }
+                            finally
+                            {
+                                if (entered)
+                                    igdbThrottle.Release();
+                                int completed = Interlocked.Increment(ref igdbDownloadsCompleted);
+                                int percent = igdbResults.Count == 0
+                                    ? 68
+                                    : 53 + (int)Math.Round(15d * completed / igdbResults.Count);
+                                ReportBatchProgress(
+                                    "Downloading supplemental screenshots",
+                                    percent,
+                                    completed,
+                                    igdbResults.Count,
+                                    $"Downloading supplemental screenshots {completed}/{igdbResults.Count}");
+                            }
+                        }).ToArray();
+
+                        foreach (var result in await Task.WhenAll(igdbDownloads))
+                        {
+                            if (result.Bytes is not null)
+                            {
+                                images.Add(result.Bytes);
+                                igdbImagesDownloaded++;
+                            }
+                            if (result.Failed)
+                                invalidImages++;
                         }
+
+                        if (igdbImagesDownloaded > 0)
+                            source += " + IGDB supplemental screenshots";
                         else
-                        {
-                            failures.Add($"Background in {Path.GetFileName(targetFolder)} (invalid image)");
-                        }
+                            igdbSupplementIssue = "IGDB returned no additional verified screenshots.";
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (
+                        images.Count > 0 &&
+                        ex is HttpRequestException or TaskCanceledException)
                     {
-                        failures.Add($"Background in {Path.GetFileName(targetFolder)} ({ex.Message})");
-                    }
-                }
-
-                if (icon is not null || banner is not null)
-                {
-                    try
-                    {
-                        string path = Path.Combine(targetFolder, $"GL{titleId}.asset");
-                        var file = AssetFile.LoadOrCreatePreservingExisting(path);
-                        bool changed = false;
-                        bool iconChanged = false;
-                        bool bannerChanged = false;
-
-                        if (icon is not null)
-                        {
-                            iconChanged = TryReplaceImage(file, AssetType.Icon, icon);
-                            changed |= iconChanged;
-                            if (!iconChanged)
-                                failures.Add($"Icon in {Path.GetFileName(targetFolder)} (invalid image)");
-                        }
-
-                        if (banner is not null)
-                        {
-                            bannerChanged = TryReplaceImage(file, AssetType.Banner, banner);
-                            changed |= bannerChanged;
-                            if (!bannerChanged)
-                                failures.Add($"Banner in {Path.GetFileName(targetFolder)} (invalid image)");
-                        }
-
-                        if (changed)
-                        {
-                            file.Save(path);
-                            if (iconChanged) iconSaved++;
-                            if (bannerChanged) bannerSaved++;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        failures.Add($"Icon/Banner in {Path.GetFileName(targetFolder)} ({ex.Message})");
+                        // Keep valid primary-provider screenshots when the optional IGDB
+                        // supplement is unavailable or its credentials are rejected.
+                        igdbSupplementIssue = ex is HttpRequestException
+                            ? "IGDB supplemental lookup failed. Check its credentials and connection."
+                            : "IGDB supplemental lookup timed out.";
                     }
                 }
             }
 
-            var saved = new List<string>();
-            var unavailable = new List<string>();
-            if (background is null) unavailable.Add("Background (not found or download failed)");
-            else if (backgroundSaved > 0) saved.Add($"Background ({backgroundSaved}/{targetFolders.Count} folders)");
-            else unavailable.Add("Background (couldn't be saved)");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (images.Count == 0)
+            {
+                _onlineStatusLabel.Text = invalidImages > 0
+                    ? $"No usable screenshots were found from {source}. {invalidImages} image download(s) failed validation."
+                    : !igdbHasCredentials
+                        ? $"No screenshots were available from {source}. IGDB fallback requires a Client ID and Secret in Settings."
+                        : igdbSupplementIssue ?? $"No screenshots are available for {match.DisplayName} from the configured providers.";
+                return;
+            }
 
-            if (icon is null) unavailable.Add("Icon (not found or download failed)");
-            else if (iconSaved > 0)
-                saved.Add(iconFromXboxUnity
-                    ? $"Icon from XboxUnity ({iconSaved}/{targetFolders.Count} folders)"
-                    : $"Icon ({iconSaved}/{targetFolders.Count} folders)");
-            else unavailable.Add("Icon (couldn't be saved)");
+            if (requestedTitleId is null &&
+                !titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                _onlineStatusLabel.Text = "The selected game changed while screenshots were downloading. Nothing was saved.";
+                return;
+            }
 
-            if (banner is null) unavailable.Add("Banner (not found or download failed)");
-            else if (bannerSaved > 0) saved.Add($"Banner ({bannerSaved}/{targetFolders.Count} folders)");
-            else unavailable.Add("Banner (couldn't be saved)");
+            if (images.Count == 0)
+            {
+                _onlineStatusLabel.Text = invalidImages > 0
+                    ? $"No usable screenshots were found for {match.DisplayName}. {invalidImages} image download(s) failed validation."
+                    : $"No screenshots are available for {match.DisplayName} from the configured providers.";
+                return;
+            }
 
-            if (failures.Count > 0)
-                unavailable.Add($"Folder errors: {string.Join("; ", failures.Take(3))}" +
-                    (failures.Count > 3 ? $" and {failures.Count - 3} more" : ""));
+            ReportBatchProgress(
+                "Formatting screenshots",
+                68,
+                0,
+                images.Count,
+                $"Preparing {images.Count} downloaded screenshot image(s)...");
+            var preparedScreenshotImages = await Task.Run(
+                () => PrepareScreenshotImages(
+                    images,
+                    _useCompression,
+                    (processed, total) =>
+                    {
+                        int percent = total == 0
+                            ? 88
+                            : 68 + (int)Math.Round(20d * processed / total);
+                        ReportBatchProgress(
+                            "Formatting screenshots",
+                            percent,
+                            processed,
+                            total,
+                            $"Formatting screenshots {processed}/{total}");
+                    },
+                    cancellationToken),
+                cancellationToken);
+            invalidImages += preparedScreenshotImages.InvalidImages;
+            if (preparedScreenshotImages.Count == 0)
+            {
+                _onlineStatusLabel.Text =
+                    $"The screenshot provider returned {images.Count} image response(s), but none could be converted into Aurora textures.";
+                return;
+            }
 
-            _onlineStatusLabel.Text = saved.Count == 0
-                ? $"Nothing saved for {titleId}. {string.Join(". ", unavailable)}"
-                : $"Done for {titleId}. Saved: {string.Join(", ", saved)}." +
-                    (unavailable.Count > 0 ? $" Not available: {string.Join(". ", unavailable)}." : "");
+            int savedFolders = 0;
+            int screenshotsAdded = 0;
+            int duplicateScreenshotsSkipped = preparedScreenshotImages.DuplicateImages;
+            var saveFailures = new List<string>();
+            ReportBatchProgress(
+                "Saving screenshot assets",
+                90,
+                0,
+                foldersNeedingScreenshots.Count,
+                $"Saving screenshots to {foldersNeedingScreenshots.Count} matching folder(s)...");
+            await Task.Run(() =>
+            {
+            int completedFolders = 0;
+            foreach (string folder in foldersNeedingScreenshots)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string path = Path.Combine(folder, $"SS{titleId}.asset");
+                bool folderSaved = false;
+
+                // Read and merge the latest asset instead of comparing it with a fingerprint
+                // captured after the network request. This preserves screenshots added while
+                // the provider was downloading and avoids rejecting a valid merge as stale.
+                for (int attempt = 1; attempt <= 3 && !folderSaved; attempt++)
+                {
+                    try
+                    {
+                        string? fingerprintBeforeMerge = FileFingerprint.Compute(path);
+                        var asset = AssetFile.LoadOrCreatePreservingExisting(path);
+                        ScreenshotMergeResult merge = AppendPreparedScreenshotImages(
+                            asset,
+                            preparedScreenshotImages.Asset,
+                            preparedScreenshotImages.Fingerprints);
+                        int expectedCount = merge.TotalCount;
+
+                        // If another process changed the file while it was being read/merged,
+                        // discard this in-memory copy and retry from the new on-disk contents.
+                        string? fingerprintBeforeSave = FileFingerprint.Compute(path);
+                        if (!string.Equals(fingerprintBeforeMerge, fingerprintBeforeSave, StringComparison.Ordinal))
+                        {
+                            if (attempt < 3)
+                                continue;
+
+                            throw new IOException(
+                                "The screenshot asset kept changing while Aurorix prepared the update. " +
+                                "No screenshots were written to this folder. Retry after the other write finishes.");
+                        }
+
+                        if (merge.AddedCount > 0)
+                            asset.Save(path);
+
+                        // Reopen the destination and decode every populated screenshot slot,
+                        // including screenshots that existed before this fetch.
+                        var persisted = AssetFile.Load(path);
+                        if (persisted.HadDamage)
+                            throw new InvalidDataException("The saved screenshot asset was reported as damaged when reopened.");
+
+                        int reopenedCount = CountScreenshotSlots(persisted);
+                        if (reopenedCount != expectedCount)
+                            throw new InvalidDataException($"Expected {expectedCount} valid screenshot(s) after saving, but reopened {reopenedCount}.");
+
+                        expectedScreenshotCounts[folder] = expectedCount;
+                        screenshotsAdded += merge.AddedCount;
+                        duplicateScreenshotsSkipped += merge.DuplicateCount;
+                        savedFolders++;
+                        folderSaved = true;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        saveFailures.Add($"{Path.GetFileName(folder)} ({ex.Message})");
+                        break;
+                    }
+                }
+
+                completedFolders++;
+                ReportBatchProgress(
+                    "Saving screenshot assets",
+                    90 + (int)Math.Round(9d * completedFolders / foldersNeedingScreenshots.Count),
+                    completedFolders,
+                    foldersNeedingScreenshots.Count,
+                    $"Saved and verified folders {completedFolders}/{foldersNeedingScreenshots.Count}");
+            }
+            }, CancellationToken.None);
+
+            string tabReadStatus = "";
+            if (!batchMode)
+            {
+                string? firstGameFolder = FindGameFolder(out _);
+                LoadScreenshotsAsset(createIfMissing: false);
+                int screenshotsVisibleInTab = _loadedScreenshotsFile is null
+                    ? 0
+                    : CountScreenshotSlots(_loadedScreenshotsFile);
+                string expectedTabAssetPath = firstGameFolder is null
+                    ? ""
+                    : Path.Combine(firstGameFolder, $"SS{titleId}.asset");
+
+                // Verify the exact file read by the Screenshot tab, even if that folder
+                // originally had a partial set and was not considered empty.
+                if (firstGameFolder is not null &&
+                    !string.Equals(_loadedScreenshotsPath, expectedTabAssetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    saveFailures.Add(
+                        $"The Screenshot tab is reading '{_loadedScreenshotsPath ?? "(no asset loaded)"}' instead of '{expectedTabAssetPath}'.");
+                }
+                else if (firstGameFolder is not null &&
+                    expectedScreenshotCounts.TryGetValue(firstGameFolder, out int expectedTabCount) &&
+                    screenshotsVisibleInTab != expectedTabCount)
+                {
+                    saveFailures.Add(
+                        $"The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s), but {expectedTabCount} were expected from {Path.GetFileName(firstGameFolder)}.");
+                }
+
+                tabReadStatus = _loadedScreenshotsPath is null
+                    ? " The Screenshot tab could not reopen an asset."
+                    : $" The Screenshot tab reopened {screenshotsVisibleInTab} screenshot(s) from {Path.GetFileName(Path.GetDirectoryName(_loadedScreenshotsPath))}.";
+            }
+            var sourceNotes = new List<string>();
+            if (primaryGalleryCount is int galleryCount && galleryCount < 20)
+                sourceNotes.Add($"x360db currently lists {galleryCount} Xbox Marketplace gallery screenshot(s)");
+            if (igdbImagesDownloaded > 0)
+                sourceNotes.Add($"IGDB supplied {igdbImagesDownloaded} supplemental image(s)");
+            else if (images.Count < 20 && !igdbHasCredentials)
+                sourceNotes.Add("IGDB supplemental screenshots are not configured in Settings");
+            else if (igdbSupplementAttempted && igdbImagesDownloaded == 0 && !string.IsNullOrWhiteSpace(igdbSupplementIssue))
+                sourceNotes.Add(igdbSupplementIssue);
+            if (duplicateScreenshotsSkipped > 0)
+                sourceNotes.Add($"skipped {duplicateScreenshotsSkipped} duplicate image(s)");
+
+            string sourceNote = sourceNotes.Count > 0
+                ? " " + string.Join(". ", sourceNotes) + "."
+                : "";
+            string savedSummary = screenshotsAdded > 0
+                ? $"Added and verified {screenshotsAdded} new screenshot slot(s) from {source}."
+                : "No new screenshot slots were needed because the downloaded images were already present.";
+
+            _onlineStatusLabel.Text = savedFolders == foldersNeedingScreenshots.Count && saveFailures.Count == 0
+                ? savedSummary + $" Verified {savedFolders} folder(s)." +
+                    (existingScreenshotFolders > 0 ? $" Kept complete screenshot sets in {existingScreenshotFolders} other folder(s)." : "") +
+                    sourceNote + tabReadStatus
+                : savedSummary + $" Verified {savedFolders}/{foldersNeedingScreenshots.Count} folders." +
+                    (existingScreenshotFolders > 0 ? $" Kept complete screenshot sets in {existingScreenshotFolders} other folder(s)." : "") +
+                    " " + string.Join("; ", saveFailures.Take(3)) + sourceNote + tabReadStatus;
+
+            ReportBatchProgress(
+                saveFailures.Count == 0 && savedFolders == foldersNeedingScreenshots.Count ? "Complete" : "Failed",
+                100,
+                images.Count,
+                images.Count,
+                _onlineStatusLabel.Text,
+                terminal: true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _onlineStatusLabel.Text = $"Screenshot retrieval for {titleId} was cancelled.";
+            ReportBatchProgress("Cancelled", 100, detail: _onlineStatusLabel.Text, terminal: true);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            _onlineStatusLabel.Text =
+                "IGDB authentication failed. Check the Twitch Client ID and Client Secret in Settings, then retry screenshots.";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
+        }
+        catch (HttpRequestException ex)
+        {
+            _onlineStatusLabel.Text = $"A screenshot provider could not be reached: {ex.Message}";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
+        }
+        catch (TaskCanceledException ex)
+        {
+            _onlineStatusLabel.Text = $"Screenshot retrieval timed out: {ex.Message}";
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
         catch (Exception ex)
         {
-            _onlineStatusLabel.Text = $"Couldn't get artwork for {titleId}: {ex.Message}";
+            _onlineStatusLabel.Text = FileOperationError.Format(ex, "fetch and save screenshots");
+            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
         finally
         {
-            _getArtworkButton.Enabled = true;
+            if (reportProgress is not null && !batchProgressFinished)
+                ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
+
+            if (!batchMode && !IsDisposed && !Disposing)
+                _getScreenshotsButton.Enabled = true;
         }
     }
-
-    /// <summary>Downloads one x360db artwork type; returns null if x360db doesn't have it or the download fails.</summary>
-    private async Task<byte[]?> TryDownloadX360DbAsync(string titleId, string type)
-    {
-        try { return await _x360Db.DownloadArtworkAsync(titleId, type); }
-        catch { return null; }    }
 
     /// <summary>Decodes downloaded image bytes and puts them into the given slot. False if the bytes aren't a usable image.</summary>
     private bool TryReplaceImage(AssetFile file, AssetType type, byte[] imageBytes)

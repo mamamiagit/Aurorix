@@ -14,8 +14,6 @@ internal static class Program
         AppSettings.IsUiTestMode = isUiTestMode;
         var settings = AppSettings.Load();
 
-        // UI automation launches the real application but skips the network-dependent
-        // welcome screen so startup tests remain deterministic and do not require internet.
         if (isUiTestMode)
         {
             // UI tests can point service requests at local fixture servers. Normal launches
@@ -36,14 +34,17 @@ internal static class Program
             if (Uri.TryCreate(x360DbBaseUrl, UriKind.Absolute, out var x360DbBaseUri))
                 x360Db = new X360DbClient(x360DbBaseUri, x360DbBaseUri);
 
-            Application.Run(new MainForm(settings, xboxUnity, x360Db));
+            OriginalXboxArtworkClient? originalXboxArtwork = null;
+            string? originalArtworkBaseUrl = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_ORIGINAL_XBOX_ARTWORK_BASE_URL");
+            if (Uri.TryCreate(originalArtworkBaseUrl, UriKind.Absolute, out var originalArtworkBaseUri))
+                originalXboxArtwork = new OriginalXboxArtworkClient(originalArtworkBaseUri);
+
+            Application.Run(new MainForm(settings, xboxUnity, x360Db, originalXboxArtworkClient: originalXboxArtwork));
             return;
         }
 
-        using var splash = new SplashForm(settings.DarkMode);
-        splash.ShowDialog();
-        if (!splash.Continue) return;
-
+        // Keep startup local and immediate. Network-backed metadata and artwork lookups remain
+        // lazy and run only after the user starts the related workflow.
         Application.Run(new MainForm(settings));
     }
 }

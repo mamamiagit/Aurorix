@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.9.5
+
+### Improved
+- Bundle the Original Xbox and Xbox 360 game lists for immediate offline Title ID-to-name resolution. Only IDs missing from both lists use online name providers.
+- Retrieve Xbox 360 in-game screenshots from the x360db Title ID gallery and the legacy Xbox Marketplace image CDN before using IGDB as a fallback.
+- Validate screenshot records and decode every downloaded image before reporting it as available or saving it.
+- Add Original Xbox icon, background, and screenshot retrieval using MobCat's exact Title ID archive. Keep Original Xbox lookups separate from the Xbox 360 provider pipeline.
+- Replace the separate Icon, Banner, and Background actions with one asynchronous Download All Artwork operation. Keep valid cached slots, preserve successful slots when another download fails, and report partial results accurately.
+- Match screenshot records using exact platform IDs and provider-backed title aliases. Prompt when the same Title ID appears in both console archives.
+
+### Fixed
+- Prevent false screenshot-success messages when providers return no screenshot records or when image downloads contain HTML, invalid bytes, or broken responses.
+- Validate screenshot redirects and keep marketplace image requests on the trusted Xbox CDN.
+- Keep the screenshot and artwork previews refreshed after successful saves without creating empty asset files for unavailable provider results.
+- Standardize GroupBox content padding and margins across the light and dark themes.
+
+### Providers and limitations
+- Original Xbox banner images remain unavailable from the verified MobCat archive. Aurorix reports the missing banner instead of substituting a cover scan or XBE title image.
+- Original Xbox background and screenshot coverage varies by Title ID. GTA: San Andreas currently has a verified icon entry but no verified background or in-game screenshot entries in the checked MobCat archive.
+- IGDB screenshot fallback requires a Twitch Client ID and Client Secret. Provider image rights remain with their respective owners.
+
+### Testing
+- Add unit coverage for screenshot URL matching, platform filtering, invalid HTTP-200 image responses, redirect restrictions, Original Xbox asset paths, and gallery enumeration.
+- Add UI coverage for the single Download All Artwork action, partial failures, cache reuse, and screenshot validation.
+- Add live provider smoke tests for GTA V, Halo 3, Forza Motorsport 4, Halo: Combat Evolved, Fable, Project Gotham Racing, and Grand Theft Auto: San Andreas.
+
 ## 0.9.4
 
 ### Fixed
