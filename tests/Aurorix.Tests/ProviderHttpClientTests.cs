@@ -289,7 +289,9 @@ public sealed class ProviderHttpClientTests
                 FinishOperationAsync("4D5307E6"));
 
             string[] logLines = await File.ReadAllLinesAsync(logPath);
-            Assert.Equal(6, logLines.Length);
+            // Each operation writes its clicked/started event, initialized event, fixture
+            // event, and completion summary.
+            Assert.Equal(8, logLines.Length);
             Assert.All(logLines, line => Assert.True(
                 System.Text.Json.JsonDocument.Parse(line).RootElement.TryGetProperty("operationId", out _)));
             Assert.Equal(2, logLines.Count(line => line.Contains("ArtworkOperationCompleted", StringComparison.Ordinal)));
