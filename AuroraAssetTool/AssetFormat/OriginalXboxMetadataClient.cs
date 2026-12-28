@@ -54,10 +54,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     public OriginalXboxMetadataClient(HttpClient? httpClient, string? cacheDirectory)
     {
         _ownsHttpClient = httpClient is null;
-        _http = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(45)
-        };
+        _http = httpClient ?? ProviderHttpClient.Create(
+            "MobCat Original Xbox metadata",
+            TimeSpan.FromSeconds(45),
+            enableRetries: false);
         if (!_http.DefaultRequestHeaders.UserAgent.Any())
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
 
