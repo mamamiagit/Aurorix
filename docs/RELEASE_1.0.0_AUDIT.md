@@ -1,5 +1,15 @@
 # Aurorix 1.0.0 Release Audit
 
+## Current C# priority review (2026-12-28)
+
+The current review snapshot is `ui/csharp-priority-finalization-v2`, based on `ui/artwork-pipeline-review` at `f21ed4e7f88621653d2ab812b9e581eb13ee4f74`. It remains separate from PR #229 and is not merged into `main`.
+
+- The C# data-safety, provider retry/concurrency, cache isolation, title-list refresh, thumbnail retry, metadata, database, and UI workflow improvements are included from the review branch.
+- Multi-game screenshot-batch cancellation now includes the IGDB image-download stage in addition to primary lookup, primary image download, and IGDB lookup.
+- FluentIcons package and upstream Microsoft icon licenses are now listed and bundled. The WinForms package remains a prerelease dependency.
+- Routine UI video recordings are not required or generated. Existing historical recording evidence remains historical only.
+- Build, UI automation, live integration, dependency audit, and CodeQL validation for this snapshot are pending.
+
 **Audit target:** C# WinForms 1.0.0 candidate on `release/1.0.0-hardening`  
 **Audited source commit:** `41b1749e4e289d1c56e9a0da0e64f490092f1ab8`  
 **Base `main` commit at review:** `1a2429d484ac0b188439f56a153e9618005e7b45`  
@@ -16,7 +26,7 @@ The separate `ui/artwork-pipeline-review` branch adds regression coverage withou
 - Game-title database refresh tests verify that an unavailable upstream list does not erase the last valid local list while the other console list refreshes successfully. Caller cancellation is propagated while cached title indexes remain available.
 - Added/expanded tests: `XboxUnityCoverCache_CallerMutationDoesNotCorruptCachedImageBytes`, `Failed_refresh_preserves_the_last_valid_list_for_that_console`, and `Refresh_propagates_caller_cancellation_without_replacing_cached_lists`.
 - Existing write-path failure-injection coverage includes interrupted asset writes, locked and denied destinations, unavailable directories, process termination before promotion, SQLite backup promotion failures, malformed/missing backup sources, transaction rollback, and restorable pre-change backups. These writes are synchronous and do not expose cancellation tokens, so the application completes or fails through atomic replacement or transaction rollback rather than mid-write cancellation.
-- End-to-end UI coverage includes `DownloadAllArtwork_keeps_successful_slots_and_reports_the_failed_slot`, three multi-game cancellation stages (`primary-lookup`, `primary-image`, and `igdb-search`), and screenshot-provider orchestration for primary failure, IGDB fallback, malformed IGDB data, duplicate merging, mixed failures, and cancellation during primary/IGDB lookup and image download.
+- End-to-end UI coverage includes `DownloadAllArtwork_keeps_successful_slots_and_reports_the_failed_slot`, four multi-game cancellation stages (`primary-lookup`, `primary-image`, `igdb-search`, and `igdb-image`), and screenshot-provider orchestration for primary failure, IGDB fallback, malformed IGDB data, duplicate merging, mixed failures, and cancellation during primary/IGDB lookup and image download.
 - The prior one-time UI recording is historical evidence only. Video or UI-session recordings are not required for routine future builds or reviews.
 
 The latest review-branch CI result is recorded in the branch's Actions history. Repeat the full build, unit/UI tests, dependency audit, single-file publish, and CodeQL after the final review-branch edits. This addendum does not replace the owner Windows 10/11 compatibility check or final audit against merged `main`.
@@ -135,7 +145,7 @@ Automated coverage is not a replacement for testing against copies of the user's
 
 The NuGet workflow audits transitive dependencies for the application and all three test projects. The final run reported zero vulnerable package advisories and uploaded its JSON audit and complete package inventory. The release workflow includes the project MIT license and applicable third-party license notices.
 
-The application no longer references the prerelease FluentIcons.WinForms package. Its 22 WinForms interface icons are rendered with original vector-style System.Drawing shapes. No external symbol font or icon package is required. SkiaSharp remains a runtime dependency for image processing and rasterization.
+The application uses FluentIcons.WinForms 2.1.348-preview and transitive FluentIcons.Common 2.1.348 to render Microsoft Fluent UI System Icons. The wrapper and upstream icon set are MIT-licensed, with both license texts bundled in the release package. The WinForms package remains prerelease and no stable WinForms version was listed on NuGet at the time of this audit. This remains a pinned dependency risk. SkiaSharp remains a runtime dependency for image processing and rasterization.
 
 A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521) completed successfully and uploaded SARIF. The repository alerts API returned 0 open alerts, including 0 high/critical and 0 moderate alerts. This is a point-in-time result, not a guarantee that future code changes will remain clean. The zero-advisory NuGet report is a separate dependency check.
 

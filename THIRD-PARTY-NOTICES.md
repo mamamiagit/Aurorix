@@ -1,6 +1,6 @@
 # Third-party notices
 
-Aurorix draws its 22 WinForms interface icons as original vector-style shapes using System.Drawing. The GitHub toolbar mark is the only third-party icon asset and is separately attributed below. No external icon package or symbol font is required.
+Aurorix uses FluentIcons.WinForms 2.1.348-preview and its transitive FluentIcons.Common 2.1.348 package to render Microsoft Fluent UI System Icons in the WinForms interface. The wrapper and upstream icon set are MIT-licensed and their license texts are included below. The GitHub toolbar mark is a separate CC0 icon.
 
 ## GitHub toolbar mark
 
@@ -11,7 +11,17 @@ License: CC0 1.0 Universal
 
 The mark is used only as a link to the Aurorix repository. GitHub's name, logos, and related marks remain trademarks of GitHub, Inc. Aurorix is not affiliated with or endorsed by GitHub.
 
- 
+## FluentIcons.WinForms and Microsoft Fluent UI System Icons
+
+Aurorix uses `FluentIcons.WinForms` 2.1.348-preview and its transitive `FluentIcons.Common` 2.1.348 package to render Fluent UI System Icons.
+
+- Wrapper source: https://github.com/davidxuang/FluentIcons
+- Wrapper license: MIT, copyright (c) 2022 davidxuang. Full text: `licenses/FluentIcons-LICENSE.txt`.
+- Upstream icon source: https://github.com/microsoft/fluentui-system-icons
+- Upstream license: MIT, copyright (c) 2020 Microsoft Corporation. Full text: `licenses/FluentUI-System-Icons-LICENSE.txt`.
+
+The WinForms package remains a prerelease dependency. The NuGet version index checked for this audit listed only prerelease WinForms versions, with 2.1.348-preview as the latest listed version. The package is pinned and covered by the CI dependency audit.
+
 ## SkiaSharp
 
 Aurorix uses SkiaSharp 4.159.0 for image processing and rasterization in its asset workflows. The resolved runtime dependencies include SkiaSharp.NativeAssets.Win32 4.159.0 and SkiaSharp.NativeAssets.macOS 4.159.0. Only the Windows native assets are shipped in the Windows build.
@@ -47,6 +57,8 @@ The native SQLite engine bundled through the e_sqlite3 provider is public-domain
 The complete notice files above are shipped with the Windows executable in the release artifact. The project root `LICENSE` file, containing the Aurorix MIT license, is also included alongside the executable.
 
 Additional license texts are included in the `licenses` directory and copied into the Windows release artifact:
+- `licenses/FluentIcons-LICENSE.txt` (MIT, FluentIcons wrapper)
+- `licenses/FluentUI-System-Icons-LICENSE.txt` (MIT, Microsoft Fluent UI System Icons)
 - `licenses/SkiaSharp-LICENSE.txt` (MIT)
 - `licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt` (version-matched native and bundled dependency notices for SkiaSharp 4.159.0)
 - `licenses/SQLitePCLRaw-LICENSE.TXT` (Apache License 2.0)
@@ -69,6 +81,8 @@ The 1.0.0 candidate's CI package inventory resolves these application dependenci
 
 | Package | Resolved version | License notice |
 |---|---:|---|
+| FluentIcons.WinForms | 2.1.348-preview | `licenses/FluentIcons-LICENSE.txt` and `licenses/FluentUI-System-Icons-LICENSE.txt` |
+| FluentIcons.Common | 2.1.348 | Same FluentIcons wrapper MIT license |
 | Microsoft.Data.Sqlite | 11.0.1 | `licenses/Microsoft-Data-Sqlite-LICENSE.txt` |
 | Microsoft.Data.Sqlite.Core | 11.0.1 | Same Microsoft.Data.Sqlite MIT license |
 | SkiaSharp | 4.159.0 | `licenses/SkiaSharp-LICENSE.txt` and SkiaSharp third-party notices |

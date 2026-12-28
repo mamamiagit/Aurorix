@@ -22,6 +22,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
     [InlineData("primary-lookup")]
     [InlineData("primary-image")]
     [InlineData("igdb-search")]
+    [InlineData("igdb-image")]
     public void Multi_game_batch_cancel_button_stops_the_active_provider_stage(
         string cancellationStage)
     {
@@ -101,8 +102,22 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             if (request.RequestUri.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
                 return JsonResponse("""{"access_token":"fixture-token","expires_in":3600}""");
 
-            if (cancellationStage == "igdb-search" &&
-                request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
+            if (request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
+            {
+                if (cancellationStage == "igdb-search")
+                {
+                    requestStarted.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
+                }
+
+                if (cancellationStage == "igdb-image")
+                {
+                    return JsonResponse("""[{"name":"Fixture Xbox 360 Game","platforms":[{"id":12}],"screenshots":[{"image_id":"fixture-igdb-image"}]}]""");
+                }
+            }
+
+            if (cancellationStage == "igdb-image" &&
+                request.RequestUri.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
             {
                 requestStarted.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
@@ -259,10 +274,15 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                 Assert.Contains(requests, request => request.Contains("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase));
                 Assert.DoesNotContain(requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
             }
-            else
+            else if (cancellationStage == "igdb-search")
             {
                 Assert.Contains(requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
                 Assert.DoesNotContain(requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                Assert.Contains(requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
+                Assert.Contains(requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
             }
         }
         finally
