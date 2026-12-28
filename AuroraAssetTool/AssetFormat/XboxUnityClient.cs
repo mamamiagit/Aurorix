@@ -94,8 +94,13 @@ public sealed class XboxUnityClient : IDisposable
         using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        byte[] json = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        byte[] json = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "XboxUnity",
+            response.RequestMessage?.RequestUri ?? uri,
+            response.Content,
+            HttpContentReader.MaxJsonResponseBytes,
+            timeout.Token,
+            "cover metadata JSON");
         using var doc = JsonDocument.Parse(json);
 
         var results = new List<CoverInfo>();
@@ -267,8 +272,13 @@ public sealed class XboxUnityClient : IDisposable
             return [];
 
         response.EnsureSuccessStatusCode();
-        byte[] html = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        byte[] html = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "Internet Archive",
+            response.RequestMessage?.RequestUri ?? uri,
+            response.Content,
+            HttpContentReader.MaxJsonResponseBytes,
+            timeout.Token,
+            "archive cover listing HTML");
         string body = System.Text.Encoding.UTF8.GetString(html);
 
         var results = new List<CoverInfo>();
@@ -384,8 +394,13 @@ public sealed class XboxUnityClient : IDisposable
         using var response = await SendGetFollowingRedirectsAsync(new Uri(_baseUri, query), timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        byte[] json = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        byte[] json = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "XboxUnity",
+            response.RequestMessage?.RequestUri ?? new Uri(_baseUri, query),
+            response.Content,
+            HttpContentReader.MaxJsonResponseBytes,
+            timeout.Token,
+            "additional cover metadata JSON");
         using var doc = JsonDocument.Parse(json);
 
         if (!doc.RootElement.TryGetProperty("Items", out var items) ||
@@ -439,8 +454,13 @@ public sealed class XboxUnityClient : IDisposable
                 $"The cover provider returned {mediaType} instead of image data for {response.RequestMessage?.RequestUri ?? uri}.");
         }
 
-        byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+        byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "XboxUnity",
+            response.RequestMessage?.RequestUri ?? uri,
+            response.Content,
+            HttpContentReader.MaxArtworkResponseBytes,
+            timeout.Token,
+            "cover image");
         if (bytes.Length == 0)
             throw new InvalidDataException($"The cover provider returned an empty image response for {response.RequestMessage?.RequestUri ?? uri}.");
 
