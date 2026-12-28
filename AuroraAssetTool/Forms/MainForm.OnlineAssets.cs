@@ -799,14 +799,16 @@ public sealed partial class MainForm
         if (confirm != DialogResult.Yes) return;
 
         var cover = _searchResults[_currentCoverIndex];
-        foreach (string targetFolder in targetFolders)
-            _ = AssetFile.LoadOrCreatePreservingExisting(
-                Path.Combine(targetFolder, $"GC{titleId}.asset"));
-
         _onlineStatusLabel.Text = "Saving cover...";
         _useThisCoverButton.Enabled = false;
         try
         {
+            // Validate every target inside the guarded operation. A damaged asset must
+            // produce a normal status message, not escape the async button handler.
+            foreach (string targetFolder in targetFolders)
+                _ = AssetFile.LoadOrCreatePreservingExisting(
+                    Path.Combine(targetFolder, $"GC{titleId}.asset"));
+
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "large");
             using var bitmap = await Task.Run(() => ImageIO.LoadBitmap(bytes));
             Bitmap final = _autoResizeCoverArt
@@ -857,6 +859,11 @@ public sealed partial class MainForm
                 ? $"Failed to save cover for {titleId}. {string.Join("; ", failures.Take(3))}"
                 : $"Saved cover for {titleId} to {savedCount}/{targetFolders.Count} matching folders." +
                     (failures.Count > 0 ? $" Failed: {string.Join("; ", failures.Take(3))}" : "");
+        }
+        catch (InvalidDataException ex)
+        {
+            _onlineStatusLabel.Text =
+                $"Cannot save this cover because an existing asset file is damaged. Restore that file from a backup, then try again. {ex.Message}";
         }
         catch (Exception ex)
         {
