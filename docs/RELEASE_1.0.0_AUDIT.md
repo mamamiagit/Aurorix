@@ -1,33 +1,61 @@
 # Aurorix 1.0.0 Release Audit
 
-## Current C# priority review (2026-12-28)
+## Current C# candidate validation (2026-12-28)
 
-The validation snapshot is `ui/csharp-priority-finalization-v2` at `3f7950de31cf1d569c68abbef71ae919e264862f`. It is a fast-forward descendant of PR #229's release-hardening branch. The successful CI run tested this exact code commit.
+**Candidate branch:** \`release/1.0.0-hardening\`  
+**Validated commit:** \`17271e2dbb84de38bcefeabc9864e72a11b1b740\`  
+**Pull request:** [#229](https://github.com/mamamiagit/Aurorix/pull/229), targeting \`ui/215-winforms-refinement\`. GitHub reports it conflict-free and mergeable. It remains a draft and is not merged.
 
-- Unit tests: **286 passed, 0 failed, 0 skipped**.
-- Windows UI automation: **34 passed, 0 failed, 0 skipped**. The four multi-game screenshot-batch cancellation stages all passed: `primary-lookup`, `primary-image`, `igdb-search`, and `igdb-image`. The mixed-result Download All Artwork workflow also passed.
-- NuGet vulnerability audit: **0 moderate/low and 0 high/critical advisory entries** across the application, unit-test, UI-test, and integration-test projects.
-- CodeQL: completed successfully. The exported SARIF contains **0 findings**, and the repository alert export reports 0 open alerts.
-- Single-file Windows x64 publish and staging passed. `Aurorix-win-x64.exe` is 62,010,777 bytes. SHA-256: `2e7db27ffc19da7605cd70609eba29afa549fd7e5a8d03965c5ab2bf23436d25`. The checksum was independently recomputed and matched the staged `.sha256` file.
-- Live integration passed: XboxUnity live cover retrieval, Internet Archive fallback, Original Xbox metadata integration, and the multi-provider Xbox 360/Original Xbox artwork smoke tests.
-  - XboxUnity cover smoke: 2.55 seconds, 7 requests, 7 responses, no transport or HTTP failures, 1 cache hit.
-  - Internet Archive fallback: 8.42 seconds, 11 request attempts, 6 responses, 1 retry. The smoke intentionally disables XboxUnity via localhost port 1. The two XboxUnity connection failures and three redundant Archive probes cancelled after a result was found were expected. Fallback completed successfully.
-  - Multi-provider smoke: 7.88 seconds, 80 requests, 80 responses, no transport failures or retries. Nine 404s were expected missing MobCat screenshot files; the overall smoke passed.
-- FluentIcons.WinForms 2.1.348-preview and FluentIcons.Common 2.1.348 remain pinned dependencies. Both the wrapper and upstream Microsoft Fluent UI System Icons have MIT license files bundled in the executable package. The WinForms package remains prerelease, with no stable WinForms version listed on NuGet at audit time.
-- Routine UI video recordings are not generated or required. The UI artifact contains the TRX results and selected screenshots only. The historical one-time recording remains historical evidence.
-- CI evidence: [Build and live integration](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299), [CodeQL](https://github.com/mamamiagit/Aurorix/actions/runs/52221904355), [Windows UI results and screenshots](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18020936193), [NuGet audit](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18021430583), [network diagnostics](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18021705053), [Windows x64 executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299/artifacts/18020342598), and [CodeQL SARIF audit](https://github.com/mamamiagit/Aurorix/actions/runs/52221904355/artifacts/18019254563).
-- The current branch remains unmerged. No version bump, tag, GitHub release, or merge to `main` was performed. Windows 10/11 owner-desktop verification and final visual review still require your PC.
+### Automated validation
 
-**Audit target:** C# WinForms 1.0.0 candidate, validated on `ui/csharp-priority-finalization-v2`  
-**Validated code commit:** `3f7950de31cf1d569c68abbef71ae919e264862f`  
-**Release-hardening base:** `release/1.0.0-hardening` at `d86b72d8f61386d6832be206555dddaf4596081e` before this fast-forward  
-**Base `main` commit at review:** `1a2429d484ac0b188439f56a153e9618005e7b45`  
-**Branch relationship:** The validation branch is a fast-forward descendant of PR #229's release-hardening branch and includes the C# priority fixes. PR #229 remains draft and unmerged. No changes are merged into `main`.  
-**Build and live-integration CI:** [Run 52221904299](https://github.com/mamamiagit/Aurorix/actions/runs/52221904299)  
-**CodeQL CI:** [Run 52221904355](https://github.com/mamamiagit/Aurorix/actions/runs/52221904355)  
-**Status:** 286 unit tests, 34 Windows UI tests, NuGet audit, CodeQL, single-file publish, and all live-provider integration smoke tests passed. Windows 10/11 owner-desktop verification and final visual review remain open.
+- Unit tests: **295 passed, 0 failed, 0 skipped**.
+- Windows UI automation: **35 passed, 0 failed, 0 skipped**.
+- Windows x64 single-file publish, staging in a path containing spaces, and executable hash verification passed.
+- NuGet vulnerability audit: **0 moderate/low and 0 high/critical advisory entries**.
+- CodeQL completed successfully. The repository alert export reported **0 open alerts**.
+- Live integration passed for XboxUnity covers, Internet Archive fallback, Original Xbox metadata, and Xbox 360 / Original Xbox artwork providers.
+  - XboxUnity live cover smoke retrieved and verified three 900×600 covers.
+  - Internet Archive fallback retrieved a valid cover for the fallback smoke test.
+  - Original Xbox metadata integration passed content.db preview, write, and read-back.
+  - Xbox 360 screenshot gallery and Original Xbox artwork provider smoke tests passed.
+- The live-integration run collected structured artwork network diagnostics.
 
-## Additional review-branch verification (2026-12-28)
+### Candidate executable
+
+- Artifact: \`Aurorix-win-x64.exe\`
+- Size: **56,664,624 bytes**
+- SHA-256: \`bc1e344e1e3bf0f8e9bd79cc612bc831e3638d76a908e1244935b5bedb573a2d\`
+- [Build and live-integration run 52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046)
+- [CodeQL run 52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043)
+
+Artifacts:
+- [Windows x64 executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18024465089)
+- [Windows UI test results and selected screenshots](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18023233500)
+- [NuGet dependency audit](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18022573460)
+- [Artwork network diagnostics](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18023069337)
+- [CodeQL audit evidence](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043/artifacts/18022779380)
+
+### Additional verified data-safety fixes
+
+- Confirmed damaged-asset repair backs up the original bytes before rebuilding the file. Declining repair leaves the original unchanged. Covered by \`AssetFileRepairWorkflowTests.SaveImagesToFolders_WhenRepairConfirmed_BackupsOriginalAndWritesReplacement\` and \`SaveImagesToFolders_WhenRepairDeclined_LeavesOriginalBytesUntouched\`.
+- Damaged **Use this cover** targets report the damaged filename, do not write to any target, and leave the action usable. Covered by \`OnlineAssetsWorkflowTests.Use_this_cover_with_damaged_asset_reports_error_without_writing_or_disabling_button\`.
+- Temporary asset files written by an active save are not deleted during the write-to-promote hand-off. Crash leftovers older than seven days are eligible for cleanup. Covered by \`AssetFilePersistenceTests.Load_DoesNotDeleteRecentlyWrittenTemporaryFile\` and the child-process interruption test.
+
+### Remaining owner and release gates
+
+- **#214:** Owner verification of the exact single-file executable on Windows 10 and Windows 11, using disposable GameData and content.db copies.
+- **#215 / PR #222:** Owner visual review and approval of the populated Light/Dark UI preview artifacts. PR #222 remains draft.
+- **#224:** Final end-to-end audit against merged \`main\`, after prerequisite PRs are reviewed and merged.
+- **#228:** Final supported-Windows decision and release metadata approval against the exact approved artifact.
+- **#234:** Physical Xbox 360 verification of uncompressed artwork channel ordering. This is separate from the previously completed BC3 hardware verification.
+- Decide whether to replace or explicitly accept the prerelease FluentIcons.WinForms dependency before release.
+- Explicit owner approval is required before merging, changing version numbers, tagging, or publishing.
+
+The hosted Windows runner results do not replace owner Windows 10/11 desktop verification or the physical console check in #234. Routine UI video recordings are not generated or required. The UI artifact contains test results and selected screenshots only.
+
+No version bump, tag, GitHub release, or merge to \`main\` has been performed.
+
+## Historical review-branch verification (2026-12-28)
 
 The separate `ui/artwork-pipeline-review` branch adds regression coverage without changing the release version, publishing a release, or merging to `main`. It remains a review branch and is not yet the final 1.0.0 release candidate.
 
@@ -194,7 +222,7 @@ This coverage map distinguishes direct automated evidence from partial coverage 
 | GameData discovery | Recognize Aurora USB folder layouts and resolve a GameData root. | `MainFormTitleIdValidationTests.FindGameDataRootPath_RecognizesAuroraUsbFolderLayout`. | Helper-level coverage. Browse-dialog behavior remains manual. |
 | Game scanning and Title IDs | Enumerate valid Title IDs, remove duplicates, sort deterministically, reject malformed IDs, and report a GameData path that disappears. | `GetGameTitleIds_ReturnsUniqueSortedValidTitleIds`; `FindAllGameFolders_RejectsNonHexTitleIdsBeforeUsingThemAsPaths`; `GameDataAvailabilityWorkflowTests.Scan_reports_a_GameData_path_that_disappears_after_a_successful_scan`. | Unit and UI coverage. Physical USB hot-unplug on Windows 10/11 remains owner verification. |
 | Duplicate game installs | Apply artwork to every matching install folder without overwriting unrelated folders. | `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder`; `OnlineAssetsWorkflowTests.XboxUnity_search_browse_and_apply_cover_uses_fixture_server_and_saves_to_all_matching_folders`; x360db UI workflow test. | Covered for tested import and provider paths. |
-| Asset format and preservation | Read/write asset headers and image slots, preserve opaque bytes and unrelated slots, handle aliases, and retain all 20 screenshot slots. | `AssetFilePersistenceTests`, `AssetFileSharedDataTests`, and `AssetFileTextureValidationTests`. | Strong unit coverage, including sparse screenshots and damaged-file rejection. |
+| Asset format and preservation | Read/write asset headers and image slots, preserve opaque bytes and unrelated slots, handle aliases, and retain all 20 screenshot slots. | `AssetFilePersistenceTests`, `AssetFileSharedDataTests`, and `AssetFileTextureValidationTests`. | Strong unit coverage, including sparse screenshots and confirmed damaged-asset repair with backup-before-write. |
 | Local asset import | Import/replace cover, background, icon, banner, and screenshots into matching game folders. | `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder`; `RemainingArtworkWorkflowTests.Background_icon_banner_and_screenshot_imports_save_to_all_matching_folders`. | UI automation covers the main import paths. |
 | Online cover search and selection | Search by Title ID, browse returned covers, preview a result, and apply it to matching folders. | `XboxUnityClientTests`; `OnlineAssetsWorkflowTests.XboxUnity_search_browse_and_apply_cover_uses_fixture_server_and_saves_to_all_matching_folders`. | Provider and UI fixture coverage. Live provider check also passed. |
 | Xbox 360 artwork | Retrieve and validate icon, banner, background, and gallery images, with provider fallback and safe save behavior. | `X360DbClientTests`; `OnlineAssetsWorkflowTests.X360Db_download_saves_background_icon_and_banner_to_every_matching_folder`; live gallery checks. | Provider and selected UI paths verified. |
@@ -226,4 +254,4 @@ The source-level audit is for the release candidate branch and does not close #2
 
 ## Current conclusion
 
-The current tested code commit `3f7950de31cf1d569c68abbef71ae919e264862f` passed the Windows build, 286 unit tests, 34 UI tests, NuGet vulnerability audit, CodeQL analysis with 0 SARIF findings, live provider integration, and standalone executable staging/checksum validation. The runner was Windows Server 2025 at 1920 × 1080, not an owner Windows 10/11 desktop. PR #222 and PR #229 remain draft, open, and unmerged. Issues #225, #226, #227, #230, #231, and #232 are closed. #224, #228, #214, and #215 remain open for final merged-main audit and owner gates. No version bump, merge to `main`, tag, or release publication was performed.
+The current tested candidate commit is `17271e2dbb84de38bcefeabc9864e72a11b1b740`. Build and live integration run [52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046) passed 295 unit tests, 35 Windows UI tests, NuGet audit, standalone executable publish and staged-path verification, and all live provider smoke tests. CodeQL run [52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043) passed with 0 open repository alerts. The hosted Windows runner is not owner Windows 10/11 desktop verification. PR #222 and PR #229 remain draft, open, and unmerged. Issues #225, #226, #227, #230, #231, #232, #233, and #235 are closed. #214, #215, #223, #224, #228, and #234 remain open for owner, hardware, or merged-main gates. No version bump, merge to `main`, tag, or release publication was performed.
