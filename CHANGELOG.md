@@ -10,7 +10,8 @@
 - Record retry triggers and actual backoff durations, and serialize concurrent operation-log writes so overlapping artwork operations do not drop diagnostics.
 - Attribute shared-client requests to the actual downstream provider so image-CDN and archive latency is reported separately from metadata API latency.
 - Restore XboxUnity's 15-second request timeout and cache Title ID cover lists (2-minute positive TTL, 15-second empty-result TTL) to avoid repeated metadata queries.
-- Probe Internet Archive cover variants in bounded groups of four, return on the first valid result, and stop the fallback phase after 20 seconds rather than waiting through a long serial list of broken covers.
+- Parse Archive.org's current absolute directory links safely, probe variants in bounded groups of four, return on the first valid result, and stop the fallback phase after 20 seconds rather than waiting through a long serial list of broken covers.
+- Add an actual live fallback smoke test that forces the primary XboxUnity endpoint to fail and verifies an image fetched from Archive.org.
 - Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
 - Resolve GameData dropdown names from locally cached ISO2GOD Xbox 360 and Original Xbox game lists before attempting online providers.
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
