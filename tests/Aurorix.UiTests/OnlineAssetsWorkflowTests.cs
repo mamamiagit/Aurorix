@@ -37,6 +37,23 @@ public sealed class OnlineAssetsWorkflowTests
     }
 
     [Fact]
+    public void XboxUnity_sidebar_thumbnails_are_loaded_only_when_visible()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunOnlineAssetsWorkflow(24); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Lazy thumbnail UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void X360Db_download_saves_background_icon_and_banner_to_every_matching_folder()
     {
         Exception? failure = null;
@@ -289,7 +306,7 @@ public sealed class OnlineAssetsWorkflowTests
         Assert.Equal(expectedColor.A, pixel.A);
     }
 
-    private static void RunOnlineAssetsWorkflow()
+    private static void RunOnlineAssetsWorkflow(int coverCount = 3)
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
@@ -308,7 +325,7 @@ public sealed class OnlineAssetsWorkflowTests
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
 
-        using var fixtureServer = new XboxUnityFixtureServer();
+        using var fixtureServer = new XboxUnityFixtureServer { CoverCount = coverCount };
         fixtureServer.Start();
 
         var startInfo = new ProcessStartInfo(executable)
@@ -365,10 +382,10 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.NotNull(nextButton);
             Assert.NotNull(useButton);
 
-            Assert.True(WaitUntil(() => SafeName(status!) == "Found 3 cover(s). Browse with Prev/Next or the list on the right.",
+            Assert.True(WaitUntil(() => SafeName(status!) == $"Found {coverCount} cover(s). Browse with Prev/Next or the list on the right.",
                 TimeSpan.FromSeconds(15)),
                 $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
-            Assert.True(WaitUntil(() => SafeName(counter!) == "1 of 3", TimeSpan.FromSeconds(15)),
+            Assert.True(WaitUntil(() => SafeName(counter!) == $"1 of {coverCount}", TimeSpan.FromSeconds(15)),
                 $"The first result was not displayed. Counter: {SafeName(counter!)}");
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
                 "The first cover preview did not finish loading.");
@@ -440,6 +457,29 @@ public sealed class OnlineAssetsWorkflowTests
                 displayedThumbnailCount,
                 providers = completionEvent.Details.GetProperty("providers").Clone()
             }, new JsonSerializerOptions { WriteIndented = true }));
+
+            if (coverCount > 3)
+            {
+                int initiallyDownloadedThumbnails = fixtureServer.Requests.Count(request =>
+                    request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                    request.Contains("size=small", StringComparison.Ordinal));
+                Assert.True(initiallyDownloadedThumbnails < coverCount,
+                    $"The initial search downloaded all {coverCount} thumbnails instead of only visible ones. Requests: {initiallyDownloadedThumbnails}.");
+
+                var lastThumbnail = WaitForElement(window,
+                    cf => cf.ByAutomationId($"CoverThumbnail_{coverCount}"),
+                    TimeSpan.FromSeconds(10));
+                Assert.NotNull(lastThumbnail);
+                lastThumbnail!.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
+                Assert.True(WaitUntil(
+                    () => fixtureServer.Requests.Any(request =>
+                        request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                        request.Contains("size=small", StringComparison.Ordinal) &&
+                        request.Contains($"cid={100 + coverCount}", StringComparison.Ordinal)),
+                    TimeSpan.FromSeconds(10)),
+                    "Scrolling to the last result did not trigger its lazy thumbnail download.");
+                return;
+            }
 
             Assert.False(previousButton!.IsEnabled, "Previous should be disabled on the first result.");
             Assert.True(nextButton!.IsEnabled, "Next should be enabled when multiple results exist.");
@@ -742,6 +782,7 @@ public sealed class OnlineAssetsWorkflowTests
         public string[] Requests => _requests.ToArray();
         public string[] ServerErrors => _serverErrors.ToArray();
         public bool FailBackground { get; set; }
+        public int CoverCount { get; set; } = 3;
 
         public void ClearRequests()
         {
@@ -802,12 +843,15 @@ public sealed class OnlineAssetsWorkflowTests
                             {
                                 string json = JsonSerializer.Serialize(new
                                 {
-                                    Covers = new[]
+                                    Covers = Enumerable.Range(0, CoverCount).Select(index => new
                                     {
-                                        new { CoverID = "101", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
-                                        new { CoverID = "102", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
-                                        new { CoverID = "103", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
-                                    }
+                                        CoverID = (101 + index).ToString(),
+                                        Rating = (5 - (index % 5)).ToString(),
+                                        Official = index == 0 ? "1" : "0",
+                                        Username = $"FixtureUser{index + 1}",
+                                        FileSize = (12 + index).ToString(),
+                                        UploadedDate = "2026-01-01"
+                                    }).ToArray()
                                 });
                                 body = Encoding.UTF8.GetBytes(json);
                                 contentType = "application/json";
@@ -854,14 +898,10 @@ public sealed class OnlineAssetsWorkflowTests
                         else if (requestUri.AbsolutePath.EndsWith("/Cover.php", StringComparison.OrdinalIgnoreCase))
                         {
                             string coverId = GetQueryValue(requestUri, "cid") ?? "";
-                            int index = coverId switch
-                            {
-                                "101" => 0,
-                                "102" => 1,
-                                "103" => 2,
-                                _ => -1,
-                            };
-                            if (index < 0)
+                            int index = int.TryParse(coverId, out int parsedCoverId)
+                                ? parsedCoverId - 101
+                                : -1;
+                            if (index < 0 || index >= CoverCount)
                             {
                                 statusCode = 404;
                                 statusText = "Not Found";
@@ -869,7 +909,7 @@ public sealed class OnlineAssetsWorkflowTests
                             }
                             else
                             {
-                                body = _coverImages[index];
+                                body = _coverImages[index % _coverImages.Length];
                             }
                             contentType = "image/png";
                         }
