@@ -803,6 +803,7 @@ public sealed class XboxUnityClient : IDisposable
 
     private static bool IsFallbackEligible(Exception exception) =>
         exception is HttpRequestException ||
+        exception is IOException ||
         exception is OperationCanceledException ||
         exception is UriFormatException ||
         exception is InvalidDataException;
