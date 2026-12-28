@@ -60,6 +60,7 @@ public sealed partial class MainForm : Form
     {
         _settings = settings;
         _gameTitleDatabase = new GameTitleDatabase();
+        _titleIdBox.TextChanged += (_, _) => CancelArtworkDownloadForTitleChange();
 
         Uri? uiTestXboxUnityBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
         Uri? uiTestXboxUnityArchive = GetUiTestLoopbackUri("AURORIX_UI_TEST_ARCHIVE_BASE_URL");
@@ -154,7 +155,12 @@ public sealed partial class MainForm : Form
         FormClosing += (_, e) =>
         {
             if (!ConfirmDatabaseTableTransition())
+            {
                 e.Cancel = true;
+                return;
+            }
+
+            _artworkDownloadCts?.Cancel();
         };
         RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
