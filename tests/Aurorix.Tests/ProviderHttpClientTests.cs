@@ -1,0 +1,215 @@
+using System.Net;
+using System.Net.Http;
+using AuroraAssetTool.AssetFormat;
+using Xunit;
+
+namespace AuroraAssetTool.Tests;
+
+public sealed class ProviderHttpClientTests
+{
+    [Fact]
+    public async Task GetAsync_RetriesTransientServerResponseOnce()
+    {
+        int requests = 0;
+        using var handler = CreateHandler((_, _) =>
+        {
+            requests++;
+            return Task.FromResult(new HttpResponseMessage(
+                requests == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK));
+        });
+        using var client = new HttpClient(handler);
+
+        using HttpResponseMessage response = await client.GetAsync("https://provider.test/artwork");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, requests);
+    }
+
+    [Fact]
+    public async Task GetAsync_DoesNotRetryPermanentNotFound()
+    {
+        int requests = 0;
+        using var handler = CreateHandler((_, _) =>
+        {
+            requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        using var client = new HttpClient(handler);
+
+        using HttpResponseMessage response = await client.GetAsync("https://provider.test/missing");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task PostAsync_IsNeverRetried()
+    {
+        int requests = 0;
+        using var handler = CreateHandler((_, _) =>
+        {
+            requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        });
+        using var client = new HttpClient(handler);
+
+        using HttpResponseMessage response = await client.PostAsync(
+            "https://provider.test/query",
+            new StringContent("query"));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task GetAsync_HonorsRetryAfterHeader()
+    {
+        int requests = 0;
+        TimeSpan? observedDelay = null;
+        var handler = new ProviderDiagnosticsHandler(
+            "Retry-After fixture",
+            delay: (delay, _) =>
+            {
+                observedDelay = delay;
+                return Task.CompletedTask;
+            },
+            jitterMilliseconds: _ => 0)
+        {
+            InnerHandler = new DelegateHandler((_, _) =>
+            {
+                requests++;
+                var response = new HttpResponseMessage(
+                    requests == 1 ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK);
+                if (requests == 1)
+                    response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(
+                        TimeSpan.FromSeconds(2));
+                return Task.FromResult(response);
+            })
+        };
+        using var client = new HttpClient(handler);
+
+        using HttpResponseMessage response = await client.GetAsync("https://provider.test/rate-limited");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, requests);
+        Assert.Equal(TimeSpan.FromSeconds(2), observedDelay);
+    }
+
+    [Fact]
+    public async Task GetAsync_RetriesOneTransientConnectionError()
+    {
+        int requests = 0;
+        var handler = new ProviderDiagnosticsHandler(
+            "Connection fixture",
+            delay: (_, _) => Task.CompletedTask,
+            jitterMilliseconds: _ => 0)
+        {
+            InnerHandler = new DelegateHandler((_, _) =>
+            {
+                requests++;
+                if (requests == 1)
+                    throw new HttpRequestException("Temporary connection reset.");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            })
+        };
+        using var client = new HttpClient(handler);
+
+        using HttpResponseMessage response = await client.GetAsync("https://provider.test/connect");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, requests);
+    }
+
+    [Fact]
+    public async Task CallerCancellationStopsAnOutstandingRequestWithoutRetry()
+    {
+        int requests = 0;
+        var handler = new ProviderDiagnosticsHandler(
+            "Cancellation fixture",
+            delay: (_, _) => Task.CompletedTask,
+            jitterMilliseconds: _ => 0)
+        {
+            InnerHandler = new DelegateHandler(async (_, cancellationToken) =>
+            {
+                Interlocked.Increment(ref requests);
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            })
+        };
+        using var client = new HttpClient(handler);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            using HttpResponseMessage _ = await client.GetAsync(
+                "https://provider.test/slow",
+                cancellation.Token);
+        });
+
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task DiagnosticsCaptureProviderTimingAndRemoveEndpointSecrets()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string logPath = Path.Combine(directory, "artwork-network.log");
+
+        try
+        {
+            using ArtworkNetworkOperationScope scope =
+                ArtworkNetworkDiagnostics.Begin("4D530004", logPath);
+            var handler = new ProviderDiagnosticsHandler(
+                "Sanitization fixture",
+                delay: (_, _) => Task.CompletedTask,
+                jitterMilliseconds: _ => 0)
+            {
+                InnerHandler = new DelegateHandler((_, _) =>
+                    Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(new byte[] { 1, 2, 3 })
+                    }))
+            };
+            using var client = new HttpClient(handler);
+
+            using HttpResponseMessage response = await client.GetAsync(
+                "https://provider.test/artwork?api_key=secret-value");
+            await scope.Operation.CompleteAsync("test completed");
+
+            string log = await File.ReadAllTextAsync(logPath);
+            Assert.Contains("GetArtCoversClicked", log);
+            Assert.Contains("ProviderRequestStarted", log);
+            Assert.Contains("ProviderResponseReceived", log);
+            Assert.Contains("ArtworkOperationCompleted", log);
+            Assert.Contains("Sanitization fixture", log);
+            Assert.DoesNotContain("secret-value", log);
+            Assert.Contains("totalElapsedMilliseconds", log);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static ProviderDiagnosticsHandler CreateHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) =>
+        new(
+            "HTTP fixture",
+            delay: (_, _) => Task.CompletedTask,
+            jitterMilliseconds: _ => 0)
+        {
+            InnerHandler = new DelegateHandler(responder)
+        };
+
+    private sealed class DelegateHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
+    }
+}
