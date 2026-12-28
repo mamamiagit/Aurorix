@@ -388,9 +388,29 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                             System.Globalization.CultureInfo.InvariantCulture) ?? "(not supplied)";
                         lastResponseDiagnostics = $"HTTP {(int)response.StatusCode} {response.StatusCode}; final URL '{finalUrl}'; content type '{contentType}'; content length '{contentLength}'.";
                         response.EnsureSuccessStatusCode();
+                        var bodyTimer = System.Diagnostics.Stopwatch.StartNew();
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderBodyDownloadStarted", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(response.RequestMessage?.RequestUri ?? new Uri(url)),
+                            purpose = fileName,
+                            contentLength = response.Content.Headers.ContentLength
+                        });
+
                         await using (var output = File.Create(temp))
                             await HttpContentReader.CopyLimitedAsync(
                                 response.Content, output, HttpContentReader.MaxOriginalXboxMetadataBytes, attemptToken);
+
+                        bodyTimer.Stop();
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderBodyDownloadCompleted", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(response.RequestMessage?.RequestUri ?? new Uri(url)),
+                            purpose = fileName,
+                            durationMilliseconds = bodyTimer.Elapsed.TotalMilliseconds,
+                            responseBytes = new FileInfo(temp).Length,
+                            contentLength = response.Content.Headers.ContentLength
+                        });
 
                         bool isValidDownload = true;
                         if (validateSqlite)
