@@ -118,7 +118,7 @@ public sealed class MainWindowSmokeTests
             })
             {
                 var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
-                Assert.NotNull(toolbarButton);
+                Assert.True(toolbarButton is not null, $"Missing accessible toolbar action: {toolbarAction}");
             }
 
             var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
