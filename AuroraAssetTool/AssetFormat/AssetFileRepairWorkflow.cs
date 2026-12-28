@@ -1,5 +1,3 @@
-using AuroraAssetTool.AssetFormat;
-
 namespace AuroraAssetTool.AssetFormat;
 
 internal sealed record AssetFileRepairResult(
@@ -53,11 +51,11 @@ internal static class AssetFileRepairWorkflow
             backups.Add(backupPath);
         }
 
-        foreach ((string path, AssetFile target, _) in prepared)
+        foreach (var item in prepared)
         {
             foreach (AssetType type in changedTypes)
-                target.CopyImageFrom(source, type);
-            target.Save(path);
+                item.Asset.CopyImageFrom(source, type);
+            item.Asset.Save(item.Path);
         }
 
         return new AssetFileRepairResult(
