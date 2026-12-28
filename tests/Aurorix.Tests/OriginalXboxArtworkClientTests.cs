@@ -201,6 +201,36 @@ public sealed class OriginalXboxArtworkClientTests
     }
 
     [Fact]
+    public async Task LaunchBox_title_lookup_cache_evicts_old_entries_at_its_capacity()
+    {
+        int searchRequests = 0;
+        using var mobCatHandler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var launchBoxHandler = new StubHandler(_ =>
+        {
+            Interlocked.Increment(ref searchRequests);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html></html>", System.Text.Encoding.UTF8, "text/html")
+            };
+        });
+        using var client = new OriginalXboxArtworkClient(
+            FixtureBase, mobCatHandler, launchBoxBaseUri: FixtureBase, launchBoxHandler: launchBoxHandler);
+
+        for (int index = 0; index < 129; index++)
+        {
+            byte[]? result = await client.DownloadArtworkAsync(
+                "4D530004", AssetType.Banner, $"Cache eviction fixture {index}");
+            Assert.Null(result);
+        }
+
+        byte[]? firstResult = await client.DownloadArtworkAsync(
+            "4D530004", AssetType.Banner, "Cache eviction fixture 0");
+
+        Assert.Null(firstResult);
+        Assert.Equal(130, searchRequests);
+    }
+
+    [Fact]
     public async Task Does_not_match_an_original_xbox_game_to_an_xbox_360_result()
     {
         int imageRequests = 0;
