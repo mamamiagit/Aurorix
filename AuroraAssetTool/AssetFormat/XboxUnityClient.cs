@@ -418,6 +418,12 @@ public sealed class XboxUnityClient : IDisposable
             }
         }
 
+        ArtworkNetworkDiagnostics.Current?.Record("ArtworkMemoryCacheMiss", new
+        {
+            provider = "XboxUnity",
+            cacheKey = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri)
+        });
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_http.Timeout);
         using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
