@@ -151,7 +151,14 @@ public sealed partial class MainForm
                 IsDisposed || Disposing)
                 return;
 
-            await LoadVisibleSidebarThumbnailsAsync(thumbnailCancellation.Token);
+            try
+            {
+                await LoadVisibleSidebarThumbnailsAsync(thumbnailCancellation.Token);
+            }
+            catch (OperationCanceledException) when (thumbnailCancellation.IsCancellationRequested)
+            {
+                // A newer search or a cleared result list owns the sidebar now.
+            }
         };
         layout.Controls.Add(slideArea, 0, 1);
 
