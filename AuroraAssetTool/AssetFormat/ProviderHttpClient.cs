@@ -65,12 +65,6 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        // MaxConnectionsPerServer bounds transport connections, but HTTP/2 can multiplex
-        // many streams over one connection. This request gate enforces a real per-client
-        // concurrency ceiling regardless of negotiated HTTP version.
-        await _requestGate.WaitAsync(cancellationToken);
-        try
-        {
         bool retrySafe = request.Method == HttpMethod.Get || request.Method == HttpMethod.Head;
         int maxAttempts = _enableRetries && retrySafe ? 2 : 1;
         string providerName =
@@ -78,6 +72,37 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
             !string.IsNullOrWhiteSpace(overrideProvider)
                 ? overrideProvider
                 : _providerName;
+
+        // MaxConnectionsPerServer bounds transport connections, but HTTP/2 can multiplex
+        // many streams over one connection. This request gate enforces a real per-client
+        // concurrency ceiling, and the queue time records the time the request spent waiting
+        // for an available provider slot before the HTTP request actually began.
+        Stopwatch queueTimer = Stopwatch.StartNew();
+        ArtworkNetworkOperation? queuedOperation = ArtworkNetworkDiagnostics.Current;
+        try
+        {
+            await _requestGate.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            queueTimer.Stop();
+            queuedOperation?.Record("ProviderRequestQueueCancelled", new
+            {
+                provider = providerName,
+                endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(request.RequestUri),
+                queueWaitMilliseconds = queueTimer.Elapsed.TotalMilliseconds
+            });
+            throw;
+        }
+
+        queueTimer.Stop();
+        queuedOperation?.RecordQueueWait(
+            providerName,
+            request.RequestUri,
+            queueTimer.Elapsed.TotalMilliseconds);
+
+        try
+        {
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
