@@ -6,6 +6,9 @@ namespace AuroraAssetTool.AssetFormat;
 
 internal static class ProviderHttpClient
 {
+    internal static readonly HttpRequestOptionsKey<string> ProviderNameOption =
+        new("Aurorix.ProviderName");
+
     internal static HttpClient Create(
         string providerName,
         TimeSpan timeout,
@@ -62,6 +65,11 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
     {
         bool retrySafe = request.Method == HttpMethod.Get || request.Method == HttpMethod.Head;
         int maxAttempts = _enableRetries && retrySafe ? 2 : 1;
+        string providerName =
+            request.Options.TryGetValue(ProviderHttpClient.ProviderNameOption, out string? overrideProvider) &&
+            !string.IsNullOrWhiteSpace(overrideProvider)
+                ? overrideProvider
+                : _providerName;
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -72,7 +80,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
             DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
             Stopwatch timer = Stopwatch.StartNew();
             ArtworkNetworkOperation? operation = ArtworkNetworkDiagnostics.Current;
-            operation?.RequestStarted(_providerName, attemptRequest.RequestUri, attempt);
+            operation?.RequestStarted(providerName, attemptRequest.RequestUri, attempt);
 
             try
             {
@@ -91,7 +99,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                 {
                     operation?.Record("ProviderRedirectReceived", new
                     {
-                        provider = _providerName,
+                        provider = providerName,
                         endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
                         statusCode = (int)response.StatusCode,
                         status = response.StatusCode.ToString(),
@@ -102,7 +110,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                 {
                     operation?.Record("ProviderHttpStatusFailure", new
                     {
-                        provider = _providerName,
+                        provider = providerName,
                         endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
                         statusCode = (int)response.StatusCode,
                         status = response.StatusCode.ToString(),
@@ -118,7 +126,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                     {
                         operation?.Record("ProviderRetryScheduled", new
                         {
-                            provider = _providerName,
+                            provider = providerName,
                             endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
                             attempt,
                             nextAttempt = attempt + 1,
@@ -143,12 +151,12 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
             {
                 timer.Stop();
                 operation?.RequestFailed(
-                    _providerName, attemptRequest.RequestUri, attempt,
+                    providerName, attemptRequest.RequestUri, attempt,
                     startedAtUtc, timer.Elapsed.TotalMilliseconds, exception);
                 TimeSpan retryDelay = GetBackoff(attempt);
                 operation?.Record("ProviderRetryScheduled", new
                 {
-                    provider = _providerName,
+                    provider = providerName,
                     endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
                     attempt,
                     nextAttempt = attempt + 1,
@@ -163,7 +171,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
             {
                 timer.Stop();
                 operation?.RequestFailed(
-                    _providerName, attemptRequest.RequestUri, attempt,
+                    providerName, attemptRequest.RequestUri, attempt,
                     startedAtUtc, timer.Elapsed.TotalMilliseconds, exception);
                 clone?.Dispose();
                 throw;
