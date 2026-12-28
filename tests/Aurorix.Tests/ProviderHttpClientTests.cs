@@ -364,6 +364,7 @@ public sealed class ProviderHttpClientTests
         {
             using ArtworkNetworkOperationScope scope =
                 ArtworkNetworkDiagnostics.Begin("4D530004", logPath, workflow: "GetArtCovers");
+            scope.Operation.Record("GetArtCoversClicked", new { source = "unit-test" });
             var handler = new ProviderDiagnosticsHandler(
                 "Sanitization fixture",
                 delay: (_, _) => Task.CompletedTask,
