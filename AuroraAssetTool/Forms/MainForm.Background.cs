@@ -113,6 +113,9 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            // Restore the disk version after a failed save. The edited preview must not
+            // imply that the replacement was persisted.
+            LoadBackgroundAsset();
             MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
