@@ -26,11 +26,27 @@ Aurorix does not send Original Xbox IDs to x360db. It does not send Xbox 360 IDs
 
 All size limits are enforced while reading response bodies, not after buffering them in memory. Redirects are manually checked against provider-specific HTTPS host rules. Normal TLS certificate validation remains enabled.
 
-### Cancellation and retry behavior
+### Connection management, timeout, cancellation, and retry behavior
 
-The screenshot batch passes its cancellation token into x360db metadata lookup and Xbox Marketplace gallery downloads, and into IGDB token acquisition, title search, and image downloads. Caller cancellation is propagated and does not trigger a fallback request. Transient transport failures and provider timeouts remain eligible for the bounded fallback paths.
+The production provider clients use a shared `SocketsHttpHandler` policy. Connections are reused, recycled after five minutes so DNS changes can be picked up, and retired after two idle minutes. Connection establishment has an eight-second timeout and no more than eight connections are opened per provider host. Gzip, Deflate, and Brotli responses are decompressed automatically. System proxy settings are retained for external providers. Loopback test endpoints bypass proxies. Automatic redirects remain disabled so each provider client can validate redirect hosts and schemes itself. Standard TLS certificate validation remains enabled.
 
-Original Xbox metadata and artwork lookups also accept cancellation tokens and stop cache/download work when the caller cancels. XboxUnity cover search and thumbnail requests currently use bounded HTTP timeouts and discard stale results when the selected game changes, but they do not yet expose immediate caller cancellation. This is a documented limitation rather than an assertion that every provider request can be cancelled instantly.
+The current per-request timeout defaults are 20 seconds for XboxUnity cover metadata and images, 15 seconds for x360db, IGDB, and MobCat artwork, 20 seconds for LaunchBox artwork, and 45 seconds for the MobCat metadata service. The MobCat metadata client retains its existing stale-cache refresh and retry policy without adding a second nested retry layer.
+
+Idempotent GET and HEAD requests may be retried once for transient connection failures and HTTP 408, 429, 500, 502, 503, or 504 responses. Exponential backoff includes random jitter. `Retry-After` is honored when the provider's requested delay is no longer than 30 seconds. Longer requested delays are not shortened or ignored by an immediate retry. Aurorix proceeds to an independent configured fallback instead. Credential-bearing IGDB POST requests are never retried.
+
+The screenshot batch passes cancellation tokens through x360db metadata lookup and Xbox Marketplace gallery downloads, and through IGDB token acquisition, title search, and image downloads. Original Xbox metadata and artwork downloads also propagate cancellation. XboxUnity cover search, the selected preview, and every sidebar thumbnail now share the operation token. Starting another search, changing the selected Title ID, or closing the form cancels outstanding requests. A caller cancellation does not trigger another fallback request.
+
+### Artwork network diagnostics
+
+Each Search Covers operation (the UI action previously referred to as Get Art Covers) and Download All Artwork operation writes a structured JSON Lines record to:
+
+`%LOCALAPPDATA%\AuroraAssetTool\Logs\artwork-network.log`
+
+The log includes UTC timestamps and elapsed milliseconds for operation initialization, each provider request and response, status failures, download completion, image decoding, cache reuse, asset writes, preview display, retries, cancellations, and final totals. Each provider event includes its name, a sanitized endpoint, HTTP status when present, response size when reported, elapsed time, and failure details. URL query strings and user information are removed, and response bodies, request headers, credentials, and tokens are not logged. The log rotates to `artwork-network.log.1` at approximately 5 MiB.
+
+The recorded provider response duration includes DNS lookup and connection establishment when a new connection is needed. The current implementation does not separately expose DNS and TLS handshake phases through the application-level HTTP API. A request served from an existing pooled connection has no new DNS/connect phase to measure.
+
+Use the `GetArtCoversClicked` and `ArtworkOperationCompleted` entries sharing an `operationId` to calculate the full cover-search duration. The completion event is recorded after the cover list, selected large preview, and requested sidebar thumbnails have either been displayed or explicitly failed. A failed preview is reflected in the operation outcome rather than reported as a successful search.
 
 ## Xbox 360 screenshots: x360db and legacy Xbox Marketplace CDN
 
