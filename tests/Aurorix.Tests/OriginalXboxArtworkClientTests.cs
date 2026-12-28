@@ -289,7 +289,7 @@ public sealed class OriginalXboxArtworkClientTests
     {
         int active = 0;
         int maximumActive = 0;
-        var allAliasesStarted = new TaskCompletionSource(
+        var allAliasesStarted = new TaskCompletionSource<bool>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         const string emptyResults = "<html><body>No matching Original Xbox game.</body></html>";
 
@@ -308,7 +308,7 @@ public sealed class OriginalXboxArtworkClientTests
             while (Interlocked.CompareExchange(ref maximumActive, current, seen) != seen);
 
             if (current >= 3)
-                allAliasesStarted.TrySetResult();
+                allAliasesStarted.TrySetResult(true);
 
             try
             {
