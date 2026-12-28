@@ -62,7 +62,7 @@ public sealed class XboxUnityClient : IDisposable
 
         _http = ProviderHttpClient.Create(
             "XboxUnity",
-            timeout ?? TimeSpan.FromSeconds(20),
+            timeout ?? TimeSpan.FromSeconds(15),
             handler,
             useProxy: !requestedBaseUri.IsLoopback && !requestedArchiveBaseUri.IsLoopback);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
@@ -183,27 +183,40 @@ public sealed class XboxUnityClient : IDisposable
 
         Exception? archiveImageFailure = null;
         const int maxConcurrentArchiveProbes = 4;
+        using var archiveProbeBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        archiveProbeBudget.CancelAfter(TimeSpan.FromSeconds(20));
+
         for (int offset = 0; offset < archiveCovers.Count; offset += maxConcurrentArchiveProbes)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (archiveProbeBudget.IsCancellationRequested)
+                break;
+
             CoverInfo[] batch = archiveCovers
                 .Skip(offset)
                 .Take(maxConcurrentArchiveProbes)
                 .ToArray();
+            using var batchCancellation = CancellationTokenSource.CreateLinkedTokenSource(archiveProbeBudget.Token);
 
-            // Probe a small bounded group concurrently. A missing or slow archived image must
-            // not make every later candidate wait behind it. Results stay in source order so
-            // the first valid archive variant is selected deterministically.
-            var probeResults = await Task.WhenAll(batch.Select(async (cover, index) =>
+            // Start a bounded group, then accept the first valid image rather than waiting for
+            // the slowest request in that group. A successful probe cancels its siblings. If
+            // every candidate fails, the next group is tried until the 20-second fallback
+            // budget expires or the caller cancels the operation.
+            var pending = batch.Select(async (cover, index) =>
             {
                 try
                 {
-                    await ProbeCoverImageAsync(cover, "large", cancellationToken);
+                    await ProbeCoverImageAsync(cover, "large", batchCancellation.Token);
                     return (Index: index, Failure: (Exception?)null);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (OperationCanceledException) when (archiveProbeBudget.IsCancellationRequested)
+                {
+                    return (Index: index, Failure: (Exception?)new TimeoutException(
+                        "The Internet Archive cover-probe time budget expired."));
                 }
                 catch (Exception ex) when (IsFallbackEligible(ex) && !cancellationToken.IsCancellationRequested)
                 {
@@ -214,23 +227,50 @@ public sealed class XboxUnityClient : IDisposable
                     });
                     return (Index: index, Failure: ex);
                 }
-            }));
+            }).ToList();
 
-            int successfulProbe = Array.FindIndex(probeResults, result => result.Failure is null);
-            if (successfulProbe >= 0)
+            while (pending.Count > 0)
             {
-                int workingIndex = offset + successfulProbe;
-                if (workingIndex > 0)
+                Task<(int Index, Exception? Failure)> completedTask = await Task.WhenAny(pending);
+                pending.Remove(completedTask);
+                var completedProbe = await completedTask;
+
+                if (completedProbe.Failure is null)
                 {
-                    CoverInfo working = archiveCovers[workingIndex];
-                    archiveCovers.RemoveAt(workingIndex);
-                    archiveCovers.Insert(0, working);
+                    batchCancellation.Cancel();
+                    try
+                    {
+                        await Task.WhenAll(pending);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        // The successful probe cancelled outstanding requests in the same batch.
+                    }
+
+                    int workingIndex = offset + completedProbe.Index;
+                    if (workingIndex > 0)
+                    {
+                        CoverInfo working = archiveCovers[workingIndex];
+                        archiveCovers.RemoveAt(workingIndex);
+                        archiveCovers.Insert(0, working);
+                    }
+
+                    return (archiveCovers, true);
                 }
-                return (archiveCovers, true);
+
+                archiveImageFailure = completedProbe.Failure ?? archiveImageFailure;
+                if (archiveProbeBudget.IsCancellationRequested)
+                    break;
             }
 
-            archiveImageFailure = probeResults.Last().Failure ?? archiveImageFailure;
+            if (archiveProbeBudget.IsCancellationRequested)
+                break;
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (archiveProbeBudget.IsCancellationRequested)
+            archiveImageFailure = new TimeoutException(
+                "The Internet Archive did not provide a working cover within the 20-second fallback budget.");
 
         throw new HttpRequestException(
             $"XboxUnity images are unavailable and none of the Internet Archive images could be downloaded for Title ID {titleId}.",
