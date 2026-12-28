@@ -81,7 +81,7 @@ internal sealed class ArtworkNetworkOperation
         Record("ProviderRequestStarted", new
         {
             provider,
-            endpoint = ArtworkNetworkDiagnostics.ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             attempt
         });
     }
@@ -104,7 +104,7 @@ internal sealed class ArtworkNetworkOperation
         Record("ProviderResponseReceived", new
         {
             provider,
-            endpoint = ArtworkNetworkDiagnostics.ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             attempt,
             requestStartedAtUtc = startedUtc,
             responseReceivedAtUtc = DateTimeOffset.UtcNow,
@@ -130,7 +130,7 @@ internal sealed class ArtworkNetworkOperation
         Record("ProviderRequestFailed", new
         {
             provider,
-            endpoint = ArtworkNetworkDiagnostics.ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             attempt,
             requestStartedAtUtc = startedUtc,
             failedAtUtc = DateTimeOffset.UtcNow,
