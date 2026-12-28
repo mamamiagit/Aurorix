@@ -41,7 +41,7 @@ These results establish that the reviewed commit builds, passes its current auto
 
 1. **Uncompressed texture channel order (#234):** This is explicitly a physical Xbox 360 verification task and is not safe to mark fixed from a round-trip unit test alone. The issue states that another agent owns the investigation. No duplicate implementation change is made here.
 2. **Exact standalone executable smoke test (#214):** The CI publish and staging checks pass, but they do not replace the owner's Windows 10/11 desktop launch and disposable-data smoke test.
-3. **Final end-to-end audit (#224):** This document records the automated coverage snapshot against the named `main` commit. The uncovered GameData and unsaved-asset interaction cases above remain gaps rather than being marked verified.
+3. **Final end-to-end audit (#224):** This document records the automated coverage snapshot against the named `main` commit. The uncovered GameData discovery and unsaved-asset interaction cases above are tracked in [#245](https://github.com/mamamiagit/Aurorix/issues/245) rather than being marked verified.
 4. **Release documentation and metadata (#228):** The project file currently reports `0.9.5`. This audit does not change the version, changelog, release tag, or published release. Final 1.0.0 metadata must be reconciled against an owner-approved release candidate.
 5. **Rust rewrite:** Rust feature parity remains a separate paused workstream and is not part of this C# production audit.
 
