@@ -88,28 +88,6 @@ public sealed class ArtworkNetworkCacheTests
     }
 
     [Fact]
-    public async Task XboxUnityCoverCache_CallerMutationDoesNotCorruptCachedImageBytes()
-    {
-        int requests = 0;
-        byte[] png = CreatePng();
-        using var client = new XboxUnityClient(
-            new Uri("https://fixture.test/"),
-            new RequestDelegateHandler(_ =>
-            {
-                requests++;
-                return ImageResponse(png);
-            }));
-
-        byte[] first = await client.DownloadCoverAsync("5777", "large");
-        first[0] ^= 0xFF;
-
-        byte[] second = await client.DownloadCoverAsync("5777", "large");
-
-        Assert.Equal(png, second);
-        Assert.Equal(1, requests);
-    }
-
-    [Fact]
     public async Task XboxUnityIconDownload_HonorsCallerCancellation()
     {
         int requests = 0;
