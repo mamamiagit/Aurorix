@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
@@ -36,6 +37,10 @@ public sealed class XboxUnityClient : IDisposable
     private readonly Uri _archiveBaseUri;
     private readonly string _providerHost;
     private readonly HttpClient _http;
+    private readonly SemaphoreSlim _coverListGate = new(1, 1);
+    private readonly object _coverListCacheLock = new();
+    private readonly Dictionary<string, CachedCoverList> _coverListCache =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly object _downloadCacheLock = new();
     private readonly Dictionary<string, CachedArtworkResponse> _downloadCache =
         new(StringComparer.Ordinal);
@@ -44,6 +49,10 @@ public sealed class XboxUnityClient : IDisposable
     private const int MaxDownloadCacheEntries = 64;
 
     private sealed record CachedArtworkResponse(byte[] Bytes, long LastAccessTicks);
+    private sealed record CachedCoverList(CoverInfo[] Covers, DateTimeOffset ExpiresAtUtc);
+    private const int MaxCoverListCacheEntries = 32;
+    private static readonly TimeSpan CoverListCacheLifetime = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan EmptyCoverListCacheLifetime = TimeSpan.FromSeconds(15);
 
     public XboxUnityClient(
         Uri? baseUri = null,
@@ -70,48 +79,130 @@ public sealed class XboxUnityClient : IDisposable
 
     private static void ValidateHttpBaseUri(Uri uri, string parameterName)
     {
-        if (!uri.IsAbsoluteUri ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            string.IsNullOrWhiteSpace(uri.Host))
-            throw new ArgumentException("Base URI must be an absolute HTTP or HTTPS URI.", parameterName);
-    }
-
-    private static Uri NormalizeBaseUri(Uri uri)
-    {
-        var builder = new UriBuilder(uri) { Query = "", Fragment = "" };
-        return new Uri(builder.Uri.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
-    }
-
-    /// <summary>Looks up XboxUnity covers for the given 8-character hexadecimal Title ID.</summary>
     public async Task<List<CoverInfo>> GetCoversAsync(
         string titleId,
         CancellationToken cancellationToken = default)
     {
         titleId = NormalizeTitleId(titleId);
-        Uri uri = new(_baseUri, $"CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_http.Timeout);
-        using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
-        response.EnsureSuccessStatusCode();
+        cancellationToken.ThrowIfCancellationRequested();
 
-        byte[] json = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
-            "XboxUnity",
-            response.RequestMessage?.RequestUri ?? uri,
-            response.Content,
-            HttpContentReader.MaxJsonResponseBytes,
-            timeout.Token,
-            "cover metadata JSON");
-        using var doc = JsonDocument.Parse(json);
-
-        var results = new List<CoverInfo>();
-        if (!doc.RootElement.TryGetProperty("Covers", out var coversElement) ||
-            coversElement.ValueKind != JsonValueKind.Array)
-            return results;
-
-        foreach (var item in coversElement.EnumerateArray())
+        if (TryGetCachedCoverList(titleId, out CoverInfo[] cachedCovers))
         {
-            if (results.Count >= MaxCoverResults)
-                break;
+            ArtworkNetworkDiagnostics.Current?.CacheHit("XboxUnity", $"CoverInfo/{titleId}");
+            return cachedCovers.ToList();
+        }
+
+        // A single metadata request per client is enough for the UI workflow. Recheck the
+        // cache after acquiring the gate so repeated clicks or thumbnail actions do not launch
+        // duplicate CoverInfo.php requests for the same Title ID.
+        await _coverListGate.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (TryGetCachedCoverList(titleId, out cachedCovers))
+            {
+                ArtworkNetworkDiagnostics.Current?.CacheHit("XboxUnity", $"CoverInfo/{titleId}");
+                return cachedCovers.ToList();
+            }
+
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkMemoryCacheMiss", new
+            {
+                provider = "XboxUnity",
+                cacheKey = $"CoverInfo/{titleId}"
+            });
+
+            Uri uri = new(_baseUri, $"CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(_http.Timeout);
+            using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
+            response.EnsureSuccessStatusCode();
+
+            byte[] json = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                "XboxUnity",
+                response.RequestMessage?.RequestUri ?? uri,
+                response.Content,
+                HttpContentReader.MaxJsonResponseBytes,
+                timeout.Token,
+                "cover metadata JSON");
+            using var doc = JsonDocument.Parse(json);
+
+            var results = new List<CoverInfo>();
+            if (doc.RootElement.TryGetProperty("Covers", out var coversElement) &&
+                coversElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in coversElement.EnumerateArray())
+                {
+                    if (results.Count >= MaxCoverResults)
+                        break;
+
+                    string? coverId = GetScalarString(item, "CoverID");
+                    if (!IsValidCoverId(coverId))
+                        continue;
+
+                    int rating = TryGetInt(item, "Rating");
+                    bool official = IsTruthy(item, "Official");
+                    string username = GetScalarString(item, "Username") ?? "";
+                    int fileSizeKb = TryGetInt(item, "FileSize");
+                    string uploaded = GetScalarString(item, "UploadedDate") ?? "";
+
+                    results.Add(new CoverInfo(coverId!, rating, official, username, fileSizeKb, uploaded));
+                }
+            }
+
+            AddCachedCoverList(
+                titleId,
+                results.ToArray(),
+                results.Count == 0 ? EmptyCoverListCacheLifetime : CoverListCacheLifetime);
+            return results;
+        }
+        finally
+        {
+            _coverListGate.Release();
+        }
+    }
+
+    private bool TryGetCachedCoverList(string titleId, out CoverInfo[] covers)
+    {
+        lock (_coverListCacheLock)
+        {
+            if (_coverListCache.TryGetValue(titleId, out CachedCoverList? cached))
+            {
+                if (cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
+                {
+                    covers = cached.Covers;
+                    return true;
+                }
+
+                _coverListCache.Remove(titleId);
+            }
+        }
+
+        covers = Array.Empty<CoverInfo>();
+        return false;
+    }
+
+    private void AddCachedCoverList(string titleId, CoverInfo[] covers, TimeSpan lifetime)
+    {
+        lock (_coverListCacheLock)
+        {
+            while (_coverListCache.Count >= MaxCoverListCacheEntries &&
+                   !_coverListCache.ContainsKey(titleId))
+            {
+                string? oldestKey = _coverListCache
+                    .OrderBy(entry => entry.Value.ExpiresAtUtc)
+                    .Select(entry => entry.Key)
+                    .FirstOrDefault();
+                if (oldestKey is null)
+                    break;
+
+                _coverListCache.Remove(oldestKey);
+            }
+
+            _coverListCache[titleId] = new CachedCoverList(covers, DateTimeOffset.UtcNow + lifetime);
+        }
+    }
+
+         break;
 
             string? coverId = GetScalarString(item, "CoverID");
             if (!IsValidCoverId(coverId))
