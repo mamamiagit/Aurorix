@@ -1,5 +1,13 @@
 # Aurorix 1.0.0 Release Audit
 
+## Current status after PR #222 merge (2026-12-28)
+
+- PR #222, "Refine WinForms navigation, artwork previews, and selection workflow", was merged into `main` at `e67b1dbd273385a85d9093e4e3aa23c772d72298`. The merged tree is identical to the reviewed UI branch tree.
+- PR #229 now targets `main`. Its release branch was synchronized with the merged main commit using a two-parent merge commit `6dd5892c06a283b656b0368af75c44f2cd77f7d9`. The merge introduced no source-tree changes.
+- The latest hardening code before that ancestry-only merge is `9e73860a31a5cdac1a2fa3d21fea129bd60987d0`. The five commits after the previously tested candidate only update the audit document and add XboxUnity regression tests.
+- CodeQL run [52230851749](https://github.com/mamamiagit/Aurorix/actions/runs/52230851749) passed. Build run [52230851777](https://github.com/mamamiagit/Aurorix/actions/runs/52230851777) completed build, unit tests, NuGet audit, single-file publish, and staging; Windows UI automation was still running when this entry was written. A fresh validation run is required for the synchronized PR head.
+- PR #229 remains a draft until the synchronized head passes all required checks and the final merge review is complete. No version bump, tag, or release publication is part of this PR.
+
 ## Current C# candidate validation (2026-12-28)
 
 **Candidate branch:** `release/1.0.0-hardening`  
@@ -44,7 +52,7 @@ Artifacts:
 ### Remaining owner and release gates
 
 - **#214:** Owner verification of the exact single-file executable on Windows 10 and Windows 11, using disposable GameData and content.db copies.
-- **#215 / PR #222:** Owner visual review and approval of the populated Light/Dark UI preview artifacts. PR #222 remains draft.
+- **#215 / PR #222:** The WinForms refinement PR #222 has been merged into main. Its populated Light/Dark UI preview and workflow changes are now part of main. This is no longer a merge blocker for PR #229.
 - **#224:** Final end-to-end audit against merged `main`, after prerequisite PRs are reviewed and merged.
 - **#228:** Final supported-Windows decision and release metadata approval against the exact approved artifact.
 - **#234:** Physical Xbox 360 verification of uncompressed artwork channel ordering. This is separate from the previously completed BC3 hardware verification.
@@ -99,7 +107,7 @@ The previous candidate and historical provider results below remain useful as ea
 
 The 1.0.0 target remains the established C# WinForms application. The Rust rewrite remains separate and is not the 1.0.0 release target. The project and changelog still report version 0.9.5. This work does not bump the version, create a tag, publish a GitHub release, or merge a pull request.
 
-PR #222 is the UI refinement draft based on `main`. PR #229 is the release-hardening draft based on the latest PR #222 head. GitHub reports both PRs as mergeable. Both remain draft and unmerged.
+PR #222 was merged into `main` at `e67b1dbd273385a85d9093e4e3aa23c772d72298`. PR #229 is the release-hardening draft targeting `main`, synchronized with that merge.
 
 ## Automated evidence
 
@@ -201,14 +209,14 @@ References:
 ## Manual and owner gates still open
 
 1. **#214:** Run the exact published executable on the owner's Windows 10 PC and Windows 11 main PC. Record Windows edition/build, first launch, GameData scan, artwork import/download, batch screenshot progress/cancellation, settings persistence, paths with spaces, non-admin operation, and upgrade from v0.9.3. The owner has already completed physical Xbox 360 verification and real content.db testing. Do not list those as outstanding manual tasks.
-2. **#215 / PR #222:** Owner visually reviews the published Light/Dark populated UI previews, including main artwork, Online Assets, Advanced Database, Metadata, and batch screenshot progress dialog. Owner approval is still required before merge.
+2. **#215 / PR #222:** Completed. PR #222 was merged into `main`; the UI refinement and preview workflow changes are included.
 3. **#223:** Release epic remains open until manual and owner gates are evidenced.
 4. **#224:** The candidate-branch audit and granular coverage map are recorded here. The identified automated workflow gaps are now covered on the current candidate. Final audit against merged main is still required.
 5. **#225:** Deterministic provider tests and live provider checks passed on the audited candidate. Screenshot-batch cancellation reaches IGDB and x360db metadata/gallery requests. XboxUnity cover search also propagates caller cancellation through cover-list retrieval, the initial preview, and sidebar thumbnails. Starting a new search, changing the selected Title ID, or closing the form cancels the active search. `XboxUnityClientTests.GetCoversAsync_PropagatesCallerCancellationDuringMetadataRequest` explicitly verifies cancellation during the provider request. Recheck providers when preparing the release because availability remains external.
 6. **#226:** Automated asset/SQLite safeguards, WAL backup, restore, transaction rollback, backup-promotion failure, child-process interruption, and semicolon-path regression tests passed. Issue #226 is closed. The owner has already completed real content.db testing. Final PR review and merged-main verification remain tracked in #224 and #223.
 7. **#227:** The transitive NuGet audit is clean, license notices are bundled, and CodeQL security-extended analysis completed successfully with SARIF uploaded. The repository alerts API returned 0 open CodeQL alerts on the audited commit. Future MobCat database redistribution requires maintainer clarification.
 8. **#228:** Documentation now records the actual providers, supported Windows caveats, credential storage, and release limitations. Owner must approve final support claims.
-9. **Release approval:** Owner explicitly approves merging PR #222 and PR #229, setting version 1.0.0, tagging, and publishing. None of these actions has been performed.
+9. **Release approval:** PR #222 is merged. PR #229 remains unmerged pending final validation. Setting version 1.0.0, tagging, and publishing remain separate owner-approved release actions.
 
 ## Stage 1 detailed workflow and regression audit
 
@@ -254,4 +262,4 @@ The source-level audit is for the release candidate branch and does not close #2
 
 ## Current conclusion
 
-The current tested candidate commit is `17271e2dbb84de38bcefeabc9864e72a11b1b740`. Build and live integration run [52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046) passed 295 unit tests, 35 Windows UI tests, NuGet audit, standalone executable publish and staged-path verification, and all live provider smoke tests. CodeQL run [52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043) passed with 0 open repository alerts. The hosted Windows runner is not owner Windows 10/11 desktop verification. PR #222 and PR #229 remain draft, open, and unmerged. Issues #225, #226, #227, #230, #231, #232, #233, and #235 are closed. #214, #215, #223, #224, #228, and #234 remain open for owner, hardware, or merged-main gates. No version bump, merge to `main`, tag, or release publication was performed.
+The last fully validated candidate commit is `17271e2dbb84de38bcefeabc9864e72a11b1b740`. Build and live integration run [52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046) passed 295 unit tests, 35 Windows UI tests, NuGet audit, standalone executable publish and staged-path verification, and all live provider smoke tests. CodeQL run [52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043) passed with 0 open repository alerts. PR #222 is merged. PR #229 remains open and in draft pending fresh validation against its synchronized main-based head. Issues #225, #226, #227, #230, #231, #232, #233, and #235 are closed. #214, #215, #223, #224, #228, and #234 remain open for owner, hardware, or merged-main gates. No version bump, merge to `main`, tag, or release publication was performed.
