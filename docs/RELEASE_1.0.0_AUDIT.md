@@ -8,6 +8,20 @@
 **CodeQL CI:** [Run 52155380142](https://github.com/mamamiagit/Aurorix/actions/runs/52155380142)  
 **Status:** Windows build, 246 unit tests, 27 UI tests, NuGet audit, CodeQL analysis and alert export, live provider smoke tests, and single-file publish passed. Windows 10/11 owner verification and final PR review remain open.
 
+## Additional review-branch verification (2026-12-28)
+
+The separate `ui/artwork-pipeline-review` branch adds regression coverage without changing the release version, publishing a release, or merging to `main`. It remains a review branch and is not yet the final 1.0.0 release candidate.
+
+- XboxUnity cache results are now isolated from caller mutation. Cache entries keep a private byte-array copy and each cache hit returns a copy.
+- Game-title database refresh tests verify that an unavailable upstream list does not erase the last valid local list while the other console list refreshes successfully. Caller cancellation is propagated while cached title indexes remain available.
+- Added/expanded tests: `XboxUnityCoverCache_CallerMutationDoesNotCorruptCachedImageBytes`, `Failed_refresh_preserves_the_last_valid_list_for_that_console`, and `Refresh_propagates_caller_cancellation_without_replacing_cached_lists`.
+- Existing write-path failure-injection coverage includes interrupted asset writes, locked and denied destinations, unavailable directories, process termination before promotion, SQLite backup promotion failures, malformed/missing backup sources, transaction rollback, and restorable pre-change backups. These writes are synchronous and do not expose cancellation tokens, so the application completes or fails through atomic replacement or transaction rollback rather than mid-write cancellation.
+- End-to-end UI coverage includes `DownloadAllArtwork_keeps_successful_slots_and_reports_the_failed_slot`, three multi-game cancellation stages (`primary-lookup`, `primary-image`, and `igdb-search`), and screenshot-provider orchestration for primary failure, IGDB fallback, malformed IGDB data, duplicate merging, mixed failures, and cancellation during primary/IGDB lookup and image download.
+- The prior one-time UI recording is historical evidence only. Video or UI-session recordings are not required for routine future builds or reviews.
+
+The latest review-branch CI result is recorded in the branch's Actions history. Repeat the full build, unit/UI tests, dependency audit, single-file publish, and CodeQL after the final review-branch edits. This addendum does not replace the owner Windows 10/11 compatibility check or final audit against merged `main`.
+
+
 
 ## Latest candidate refresh (2026-12-27)
 
