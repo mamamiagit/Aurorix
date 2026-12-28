@@ -329,23 +329,40 @@ public sealed partial class MainForm
                 ? $"XboxUnity images are unavailable. Showing {covers.Count} archived cover(s) from the Internet Archive."
                 : $"Found {covers.Count} cover(s). Browse with Prev/Next or the list on the right.";
 
-            var thumbnailTask = BuildSidebarThumbnailsAsync(cancellation.Token);
-            await ShowSlide(0, cancellation.Token);
+            Task<int> thumbnailTask = BuildSidebarThumbnailsAsync(cancellation.Token);
+            bool previewLoaded = await ShowSlide(0, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
 
-            operation.Record("ArtworkDisplayedInApplication", new
+            if (previewLoaded)
             {
-                displayedAtUtc = DateTimeOffset.UtcNow,
-                selectedCoverIndex = 0,
-                displayedCoverId = covers[0].CoverId,
-                previewLoaded = _slidePreview.Image is not null
-            });
+                operation.Record("ArtworkDisplayedInApplication", new
+                {
+                    displayedAtUtc = DateTimeOffset.UtcNow,
+                    selectedCoverIndex = 0,
+                    displayedCoverId = covers[0].CoverId,
+                    previewLoaded = true
+                });
+            }
 
             // The operation is complete after the cover list, main preview and all sidebar
-            // thumbnails requested by this search have been processed and made available.
-            await thumbnailTask;
+            // thumbnails requested by this search have either displayed or failed explicitly.
+            int failedThumbnails = await thumbnailTask;
             cancellation.Token.ThrowIfCancellationRequested();
-            outcome = "completed successfully";
+
+            if (!previewLoaded || failedThumbnails > 0)
+            {
+                outcome = $"completed with preview failures (mainPreviewLoaded={previewLoaded}, failedThumbnails={failedThumbnails})";
+                if (!IsDisposed && !Disposing)
+                {
+                    _onlineStatusLabel.Text = !previewLoaded
+                        ? $"Found {covers.Count} cover(s), but the selected cover preview could not be loaded. {failedThumbnails} sidebar thumbnail(s) unavailable."
+                        : $"Found {covers.Count} cover(s). {failedThumbnails} sidebar thumbnail(s) could not be loaded.";
+                }
+            }
+            else
+            {
+                outcome = "completed successfully";
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -386,9 +403,9 @@ public sealed partial class MainForm
     /// <summary>Builds one clickable thumbnail per search result in the sidebar; each loads its
     /// small-size image asynchronously and independently so the list appears immediately rather
     /// than waiting on every download.</summary>
-    private Task BuildSidebarThumbnailsAsync(CancellationToken cancellationToken)
+    private async Task<int> BuildSidebarThumbnailsAsync(CancellationToken cancellationToken)
     {
-        var thumbnailTasks = new List<Task>(_searchResults.Count);
+        var thumbnailTasks = new List<Task<bool>>(_searchResults.Count);
         for (int i = 0; i < _searchResults.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -424,7 +441,8 @@ public sealed partial class MainForm
             thumbnailTasks.Add(LoadSidebarThumbnailAsync(thumb, cover, cancellationToken));
         }
 
-        return Task.WhenAll(thumbnailTasks);
+        bool[] results = await Task.WhenAll(thumbnailTasks);
+        return results.Count(success => !success);
     }
 
     /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
@@ -442,12 +460,12 @@ public sealed partial class MainForm
         _coverSidebar.Controls.Clear();
     }
 
-    private async Task LoadSidebarThumbnailAsync(
+    private async Task<bool> LoadSidebarThumbnailAsync(
         Button box,
         CoverInfo cover,
         CancellationToken cancellationToken)
     {
-        if (IsDisposed || box.IsDisposed) return;
+        if (IsDisposed || Disposing || box.IsDisposed) return false;
 
         bool entered = false;
         var processingTimer = Stopwatch.StartNew();
@@ -455,7 +473,7 @@ public sealed partial class MainForm
         {
             await _sidebarThumbnailThrottle.WaitAsync(cancellationToken);
             entered = true;
-            if (IsDisposed || box.IsDisposed) return;
+            if (IsDisposed || Disposing || box.IsDisposed) return false;
 
             byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "small", cancellationToken);
             var image = await Task.Run(() => ImageIO.LoadBitmap(bytes), cancellationToken);
@@ -467,10 +485,10 @@ public sealed partial class MainForm
                 responseBytes = bytes.LongLength
             });
 
-            if (box.IsDisposed || IsDisposed)
+            if (box.IsDisposed || IsDisposed || Disposing)
             {
                 image.Dispose();
-                return;
+                return false;
             }
             var previous = box.BackgroundImage;
             box.BackgroundImage = image;
@@ -480,6 +498,7 @@ public sealed partial class MainForm
                 coverId = cover.CoverId,
                 displayedAtUtc = DateTimeOffset.UtcNow
             });
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -487,12 +506,18 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
-            if (!IsDisposed && !box.IsDisposed)
+            if (!IsDisposed && !Disposing && !box.IsDisposed)
             {
                 box.BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke;
                 box.AccessibleDescription = $"Cover thumbnail unavailable: {ex.Message}";
                 _tooltips.SetToolTip(box, box.AccessibleDescription);
             }
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkThumbnailFailed", new
+            {
+                coverId = cover.CoverId,
+                failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+            });
+            return false;
         }
         finally
         {
@@ -501,9 +526,9 @@ public sealed partial class MainForm
         }
     }
 
-    private async Task ShowSlide(int index, CancellationToken cancellationToken = default)
+    private async Task<bool> ShowSlide(int index, CancellationToken cancellationToken = default)
     {
-        if (index < 0 || index >= _searchResults.Count) return;
+        if (index < 0 || index >= _searchResults.Count) return false;
         int searchGeneration = _coverSearchGeneration;
         _currentCoverIndex = index;
 
@@ -544,27 +569,42 @@ public sealed partial class MainForm
                 durationMilliseconds = processingTimer.Elapsed.TotalMilliseconds,
                 responseBytes = bytes.LongLength
             });
-            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
+            if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index ||
+                IsDisposed || Disposing)
             {
                 image.Dispose();
-                return;
+                return false;
             }
             _slidePreview.Image = image;
             _useThisCoverButton.Enabled = true;
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkDisplayedInApplication", new
+            {
+                coverId = cover.CoverId,
+                displayedAtUtc = DateTimeOffset.UtcNow,
+                imageBytes = bytes.LongLength
+            });
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return;
+            return false;
         }
         catch (Exception ex)
         {
-            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index && !IsDisposed)
+            if (searchGeneration == _coverSearchGeneration && _currentCoverIndex == index &&
+                !IsDisposed && !Disposing)
             {
                 _slidePreview.BackColor = _darkMode ? Color.FromArgb(10, 10, 11) : Color.WhiteSmoke;
                 _onlineStatusLabel.Text = ex is UriFormatException
                     ? $"XboxUnity returned an invalid image URL or redirect for cover {cover.CoverId}. The provider response needs correction."
                     : $"Failed to load cover {cover.CoverId}: {ex.Message}";
             }
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkMainPreviewFailed", new
+            {
+                coverId = cover.CoverId,
+                failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+            });
+            return false;
         }
     }
 
