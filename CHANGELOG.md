@@ -7,6 +7,7 @@
 - Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
 - Measure the complete Get Art Covers and Download All Artwork workflows, including per-provider request/response timings, response-body transfer, status failures, retries, image processing, asset writes, cache hits/misses, preview display, and operation totals.
 - Record retry triggers and actual backoff durations, and serialize concurrent operation-log writes so overlapping artwork operations do not drop diagnostics.
+- Attribute shared-client requests to the actual downstream provider so image-CDN and archive latency is reported separately from metadata API latency.
 - Restore XboxUnity's 15-second request timeout and cache Title ID cover lists (2-minute positive TTL, 15-second empty-result TTL) to avoid repeated metadata queries.
 - Probe Internet Archive cover variants in bounded groups of four, return on the first valid result, and stop the fallback phase after 20 seconds rather than waiting through a long serial list of broken covers.
 - Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
