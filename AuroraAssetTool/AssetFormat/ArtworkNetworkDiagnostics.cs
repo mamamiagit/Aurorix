@@ -7,6 +7,7 @@ namespace AuroraAssetTool.AssetFormat;
 internal sealed class ArtworkNetworkOperation
 {
     private const long MaxLogBytes = 5 * 1024 * 1024;
+    private static readonly SemaphoreSlim LogWriteGate = new(1, 1);
     private readonly ConcurrentQueue<DiagnosticEvent> _events = new();
     private readonly Stopwatch _elapsed = Stopwatch.StartNew();
     private readonly DateTimeOffset _startedAtUtc = DateTimeOffset.UtcNow;
@@ -210,37 +211,47 @@ internal sealed class ArtworkNetworkOperation
 
         try
         {
-            string? directory = Path.GetDirectoryName(_logPath);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            if (File.Exists(_logPath) && new FileInfo(_logPath).Length >= MaxLogBytes)
-                File.Move(_logPath, _logPath + ".1", overwrite: true);
-
-            await using var stream = new FileStream(
-                _logPath, FileMode.Append, FileAccess.Write, FileShare.Read,
-                16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await using var writer = new StreamWriter(stream);
-            foreach (DiagnosticEvent entry in events.OrderBy(item => item.TimestampUtc))
+            // Multiple artwork operations can finish at the same time. Serialize the
+            // rotation and append so one diagnostic file cannot reject or interleave writes.
+            await LogWriteGate.WaitAsync();
+            try
             {
+                string? directory = Path.GetDirectoryName(_logPath);
+                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                if (File.Exists(_logPath) && new FileInfo(_logPath).Length >= MaxLogBytes)
+                    File.Move(_logPath, _logPath + ".1", overwrite: true);
+
+                await using var stream = new FileStream(
+                    _logPath, FileMode.Append, FileAccess.Write, FileShare.Read,
+                    16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await using var writer = new StreamWriter(stream);
+                foreach (DiagnosticEvent entry in events.OrderBy(item => item.TimestampUtc))
+                {
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        operationId = Id,
+                        titleId = TitleId,
+                        timestampUtc = entry.TimestampUtc,
+                        elapsedMilliseconds = entry.ElapsedMilliseconds,
+                        eventName = entry.Name,
+                        details = entry.Details
+                    }));
+                }
                 await writer.WriteLineAsync(JsonSerializer.Serialize(new
                 {
                     operationId = Id,
                     titleId = TitleId,
-                    timestampUtc = entry.TimestampUtc,
-                    elapsedMilliseconds = entry.ElapsedMilliseconds,
-                    eventName = entry.Name,
-                    details = entry.Details
+                    timestampUtc = DateTimeOffset.UtcNow,
+                    elapsedMilliseconds = _elapsed.Elapsed.TotalMilliseconds,
+                    eventName = "ArtworkOperationCompleted",
+                    details = summary
                 }));
+                await writer.FlushAsync();
             }
-            await writer.WriteLineAsync(JsonSerializer.Serialize(new
+            finally
             {
-                operationId = Id,
-                titleId = TitleId,
-                timestampUtc = DateTimeOffset.UtcNow,
-                elapsedMilliseconds = _elapsed.Elapsed.TotalMilliseconds,
-                eventName = "ArtworkOperationCompleted",
-                details = summary
-            }));
-            await writer.FlushAsync();
+                LogWriteGate.Release();
+            }
         }
         catch (Exception exception)
         {
