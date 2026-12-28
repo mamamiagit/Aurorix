@@ -181,6 +181,48 @@ public sealed class ProviderHttpClientTests
     }
 
     [Fact]
+    public async Task RedirectResponsesAreLoggedSeparatelyFromProviderFailures()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string logPath = Path.Combine(directory, "artwork-network.log");
+
+        try
+        {
+            using ArtworkNetworkOperationScope scope =
+                ArtworkNetworkDiagnostics.Begin("4D530004", logPath, workflow: "GetArtCovers");
+            var handler = new ProviderDiagnosticsHandler(
+                "Redirect fixture",
+                delay: (_, _) => Task.CompletedTask,
+                jitterMilliseconds: _ => 0)
+            {
+                InnerHandler = new DelegateHandler((_, _) =>
+                {
+                    var response = new HttpResponseMessage(HttpStatusCode.Found);
+                    response.Headers.Location = new Uri("https://provider.test/final-image");
+                    return Task.FromResult(response);
+                })
+            };
+            using var client = new HttpClient(handler);
+
+            using HttpResponseMessage response = await client.GetAsync("https://provider.test/redirect");
+            Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+            await scope.Operation.CompleteAsync("redirect fixture completed");
+
+            string log = await File.ReadAllTextAsync(logPath);
+            Assert.Contains("ProviderRedirectReceived", log);
+            Assert.DoesNotContain("ProviderHttpStatusFailure", log);
+            Assert.Contains("\"httpStatusFailures\":0", log);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public async Task DiagnosticsCaptureProviderTimingAndRemoveEndpointSecrets()
     {
         string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
@@ -206,12 +248,22 @@ public sealed class ProviderHttpClientTests
 
             using HttpResponseMessage response = await client.GetAsync(
                 "https://provider.test/artwork?api_key=secret-value");
+            byte[] bodyBytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                "Sanitization fixture",
+                response.RequestMessage?.RequestUri,
+                response.Content,
+                maxBytes: 1024,
+                CancellationToken.None,
+                "fixture artwork body");
+            Assert.Equal(new byte[] { 1, 2, 3 }, bodyBytes);
             await scope.Operation.CompleteAsync("test completed");
 
             string log = await File.ReadAllTextAsync(logPath);
             Assert.Contains("GetArtCoversClicked", log);
             Assert.Contains("ProviderRequestStarted", log);
             Assert.Contains("ProviderResponseReceived", log);
+            Assert.Contains("ProviderBodyDownloadStarted", log);
+            Assert.Contains("ProviderBodyDownloadCompleted", log);
             Assert.Contains("ArtworkOperationCompleted", log);
             Assert.Contains("Sanitization fixture", log);
             Assert.DoesNotContain("secret-value", log);
