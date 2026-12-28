@@ -1,0 +1,3 @@
+# Artwork networking hardening CI validation
+
+This validation-only branch mirrors draft PR #229 at commit `6a0be5de4244ae3b3e5f3522f60888222d693f37`. It includes the corrected Archive.org absolute-directory-link parser and a live smoke test that forces the XboxUnity primary endpoint offline and verifies the real Internet Archive fallback. It also validates the full Windows build, unit tests, UI automation, CodeQL, and all live provider checks. Do not merge this branch.
