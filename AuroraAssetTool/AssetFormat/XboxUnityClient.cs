@@ -584,7 +584,9 @@ public sealed class XboxUnityClient : IDisposable
                 ArtworkNetworkDiagnostics.Current?.CacheHit(
                     providerName,
                     ArtworkNetworkDiagnostics.SanitizeEndpoint(uri));
-                return cached.Bytes;
+                // Callers may mutate returned image bytes while decoding or transforming them.
+                // Keep the cache's backing array private so one caller cannot corrupt later hits.
+                return cached.Bytes.ToArray();
             }
         }
 
@@ -645,8 +647,11 @@ public sealed class XboxUnityClient : IDisposable
                 _downloadCache.Remove(oldestKey);
             }
 
-            _downloadCache[cacheKey] = new CachedArtworkResponse(bytes, DateTime.UtcNow.Ticks);
-            _downloadCacheBytes += bytes.Length;
+            // Never retain the caller-owned array. Cache entries must remain immutable from
+            // the perspective of consumers that receive downloaded image bytes.
+            byte[] cachedBytes = bytes.ToArray();
+            _downloadCache[cacheKey] = new CachedArtworkResponse(cachedBytes, DateTime.UtcNow.Ticks);
+            _downloadCacheBytes += cachedBytes.Length;
         }
     }
 
