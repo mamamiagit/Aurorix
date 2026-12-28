@@ -362,7 +362,9 @@ public sealed partial class MainForm
         {
             if (searchGeneration == _coverSearchGeneration)
             {
-                _onlineStatusLabel.Text = $"Search failed: {ex.Message}";
+                _onlineStatusLabel.Text = ex is OperationCanceledException
+                    ? "The cover provider timed out. Check your connection and try again. Archive fallback is attempted automatically when available."
+                    : $"Search failed: {ex.Message}";
                 _slideCounterLabel.Text = "Search failed";
             }
             outcome = "failed: " + ex.GetType().Name;
