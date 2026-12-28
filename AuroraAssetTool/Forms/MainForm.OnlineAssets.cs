@@ -37,6 +37,8 @@ public sealed partial class MainForm
     private CancellationTokenSource? _coverSearchCts;
     private CancellationTokenSource? _sidebarThumbnailCts;
     private readonly HashSet<Button> _sidebarThumbnailLoadsStarted = new();
+    private readonly Dictionary<Button, Task<bool>> _sidebarThumbnailLoadTasks = new();
+    private CancellationTokenSource? _slidePreviewCts;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _artworkAssetFileLocks =
         new(StringComparer.OrdinalIgnoreCase);
     private Label _igdbStatusLabel => _onlineStatusLabel;
@@ -476,12 +478,12 @@ public sealed partial class MainForm
 
             Rectangle visibleBounds = _coverSidebar.RectangleToClient(
                 thumbnail.RectangleToScreen(thumbnail.ClientRectangle));
-            if (!visibleBounds.IntersectsWith(viewport) ||
-                !_sidebarThumbnailLoadsStarted.Add(thumbnail))
+            if (!visibleBounds.IntersectsWith(viewport))
                 continue;
 
-            visibleTasks.Add(LoadSidebarThumbnailAsync(
-                thumbnail, _searchResults[i], cancellationToken));
+            // A selected thumbnail can already be loading because ShowSlide starts it
+            // immediately. Reuse and await that task instead of treating it as complete.
+            visibleTasks.Add(StartSidebarThumbnailLoad(i, cancellationToken));
         }
 
         if (visibleTasks.Count == 0)
@@ -503,16 +505,25 @@ public sealed partial class MainForm
         }
     }
 
-    private void StartSidebarThumbnailLoad(int index, CancellationToken cancellationToken)
+    private Task<bool> StartSidebarThumbnailLoad(int index, CancellationToken cancellationToken)
     {
         if (index < 0 || index >= _sidebarThumbnails.Count || index >= _searchResults.Count)
-            return;
+            return Task.FromResult(false);
 
         Button thumbnail = _sidebarThumbnails[index];
-        if (thumbnail.IsDisposed || !_sidebarThumbnailLoadsStarted.Add(thumbnail))
-            return;
+        if (thumbnail.IsDisposed)
+            return Task.FromResult(false);
 
-        _ = LoadSidebarThumbnailSafelyAsync(thumbnail, _searchResults[index], cancellationToken);
+        if (_sidebarThumbnailLoadTasks.TryGetValue(thumbnail, out Task<bool>? existingTask))
+            return existingTask;
+
+        if (!_sidebarThumbnailLoadsStarted.Add(thumbnail))
+            return Task.FromResult(thumbnail.BackgroundImage is not null);
+
+        Task<bool> loadTask = LoadSidebarThumbnailSafelyAsync(
+            thumbnail, _searchResults[index], cancellationToken);
+        _sidebarThumbnailLoadTasks[thumbnail] = loadTask;
+        return loadTask;
     }
 
     private async Task LoadSidebarThumbnailSafelyAsync(
@@ -554,9 +565,11 @@ public sealed partial class MainForm
     private void ClearSidebarThumbnails()
     {
         _sidebarThumbnailCts?.Cancel();
+        _slidePreviewCts?.Cancel();
         _sidebarThumbnailCts?.Dispose();
         _sidebarThumbnailCts = null;
         _sidebarThumbnailLoadsStarted.Clear();
+        _sidebarThumbnailLoadTasks.Clear();
 
         foreach (Button thumbnail in _sidebarThumbnails)
         {
@@ -626,7 +639,10 @@ public sealed partial class MainForm
                 // thumbnail. Keep it eligible for a later retry when the viewport scan runs again
                 // or the user selects it. Do not re-arm work owned by a cancelled search.
                 if (!cancellationToken.IsCancellationRequested)
+                {
                     _sidebarThumbnailLoadsStarted.Remove(box);
+                    _sidebarThumbnailLoadTasks.Remove(box);
+                }
             }
             ArtworkNetworkDiagnostics.Current?.Record("ArtworkThumbnailFailed", new
             {
@@ -646,6 +662,16 @@ public sealed partial class MainForm
     private async Task<bool> ShowSlide(int index, CancellationToken cancellationToken = default)
     {
         if (index < 0 || index >= _searchResults.Count) return false;
+
+        // Navigation should not leave obsolete preview downloads consuming provider slots.
+        // Link the current slide to both its caller and the active search/sidebar lifetime.
+        _slidePreviewCts?.Cancel();
+        var slideCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            _sidebarThumbnailCts?.Token ?? CancellationToken.None);
+        _slidePreviewCts = slideCancellation;
+        cancellationToken = slideCancellation.Token;
+
         int searchGeneration = _coverSearchGeneration;
         _currentCoverIndex = index;
 
@@ -733,6 +759,12 @@ public sealed partial class MainForm
                 failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
             });
             return false;
+        }
+        finally
+        {
+            if (ReferenceEquals(_slidePreviewCts, slideCancellation))
+                _slidePreviewCts = null;
+            slideCancellation.Dispose();
         }
     }
 
