@@ -2,9 +2,9 @@
 
 ## Current C# candidate validation (2026-12-28)
 
-**Candidate branch:** \`release/1.0.0-hardening\`  
-**Validated commit:** \`17271e2dbb84de38bcefeabc9864e72a11b1b740\`  
-**Pull request:** [#229](https://github.com/mamamiagit/Aurorix/pull/229), targeting \`ui/215-winforms-refinement\`. GitHub reports it conflict-free and mergeable. It remains a draft and is not merged.
+**Candidate branch:** `release/1.0.0-hardening`  
+**Validated commit:** `17271e2dbb84de38bcefeabc9864e72a11b1b740`  
+**Pull request:** [#229](https://github.com/mamamiagit/Aurorix/pull/229), targeting `ui/215-winforms-refinement`. GitHub reports it conflict-free and mergeable. It remains a draft and is not merged.
 
 ### Automated validation
 
@@ -22,9 +22,9 @@
 
 ### Candidate executable
 
-- Artifact: \`Aurorix-win-x64.exe\`
+- Artifact: `Aurorix-win-x64.exe`
 - Size: **56,664,624 bytes**
-- SHA-256: \`bc1e344e1e3bf0f8e9bd79cc612bc831e3638d76a908e1244935b5bedb573a2d\`
+- SHA-256: `bc1e344e1e3bf0f8e9bd79cc612bc831e3638d76a908e1244935b5bedb573a2d`
 - [Build and live-integration run 52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046)
 - [CodeQL run 52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043)
 
@@ -37,15 +37,15 @@ Artifacts:
 
 ### Additional verified data-safety fixes
 
-- Confirmed damaged-asset repair backs up the original bytes before rebuilding the file. Declining repair leaves the original unchanged. Covered by \`AssetFileRepairWorkflowTests.SaveImagesToFolders_WhenRepairConfirmed_BackupsOriginalAndWritesReplacement\` and \`SaveImagesToFolders_WhenRepairDeclined_LeavesOriginalBytesUntouched\`.
-- Damaged **Use this cover** targets report the damaged filename, do not write to any target, and leave the action usable. Covered by \`OnlineAssetsWorkflowTests.Use_this_cover_with_damaged_asset_reports_error_without_writing_or_disabling_button\`.
-- Temporary asset files written by an active save are not deleted during the write-to-promote hand-off. Crash leftovers older than seven days are eligible for cleanup. Covered by \`AssetFilePersistenceTests.Load_DoesNotDeleteRecentlyWrittenTemporaryFile\` and the child-process interruption test.
+- Confirmed damaged-asset repair backs up the original bytes before rebuilding the file. Declining repair leaves the original unchanged. Covered by `AssetFileRepairWorkflowTests.SaveImagesToFolders_WhenRepairConfirmed_BackupsOriginalAndWritesReplacement` and `SaveImagesToFolders_WhenRepairDeclined_LeavesOriginalBytesUntouched`.
+- Damaged **Use this cover** targets report the damaged filename, do not write to any target, and leave the action usable. Covered by `OnlineAssetsWorkflowTests.Use_this_cover_with_damaged_asset_reports_error_without_writing_or_disabling_button`.
+- Temporary asset files written by an active save are not deleted during the write-to-promote hand-off. Crash leftovers older than seven days are eligible for cleanup. Covered by `AssetFilePersistenceTests.Load_DoesNotDeleteRecentlyWrittenTemporaryFile` and the child-process interruption test.
 
 ### Remaining owner and release gates
 
 - **#214:** Owner verification of the exact single-file executable on Windows 10 and Windows 11, using disposable GameData and content.db copies.
 - **#215 / PR #222:** Owner visual review and approval of the populated Light/Dark UI preview artifacts. PR #222 remains draft.
-- **#224:** Final end-to-end audit against merged \`main\`, after prerequisite PRs are reviewed and merged.
+- **#224:** Final end-to-end audit against merged `main`, after prerequisite PRs are reviewed and merged.
 - **#228:** Final supported-Windows decision and release metadata approval against the exact approved artifact.
 - **#234:** Physical Xbox 360 verification of uncompressed artwork channel ordering. This is separate from the previously completed BC3 hardware verification.
 - Decide whether to replace or explicitly accept the prerelease FluentIcons.WinForms dependency before release.
@@ -53,7 +53,7 @@ Artifacts:
 
 The hosted Windows runner results do not replace owner Windows 10/11 desktop verification or the physical console check in #234. Routine UI video recordings are not generated or required. The UI artifact contains test results and selected screenshots only.
 
-No version bump, tag, GitHub release, or merge to \`main\` has been performed.
+No version bump, tag, GitHub release, or merge to `main` has been performed.
 
 ## Historical review-branch verification (2026-12-28)
 
