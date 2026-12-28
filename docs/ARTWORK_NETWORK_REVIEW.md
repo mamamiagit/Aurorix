@@ -55,8 +55,23 @@ Relevant automated coverage includes:
 - Online Assets UI search, slideshow navigation, lazy thumbnail loading, transient thumbnail retry, click-to-display timing, and artwork saving.
 - Exact duplicate-cover metadata handling added by this review.
 
-The branch must pass the Build workflow, Windows UI automation, live provider integration smoke tests, and CodeQL before this review is considered CI-verified. CI results are recorded separately from user-PC measurements. No changes in this branch are merged to `main`.
+**CI verification completed successfully** on source commit `7b0ff596d92d04e6256fb8fe99998826a7e0b68f`:
+- Build workflow run `52218752729`: build, 283 unit tests, dependency audit, single-file publish, Windows UI automation, live XboxUnity cover smoke test, Internet Archive fallback, Original Xbox metadata, and multi-provider smoke tests all passed.
+- Windows UI automation: 33 passed, 0 failed.
+- CodeQL run `52218752815`: successful.
+- No release was created and no changes were merged to `main`.
+
+### Recorded performance evidence
+
+The click-to-display UI test uses a local fixture server, not the public providers. On the Windows CI runner it measured **118.7 ms** from the Search Covers click to operation completion, with five XboxUnity fixture requests, three displayed thumbnails, one cache hit, and no retries or errors. This verifies the measurement path and awaited UI completion. It is not a real-network performance estimate.
+
+The live integration diagnostics from the same CI run recorded:
+- XboxUnity cover smoke: **2.14 s**, seven request attempts, no transport or HTTP failures.
+- Internet Archive fallback smoke: **6.47 s**, eleven request attempts, one retry. The test deliberately makes the primary XboxUnity path unavailable.
+- Multi-provider artwork smoke: **9.88 s**, 80 request attempts, zero transport failures, and nine HTTP status failures from provider responses for unavailable assets.
+
+These live timings come from one GitHub-hosted runner and will vary with provider and runner network conditions. They must not be compared directly with the local fixture timing or treated as measurements from the user's PC.
 
 ## Review outcome
 
-The concrete correctness issues found in thumbnail task tracking, stale preview cancellation, selected-game cancellation, and duplicate provider metadata have been fixed on this review branch. Provider retry-slot starvation was fixed and covered on the validation branch used as the review baseline. Remaining release evidence is the final CI result and a same-PC live-network timing comparison from the user's Windows environment.
+The concrete correctness issues found in thumbnail task tracking, stale preview cancellation, selected-game cancellation, and duplicate provider metadata have been fixed on this review branch. Provider retry-slot starvation was fixed and covered on the validation branch used as the review baseline. Code, unit tests, UI tests, live provider smoke tests, and CodeQL are now verified. The only remaining performance evidence is a same-PC run using a fresh `%LOCALAPPDATA%\AuroraAssetTool\Logs\artwork-network.log` from the user's Windows environment.
