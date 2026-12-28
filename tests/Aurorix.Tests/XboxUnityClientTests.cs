@@ -237,6 +237,76 @@ public sealed class XboxUnityClientTests
     }
 
 
+    private sealed class ArchiveProbeConcurrencyHandler(byte[] imageBytes) : HttpMessageHandler
+    {
+        private int _activeProbes;
+        private int _maximumConcurrentProbes;
+
+        public int ActiveProbes => Volatile.Read(ref _activeProbes);
+        public int MaximumConcurrentProbes => Volatile.Read(ref _maximumConcurrentProbes);
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Uri uri = request.RequestUri!;
+            if (uri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"Covers":[{"CoverID":"5514","Rating":"5","Official":"1"}]}""")
+                };
+            }
+
+            if (uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal))
+                return new HttpResponseMessage((HttpStatusCode)520);
+
+            if (uri.AbsolutePath.EndsWith("/covers/5343080B/", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """<html><a href="225/">225/</a><a href="226/">226/</a><a href="227/">227/</a><a href="228/">228/</a></html>""")
+                };
+            }
+
+            if (uri.AbsolutePath.EndsWith("/boxart.png", StringComparison.Ordinal))
+            {
+                int active = Interlocked.Increment(ref _activeProbes);
+                int seen;
+                do
+                {
+                    seen = Volatile.Read(ref _maximumConcurrentProbes);
+                    if (active <= seen)
+                        break;
+                }
+                while (Interlocked.CompareExchange(ref _maximumConcurrentProbes, active, seen) != seen);
+
+                try
+                {
+                    if (uri.AbsolutePath.Contains("/226/", StringComparison.Ordinal))
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(75), cancellationToken);
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new ByteArrayContent(imageBytes)
+                        };
+                    }
+
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    throw new InvalidOperationException("The slow archive probe should be cancelled.");
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _activeProbes);
+                }
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
     private sealed class ArchiveListingHandler(string html) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
@@ -422,6 +492,40 @@ public sealed class XboxUnityClientTests
             content.Headers.ContentType = new MediaTypeHeaderValue("text/html");
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         }
+    }
+
+    [Fact]
+    public async Task GetCoversAsync_CachesRepeatedAndConcurrentTitleLookups()
+    {
+        var handler = new RecordingHandler();
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), handler);
+
+        Task<List<CoverInfo>> firstRequest = client.GetCoversAsync("4D5307E6");
+        Task<List<CoverInfo>> duplicateRequest = client.GetCoversAsync("4D5307E6");
+        List<CoverInfo>[] results = await Task.WhenAll(firstRequest, duplicateRequest);
+        List<CoverInfo> cachedResult = await client.GetCoversAsync("4D5307E6");
+
+        Assert.All(results, result => Assert.Empty(result));
+        Assert.Empty(cachedResult);
+        Assert.Equal(1, handler.RequestCount);
+    }
+
+    [Fact]
+    public async Task GetCoversWithFallbackAsync_ReturnsFirstWorkingArchiveImageWithoutWaitingForSlowSiblings()
+    {
+        var handler = new ArchiveProbeConcurrencyHandler(CreatePng());
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/Resources/Lib/"),
+            handler,
+            archiveBaseUri: new Uri("https://archive.fixture.test/covers/"));
+
+        var result = await client.GetCoversWithFallbackAsync("5343080B")
+            .WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.True(result.UsedArchive);
+        Assert.Equal("226", result.Covers[0].CoverId);
+        Assert.Equal(4, handler.MaximumConcurrentProbes);
+        Assert.Equal(0, handler.ActiveProbes);
     }
 
     [Fact]
