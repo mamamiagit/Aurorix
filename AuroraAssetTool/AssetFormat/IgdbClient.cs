@@ -65,8 +65,13 @@ public sealed class IgdbClient : IDisposable
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        byte[] tokenJson = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxTokenResponseBytes, timeout.Token);
+        byte[] tokenJson = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "Twitch OAuth",
+            response.RequestMessage?.RequestUri,
+            response.Content,
+            HttpContentReader.MaxTokenResponseBytes,
+            timeout.Token,
+            "OAuth token JSON");
         using var doc = JsonDocument.Parse(tokenJson);
         _accessToken = doc.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("Twitch token response had no access_token.");
@@ -92,8 +97,13 @@ public sealed class IgdbClient : IDisposable
         timeout.CancelAfter(_http.Timeout);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
-        byte[] json = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        byte[] json = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "IGDB / Twitch",
+            response.RequestMessage?.RequestUri,
+            response.Content,
+            HttpContentReader.MaxJsonResponseBytes,
+            timeout.Token,
+            "IGDB query JSON");
         return JsonDocument.Parse(json);
     }
 
@@ -309,8 +319,13 @@ public sealed class IgdbClient : IDisposable
                 !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"IGDB image CDN returned '{mediaType}', not an image.");
 
-            byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+            byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                "IGDB image CDN",
+                response.RequestMessage?.RequestUri ?? current,
+                response.Content,
+                HttpContentReader.MaxArtworkResponseBytes,
+                timeout.Token,
+                "screenshot image");
             using var decoded = ImageIO.LoadBitmap(bytes);
             return bytes;
         }
