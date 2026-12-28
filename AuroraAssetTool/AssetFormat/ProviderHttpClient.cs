@@ -87,7 +87,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                 HttpResponseMessage response = await base.SendAsync(attemptRequest, cancellationToken);
                 timer.Stop();
                 operation?.ResponseReceived(
-                    _providerName,
+                    providerName,
                     response.RequestMessage?.RequestUri ?? attemptRequest.RequestUri,
                     attempt,
                     startedAtUtc,
