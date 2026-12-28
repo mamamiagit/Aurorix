@@ -1061,7 +1061,7 @@ public sealed partial class MainForm
                             provider = source,
                             assetType = label,
                             durationMilliseconds = downloadTimer.Elapsed.TotalMilliseconds,
-                            reason = ex.Message
+                            reason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
                         });
                         return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
                             $"{x360Detail}; XboxUnity fallback failed: {ex.Message}");
@@ -1075,7 +1075,7 @@ public sealed partial class MainForm
                         provider = source,
                         assetType = label,
                         durationMilliseconds = downloadTimer.Elapsed.TotalMilliseconds,
-                        reason = x360DbFailure.Message
+                        reason = ArtworkNetworkDiagnostics.SafeFailureMessage(x360DbFailure)
                     });
                     return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
                         $"x360db could not retrieve {label.ToLowerInvariant()}: {x360DbFailure.Message}");
@@ -1106,7 +1106,7 @@ public sealed partial class MainForm
                 provider = source,
                 assetType = label,
                 durationMilliseconds = downloadTimer.Elapsed.TotalMilliseconds,
-                reason = ex.Message
+                reason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
             });
             return new ArtworkSlotResult(label, 0, folders.Count, skipped, source, ex.Message);
         }
@@ -1150,7 +1150,7 @@ public sealed partial class MainForm
             {
                 assetType = label,
                 durationMilliseconds = processingTimer.Elapsed.TotalMilliseconds,
-                reason = ex.Message
+                reason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
             });
             return new ArtworkSlotResult(label, 0, folders.Count, skipped, source, ex.Message);
         }
@@ -1308,7 +1308,7 @@ public sealed partial class MainForm
                         skippedFolders = result.SkippedFolders,
                         targetFolders = result.TargetFolders,
                         source = result.Source,
-                        error = result.Error,
+                        error = ArtworkNetworkDiagnostics.SafeFailureText(result.Error),
                         completedSlots = completed,
                         totalSlots = slots.Length
                     });
@@ -1332,7 +1332,7 @@ public sealed partial class MainForm
                     operation.Record("ArtworkSlotFailed", new
                     {
                         assetType = ArtworkLabel(type),
-                        reason = ex.Message,
+                        reason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex),
                         completedSlots = completed,
                         totalSlots = slots.Length
                     });
