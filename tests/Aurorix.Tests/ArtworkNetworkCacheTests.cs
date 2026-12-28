@@ -13,6 +13,10 @@ public sealed class ArtworkNetworkCacheTests
     {
         byte[] png = CreatePng();
         var requests = new List<Uri>();
+        string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string logPath = Path.Combine(directory, "artwork-network.log");
+        using var diagnosticScope = ArtworkNetworkDiagnostics.Begin("4D5307E6", logPath, workflow: "DownloadAllArtwork");
         using var client = new X360DbClient(
             new Uri("https://fixture-primary.test/"),
             new Uri("https://fixture-fallback.test/"),
@@ -51,6 +55,15 @@ public sealed class ArtworkNetworkCacheTests
         Assert.All(requests.Take(2), uri => Assert.Contains("artwork/icon.png", uri.AbsolutePath));
         Assert.DoesNotContain(requests, uri => uri.AbsolutePath.Contains("/info.json", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(requests, uri => uri.Host == "download-ssl.xbox.com");
+
+        await diagnosticScope.Operation.CompleteAsync("provider attribution fixture completed");
+        string log = await File.ReadAllTextAsync(logPath);
+        Assert.Contains("\"provider\":\"x360db\"", log);
+        Assert.Contains("\"provider\":\"Xbox Marketplace\"", log);
+
+        try { Directory.Delete(directory, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     [Fact]
