@@ -37,9 +37,10 @@ public sealed class IgdbClient : IDisposable
     {
         _clientId = clientId;
         _clientSecret = clientSecret;
-        _http = handler is null
-            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = timeout ?? TimeSpan.FromSeconds(15) }
-            : new HttpClient(handler) { Timeout = timeout ?? TimeSpan.FromSeconds(15) };
+        _http = ProviderHttpClient.Create(
+            "IGDB / Twitch",
+            timeout ?? TimeSpan.FromSeconds(15),
+            handler);
     }
 
     public bool HasCredentials => !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_clientSecret);
