@@ -536,9 +536,9 @@ public sealed class OnlineAssetsWorkflowTests
                         () => fixtureServer.Requests.Count(request =>
                             request.Contains("/Cover.php?", StringComparison.Ordinal) &&
                             request.Contains("size=small", StringComparison.Ordinal) &&
-                            request.Contains($"cid={targetCoverId}", StringComparison.Ordinal)) >= 3,
+                            request.Contains($"cid={targetCoverId}", StringComparison.Ordinal)) == 3,
                         TimeSpan.FromSeconds(10)),
-                        "The failed thumbnail was not requested again after its provider-level retries were exhausted.");
+                        "The thumbnail should make exactly two provider attempts, then one UI-level retry after navigation.");
                 }
                 return;
             }
