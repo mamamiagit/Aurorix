@@ -223,6 +223,87 @@ public sealed class ProviderHttpClientTests
     }
 
     [Fact]
+    public async Task DiagnosticsRecordRetryTriggerAndActualBackoffDuration()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string logPath = Path.Combine(directory, "artwork-network.log");
+        int requests = 0;
+
+        try
+        {
+            using ArtworkNetworkOperationScope scope =
+                ArtworkNetworkDiagnostics.Begin("4D530004", logPath, workflow: "GetArtCovers");
+            var handler = new ProviderDiagnosticsHandler(
+                "Retry timing fixture",
+                delay: (_, _) => Task.CompletedTask,
+                jitterMilliseconds: _ => 0)
+            {
+                InnerHandler = new DelegateHandler((_, _) =>
+                {
+                    requests++;
+                    return Task.FromResult(new HttpResponseMessage(
+                        requests == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK));
+                })
+            };
+            using var client = new HttpClient(handler);
+
+            using HttpResponseMessage response = await client.GetAsync("https://provider.test/retry");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await scope.Operation.CompleteAsync("retry fixture completed");
+
+            string log = await File.ReadAllTextAsync(logPath);
+            Assert.Contains("ProviderRetryScheduled", log);
+            Assert.Contains("http-status", log);
+            Assert.Contains("delayMilliseconds", log);
+            Assert.Contains("\"retries\":1", log);
+            Assert.Equal(2, requests);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentOperationsCanAppendToOneDiagnosticLogWithoutLosingEvents()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string logPath = Path.Combine(directory, "artwork-network.log");
+
+        try
+        {
+            async Task FinishOperationAsync(string titleId)
+            {
+                using ArtworkNetworkOperationScope scope =
+                    ArtworkNetworkDiagnostics.Begin(titleId, logPath, workflow: "GetArtCovers");
+                scope.Operation.Record("ParallelDiagnosticFixture", new { titleId });
+                await scope.Operation.CompleteAsync("parallel fixture completed");
+            }
+
+            await Task.WhenAll(
+                FinishOperationAsync("4D530004"),
+                FinishOperationAsync("4D5307E6"));
+
+            string[] logLines = await File.ReadAllLinesAsync(logPath);
+            Assert.Equal(6, logLines.Length);
+            Assert.All(logLines, line => Assert.True(
+                System.Text.Json.JsonDocument.Parse(line).RootElement.TryGetProperty("operationId", out _)));
+            Assert.Equal(2, logLines.Count(line => line.Contains("ArtworkOperationCompleted", StringComparison.Ordinal)));
+            Assert.Equal(2, logLines.Count(line => line.Contains("ParallelDiagnosticFixture", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public async Task DiagnosticsCaptureProviderTimingAndRemoveEndpointSecrets()
     {
         string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
