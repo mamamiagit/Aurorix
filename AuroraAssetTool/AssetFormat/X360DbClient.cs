@@ -334,7 +334,12 @@ public sealed class X360DbClient : IDisposable
                 HttpContentReader.MaxArtworkResponseBytes,
                 timeout.Token,
                 "Marketplace artwork image");
-            using var decoded = ImageIO.LoadBitmap(bytes);
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException("The Xbox Marketplace image has empty dimensions.");
+            }, timeout.Token);
             return bytes;
         }
 
@@ -369,7 +374,12 @@ public sealed class X360DbClient : IDisposable
                     HttpContentReader.MaxArtworkResponseBytes,
                     timeout.Token,
                     "x360db artwork image");
-                using var decoded = ImageIO.LoadBitmap(bytes);
+                await Task.Run(() =>
+                {
+                    using var decoded = ImageIO.LoadBitmap(bytes);
+                    if (decoded.Width <= 0 || decoded.Height <= 0)
+                        throw new InvalidDataException("The x360db artwork image has empty dimensions.");
+                }, timeout.Token);
                 return bytes;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or ArgumentException))
