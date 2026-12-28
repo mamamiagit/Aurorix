@@ -381,7 +381,12 @@ public sealed class OnlineAssetsWorkflowTests
                     TimeSpan.FromSeconds(20)),
                 "The Search Covers click-to-display network timing record was not written.");
 
-            var operationEvents = new List<(string OperationId, string EventName, double ElapsedMs, JsonElement Details)>();
+            var operationEvents = new List<(
+                string OperationId,
+                string EventName,
+                string TimestampUtc,
+                double ElapsedMs,
+                JsonElement Details)>();
             foreach (string line in File.ReadLines(networkLog))
             {
                 using JsonDocument document = JsonDocument.Parse(line);
@@ -389,6 +394,7 @@ public sealed class OnlineAssetsWorkflowTests
                 operationEvents.Add((
                     record.GetProperty("operationId").GetString() ?? string.Empty,
                     record.GetProperty("eventName").GetString() ?? string.Empty,
+                    record.GetProperty("timestampUtc").GetString() ?? string.Empty,
                     record.GetProperty("elapsedMilliseconds").GetDouble(),
                     record.TryGetProperty("details", out JsonElement details) ? details.Clone() : default));
             }
@@ -404,9 +410,35 @@ public sealed class OnlineAssetsWorkflowTests
             double totalElapsedMs = completionEvent.Details.GetProperty("totalElapsedMilliseconds").GetDouble();
             Assert.True(totalElapsedMs > 0 && totalElapsedMs < 15_000,
                 $"The fixture-backed Get Art Covers operation should complete within 15 seconds. Measured {totalElapsedMs:F1} ms.");
+
+            int displayedThumbnailCount = operationEvents.Count(item =>
+                item.OperationId == clickEvent.OperationId &&
+                item.EventName == "ArtworkThumbnailDisplayed");
             Assert.Contains(operationEvents, item =>
                 item.OperationId == clickEvent.OperationId &&
                 item.EventName == "ArtworkDisplayedInApplication");
+
+            // Preserve the measured click-to-visible duration with the Windows UI test
+            // artifact so performance can be checked without requesting a screen recording.
+            string testResultsDirectory = Path.Combine(Environment.CurrentDirectory, "TestResults");
+            Directory.CreateDirectory(testResultsDirectory);
+            string timingEvidencePath = Path.Combine(
+                testResultsDirectory, "get-art-covers-ui-performance.json");
+            File.WriteAllText(timingEvidencePath, JsonSerializer.Serialize(new
+            {
+                operationId = clickEvent.OperationId,
+                titleId = "12345678",
+                clickedAtUtc = clickEvent.TimestampUtc,
+                completedAtUtc = completionEvent.TimestampUtc,
+                totalElapsedMilliseconds = totalElapsedMs,
+                requestAttempts = completionEvent.Details.GetProperty("requestAttempts").GetInt32(),
+                responses = completionEvent.Details.GetProperty("responses").GetInt32(),
+                retries = completionEvent.Details.GetProperty("retries").GetInt32(),
+                transportFailures = completionEvent.Details.GetProperty("transportFailures").GetInt32(),
+                httpStatusFailures = completionEvent.Details.GetProperty("httpStatusFailures").GetInt32(),
+                displayedThumbnailCount,
+                providers = completionEvent.Details.GetProperty("providers").Clone()
+            }, new JsonSerializerOptions { WriteIndented = true }));
 
             Assert.False(previousButton!.IsEnabled, "Previous should be disabled on the first result.");
             Assert.True(nextButton!.IsEnabled, "Next should be enabled when multiple results exist.");
