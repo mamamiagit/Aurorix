@@ -244,6 +244,15 @@ public sealed class WinFormsPreviewArtifactTests
             Assert.Contains("Invalid Title ID", scanStatus.Name);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "12-title-id-selection.png"));
 
+            // Start at the final Xbox 360 entry so one Down key crosses the group boundary.
+            titleIdBox.Click();
+            titleIdBox.Patterns.Value.Pattern.SetValue("4D530004");
+            Keyboard.Press(VirtualKeyShort.ENTER);
+            Assert.True(WaitUntil(
+                () => titleIdBox.Patterns.Value.Pattern.Value == "4D530004",
+                TimeSpan.FromSeconds(5)),
+                "The Title ID field could not select the final Xbox 360 game.");
+
             Thread.Sleep(1200); // allow local GL asset decoding and resized-image caching to finish
             selectorElement.Click();
             Thread.Sleep(400);
