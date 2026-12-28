@@ -344,17 +344,6 @@ public sealed partial class MainForm
             cancellation.Token.ThrowIfCancellationRequested();
             Task<int> thumbnailTask = BuildSidebarThumbnailsAsync(cancellation.Token);
 
-            if (previewLoaded)
-            {
-                operation.Record("ArtworkDisplayedInApplication", new
-                {
-                    displayedAtUtc = DateTimeOffset.UtcNow,
-                    selectedCoverIndex = 0,
-                    displayedCoverId = covers[0].CoverId,
-                    previewLoaded = true
-                });
-            }
-
             // The operation is complete after the cover list, main preview and all sidebar
             // thumbnails requested by this search have either displayed or failed explicitly.
             int failedThumbnails = await thumbnailTask;
