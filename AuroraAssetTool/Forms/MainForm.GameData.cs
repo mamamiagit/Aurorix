@@ -1523,8 +1523,36 @@ public sealed partial class MainForm
     /// to be loaded from. Returns how many folders were actually written to, so callers can
     /// reflect that in their status label.
     /// </summary>
-    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes) =>
-        SaveImagesToFolders(assetFile, fileName, FindAllGameFolders(out _), changedTypes);
+    private AssetFileRepairResult SaveToAllGameFolders(
+        AssetFile assetFile, string fileName, params AssetType[] changedTypes)
+    {
+        var folders = FindAllGameFolders(out _);
+        return AssetFileRepairWorkflow.SaveImagesToFolders(
+            assetFile,
+            fileName,
+            folders,
+            changedTypes,
+            damagedPaths =>
+            {
+                string names = string.Join(Environment.NewLine,
+                    damagedPaths.Select(path => $"  • {Path.GetFileName(Path.GetDirectoryName(path))}: {Path.GetFileName(path)}"));
+                string message =
+                    "One or more existing asset files are damaged. Aurorix can rebuild them using the replacement image and any artwork it can still read. " +
+                    "Unreadable images will be lost. Byte-for-byte .bak backups will be created before any file is changed.\n\n" +
+                    names + "\n\nContinue with repair?";
+                return MessageBox.Show(
+                    this,
+                    message,
+                    "Repair damaged artwork",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning) == DialogResult.Yes;
+            });
+    }
+
+    private static string GetRepairStatusSuffix(AssetFileRepairResult result) =>
+        result.RepairedCount == 0
+            ? string.Empty
+            : $" Repaired {result.RepairedCount} damaged asset file(s). Original files were backed up as .bak files.";
 
     private bool ConfirmArtworkOverwrite(
         IReadOnlyList<string> targetFolders, string fileName, params AssetType[] assetTypes)
@@ -1566,28 +1594,6 @@ public sealed partial class MainForm
         return MessageBox.Show(this,
             $"The following artwork slots already contain images and will be replaced:{Environment.NewLine}{details}{Environment.NewLine}{Environment.NewLine}Continue?",
             "Confirm artwork overwrite", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
-    }
-
-    private static int SaveImagesToFolders(
-        AssetFile assetFile, string fileName, IReadOnlyList<string> folders, params AssetType[] changedTypes)
-    {
-        if (changedTypes.Length == 0)
-            throw new ArgumentException("At least one changed asset slot must be specified.", nameof(changedTypes));
-
-        // Preflight every destination before the first write so one damaged file cannot
-        // cause a partially completed multi-folder update.
-        foreach (string folder in folders)
-            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, fileName));
-
-        foreach (string folder in folders)
-        {
-            string path = Path.Combine(folder, fileName);
-            var target = AssetFile.LoadOrCreatePreservingExisting(path);
-            foreach (AssetType type in changedTypes)
-                target.CopyImageFrom(assetFile, type);
-            target.Save(path);
-        }
-        return folders.Count;
     }
 
     // ---------------- Drag-and-drop support ----------------
