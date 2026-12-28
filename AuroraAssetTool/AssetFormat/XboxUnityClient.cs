@@ -260,7 +260,19 @@ public sealed class XboxUnityClient : IDisposable
 
                 archiveImageFailure = completedProbe.Failure ?? archiveImageFailure;
                 if (archiveProbeBudget.IsCancellationRequested)
+                {
+                    batchCancellation.Cancel();
+                    try
+                    {
+                        await Task.WhenAll(pending);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        // The fallback budget expired. Finish cancelling and observing the
+                        // remaining requests before leaving the provider workflow.
+                    }
                     break;
+                }
             }
 
             if (archiveProbeBudget.IsCancellationRequested)
