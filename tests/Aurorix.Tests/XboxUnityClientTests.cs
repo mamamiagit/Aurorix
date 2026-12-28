@@ -63,9 +63,9 @@ public sealed class XboxUnityClientTests
         byte[] previewBytes = await client.DownloadCoverAsync(result.Covers[0], "large");
 
         Assert.Equal(imageBytes, previewBytes);
-        Assert.Single(handler.RequestUris.Where(uri =>
+        Assert.Single(handler.RequestUris, uri =>
             uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal) &&
-            uri.Query.Contains("size=large", StringComparison.Ordinal)));
+            uri.Query.Contains("size=large", StringComparison.Ordinal));
     }
 
     [Fact]
