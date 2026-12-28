@@ -181,18 +181,27 @@ public sealed class GameTitleDatabaseTests
     public async Task Refresh_propagates_caller_cancellation_without_replacing_cached_lists()
     {
         string directory = CreateTemporaryDirectory();
+        string xbox360Path = Path.Combine(directory, "source-xbox360.csv");
+        string originalPath = Path.Combine(directory, "source-original.csv");
         try
         {
+            File.WriteAllText(xbox360Path, CreateList(isXbox360: true, "Cached Xbox 360 Game "));
+            File.WriteAllText(originalPath, CreateList(isXbox360: false, "Cached Original Xbox Game ", startIndex: 0x100));
+
             using var http = new HttpClient(new AsyncFixtureHandler(async (_, cancellationToken) =>
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
                 return new HttpResponseMessage(HttpStatusCode.OK);
             }));
-            using var database = new GameTitleDatabase(directory, http);
+            using var database = new GameTitleDatabase(Path.Combine(directory, "cache"), http);
+            database.ImportFiles(new[] { xbox360Path, originalPath });
             using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 database.RefreshAsync(cancellation.Token));
+
+            Assert.Equal("Cached Xbox 360 Game 00000000", database.LookupTitleName("00000000"));
+            Assert.Equal("Cached Original Xbox Game 00000100", database.LookupTitleName("00000100"));
         }
         finally
         {
