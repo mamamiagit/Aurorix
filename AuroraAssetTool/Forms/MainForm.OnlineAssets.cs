@@ -352,7 +352,7 @@ public sealed partial class MainForm
             outcome = searchGeneration == _coverSearchGeneration
                 ? "cancelled by user or because the selected game changed"
                 : "superseded by a newer cover search";
-            if (searchGeneration == _coverSearchGeneration)
+            if (searchGeneration == _coverSearchGeneration && !IsDisposed && !Disposing)
             {
                 _onlineStatusLabel.Text = "Cover search cancelled. Completed previews were kept.";
                 _slideCounterLabel.Text = "Search cancelled";
@@ -360,7 +360,7 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
-            if (searchGeneration == _coverSearchGeneration)
+            if (searchGeneration == _coverSearchGeneration && !IsDisposed && !Disposing)
             {
                 _onlineStatusLabel.Text = ex is OperationCanceledException
                     ? "The cover provider timed out. Check your connection and try again. Archive fallback is attempted automatically when available."
@@ -1263,9 +1263,12 @@ public sealed partial class MainForm
                         totalSlots = slots.Length
                     });
 
-                    _onlineStatusLabel.Text = result.Error is null
-                        ? $"{result.Label}: {(result.SavedFolders > 0 ? $"saved to {result.SavedFolders} folder(s)" : "already valid")}. {completed}/{slots.Length} complete."
-                        : $"{result.Label}: {result.Error} ({completed}/{slots.Length}).";
+                    if (!IsDisposed && !Disposing)
+                    {
+                        _onlineStatusLabel.Text = result.Error is null
+                            ? $"{result.Label}: {(result.SavedFolders > 0 ? $"saved to {result.SavedFolders} folder(s)" : "already valid")}. {completed}/{slots.Length} complete."
+                            : $"{result.Label}: {result.Error} ({completed}/{slots.Length}).";
+                    }
                     return result;
                 }
                 catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested)
@@ -1283,7 +1286,8 @@ public sealed partial class MainForm
                         completedSlots = completed,
                         totalSlots = slots.Length
                     });
-                    _onlineStatusLabel.Text = $"{ArtworkLabel(type)} failed: {ex.Message} ({completed}/{slots.Length}).";
+                    if (!IsDisposed && !Disposing)
+                        _onlineStatusLabel.Text = $"{ArtworkLabel(type)} failed: {ex.Message} ({completed}/{slots.Length}).";
                     return new ArtworkSlotResult(
                         ArtworkLabel(type), 0, folders.Count, 0, "", ex.Message);
                 }
@@ -1344,12 +1348,14 @@ public sealed partial class MainForm
         {
             bool titleChanged = !clickedTitleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase);
             outcome = titleChanged ? "cancelled because the selected Title ID changed" : "cancelled by user";
-            _onlineStatusLabel.Text = $"Artwork downloads {outcome}. Any completed artwork was kept.";
+            if (!IsDisposed && !Disposing)
+                _onlineStatusLabel.Text = $"Artwork downloads {outcome}. Any completed artwork was kept.";
         }
         catch (Exception ex)
         {
             outcome = "failed: " + ex.GetType().Name;
-            _onlineStatusLabel.Text = FileOperationError.Format(ex, "download all artwork");
+            if (!IsDisposed && !Disposing)
+                _onlineStatusLabel.Text = FileOperationError.Format(ex, "download all artwork");
         }
         finally
         {
