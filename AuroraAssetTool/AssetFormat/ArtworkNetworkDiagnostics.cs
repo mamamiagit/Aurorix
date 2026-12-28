@@ -19,16 +19,19 @@ internal sealed class ArtworkNetworkOperation
     private int _timeouts;
     private int _httpStatusFailures;
 
-    internal ArtworkNetworkOperation(string? titleId, string? logPath = null)
+    internal ArtworkNetworkOperation(string? titleId, string workflow, string? logPath = null)
     {
         TitleId = titleId ?? string.Empty;
+        Workflow = workflow;
         Id = Guid.NewGuid().ToString("N");
         _logPath = logPath ?? ArtworkNetworkDiagnostics.DefaultLogPath;
-        Record("GetArtCoversClicked", new { titleId = TitleId });
+        Record(workflow == "GetArtCovers" ? "GetArtCoversClicked" : "DownloadAllArtworkClicked",
+            new { titleId = TitleId, workflow = Workflow });
     }
 
     internal string Id { get; }
     internal string TitleId { get; }
+    internal string Workflow { get; }
 
     internal void Record(string name, object? details = null) =>
         _events.Enqueue(new DiagnosticEvent(DateTimeOffset.UtcNow, _elapsed.Elapsed.TotalMilliseconds, name, details));
@@ -99,6 +102,7 @@ internal sealed class ArtworkNetworkOperation
         {
             operationId = Id,
             titleId = TitleId,
+            workflow = Workflow,
             startedAtUtc = _startedAtUtc,
             completedAtUtc = DateTimeOffset.UtcNow,
             totalElapsedMilliseconds = _elapsed.Elapsed.TotalMilliseconds,
@@ -166,10 +170,13 @@ internal static class ArtworkNetworkDiagnostics
 
     internal static ArtworkNetworkOperation? Current => AmbientOperation.Value;
 
-    internal static ArtworkNetworkOperationScope Begin(string? titleId, string? logPath = null)
+    internal static ArtworkNetworkOperationScope Begin(
+        string? titleId,
+        string? logPath = null,
+        string workflow = "DownloadAllArtwork")
     {
         ArtworkNetworkOperation? previous = AmbientOperation.Value;
-        var operation = new ArtworkNetworkOperation(titleId, logPath);
+        var operation = new ArtworkNetworkOperation(titleId, workflow, logPath);
         AmbientOperation.Value = operation;
         return new ArtworkNetworkOperationScope(operation, previous);
     }
