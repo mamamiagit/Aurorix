@@ -218,7 +218,7 @@ public sealed class OriginalXboxArtworkClient : IDisposable
         return await ReadAndValidateImageAsync(
             response.Content,
             timeout.Token,
-            "Original Xbox archive",
+            "MobCat Original Xbox artwork",
             response.RequestMessage?.RequestUri ?? uri);
     }
 
