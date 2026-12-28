@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 
 namespace AuroraAssetTool.AssetFormat;
 
@@ -187,7 +188,8 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
             catch (Exception exception) when (
                 attempt < maxAttempts &&
                 !cancellationToken.IsCancellationRequested &&
-                (exception is HttpRequestException or IOException))
+                (exception is HttpRequestException or IOException) &&
+                !IsConnectionRefused(exception))
             {
                 timer.Stop();
                 operation?.RequestFailed(
@@ -254,6 +256,17 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
         double baseMilliseconds = Math.Min(2_000, 200 * Math.Pow(2, attempt - 1));
         int jitter = Math.Clamp(JitterMilliseconds(attempt), 0, 1_000);
         return TimeSpan.FromMilliseconds(baseMilliseconds + jitter);
+    }
+
+    private static bool IsConnectionRefused(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsTransientStatus(HttpStatusCode status) =>
