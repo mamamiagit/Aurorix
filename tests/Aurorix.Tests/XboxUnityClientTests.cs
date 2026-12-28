@@ -207,6 +207,26 @@ public sealed class XboxUnityClientTests
     }
 
     [Fact]
+    public async Task GetCoversWithFallbackAsync_UsesArchiveWhenPrimaryImageBodyReadFails()
+    {
+        var handler = new PrimaryImageBodyFailureArchiveHandler(CreatePng());
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/Resources/Lib/"),
+            handler,
+            archiveBaseUri: new Uri("https://archive.fixture.test/covers/"));
+
+        var result = await client.GetCoversWithFallbackAsync("5343080B");
+
+        Assert.True(result.UsedArchive);
+        Assert.Single(result.Covers);
+        Assert.Equal("225", result.Covers[0].CoverId);
+        Assert.Contains(handler.RequestUris, uri =>
+            uri.Host == "fixture.test" && uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal));
+        Assert.Contains(handler.RequestUris, uri =>
+            uri.Host == "archive.fixture.test" && uri.AbsolutePath.EndsWith("/225/boxart.png", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task GetArchiveCoversAsync_FollowsArchiveSubdomainRedirects()
     {
         var handler = new ArchiveRedirectHandler();
@@ -366,6 +386,93 @@ public sealed class XboxUnityClientTests
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
+    }
+
+    private sealed class PrimaryImageBodyFailureArchiveHandler(byte[] archiveImage) : HttpMessageHandler
+    {
+        private readonly List<Uri> _requestUris = new();
+
+        public IReadOnlyList<Uri> RequestUris
+        {
+            get
+            {
+                lock (_requestUris)
+                    return _requestUris.ToArray();
+            }
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Uri uri = request.RequestUri!;
+            lock (_requestUris)
+                _requestUris.Add(uri);
+
+            if (uri.Host == "fixture.test" &&
+                uri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"Covers":[{"CoverID":"225","Rating":"5","Official":"1"}]}""")
+                });
+            }
+
+            if (uri.Host == "fixture.test" &&
+                uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal))
+            {
+                var content = new StreamContent(new FailingImageReadStream());
+                content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = content
+                });
+            }
+
+            if (uri.Host == "archive.fixture.test" &&
+                uri.AbsolutePath.EndsWith("/covers/5343080B/", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """<html><a href="225/">225/</a></html>""",
+                        System.Text.Encoding.UTF8,
+                        "text/html")
+                });
+            }
+
+            if (uri.Host == "archive.fixture.test" &&
+                uri.AbsolutePath.EndsWith("/225/boxart.png", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(archiveImage)
+                    {
+                        Headers = { ContentType = new MediaTypeHeaderValue("image/png") }
+                    }
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    private sealed class FailingImageReadStream : MemoryStream
+    {
+        public FailingImageReadStream() : base(new byte[] { 1, 2, 3, 4 }) { }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken) =>
+            Task.FromException<int>(new IOException("Simulated response-body connection reset."));
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new IOException("Simulated response-body connection reset."));
     }
 
     private sealed class ArchiveRedirectHandler : HttpMessageHandler
