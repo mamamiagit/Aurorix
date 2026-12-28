@@ -87,7 +87,18 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                     response.StatusCode,
                     response.Content.Headers.ContentLength);
 
-                if (!response.IsSuccessStatusCode)
+                if ((int)response.StatusCode is >= 300 and < 400)
+                {
+                    operation?.Record("ProviderRedirectReceived", new
+                    {
+                        provider = _providerName,
+                        endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
+                        statusCode = (int)response.StatusCode,
+                        status = response.StatusCode.ToString(),
+                        attempt
+                    });
+                }
+                else if ((int)response.StatusCode is < 200 or >= 400)
                 {
                     operation?.Record("ProviderHttpStatusFailure", new
                     {
