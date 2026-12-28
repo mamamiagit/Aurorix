@@ -370,12 +370,17 @@ public sealed partial class MainForm
             _screenshotStatusLabel.Text = ArtworkSaveStatus.Format("Screenshot", savedCount);
             if (savedCount == 0)
             {
+                // No destination was written. Restore the on-disk screenshot preview.
+                LoadScreenshotsAsset();
                 MessageBox.Show(this, _screenshotStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
         }
         catch (Exception ex)
         {
+            // Restore the disk version after a failed save so the preview never implies
+            // that an unpersisted screenshot replacement succeeded.
+            LoadScreenshotsAsset();
             MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
