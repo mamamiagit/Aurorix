@@ -14,7 +14,7 @@
 - Parse Archive.org's current absolute directory links safely, probe variants in bounded groups of four, return on the first valid result, and stop the fallback phase after 20 seconds rather than waiting through a long serial list of broken covers.
 - Add an actual live fallback smoke test that forces the primary XboxUnity endpoint to fail and verifies an image fetched from Archive.org.
 - Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
-- Resolve GameData dropdown names from locally cached ISO2GOD Xbox 360 and Original Xbox game lists before attempting online providers.
+- Resolve GameData dropdown names from bundled Original Xbox and Xbox 360 title lists immediately, then use imported or refreshed ISO2GOD caches before attempting online providers.
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
 - Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
 - Restore the previous Fluent-inspired desktop icon style using original vector-style WinForms drawings, without adding an icon-font or icon-package dependency.
