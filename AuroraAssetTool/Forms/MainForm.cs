@@ -485,7 +485,6 @@ public sealed partial class MainForm : Form
         var menuStrip = new MenuStrip { Dock = DockStyle.Top };
 
         var fileMenu = new ToolStripMenuItem("File");
-
         var uploadItem = new ToolStripMenuItem("Upload Image to Current Tab...", null,
             (_, _) => UploadImageToCurrentTab())
         {
@@ -497,15 +496,16 @@ public sealed partial class MainForm : Form
             "Import Offline Game Lists...", null, (_, _) => ImportOfflineGameLists()));
         fileMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Update Offline Game Lists", null, async (_, _) => await UpdateOfflineGameListsAsync(silent: false)));
-
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add(new ToolStripMenuItem("Exit", null, (_, _) => Close()));
-
         menuStrip.Items.Add(fileMenu);
 
         var settingsMenu = new ToolStripMenuItem("Settings");
-
-        var resizeItem = new ToolStripMenuItem("Auto-Resize Cover Art (900x600)") { CheckOnClick = true, Checked = _autoResizeCoverArt };
+        var resizeItem = new ToolStripMenuItem("Auto-Resize Cover Art (900x600)")
+        {
+            CheckOnClick = true,
+            Checked = _autoResizeCoverArt
+        };
         resizeItem.CheckedChanged += (_, _) =>
         {
             _autoResizeCoverArt = resizeItem.Checked;
@@ -514,7 +514,11 @@ public sealed partial class MainForm : Form
         };
         settingsMenu.DropDownItems.Add(resizeItem);
 
-        var compressionItem = new ToolStripMenuItem("Use BC3 Compression") { CheckOnClick = true, Checked = _useCompression };
+        var compressionItem = new ToolStripMenuItem("Use BC3 Compression")
+        {
+            CheckOnClick = true,
+            Checked = _useCompression
+        };
         compressionItem.CheckedChanged += (_, _) =>
         {
             _useCompression = compressionItem.Checked;
@@ -522,29 +526,22 @@ public sealed partial class MainForm : Form
             _settings.Save();
         };
         settingsMenu.DropDownItems.Add(compressionItem);
-
         settingsMenu.DropDownItems.Add(new ToolStripSeparator());
-        settingsMenu.DropDownItems.Add(new ToolStripMenuItem("IGDB API Credentials...", null, (_, _) => ShowIgdbCredentialsDialog()));
-
+        settingsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "IGDB API Credentials...", null, (_, _) => ShowIgdbCredentialsDialog()));
         menuStrip.Items.Add(settingsMenu);
 
         var viewMenu = new ToolStripMenuItem("View");
-        _darkModeMenuItem = new ToolStripMenuItem("Dark Mode") { CheckOnClick = true, Checked = _darkMode };
+        _darkModeMenuItem = new ToolStripMenuItem("Dark Mode")
+        {
+            CheckOnClick = true,
+            Checked = _darkMode
+        };
         _darkModeMenuItem.CheckedChanged += (_, _) => SetDarkMode(_darkModeMenuItem.Checked);
         viewMenu.DropDownItems.Add(_darkModeMenuItem);
         menuStrip.Items.Add(viewMenu);
 
-        // The resting glyph describes the active theme. Hover previews the action that
-        // clicking will perform, while using the same green selected state as other icons.
-        _themeToggleButton.Text = hovered
-            ? (_darkMode ? "☀" : "☾")
-            : (_darkMode ? "☾" : "☀");
-        _themeToggleButton.ForeColor = hovered
-            ? AurorixThemeColors.SelectedIcon
-            : GetIconForeground();
-        _themeToggleButton.BackColor = hovered
-            ? AurorixThemeColors.SelectedSurface(_darkMode)
-            : (_darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control);
+        return menuStrip;
     }
 
     private Color GetIconForeground(bool selected = false) => selected
@@ -849,8 +846,7 @@ public sealed partial class MainForm : Form
         RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
 
-        RefreshThemeToggleButton(
-            _themeToggleButton?.Selected == true);
+        RefreshThemeToggleButton();
 
         if (_mainToolbar is not null)
         {
