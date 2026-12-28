@@ -132,6 +132,12 @@ internal sealed class ArtworkNetworkOperation
         Interlocked.Increment(ref GetProviderMetrics(provider).HttpStatusFailures);
     }
 
+    internal void RetryScheduled(string provider)
+    {
+        Interlocked.Increment(ref _retries);
+        Interlocked.Increment(ref GetProviderMetrics(provider).Retries);
+    }
+
     internal void BodyDownloadCompleted(string provider, double elapsedMs, long bytes)
     {
         ProviderMetrics metrics = GetProviderMetrics(provider);
@@ -397,8 +403,17 @@ internal static class ArtworkNetworkDiagnostics
 
     internal static string SafeFailureMessage(Exception exception)
     {
-        string message = exception.Message;
-        if (string.IsNullOrWhiteSpace(message)) return exception.GetType().Name;
+        string message = SafeFailureText(exception.Message);
+        return string.IsNullOrWhiteSpace(message) ? exception.GetType().Name : message;
+    }
+
+    internal static string SafeFailureText(string? value)
+    {
+        string message = value ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(message))
+            return string.Empty;
+
+        // Never persist URL query strings from exception or provider status messages.
         int queryIndex = message.IndexOf('?');
         if (queryIndex >= 0)
         {
@@ -407,6 +422,7 @@ internal static class ArtworkNetworkDiagnostics
                 ? message[..queryIndex] + "?[redacted]" + message[end..]
                 : message[..queryIndex] + "?[redacted]";
         }
+
         return message.Length > 500 ? message[..500] : message;
     }
 }
