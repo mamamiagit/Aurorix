@@ -89,11 +89,17 @@ public sealed class DownloadAllArtworkWorkflowTests
                     pathInput.Text = gameData;
                     scanButton.PerformClick();
                     bool scanned = await WaitUntilAsync(
-                        () => gameSelector.Items.Count == 1 && titleIdInput.Text.Equals("12345678", StringComparison.OrdinalIgnoreCase),
+                        () => titleIdInput.Text.Equals("12345678", StringComparison.OrdinalIgnoreCase) &&
+                              gameSelector.SelectedItem?.GetType().GetProperty("TitleId")?.GetValue(gameSelector.SelectedItem)?
+                                  .ToString()?.Equals("12345678", StringComparison.OrdinalIgnoreCase) == true,
                         TimeSpan.FromSeconds(15));
                     if (!scanned)
                     {
-                        failure = new InvalidOperationException($"GameData scan did not load the fixture title. Games: {gameSelector.Items.Count}; Title ID: {titleIdInput.Text}");
+                        string selectedTitleId = gameSelector.SelectedItem?.GetType().GetProperty("TitleId")?
+                            .GetValue(gameSelector.SelectedItem)?.ToString() ?? "(none)";
+                        failure = new InvalidOperationException(
+                            $"GameData scan did not select the fixture title. Games: {gameSelector.Items.Count}; " +
+                            $"Selected Title ID: {selectedTitleId}; Title ID field: {titleIdInput.Text}");
                         form.Close();
                         return;
                     }
