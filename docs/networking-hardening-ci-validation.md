@@ -1,0 +1,3 @@
+# Artwork networking hardening CI validation
+
+This validation-only branch mirrors draft PR #229 at commit `6cc6fc304437094a6e74dfdf3d2ea565e9b182ff`. It includes pooled connections, the eight-request provider concurrency cap, queue wait metrics, corrected Archive.org directory parsing and live archive fallback, retry/cancellation and cache tests, and actual UI click timestamps. It is for verification only and must not be merged.
