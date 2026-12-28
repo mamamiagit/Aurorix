@@ -623,7 +623,7 @@ public sealed partial class MainForm
                 _tooltips.SetToolTip(box, box.AccessibleDescription);
 
                 // A transient provider or decode failure must not permanently suppress this
-                // thumbnail. Keep it eligible for a later retry when it becomes visible again
+                // thumbnail. Keep it eligible for a later retry when the viewport scan runs again
                 // or the user selects it. Do not re-arm work owned by a cancelled search.
                 if (!cancellationToken.IsCancellationRequested)
                     _sidebarThumbnailLoadsStarted.Remove(box);
