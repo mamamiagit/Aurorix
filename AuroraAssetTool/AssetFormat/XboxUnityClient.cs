@@ -135,6 +135,7 @@ public sealed class XboxUnityClient : IDisposable
             using var doc = JsonDocument.Parse(json);
 
             var results = new List<CoverInfo>();
+            var seenCoverIds = new HashSet<string>(StringComparer.Ordinal);
             if (doc.RootElement.TryGetProperty("Covers", out var coversElement) &&
                 coversElement.ValueKind == JsonValueKind.Array)
             {
@@ -144,7 +145,7 @@ public sealed class XboxUnityClient : IDisposable
                         break;
 
                     string? coverId = GetScalarString(item, "CoverID");
-                    if (!IsValidCoverId(coverId))
+                    if (!IsValidCoverId(coverId) || !seenCoverIds.Add(coverId!))
                         continue;
 
                     int rating = TryGetInt(item, "Rating");
