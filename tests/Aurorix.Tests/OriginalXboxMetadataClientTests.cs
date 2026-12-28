@@ -110,31 +110,44 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
-    public async Task MobCatWebsiteInvalidHtml_IsRejectedWithoutRepositoryMirrorFallback()
+    public async Task MobCatWebsiteInvalidHtml_FallsBackToOfficialGitHubDatabase()
     {
-        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-no-mirror-fallback-{Guid.NewGuid():N}");
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-official-fallback-{Guid.NewGuid():N}");
         Directory.CreateDirectory(cacheDirectory);
         try
         {
+            byte[] databaseBytes = await CreateMobCatFixtureDatabaseAsync(cacheDirectory);
             using var handler = new StubHttpMessageHandler((request, _) =>
             {
-                Assert.Equal("mobcat.zip", request.RequestUri!.Host);
+                if (request.RequestUri!.Host == "mobcat.zip")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("<!doctype html><html>temporary provider error</html>")
+                    });
+                }
+
+                Assert.Equal("raw.githubusercontent.com", request.RequestUri.Host);
+                Assert.Equal(
+                    "/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db",
+                    request.RequestUri.AbsolutePath);
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("<!doctype html><html>temporary provider error</html>")
+                    Content = new ByteArrayContent(databaseBytes)
                 });
             });
             using var http = new HttpClient(handler);
             using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
 
-            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
-                client.FindTitleIdsByNameAsync("Fable"));
+            var matches = await client.FindTitleIdsByNameAsync("Fable");
 
-            Assert.Contains("not a valid SQLite database", error.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal(2, handler.RequestCount);
-            Assert.All(handler.Requests, request =>
-                Assert.Equal("mobcat.zip", new Uri(request).Host));
-            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.Equal("4D53000D", Assert.Single(matches).TitleId);
+            Assert.Equal(3, handler.RequestCount);
+            Assert.Equal("mobcat.zip", new Uri(handler.Requests[0]).Host);
+            Assert.Equal("mobcat.zip", new Uri(handler.Requests[1]).Host);
+            Assert.Equal("raw.githubusercontent.com", new Uri(handler.Requests[2]).Host);
+            Assert.True(await ValidateSqliteCacheAsync(
+                Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db")));
             Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
         }
         finally
