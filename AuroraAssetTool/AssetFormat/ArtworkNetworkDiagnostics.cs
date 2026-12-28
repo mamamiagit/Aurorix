@@ -18,6 +18,9 @@ internal sealed class ArtworkNetworkOperation
     private int _retries;
     private int _timeouts;
     private int _httpStatusFailures;
+    private int _cacheHits;
+    private int _cacheMisses;
+    private int _localArtworkCacheHits;
     private readonly ConcurrentDictionary<string, ProviderMetrics> _providerMetrics =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -30,8 +33,13 @@ internal sealed class ArtworkNetworkOperation
         Workflow = workflow;
         Id = Guid.NewGuid().ToString("N");
         _logPath = logPath ?? ArtworkNetworkDiagnostics.DefaultLogPath;
-        Record(workflow == "GetArtCovers" ? "GetArtCoversClicked" : "DownloadAllArtworkClicked",
-            new { titleId = TitleId, workflow = Workflow });
+        string startEvent = workflow switch
+        {
+            "GetArtCovers" => "GetArtCoversClicked",
+            "DownloadAllArtwork" => "DownloadAllArtworkClicked",
+            _ => "ArtworkProviderOperationStarted"
+        };
+        Record(startEvent, new { titleId = TitleId, workflow = Workflow });
     }
 
     internal string Id { get; }
@@ -137,8 +145,25 @@ internal sealed class ArtworkNetworkOperation
             Interlocked.Increment(ref metrics.TimeoutsOrCancellations);
     }
 
-    internal void CacheHit(string provider, string key) =>
-        Record("ArtworkMemoryCacheHit", new { provider, cacheKey = key });
+    internal void CacheHit(string provider, string key, string cacheType = "memory")
+    {
+        Interlocked.Increment(ref _cacheHits);
+        Interlocked.Increment(ref GetProviderMetrics(provider).CacheHits);
+        Record("ArtworkCacheHit", new { provider, cacheType, cacheKey = key });
+    }
+
+    internal void CacheMiss(string provider, string key, string cacheType = "memory")
+    {
+        Interlocked.Increment(ref _cacheMisses);
+        Interlocked.Increment(ref GetProviderMetrics(provider).CacheMisses);
+        Record("ArtworkCacheMiss", new { provider, cacheType, cacheKey = key });
+    }
+
+    internal void LocalArtworkCacheHit(string assetType)
+    {
+        Interlocked.Increment(ref _localArtworkCacheHits);
+        Record("ArtworkLocalCacheHit", new { assetType });
+    }
 
     internal async Task CompleteAsync(string outcome)
     {
@@ -158,6 +183,9 @@ internal sealed class ArtworkNetworkOperation
             responses = Volatile.Read(ref _responses),
             transportFailures = Volatile.Read(ref _failures),
             httpStatusFailures = Volatile.Read(ref _httpStatusFailures),
+            cacheHits = Volatile.Read(ref _cacheHits),
+            cacheMisses = Volatile.Read(ref _cacheMisses),
+            localArtworkCacheHits = Volatile.Read(ref _localArtworkCacheHits),
             retries = Volatile.Read(ref _retries),
             timeoutsOrCancellations = Volatile.Read(ref _timeouts),
             providers = _providerMetrics
@@ -217,6 +245,8 @@ internal sealed class ArtworkNetworkOperation
         internal int TimeoutsOrCancellations;
         internal int BodyDownloads;
         internal int BodyDownloadFailures;
+        internal int CacheHits;
+        internal int CacheMisses;
         internal long ResponseTimeMicroseconds;
         internal long BodyTimeMicroseconds;
         internal long DeclaredResponseBytes;
@@ -240,6 +270,8 @@ internal sealed class ArtworkNetworkOperation
                 timeoutsOrCancellations = Volatile.Read(ref TimeoutsOrCancellations),
                 bodyDownloads = Volatile.Read(ref BodyDownloads),
                 bodyDownloadFailures = Volatile.Read(ref BodyDownloadFailures),
+                cacheHits = Volatile.Read(ref CacheHits),
+                cacheMisses = Volatile.Read(ref CacheMisses),
                 averageResponseMilliseconds = responses == 0
                     ? 0
                     : responseMicroseconds / 1000.0 / responses,
