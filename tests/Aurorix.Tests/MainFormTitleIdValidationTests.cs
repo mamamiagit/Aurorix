@@ -66,13 +66,18 @@ public sealed class MainFormTitleIdValidationTests
                 Assert.Equal(gameDataBox.Height, titleIdBox.Height);
                 Assert.Equal(gameDataBox.Margin, titleIdBox.Margin);
                 Assert.Equal(HorizontalAlignment.Left, titleIdBox.TextAlign);
-                Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
+                // A disabled action stays neutral. Once enabled, the contextual cover action
+                // keeps its green accent while the general download action remains neutral.
+                Assert.Equal(Color.FromArgb(194, 199, 205), useCoverButton.FlatAppearance.BorderColor);
                 Assert.Equal(Color.FromArgb(194, 199, 205), downloadAllArtworkButton.FlatAppearance.BorderColor);
                 Assert.Equal(SystemColors.Control, downloadAllArtworkButton.BackColor);
                 Assert.Equal(Color.FromArgb(235, 237, 239),
                     downloadAllArtworkButton.FlatAppearance.MouseOverBackColor);
                 Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: false),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
+
+                useCoverButton.Enabled = true;
+                Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
 
                 typeof(MainForm).GetField("_darkMode", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .SetValue(form, true);
