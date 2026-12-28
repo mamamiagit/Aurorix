@@ -79,6 +79,20 @@ public sealed class MainFormTitleIdValidationTests
                 useCoverButton.Enabled = true;
                 Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
 
+                var successState = typeof(MainForm).GetField(
+                    "_downloadAllArtworkSucceeded", BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.NotNull(successState);
+                successState!.SetValue(form, true);
+                typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(form, null);
+                Assert.Equal(AurorixThemeColors.Xbox360Green, downloadAllArtworkButton.FlatAppearance.BorderColor);
+                Assert.Equal(Color.FromArgb(226, 240, 211), downloadAllArtworkButton.BackColor);
+
+                successState.SetValue(form, false);
+                typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(form, null);
+                Assert.Equal(Color.FromArgb(194, 199, 205), downloadAllArtworkButton.FlatAppearance.BorderColor);
+
                 typeof(MainForm).GetField("_darkMode", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .SetValue(form, true);
                 typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -91,6 +105,12 @@ public sealed class MainFormTitleIdValidationTests
                     downloadAllArtworkButton.FlatAppearance.MouseOverBackColor);
                 Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: true),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
+
+                successState.SetValue(form, true);
+                typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(form, null);
+                Assert.Equal(AurorixThemeColors.Xbox360Green, downloadAllArtworkButton.FlatAppearance.BorderColor);
+                Assert.Equal(Color.FromArgb(43, 68, 32), downloadAllArtworkButton.BackColor);
             }
             catch (Exception ex)
             {

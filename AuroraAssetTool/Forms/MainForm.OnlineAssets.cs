@@ -23,6 +23,7 @@ public sealed partial class MainForm
     private readonly Label _onlineStatusLabel = new();
     private readonly Button _downloadAllArtworkButton = new();
     private readonly Button _getScreenshotsButton = new();
+    private bool _downloadAllArtworkSucceeded;
     private readonly ToolTip _tooltips = new();
     // The Online Assets tab has ONE status line; these two names just point at it.
     private Label _x360DbStatusLabel => _metadataStatusLabel;
@@ -910,6 +911,8 @@ public sealed partial class MainForm
         if (Interlocked.CompareExchange(ref _allArtworkDownloadRunning, 1, 0) != 0)
             return;
 
+        _downloadAllArtworkSucceeded = false;
+        bool showSuccessState = false;
         _downloadAllArtworkButton.Enabled = false;
         _getScreenshotsButton.Enabled = false;
         try
@@ -972,6 +975,9 @@ public sealed partial class MainForm
             int savedSlots = results.Count(result => result.SavedFolders > 0);
             int skippedSlots = results.Count(result => result.SkippedFolders == result.TargetFolders && result.TargetFolders > 0);
             int failedSlots = results.Count(result => !result.Succeeded);
+            showSuccessState = !cancelledForGameChange &&
+                results.Count == slots.Length &&
+                failedSlots == 0;
             string summary = $"Download All Artwork finished for {match.DisplayName} ({titleId}): " +
                 $"{savedSlots} downloaded, {skippedSlots} already valid, {failedSlots} unavailable or failed.";
             var failures = results.Where(result => !result.Succeeded)
@@ -993,6 +999,7 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            showSuccessState = false;
             _onlineStatusLabel.Text = FileOperationError.Format(ex, "download all artwork");
         }
         finally
@@ -1000,9 +1007,26 @@ public sealed partial class MainForm
             Interlocked.Exchange(ref _allArtworkDownloadRunning, 0);
             if (!IsDisposed && !Disposing)
             {
+                _downloadAllArtworkSucceeded = showSuccessState;
                 _downloadAllArtworkButton.Enabled = true;
-                _downloadAllArtworkButton.Text = "Download All Artwork";
+                _downloadAllArtworkButton.Text = showSuccessState
+                    ? "Download Complete"
+                    : "Download All Artwork";
+                ApplyButtonTheme(_downloadAllArtworkButton);
                 _getScreenshotsButton.Enabled = true;
+            }
+        }
+
+        if (showSuccessState)
+        {
+            // Keep the green result visible long enough to register, then restore the
+            // normal neutral action appearance without requiring another interaction.
+            await Task.Delay(TimeSpan.FromMilliseconds(1800));
+            if (!IsDisposed && !Disposing)
+            {
+                _downloadAllArtworkSucceeded = false;
+                _downloadAllArtworkButton.Text = "Download All Artwork";
+                ApplyButtonTheme(_downloadAllArtworkButton);
             }
         }
     }

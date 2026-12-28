@@ -636,6 +636,7 @@ public sealed partial class MainForm : Form
         bool focused = _buttonsWithFocus.Contains(button);
         bool primarySave = button.Name == "SaveDatabaseChanges";
         bool useThisCover = button.Name == "UseThisCover";
+        bool artworkDownloadSuccess = button.Name == "DownloadAllArtwork" && _downloadAllArtworkSucceeded;
         bool accentAction = primarySave || useThisCover;
 
         Color back = darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
@@ -645,13 +646,18 @@ public sealed partial class MainForm : Form
         Color neutralBorder = darkMode
             ? Color.FromArgb(58, 58, 64)
             : Color.FromArgb(194, 199, 205);
+        Color focusBorder = darkMode
+            ? Color.FromArgb(226, 226, 218)
+            : Color.FromArgb(75, 80, 75);
 
         button.UseVisualStyleBackColor = false;
         button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderSize = focused || primarySave ? 2 : 1;
-        button.FlatAppearance.BorderColor = focused || accentAction
+        button.FlatAppearance.BorderSize = focused || primarySave || artworkDownloadSuccess ? 2 : 1;
+        button.FlatAppearance.BorderColor = artworkDownloadSuccess
             ? AurorixThemeColors.Xbox360Green
-            : neutralBorder;
+            : focused
+                ? focusBorder
+                : accentAction ? AurorixThemeColors.Xbox360Green : neutralBorder;
         button.FlatAppearance.MouseOverBackColor = accentAction
             ? selectedBack
             : darkMode ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
@@ -665,6 +671,13 @@ public sealed partial class MainForm : Form
             button.ForeColor = darkMode ? Color.FromArgb(112, 112, 118) : Color.FromArgb(145, 149, 154);
             button.FlatAppearance.BorderColor = neutralBorder;
             button.FlatAppearance.BorderSize = 1;
+            return;
+        }
+
+        if (artworkDownloadSuccess)
+        {
+            button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
+            button.ForeColor = darkMode ? Color.White : Color.FromArgb(22, 38, 14);
             return;
         }
 
