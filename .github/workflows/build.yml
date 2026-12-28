@@ -169,6 +169,7 @@ jobs:
           Write-Host "SHA-256: $stagedHash"
 
       - name: Run Windows UI automation tests
+        timeout-minutes: 10
         shell: pwsh
         env:
           AURORIX_UI_TEST_EXE: ${{ runner.temp }}/Aurorix standalone smoke test/Aurorix.exe
@@ -176,37 +177,10 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path TestResults -Force | Out-Null
-
-          $testProcess = [System.Diagnostics.Process]::new()
-          $testProcess.StartInfo.FileName = (Get-Command dotnet -ErrorAction Stop).Source
-          $testProcess.StartInfo.WorkingDirectory = $env:GITHUB_WORKSPACE
-          $testProcess.StartInfo.UseShellExecute = $false
-          $testProcess.StartInfo.CreateNoWindow = $true
-          # Write output directly to the Actions log. This avoids inherited pipe handles
-          # from child WinForms test processes keeping redirected streams open.
-          $testProcess.StartInfo.RedirectStandardOutput = $false
-          $testProcess.StartInfo.RedirectStandardError = $false
-          foreach ($arg in @(
-            "test", "tests/Aurorix.UiTests/Aurorix.UiTests.csproj", "-c", "Release",
-            "--logger", "trx;LogFileName=windows-ui-tests.trx",
-            "--results-directory", "TestResults"
-          )) { $testProcess.StartInfo.ArgumentList.Add($arg) }
-
-          try {
-            if (-not $testProcess.Start()) { throw "The dotnet UI test process did not start." }
-            Write-Host "Running the standalone Windows UI test suite with an eight-minute process watchdog."
-            if (-not $testProcess.WaitForExit(480000)) {
-              try { $testProcess.Kill($true) } catch { }
-              $testProcess.WaitForExit()
-              throw "Windows UI automation exceeded the eight-minute process timeout. The test process tree was terminated."
-            }
-
-            if ($testProcess.ExitCode -ne 0) {
-              throw "Windows UI automation tests failed with exit code $($testProcess.ExitCode)."
-            }
-          }
-          finally {
-            $testProcess.Dispose()
+          Write-Host "Running the standalone Windows UI test suite."
+          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "console;verbosity=normal" --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows UI automation tests failed with exit code $LASTEXITCODE. Console output and any TRX report are retained as workflow artifacts."
           }
 
       - name: Upload Windows UI test results
