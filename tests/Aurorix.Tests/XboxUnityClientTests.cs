@@ -684,6 +684,41 @@ public sealed class XboxUnityClientTests
     }
 
     [Fact]
+    public async Task GetCoversAsync_PropagatesCallerCancellationDuringMetadataRequest()
+    {
+        var handler = new CallerCancellationHandler();
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), handler);
+        using var cancellation = new CancellationTokenSource();
+
+        Task<List<CoverInfo>> request = client.GetCoversAsync("4D5307E6", cancellation.Token);
+        await handler.RequestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(1, handler.RequestCount);
+    }
+
+    private sealed class CallerCancellationHandler : HttpMessageHandler
+    {
+        private int _requestCount;
+
+        public TaskCompletionSource RequestStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int RequestCount => Volatile.Read(ref _requestCount);
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requestCount);
+            RequestStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The cancelled request should never return a response.");
+        }
+    }
+
+    [Fact]
     public async Task GetCoversAsync_ReportsProviderTimeout()
     {
         using var client = new XboxUnityClient(
