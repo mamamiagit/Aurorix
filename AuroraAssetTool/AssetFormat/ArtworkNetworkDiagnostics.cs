@@ -34,13 +34,7 @@ internal sealed class ArtworkNetworkOperation
         Workflow = workflow;
         Id = Guid.NewGuid().ToString("N");
         _logPath = logPath ?? ArtworkNetworkDiagnostics.DefaultLogPath;
-        string startEvent = workflow switch
-        {
-            "GetArtCovers" => "GetArtCoversClicked",
-            "DownloadAllArtwork" => "DownloadAllArtworkClicked",
-            _ => "ArtworkProviderOperationStarted"
-        };
-        Record(startEvent, new { titleId = TitleId, workflow = Workflow });
+        Record("ArtworkProviderOperationStarted", new { titleId = TitleId, workflow = Workflow });
     }
 
     internal string Id { get; }
