@@ -298,6 +298,8 @@ public sealed class OnlineAssetsWorkflowTests
         string root = Path.Combine(Path.GetTempPath(), "AurorixOnlineAssetsUiTest", Guid.NewGuid().ToString("N"));
         string appData = Path.Combine(root, "AppData");
         string localAppData = Path.Combine(root, "LocalAppData");
+        string networkLog = Path.Combine(
+            localAppData, "AuroraAssetTool", "Logs", "artwork-network.log");
         string gameData = Path.Combine(root, "GameData");
         string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
         string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");
@@ -317,6 +319,7 @@ public sealed class OnlineAssetsWorkflowTests
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
         startInfo.Environment["LOCALAPPDATA"] = localAppData;
+        startInfo.Environment["AURORIX_UI_TEST_NETWORK_DIAGNOSTICS_PATH"] = networkLog;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_ARCHIVE_BASE_URL"] = fixtureServer.ArchiveBaseUri.ToString();
@@ -372,8 +375,6 @@ public sealed class OnlineAssetsWorkflowTests
 
             // Verify the measured duration is anchored to the actual Search Covers click,
             // and ends only after the main preview and requested thumbnails have completed.
-            string networkLog = Path.Combine(
-                localAppData, "AuroraAssetTool", "Logs", "artwork-network.log");
             Assert.True(WaitUntil(
                     () => File.Exists(networkLog) &&
                         File.ReadAllText(networkLog).Contains("GetArtCoversClicked", StringComparison.Ordinal) &&
