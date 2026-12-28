@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Data;
+using System.Diagnostics;
 using System.Drawing;
 using System.Net;
 using System.Net.Http;
@@ -31,6 +33,9 @@ public sealed partial class MainForm
     private readonly OriginalXboxMetadataClient _originalXbox;
     private readonly OriginalXboxArtworkClient _originalXboxArtwork;
     private int _allArtworkDownloadRunning;
+    private CancellationTokenSource? _artworkDownloadCts;
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> _artworkAssetFileLocks =
+        new(StringComparer.OrdinalIgnoreCase);
     private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
@@ -570,7 +575,8 @@ public sealed partial class MainForm
         ArtworkPlatform Platform,
         string DisplayName,
         IReadOnlyList<string>? AlternateNames = null,
-        string? ProviderTitleId = null);
+        string? ProviderTitleId = null,
+        X360DbGameInfo? Xbox360Info = null);
 
     private sealed record ArtworkSlotResult(
         string Label,
@@ -600,25 +606,30 @@ public sealed partial class MainForm
         string? originalXbox = null;
         Exception? xbox360Error = null;
         Exception? originalError = null;
-
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            xbox360 = await _x360Db.GetGameInfoAsync(titleId, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            xbox360Error = ex;
-        }
-
         bool skipOriginalMetadata = AppSettings.IsUiTestMode &&
             string.Equals(Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA"), "1", StringComparison.Ordinal);
-        if (!skipOriginalMetadata)
+
+        async Task LookupXbox360Async()
         {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                xbox360 = await _x360Db.GetGameInfoAsync(titleId, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                xbox360Error = ex;
+            }
+        }
+
+        async Task LookupOriginalXboxAsync()
+        {
+            if (skipOriginalMetadata)
+                return;
             try
             {
                 originalNames = await _originalXbox.GetTitleNamesAsync(titleId, cancellationToken);
@@ -633,6 +644,10 @@ public sealed partial class MainForm
                 originalError = ex;
             }
         }
+
+        // Platform indexes are independent. Run both lookups at once so one slow endpoint
+        // does not delay the other platform's metadata result.
+        await Task.WhenAll(LookupXbox360Async(), LookupOriginalXboxAsync());
 
         bool has360 = !string.IsNullOrWhiteSpace(xbox360?.TitleFull);
         bool hasOriginal = !string.IsNullOrWhiteSpace(originalXbox);
@@ -659,7 +674,8 @@ public sealed partial class MainForm
             {
                 DialogResult.Yes => new ArtworkGameMatch(
                     ArtworkPlatform.Xbox360, xbox360!.TitleFull!,
-                    string.IsNullOrWhiteSpace(xbox360.TitleReduced) ? Array.Empty<string>() : new[] { xbox360.TitleReduced! }),
+                    string.IsNullOrWhiteSpace(xbox360.TitleReduced) ? Array.Empty<string>() : new[] { xbox360.TitleReduced! },
+                    Xbox360Info: xbox360),
                 DialogResult.No => new ArtworkGameMatch(ArtworkPlatform.OriginalXbox, originalXbox!, originalNames),
                 _ => null,
             };
@@ -668,7 +684,8 @@ public sealed partial class MainForm
         if (has360)
             return new ArtworkGameMatch(
                 ArtworkPlatform.Xbox360, xbox360!.TitleFull!,
-                string.IsNullOrWhiteSpace(xbox360.TitleReduced) ? Array.Empty<string>() : new[] { xbox360.TitleReduced! });
+                string.IsNullOrWhiteSpace(xbox360.TitleReduced) ? Array.Empty<string>() : new[] { xbox360.TitleReduced! },
+                Xbox360Info: xbox360);
         if (hasOriginal)
             return new ArtworkGameMatch(ArtworkPlatform.OriginalXbox, originalXbox!, originalNames);
 
