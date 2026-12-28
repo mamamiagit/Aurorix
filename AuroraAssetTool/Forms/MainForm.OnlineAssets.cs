@@ -1073,95 +1073,194 @@ public sealed partial class MainForm
     private async Task DownloadAllArtworkAsync()
     {
         if (Interlocked.CompareExchange(ref _allArtworkDownloadRunning, 1, 0) != 0)
+        {
+            _artworkDownloadCts?.Cancel();
+            _onlineStatusLabel.Text = "Cancelling artwork downloads...";
             return;
+        }
 
-        _downloadAllArtworkButton.Enabled = false;
+        string clickedTitleId = _titleIdBox.Text.Trim();
+        using var cancellation = new CancellationTokenSource();
+        _artworkDownloadCts = cancellation;
+        ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(clickedTitleId);
+        ArtworkNetworkOperation operation = diagnosticScope.Operation;
+        string outcome = "failed";
+
+        _downloadAllArtworkButton.Enabled = true;
+        _downloadAllArtworkButton.Text = "Cancel Download";
         _getScreenshotsButton.Enabled = false;
+
         try
         {
-            string titleId = _titleIdBox.Text.Trim();
+            var initializationTimer = Stopwatch.StartNew();
+            string titleId = clickedTitleId;
             if (!IsHex8(titleId))
             {
                 _onlineStatusLabel.Text = "Enter an 8-character hexadecimal Title ID before downloading artwork.";
+                outcome = "invalid Title ID";
                 return;
             }
 
+            cancellation.Token.ThrowIfCancellationRequested();
             var folders = FindAllGameFolders(out string error);
             if (folders.Count == 0)
             {
                 _onlineStatusLabel.Text = error;
+                outcome = "no GameData folders";
                 return;
             }
 
-            _onlineStatusLabel.Text = $"Checking Xbox platform and artwork providers for {titleId}...";
-            var match = await ResolveArtworkGameAsync(titleId);
-            if (match is null)
-                return;
-
-            var results = new List<ArtworkSlotResult>();
-            AssetType[] slots = { AssetType.Icon, AssetType.Banner, AssetType.Background };
-            bool cancelledForGameChange = false;
-            _downloadAllArtworkButton.Text = "Downloading artwork...";
-            for (int index = 0; index < slots.Length; index++)
+            initializationTimer.Stop();
+            operation.Record("ArtworkOperationInitializationCompleted", new
             {
-                if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    cancelledForGameChange = true;
-                    break;
-                }
+                durationMilliseconds = initializationTimer.Elapsed.TotalMilliseconds,
+                targetFolderCount = folders.Count
+            });
 
-                AssetType type = slots[index];
-                _downloadAllArtworkButton.Text = $"Downloading {ArtworkLabel(type)} ({index + 1}/3)...";
+            _onlineStatusLabel.Text = $"Checking Xbox platform and artwork providers for {titleId}...";
+            var match = await ResolveArtworkGameAsync(titleId, cancellationToken: cancellation.Token);
+            if (match is null)
+            {
+                outcome = "provider lookup failed or title was ambiguous";
+                return;
+            }
+
+            AssetType[] slots = { AssetType.Icon, AssetType.Banner, AssetType.Background };
+            _onlineStatusLabel.Text = $"Downloading 3 artwork types for {match.DisplayName} ({titleId})...";
+            int completedSlots = 0;
+
+            async Task<ArtworkSlotResult> DownloadSlotAsync(AssetType type, int index)
+            {
                 try
                 {
-                    var result = await DownloadArtworkSlotAsync(
-                        titleId, match.ProviderTitleId ?? titleId, match.Platform, folders, type, index + 1,
-                        match.DisplayName, match.AlternateNames);
-                    results.Add(result);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    ArtworkSlotResult result = await DownloadArtworkSlotAsync(
+                        titleId,
+                        match.ProviderTitleId ?? titleId,
+                        match.Platform,
+                        folders,
+                        type,
+                        index,
+                        match.DisplayName,
+                        match.AlternateNames,
+                        match.Xbox360Info,
+                        cancellation.Token);
+
+                    int completed = Interlocked.Increment(ref completedSlots);
+                    operation.Record("ArtworkSlotCompleted", new
+                    {
+                        assetType = result.Label,
+                        savedFolders = result.SavedFolders,
+                        skippedFolders = result.SkippedFolders,
+                        targetFolders = result.TargetFolders,
+                        source = result.Source,
+                        error = result.Error,
+                        completedSlots = completed,
+                        totalSlots = slots.Length
+                    });
+
                     _onlineStatusLabel.Text = result.Error is null
-                        ? $"{result.Label}: {(result.SavedFolders > 0 ? $"saved to {result.SavedFolders} folder(s)" : "already valid")}. {index + 1}/3 complete."
-                        : $"{result.Label}: {result.Error} ({index + 1}/3).";
-                    await Task.Yield();
+                        ? $"{result.Label}: {(result.SavedFolders > 0 ? $"saved to {result.SavedFolders} folder(s)" : "already valid")}. {completed}/{slots.Length} complete."
+                        : $"{result.Label}: {result.Error} ({completed}/{slots.Length}).";
+                    return result;
+                }
+                catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested)
+                {
+                    return new ArtworkSlotResult(
+                        ArtworkLabel(type), 0, folders.Count, 0, "cancelled", "Cancelled.");
                 }
                 catch (Exception ex)
                 {
-                    results.Add(new ArtworkSlotResult(ArtworkLabel(type), 0, folders.Count, 0, "", ex.Message));
+                    int completed = Interlocked.Increment(ref completedSlots);
+                    operation.Record("ArtworkSlotFailed", new
+                    {
+                        assetType = ArtworkLabel(type),
+                        reason = ex.Message,
+                        completedSlots = completed,
+                        totalSlots = slots.Length
+                    });
+                    _onlineStatusLabel.Text = $"{ArtworkLabel(type)} failed: {ex.Message} ({completed}/{slots.Length}).";
+                    return new ArtworkSlotResult(
+                        ArtworkLabel(type), 0, folders.Count, 0, "", ex.Message);
                 }
             }
 
-            // Refresh the in-memory previews only after all three independent slot operations
-            // have finished. This keeps successful slots visible even when another provider fails.
-            LoadBackgroundAsset(createIfMissing: false);
-            LoadIconBannerAsset(createIfMissing: false);
+            // The three artwork types are independent. GL files are protected by a per-file
+            // save lock inside DownloadArtworkSlotAsync because Icon and Banner share the same
+            // asset container.
+            ArtworkSlotResult[] results = await Task.WhenAll(
+                slots.Select((type, index) => DownloadSlotAsync(type, index + 1)));
+
+            if (!IsDisposed && !Disposing)
+            {
+                var displayTimer = Stopwatch.StartNew();
+                LoadBackgroundAsset(createIfMissing: false);
+                LoadIconBannerAsset(createIfMissing: false);
+                displayTimer.Stop();
+                operation.Record("ArtworkDisplayedInApplication", new
+                {
+                    displayedAtUtc = DateTimeOffset.UtcNow,
+                    durationMilliseconds = displayTimer.Elapsed.TotalMilliseconds,
+                    loadedAssetTypes = results
+                        .Where(result => result.SavedFolders > 0 || result.SkippedFolders > 0)
+                        .Select(result => result.Label)
+                        .ToArray()
+                });
+            }
 
             int savedSlots = results.Count(result => result.SavedFolders > 0);
-            int skippedSlots = results.Count(result => result.SkippedFolders == result.TargetFolders && result.TargetFolders > 0);
+            int skippedSlots = results.Count(result =>
+                result.TargetFolders > 0 && result.SavedFolders == 0 &&
+                result.SkippedFolders == result.TargetFolders);
             int failedSlots = results.Count(result => !result.Succeeded);
             string summary = $"Download All Artwork finished for {match.DisplayName} ({titleId}): " +
                 $"{savedSlots} downloaded, {skippedSlots} already valid, {failedSlots} unavailable or failed.";
             var failures = results.Where(result => !result.Succeeded)
                 .Select(result => $"{result.Label}: {result.Error ?? "No valid image was saved."}")
                 .ToArray();
-            if (cancelledForGameChange)
+
+            if (cancellation.IsCancellationRequested)
             {
+                bool titleChanged = !titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+                outcome = titleChanged ? "cancelled because the selected Title ID changed" : "cancelled by user";
                 _onlineStatusLabel.Text =
-                    $"Download All Artwork was cancelled because the selected Title ID changed. " +
-                    $"{savedSlots} artwork type(s) downloaded, {skippedSlots} were already valid, and {failedSlots} were unavailable or failed. " +
+                    $"Artwork downloads {outcome}. {savedSlots} artwork type(s) downloaded, " +
+                    $"{skippedSlots} were already valid, and {failedSlots} were unavailable or cancelled. " +
                     "Completed downloads were kept.";
             }
             else
             {
+                outcome = failures.Length == 0 ? "completed successfully" : "completed with provider or save failures";
                 _onlineStatusLabel.Text = failures.Length == 0
                     ? summary
                     : summary + " " + string.Join(" | ", failures);
             }
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            bool titleChanged = !clickedTitleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+            outcome = titleChanged ? "cancelled because the selected Title ID changed" : "cancelled by user";
+            _onlineStatusLabel.Text = $"Artwork downloads {outcome}. Any completed artwork was kept.";
+        }
         catch (Exception ex)
         {
+            outcome = "failed: " + ex.GetType().Name;
             _onlineStatusLabel.Text = FileOperationError.Format(ex, "download all artwork");
         }
         finally
         {
+            operation.Record("ArtworkOperationFinalized", new
+            {
+                outcome,
+                diagnosticLog = ArtworkNetworkDiagnostics.DefaultLogPath
+            });
+            await operation.CompleteAsync(outcome);
+            diagnosticScope.Dispose();
+
+            if (ReferenceEquals(_artworkDownloadCts, cancellation))
+                _artworkDownloadCts = null;
+            cancellation.Dispose();
+
             Interlocked.Exchange(ref _allArtworkDownloadRunning, 0);
             if (!IsDisposed && !Disposing)
             {
@@ -1170,6 +1269,17 @@ public sealed partial class MainForm
                 _getScreenshotsButton.Enabled = true;
             }
         }
+    }
+
+    private void CancelArtworkDownloadForTitleChange()
+    {
+        CancellationTokenSource? cancellation = _artworkDownloadCts;
+        if (cancellation is null || cancellation.IsCancellationRequested)
+            return;
+
+        cancellation.Cancel();
+        if (!IsDisposed && !Disposing)
+            _onlineStatusLabel.Text = "Cancelling artwork retrieval because the selected game changed...";
     }
 
     private async Task<string?> ResolveGameNameAsync(string titleId, ArtworkPlatform platform)
