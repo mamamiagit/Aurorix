@@ -455,6 +455,8 @@ public sealed class OnlineAssetsWorkflowTests
             int displayedThumbnailCount = operationEvents.Count(item =>
                 item.OperationId == clickEvent.OperationId &&
                 item.EventName == "ArtworkThumbnailDisplayed");
+            Assert.True(displayedThumbnailCount > 0,
+                "The click-to-completion record must not be written before a requested visible sidebar thumbnail is displayed.");
             Assert.Contains(operationEvents, item =>
                 item.OperationId == clickEvent.OperationId &&
                 item.EventName == "ArtworkDisplayedInApplication");
