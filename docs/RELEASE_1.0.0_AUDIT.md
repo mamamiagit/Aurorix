@@ -16,12 +16,12 @@ The latest release-hardening candidate is commit `41b1749e4e289d1c56e9a0da0e64f4
 - Build run [52155380144](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144): completed successfully, including the build, standalone publish, Windows UI automation, and live integration jobs.
 - Windows x64 build: 0 warnings and 0 errors.
 - Unit tests: 246 passed, 0 failed, 0 skipped.
-- Windows UI automation suite: 27 passed, 0 failed, 0 skipped at 1920 × 1080. The suite includes published-executable workflows using the self-contained binary staged in a directory containing spaces, plus deterministic in-process WinForms tests for screenshot-provider orchestration and cancellation. A full UI test recording was produced.
+- Windows UI automation suite: 27 passed, 0 failed, 0 skipped at 1920 × 1080. The suite includes published-executable workflows using the self-contained binary staged in a directory containing spaces, plus deterministic in-process WinForms tests for screenshot-provider orchestration and cancellation. Routine UI video recordings are not generated or required. Test evidence is retained as TRX results and selected screenshots.
 - NuGet vulnerability audit: 0 moderate/low and 0 high/critical advisory entries across the application, unit-test, UI-test, and integration-test projects.
 - Self-contained Windows x64 publish and artifact staging: passed. `Aurorix-win-x64.exe` is 58,592,161 bytes.
 - Candidate executable SHA-256: `82ed6463e7293c32430b019de6e921a080f2daea2ff0cc8235a0ab6a4a35532e`.
 - CodeQL v4 run [52155380142](https://github.com/mamamiagit/Aurorix/actions/runs/52155380142): completed successfully with security-extended queries and SARIF upload. Repository alert export reported 0 open alerts, 0 high/critical, and 0 moderate.
-- CI artifacts: [single-file Windows executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17994990168), [1920×1080 UI test video](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17993529464), [UI test results and preview captures](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17993928261), and [NuGet dependency inventory/audit](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17994173637).
+- CI artifacts: [single-file Windows executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17994990168), [UI test results and preview captures](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17993928261), and [NuGet dependency inventory/audit](https://github.com/mamamiagit/Aurorix/actions/runs/52155380144/artifacts/17994173637). No video artifact is required.
 - Full live-integration job passed:
   - XboxUnity returned 3 verified live cover images.
   - Original Xbox metadata resolved Halo: Combat Evolved from live upstream datasets. content.db preview, write, and read-back passed.
@@ -121,7 +121,7 @@ Automated coverage is not a replacement for testing against copies of the user's
 
 The NuGet workflow audits transitive dependencies for the application and all three test projects. The final run reported zero vulnerable package advisories and uploaded its JSON audit and complete package inventory. The release workflow includes the project MIT license and applicable third-party license notices.
 
-The application no longer references the prerelease FluentIcons.WinForms package. Its 22 WinForms interface icons are rendered with original vector-style System.Drawing shapes. No external symbol font or icon package is required. SkiaSharp remains a runtime dependency for image processing and rasterization.
+The application uses FluentIcons.WinForms 2.1.348-preview and transitive FluentIcons.Common 2.1.348 to render Microsoft Fluent UI System Icons. The wrapper and upstream icon set are MIT-licensed, with both license texts bundled in the release package. The WinForms package is still prerelease and no stable WinForms version was listed on NuGet at the time of this audit. This remains a pinned dependency risk. SkiaSharp remains a runtime dependency for image processing and rasterization.
 
 A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521) completed successfully and uploaded SARIF. The repository alerts API returned 0 open alerts, including 0 high/critical and 0 moderate alerts. This is a point-in-time result, not a guarantee that future code changes will remain clean. The zero-advisory NuGet report is a separate dependency check.
 
