@@ -52,10 +52,10 @@ public sealed class OriginalXboxArtworkClient : IDisposable
         HttpMessageHandler? launchBoxHandler = null)
     {
         _baseUri = new Uri((baseUri?.ToString() ?? ProductionBase).TrimEnd('/') + "/");
-        _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = timeout ?? TimeSpan.FromSeconds(15),
-        };
+        _http = ProviderHttpClient.Create(
+            "MobCat Original Xbox artwork",
+            timeout ?? TimeSpan.FromSeconds(15),
+            handler);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Aurorix/0.9");
 
         _launchBoxBaseUri = new Uri((launchBoxBaseUri?.ToString() ?? LaunchBoxBase).TrimEnd('/') + "/");
@@ -65,10 +65,10 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             (!_launchBoxBaseUri.IsDefaultPort && !_launchBoxBaseUri.IsLoopback))
             throw new ArgumentException("The LaunchBox database endpoint must use HTTPS or a local test endpoint.", nameof(launchBoxBaseUri));
 
-        _launchBoxHttp = new HttpClient(launchBoxHandler ?? new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = timeout ?? TimeSpan.FromSeconds(20),
-        };
+        _launchBoxHttp = ProviderHttpClient.Create(
+            "LaunchBox Games Database",
+            timeout ?? TimeSpan.FromSeconds(20),
+            launchBoxHandler);
         _launchBoxHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Aurorix/0.9");
         _launchBoxHttp.DefaultRequestHeaders.Accept.ParseAdd("text/html");
     }
