@@ -514,6 +514,11 @@ public sealed class XboxUnityClientTests
     public async Task GetCoversWithFallbackAsync_ReturnsFirstWorkingArchiveImageWithoutWaitingForSlowSiblings()
     {
         var handler = new ArchiveProbeConcurrencyHandler(CreatePng());
+        string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string logPath = Path.Combine(directory, "artwork-network.log");
+        using ArtworkNetworkOperationScope diagnosticScope =
+            ArtworkNetworkDiagnostics.Begin("5343080B", logPath, workflow: "GetArtCovers");
         using var client = new XboxUnityClient(
             new Uri("https://fixture.test/Resources/Lib/"),
             handler,
@@ -526,6 +531,14 @@ public sealed class XboxUnityClientTests
         Assert.Equal("226", result.Covers[0].CoverId);
         Assert.Equal(4, handler.MaximumConcurrentProbes);
         Assert.Equal(0, handler.ActiveProbes);
+
+        await diagnosticScope.Operation.CompleteAsync("archive attribution fixture completed");
+        string log = await File.ReadAllTextAsync(logPath);
+        Assert.Contains("\"provider\":\"Internet Archive\"", log);
+
+        try { Directory.Delete(directory, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     [Fact]
