@@ -366,8 +366,17 @@ public sealed partial class MainForm
             _loadedScreenshotsFile.ReplaceImage(type, newImage, _useCompression);
             SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
-            _screenshotStatusLabel.Text = ArtworkSaveStatus.Format("Screenshot", savedCount);
+            AssetFileRepairResult saveResult = SaveToAllGameFolders(_loadedScreenshotsFile, $"SS{titleId}.asset", type);
+            int savedCount = saveResult.SavedCount;
+            _screenshotStatusLabel.Text = saveResult.Cancelled
+                ? "Repair cancelled. No files were changed."
+                : ArtworkSaveStatus.Format("Screenshot", savedCount) + GetRepairStatusSuffix(saveResult);
+            if (saveResult.Cancelled)
+            {
+                LoadScreenshotsAsset();
+                _screenshotStatusLabel.Text = "Repair cancelled. No files were changed.";
+                return;
+            }
             if (savedCount == 0)
             {
                 // No destination was written. Restore the on-disk screenshot preview.
