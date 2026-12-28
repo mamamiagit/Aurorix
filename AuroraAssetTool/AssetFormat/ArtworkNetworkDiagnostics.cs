@@ -183,6 +183,57 @@ internal static class ArtworkNetworkDiagnostics
 
     internal static void SetCurrent(ArtworkNetworkOperation? operation) => AmbientOperation.Value = operation;
 
+    internal static async Task<byte[]> ReadResponseBytesAsync(
+        string provider,
+        Uri? uri,
+        HttpContent content,
+        long maxBytes,
+        CancellationToken cancellationToken,
+        string purpose)
+    {
+        ArtworkNetworkOperation? operation = Current;
+        Stopwatch timer = Stopwatch.StartNew();
+        operation?.Record("ProviderBodyDownloadStarted", new
+        {
+            provider,
+            endpoint = SanitizeEndpoint(uri),
+            purpose,
+            contentLength = content.Headers.ContentLength
+        });
+
+        try
+        {
+            byte[] bytes = await HttpContentReader.ReadLimitedAsync(
+                content, maxBytes, cancellationToken);
+            timer.Stop();
+            operation?.Record("ProviderBodyDownloadCompleted", new
+            {
+                provider,
+                endpoint = SanitizeEndpoint(uri),
+                purpose,
+                durationMilliseconds = timer.Elapsed.TotalMilliseconds,
+                responseBytes = bytes.LongLength,
+                contentLength = content.Headers.ContentLength
+            });
+            return bytes;
+        }
+        catch (Exception exception)
+        {
+            timer.Stop();
+            operation?.Record("ProviderBodyDownloadFailed", new
+            {
+                provider,
+                endpoint = SanitizeEndpoint(uri),
+                purpose,
+                durationMilliseconds = timer.Elapsed.TotalMilliseconds,
+                exceptionType = exception.GetType().Name,
+                failureReason = SafeFailureMessage(exception),
+                timeoutOrCancellation = exception is OperationCanceledException
+            });
+            throw;
+        }
+    }
+
     internal static string SanitizeEndpoint(Uri? uri)
     {
         if (uri is null) return "(unknown endpoint)";
