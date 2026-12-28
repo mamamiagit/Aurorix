@@ -108,7 +108,7 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                     return archived;
             }
             catch (Exception ex) when (
-                ex is HttpRequestException or InvalidDataException ||
+                ex is HttpRequestException or IOException or InvalidDataException ||
                 ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 if (string.IsNullOrWhiteSpace(gameName))
