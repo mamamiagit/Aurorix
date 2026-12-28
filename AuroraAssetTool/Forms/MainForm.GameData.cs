@@ -501,10 +501,6 @@ public sealed partial class MainForm
                 Interlocked.CompareExchange(ref firstError,
                     FileOperationError.Format(ex, $"download artwork for {titleId}", gameData), null);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // A newer scan or form shutdown invalidated this background lookup.
-            }
             finally
             {
                 throttle.Release();
