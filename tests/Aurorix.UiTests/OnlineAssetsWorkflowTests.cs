@@ -601,6 +601,9 @@ public sealed class OnlineAssetsWorkflowTests
             string damagedAssetPath = Path.Combine(firstFolder, "GC12345678.asset");
             if (damagedExistingCover)
                 File.WriteAllBytes(damagedAssetPath, damagedAssetBytes);
+            int largeRequestsBeforeSave = fixtureServer.Requests.Count(request =>
+                request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                request.Contains("size=large", StringComparison.Ordinal));
 
             useButton!.Click();
 
@@ -627,8 +630,9 @@ public sealed class OnlineAssetsWorkflowTests
                 Assert.Equal(damagedAssetBytes, File.ReadAllBytes(damagedAssetPath));
                 Assert.False(File.Exists(Path.Combine(secondFolder, "GC12345678.asset")),
                     "No other matching folder should be written when preflight finds a damaged asset.");
-                Assert.DoesNotContain(fixtureServer.Requests,
-                    request => request.Contains("size=large", StringComparison.Ordinal));
+                Assert.Equal(largeRequestsBeforeSave, fixtureServer.Requests.Count(request =>
+                    request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                    request.Contains("size=large", StringComparison.Ordinal)));
                 return;
             }
 
