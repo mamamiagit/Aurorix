@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
 
@@ -197,6 +198,32 @@ public sealed class ProviderHttpClientTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(2, requests);
+    }
+
+    [Fact]
+    public async Task GetAsync_DoesNotRetryConnectionRefused()
+    {
+        int requests = 0;
+        var handler = new ProviderDiagnosticsHandler(
+            "Connection refused fixture",
+            delay: (_, _) => Task.CompletedTask,
+            jitterMilliseconds: _ => 0)
+        {
+            InnerHandler = new DelegateHandler((_, _) =>
+            {
+                requests++;
+                return Task.FromException<HttpResponseMessage>(
+                    new HttpRequestException(
+                        "Connection refused.",
+                        new SocketException((int)SocketError.ConnectionRefused)));
+            })
+        };
+        using var client = new HttpClient(handler);
+
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => client.GetAsync("https://provider.test/refused"));
+
+        Assert.Equal(1, requests);
     }
 
     [Fact]
