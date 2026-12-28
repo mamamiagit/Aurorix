@@ -28,13 +28,24 @@ internal sealed class ArtworkNetworkOperation
     private ProviderMetrics GetProviderMetrics(string provider) =>
         _providerMetrics.GetOrAdd(provider, _ => new ProviderMetrics());
 
-    internal ArtworkNetworkOperation(string? titleId, string workflow, string? logPath = null)
+    internal ArtworkNetworkOperation(
+        string? titleId,
+        string workflow,
+        string? logPath = null,
+        string? startEvent = null)
     {
         TitleId = titleId ?? string.Empty;
         Workflow = workflow;
         Id = Guid.NewGuid().ToString("N");
         _logPath = logPath ?? ArtworkNetworkDiagnostics.DefaultLogPath;
-        Record("ArtworkProviderOperationStarted", new { titleId = TitleId, workflow = Workflow });
+        Record(
+            startEvent ?? "ArtworkProviderOperationStarted",
+            new
+            {
+                titleId = TitleId,
+                workflow = Workflow,
+                source = startEvent is null ? "provider-operation" : "WinForms"
+            });
     }
 
     internal string Id { get; }
@@ -319,10 +330,11 @@ internal static class ArtworkNetworkDiagnostics
     internal static ArtworkNetworkOperationScope Begin(
         string? titleId,
         string? logPath = null,
-        string workflow = "DownloadAllArtwork")
+        string workflow = "DownloadAllArtwork",
+        string? startEvent = null)
     {
         ArtworkNetworkOperation? previous = AmbientOperation.Value;
-        var operation = new ArtworkNetworkOperation(titleId, workflow, logPath);
+        var operation = new ArtworkNetworkOperation(titleId, workflow, logPath, startEvent);
         AmbientOperation.Value = operation;
         return new ArtworkNetworkOperationScope(operation, previous);
     }
