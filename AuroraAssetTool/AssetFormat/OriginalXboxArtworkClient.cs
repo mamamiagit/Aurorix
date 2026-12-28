@@ -227,7 +227,20 @@ public sealed class OriginalXboxArtworkClient : IDisposable
         try
         {
             if (_launchBoxImageCache.TryGetValue(cacheKey, out IReadOnlyDictionary<AssetType, Uri>? cached))
+            {
+                ArtworkNetworkDiagnostics.Current?.Record("ArtworkMemoryCacheHit", new
+                {
+                    provider = "LaunchBox Games Database",
+                    cacheKey
+                });
                 return cached;
+            }
+
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkMemoryCacheMiss", new
+            {
+                provider = "LaunchBox Games Database",
+                cacheKey
+            });
 
             // Search independent exact-title aliases concurrently, but cap this provider at
             // three active alias searches. Each alias keeps its own ordered detail-page
