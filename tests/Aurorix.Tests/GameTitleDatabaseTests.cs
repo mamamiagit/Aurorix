@@ -130,6 +130,7 @@ public sealed class GameTitleDatabaseTests
 
             Assert.Equal("Xbox 360 Name", database.LookupTitleName("5343080B"));
             Assert.Equal("Xbox 360 Name", database.LookupTitleName("0x5343080b"));
+            Assert.False(database.IsOriginalXboxTitle("5343080B"));
         }
         finally
         {
