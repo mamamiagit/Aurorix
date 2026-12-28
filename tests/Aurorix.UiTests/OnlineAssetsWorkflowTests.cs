@@ -37,6 +37,23 @@ public sealed class OnlineAssetsWorkflowTests
     }
 
     [Fact]
+    public void Use_this_cover_with_damaged_asset_reports_error_without_writing_or_disabling_button()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunOnlineAssetsWorkflow(damagedExistingCover: true); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Damaged-cover UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void XboxUnity_sidebar_thumbnails_are_loaded_only_when_visible()
     {
         Exception? failure = null;
@@ -325,7 +342,7 @@ public sealed class OnlineAssetsWorkflowTests
         Assert.Equal(expectedColor.A, pixel.A);
     }
 
-    private static void RunOnlineAssetsWorkflow(int coverCount = 3, bool failThumbnailOnce = false)
+    private static void RunOnlineAssetsWorkflow(int coverCount = 3, bool failThumbnailOnce = false, bool damagedExistingCover = false)
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
@@ -580,6 +597,11 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
                 "The selected cover preview did not finish loading.");
 
+            byte[] damagedAssetBytes = [0x41, 0x55, 0x52];
+            string damagedAssetPath = Path.Combine(firstFolder, "GC12345678.asset");
+            if (damagedExistingCover)
+                File.WriteAllBytes(damagedAssetPath, damagedAssetBytes);
+
             useButton!.Click();
 
             // The application must ask before overwriting an existing GC asset.
@@ -592,6 +614,23 @@ public sealed class OnlineAssetsWorkflowTests
                 TimeSpan.FromSeconds(5));
             Assert.NotNull(yesButton);
             yesButton!.Click();
+
+            if (damagedExistingCover)
+            {
+                Assert.True(WaitUntil(
+                    () => SafeName(status!).Contains("damaged", StringComparison.OrdinalIgnoreCase) &&
+                          SafeName(status!).Contains("GC12345678.asset", StringComparison.OrdinalIgnoreCase),
+                    TimeSpan.FromSeconds(10)),
+                    $"The damaged asset was not reported clearly. Status: {SafeName(status!)}");
+                Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(5)),
+                    "Use this cover remained disabled after rejecting a damaged asset.");
+                Assert.Equal(damagedAssetBytes, File.ReadAllBytes(damagedAssetPath));
+                Assert.False(File.Exists(Path.Combine(secondFolder, "GC12345678.asset")),
+                    "No other matching folder should be written when preflight finds a damaged asset.");
+                Assert.DoesNotContain(fixtureServer.Requests,
+                    request => request.Contains("size=large", StringComparison.Ordinal));
+                return;
+            }
 
             Assert.True(WaitUntil(() => SafeName(status!) == "Saved cover for 12345678 to 2/2 matching folders.",
                 TimeSpan.FromSeconds(20)), $"Cover was not saved successfully. Status: {SafeName(status!)}");
