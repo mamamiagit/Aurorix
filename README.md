@@ -22,6 +22,20 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 > [!TIP]
 > The usual USB path is `\\Apps\\Aurora\\Data\\GameData`. The tool can scan connected drives for this layout.
 
+## Updating or removing Aurorix
+
+Aurorix is distributed as a self-contained, portable Windows executable. It does not install a Windows service or require a separate runtime.
+
+To update, close Aurorix and replace the old executable with the new release executable. Keep the existing settings and cache folders in place. Your selected GameData folder and `content.db` are stored separately and are not moved or replaced by an application update.
+
+To remove Aurorix, close the app and delete its executable. If you also want to remove local preferences and caches, delete these folders:
+
+- `%AppData%\\AuroraAssetTool` for preferences and the protected IGDB secret.
+- `%LocalAppData%\\AuroraAssetTool` for metadata caches and network logs.
+- `%LocalAppData%\\Aurorix` for offline game-name lists.
+
+Removing these folders is optional. **Do not delete your Aurora `GameData` folder or `content.db` when uninstalling Aurorix.** They are your console's data, not application files.
+
 ## Features
 
 ### Artwork editing
