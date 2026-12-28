@@ -34,6 +34,7 @@ public sealed partial class MainForm
     private readonly OriginalXboxArtworkClient _originalXboxArtwork;
     private int _allArtworkDownloadRunning;
     private CancellationTokenSource? _artworkDownloadCts;
+    private CancellationTokenSource? _coverSearchCts;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _artworkAssetFileLocks =
         new(StringComparer.OrdinalIgnoreCase);
     private Label _igdbStatusLabel => _onlineStatusLabel;
@@ -251,13 +252,23 @@ public sealed partial class MainForm
     private async Task SearchCoversAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
-        if (titleId.Length != 8)
+        if (!IsHex8(titleId))
         {
-            MessageBox.Show(this, "Enter an 8-character Title ID first.", "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Enter an 8-character hexadecimal Title ID first.",
+                "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
+        _coverSearchCts?.Cancel();
+        using var cancellation = new CancellationTokenSource();
+        _coverSearchCts = cancellation;
         int searchGeneration = ++_coverSearchGeneration;
+        using ArtworkNetworkOperationScope diagnosticScope =
+            ArtworkNetworkDiagnostics.Begin(titleId, workflow: "GetArtCovers");
+        ArtworkNetworkOperation operation = diagnosticScope.Operation;
+        string outcome = "failed";
+
+        var initializationTimer = Stopwatch.StartNew();
         _searchResults = new List<CoverInfo>();
         _searchTitleId = titleId;
         _currentCoverIndex = -1;
@@ -265,26 +276,49 @@ public sealed partial class MainForm
         _slidePreview.Image = null;
         previousSlideImage?.Dispose();
         ClearSidebarThumbnails();
-        // Keep progress in the single status line below. The counter is reserved for results.
         _slideCounterLabel.Text = "No covers loaded";
         _slideCaptionLabel.Text = "";
         _slidePrevButton.Enabled = false;
         _slideNextButton.Enabled = false;
         _useThisCoverButton.Enabled = false;
         _onlineStatusLabel.Text = "Searching...";
+        initializationTimer.Stop();
+        operation.Record("ArtworkOperationInitializationCompleted", new
+        {
+            durationMilliseconds = initializationTimer.Elapsed.TotalMilliseconds
+        });
 
         try
         {
-            var (covers, usedArchive) = await _xboxUnity.GetCoversWithFallbackAsync(titleId);
-            if (searchGeneration != _coverSearchGeneration) return;
+            var providerTimer = Stopwatch.StartNew();
+            (List<CoverInfo> covers, bool usedArchive) =
+                await _xboxUnity.GetCoversWithFallbackAsync(titleId, cancellation.Token);
+            providerTimer.Stop();
+
+            operation.Record("ArtworkCoverListReceived", new
+            {
+                provider = usedArchive ? "Internet Archive fallback" : "XboxUnity",
+                coverCount = covers.Count,
+                durationMilliseconds = providerTimer.Elapsed.TotalMilliseconds,
+                usedArchive
+            });
+
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (searchGeneration != _coverSearchGeneration)
+            {
+                outcome = "superseded by a newer cover search";
+                return;
+            }
             if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
+                outcome = "cancelled because the selected game changed";
                 _onlineStatusLabel.Text = "Game changed. Search cancelled.";
                 _slideCounterLabel.Text = "Search cancelled";
                 return;
             }
             if (covers.Count == 0)
             {
+                outcome = "completed with no covers found";
                 _onlineStatusLabel.Text = "No covers found.";
                 _slideCounterLabel.Text = "No covers found";
                 return;
@@ -294,34 +328,70 @@ public sealed partial class MainForm
             _onlineStatusLabel.Text = usedArchive
                 ? $"XboxUnity images are unavailable. Showing {covers.Count} archived cover(s) from the Internet Archive."
                 : $"Found {covers.Count} cover(s). Browse with Prev/Next or the list on the right.";
-            BuildSidebarThumbnails();
-            await ShowSlide(0);
+
+            var thumbnailTask = BuildSidebarThumbnailsAsync(cancellation.Token);
+            await ShowSlide(0, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+
+            operation.Record("ArtworkDisplayedInApplication", new
+            {
+                displayedAtUtc = DateTimeOffset.UtcNow,
+                selectedCoverIndex = 0,
+                displayedCoverId = covers[0].CoverId,
+                previewLoaded = _slidePreview.Image is not null
+            });
+
+            // The operation is complete after the cover list, main preview and all sidebar
+            // thumbnails requested by this search have been processed and made available.
+            await thumbnailTask;
+            cancellation.Token.ThrowIfCancellationRequested();
+            outcome = "completed successfully";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            outcome = searchGeneration == _coverSearchGeneration
+                ? "cancelled by user or because the selected game changed"
+                : "superseded by a newer cover search";
+            if (searchGeneration == _coverSearchGeneration)
+            {
+                _onlineStatusLabel.Text = "Cover search cancelled. Completed previews were kept.";
+                _slideCounterLabel.Text = "Search cancelled";
+            }
         }
         catch (Exception ex)
         {
-            if (searchGeneration != _coverSearchGeneration) return;
-            if (!titleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (searchGeneration == _coverSearchGeneration)
             {
-                _onlineStatusLabel.Text = "Game changed. Search cancelled.";
-                _slideCounterLabel.Text = "Search cancelled";
-                return;
+                _onlineStatusLabel.Text = $"Search failed: {ex.Message}";
+                _slideCounterLabel.Text = "Search failed";
             }
-            _onlineStatusLabel.Text = ex is OperationCanceledException
-                ? "XboxUnity cover search timed out after 60 seconds. Check your connection and try again."
-                : $"Search failed: {ex.Message}";
-            _slideCounterLabel.Text = "Search failed";
+            outcome = "failed: " + ex.GetType().Name;
+        }
+        finally
+        {
+            operation.Record("ArtworkOperationFinalized", new
+            {
+                outcome,
+                diagnosticLog = ArtworkNetworkDiagnostics.DefaultLogPath
+            });
+            await operation.CompleteAsync(outcome);
+            if (ReferenceEquals(_coverSearchCts, cancellation))
+                _coverSearchCts = null;
+            cancellation.Dispose();
         }
     }
 
     /// <summary>Builds one clickable thumbnail per search result in the sidebar; each loads its
     /// small-size image asynchronously and independently so the list appears immediately rather
     /// than waiting on every download.</summary>
-    private void BuildSidebarThumbnails()
+    private Task BuildSidebarThumbnailsAsync(CancellationToken cancellationToken)
     {
+        var thumbnailTasks = new List<Task>(_searchResults.Count);
         for (int i = 0; i < _searchResults.Count; i++)
         {
-            int index = i; // capture for the click handler
-            var cover = _searchResults[i];
+            cancellationToken.ThrowIfCancellationRequested();
+            int index = i;
+            CoverInfo cover = _searchResults[i];
 
             var thumb = new Button
             {
@@ -349,9 +419,10 @@ public sealed partial class MainForm
 
             _coverSidebar.Controls.Add(thumb);
             _sidebarThumbnails.Add(thumb);
-
-            _ = LoadSidebarThumbnailAsync(thumb, cover);
+            thumbnailTasks.Add(LoadSidebarThumbnailAsync(thumb, cover, cancellationToken));
         }
+
+        return Task.WhenAll(thumbnailTasks);
     }
 
     /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
@@ -369,19 +440,31 @@ public sealed partial class MainForm
         _coverSidebar.Controls.Clear();
     }
 
-    private async Task LoadSidebarThumbnailAsync(Button box, CoverInfo cover)
+    private async Task LoadSidebarThumbnailAsync(
+        Button box,
+        CoverInfo cover,
+        CancellationToken cancellationToken)
     {
         if (IsDisposed || box.IsDisposed) return;
 
         bool entered = false;
+        var processingTimer = Stopwatch.StartNew();
         try
         {
-            await _sidebarThumbnailThrottle.WaitAsync();
+            await _sidebarThumbnailThrottle.WaitAsync(cancellationToken);
             entered = true;
             if (IsDisposed || box.IsDisposed) return;
 
-            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "small");
-            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
+            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "small", cancellationToken);
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes), cancellationToken);
+            processingTimer.Stop();
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkThumbnailProcessed", new
+            {
+                coverId = cover.CoverId,
+                processingAndDownloadMilliseconds = processingTimer.Elapsed.TotalMilliseconds,
+                responseBytes = bytes.LongLength
+            });
+
             if (box.IsDisposed || IsDisposed)
             {
                 image.Dispose();
@@ -390,11 +473,18 @@ public sealed partial class MainForm
             var previous = box.BackgroundImage;
             box.BackgroundImage = image;
             previous?.Dispose();
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkThumbnailDisplayed", new
+            {
+                coverId = cover.CoverId,
+                displayedAtUtc = DateTimeOffset.UtcNow
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            // Keep failed previews visibly integrated with the active theme and expose the
-            // failure on hover instead of leaving a bright, unexplained white placeholder.
             if (!IsDisposed && !box.IsDisposed)
             {
                 box.BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke;
@@ -409,7 +499,7 @@ public sealed partial class MainForm
         }
     }
 
-    private async Task ShowSlide(int index)
+    private async Task ShowSlide(int index, CancellationToken cancellationToken = default)
     {
         if (index < 0 || index >= _searchResults.Count) return;
         int searchGeneration = _coverSearchGeneration;
@@ -442,8 +532,16 @@ public sealed partial class MainForm
 
         try
         {
-            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "large");
-            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes));
+            byte[] bytes = await _xboxUnity.DownloadCoverAsync(cover, "large", cancellationToken);
+            var processingTimer = Stopwatch.StartNew();
+            var image = await Task.Run(() => ImageIO.LoadBitmap(bytes), cancellationToken);
+            processingTimer.Stop();
+            ArtworkNetworkDiagnostics.Current?.Record("ArtworkImageProcessingCompleted", new
+            {
+                coverId = cover.CoverId,
+                durationMilliseconds = processingTimer.Elapsed.TotalMilliseconds,
+                responseBytes = bytes.LongLength
+            });
             if (searchGeneration != _coverSearchGeneration || _currentCoverIndex != index || IsDisposed)
             {
                 image.Dispose();
@@ -451,6 +549,10 @@ public sealed partial class MainForm
             }
             _slidePreview.Image = image;
             _useThisCoverButton.Enabled = true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
         }
         catch (Exception ex)
         {
