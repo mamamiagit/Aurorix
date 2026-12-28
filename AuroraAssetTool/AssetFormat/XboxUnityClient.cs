@@ -238,7 +238,18 @@ public sealed class XboxUnityClient : IDisposable
         CancellationToken cancellationToken)
     {
         byte[] bytes = await DownloadCoverAsync(cover, size, cancellationToken);
-        using var decoded = ImageIO.LoadBitmap(bytes);
+        var processingTimer = Stopwatch.StartNew();
+        using var decoded = await Task.Run(
+            () => ImageIO.LoadBitmap(bytes),
+            cancellationToken);
+        processingTimer.Stop();
+        ArtworkNetworkDiagnostics.Current?.Record("ArtworkImageProbeProcessed", new
+        {
+            coverId = cover.CoverId,
+            imageSize = size,
+            durationMilliseconds = processingTimer.Elapsed.TotalMilliseconds,
+            responseBytes = bytes.LongLength
+        });
     }
 
     /// <summary>Reads the Internet Archive directory for a title and returns available cover variants.</summary>
