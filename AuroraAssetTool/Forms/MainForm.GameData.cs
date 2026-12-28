@@ -1128,10 +1128,12 @@ public sealed partial class MainForm
                     _gameSelector.EndUpdate();
                 }
 
+                // Preserve the original Title ID ordering when no previous selection exists.
+                // The dropdown itself is grouped and sorted by platform/name, but default choice
+                // should not change as a side effect of adding visual section headers.
                 GameEntry? selectedEntry = entries.FirstOrDefault(entry =>
                     entry.TitleId.Equals(previousTitleId, StringComparison.OrdinalIgnoreCase)) ??
-                    entries.OrderBy(entry => entry.Platform).ThenBy(entry => entry.DisplayName,
-                        StringComparer.CurrentCultureIgnoreCase).FirstOrDefault();
+                    entries.FirstOrDefault();
                 _suppressGameSelectionChanged = true;
                 try
                 {
