@@ -344,7 +344,11 @@ public sealed class OnlineAssetsWorkflowTests
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
 
-        using var fixtureServer = new XboxUnityFixtureServer\n        {\n            CoverCount = coverCount,\n            FailThumbnailFirstTwoRequestsForCoverId = failThumbnailOnce ? (100 + coverCount).ToString() : null\n        };
+        using var fixtureServer = new XboxUnityFixtureServer
+        {
+            CoverCount = coverCount,
+            FailThumbnailFirstTwoRequestsForCoverId = failThumbnailOnce ? (100 + coverCount).ToString() : null
+        };
         fixtureServer.Start();
 
         var startInfo = new ProcessStartInfo(executable)
