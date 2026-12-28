@@ -252,10 +252,17 @@ public sealed partial class MainForm
     private async Task SearchCoversAsync()
     {
         string titleId = _titleIdBox.Text.Trim();
+        using ArtworkNetworkOperationScope diagnosticScope =
+            ArtworkNetworkDiagnostics.Begin(titleId, workflow: "GetArtCovers");
+        ArtworkNetworkOperation operation = diagnosticScope.Operation;
+        string outcome = "failed";
+
         if (!IsHex8(titleId))
         {
             MessageBox.Show(this, "Enter an 8-character hexadecimal Title ID first.",
                 "Missing Title ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            outcome = "invalid Title ID";
+            await operation.CompleteAsync(outcome);
             return;
         }
 
@@ -263,10 +270,6 @@ public sealed partial class MainForm
         using var cancellation = new CancellationTokenSource();
         _coverSearchCts = cancellation;
         int searchGeneration = ++_coverSearchGeneration;
-        using ArtworkNetworkOperationScope diagnosticScope =
-            ArtworkNetworkDiagnostics.Begin(titleId, workflow: "GetArtCovers");
-        ArtworkNetworkOperation operation = diagnosticScope.Operation;
-        string outcome = "failed";
 
         var initializationTimer = Stopwatch.StartNew();
         _searchResults = new List<CoverInfo>();
