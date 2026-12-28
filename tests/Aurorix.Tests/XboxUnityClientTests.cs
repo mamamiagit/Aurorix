@@ -684,6 +684,22 @@ public sealed class XboxUnityClientTests
     }
 
     [Fact]
+    public async Task LookupTitleNameAsync_PropagatesCallerCancellation()
+    {
+        using var client = new XboxUnityClient(
+            new Uri("https://fixture.test/"),
+            new TimeoutHandler(),
+            TimeSpan.FromSeconds(10));
+        using var cancellation = new CancellationTokenSource();
+
+        Task<string?> lookup = client.LookupTitleNameAsync("4D5307E6", cancellation.Token);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            lookup.WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
     public async Task GetCoversAsync_ReportsProviderTimeout()
     {
         using var client = new XboxUnityClient(
