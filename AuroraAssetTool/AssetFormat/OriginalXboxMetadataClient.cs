@@ -342,6 +342,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 }
                 else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
                 {
+                    ArtworkNetworkDiagnostics.Current?.CacheMiss(
+                        "MobCat Original Xbox metadata", fileName, cacheType: "disk");
                     ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheInvalid", new
                     {
                         provider = "MobCat Original Xbox metadata",
@@ -487,6 +489,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         if (File.Exists(temp)) File.Delete(temp);
                         // Retry only transport failures, timeouts, rate limits, and server errors.
                         // Caller cancellation and permanent client/data errors are never retried.
+                        ArtworkNetworkDiagnostics.Current?.RetryScheduled("MobCat Original Xbox metadata");
                         ArtworkNetworkDiagnostics.Current?.Record("ProviderRetryScheduled", new
                         {
                             provider = "MobCat Original Xbox metadata",
@@ -515,6 +518,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 // Keep the last known-good copy available when the provider is down or
                 // returns an invalid file. A failed refresh must never replace that copy.
                 if (File.Exists(temp)) File.Delete(temp);
+                ArtworkNetworkDiagnostics.Current?.CacheHit(
+                    "MobCat Original Xbox metadata", fileName, cacheType: "stale-disk-fallback");
                 ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheFallback", new
                 {
                     provider = "MobCat Original Xbox metadata",
