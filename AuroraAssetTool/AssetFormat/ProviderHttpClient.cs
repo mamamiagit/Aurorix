@@ -100,6 +100,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                 }
                 else if ((int)response.StatusCode is < 200 or >= 400)
                 {
+                    operation?.HttpStatusFailure(_providerName);
                     operation?.Record("ProviderHttpStatusFailure", new
                     {
                         provider = _providerName,
