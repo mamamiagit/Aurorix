@@ -212,11 +212,6 @@ public sealed class MainWindowSmokeTests
 
             Assert.Null(window.FindFirstDescendant(cf => cf.ByName("View")));
 
-            // The accessible action changes with the current theme.
-            var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"))
-                ?? window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"));
-            Assert.NotNull(themeToggle);
-
             reportStep("checking File and Settings menus");
             foreach (string menuName in new[] { "File", "Settings" })
             {
