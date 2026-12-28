@@ -264,6 +264,9 @@ public sealed class ProviderHttpClientTests
             Assert.Contains("ProviderResponseReceived", log);
             Assert.Contains("ProviderBodyDownloadStarted", log);
             Assert.Contains("ProviderBodyDownloadCompleted", log);
+            Assert.Contains("averageResponseMilliseconds", log);
+            Assert.Contains("averageBodyDownloadMilliseconds", log);
+            Assert.Contains("downloadedBodyBytes", log);
             Assert.Contains("ArtworkOperationCompleted", log);
             Assert.Contains("Sanitization fixture", log);
             Assert.DoesNotContain("secret-value", log);
