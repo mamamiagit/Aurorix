@@ -798,29 +798,41 @@ public sealed partial class MainForm
         AssetType type,
         int stepNumber,
         string? providerGameName = null,
-        IReadOnlyList<string>? alternateNames = null)
+        IReadOnlyList<string>? alternateNames = null,
+        X360DbGameInfo? cachedXbox360Info = null,
+        CancellationToken cancellationToken = default)
     {
         string label = ArtworkLabel(type);
         string fileName = ArtworkFileName(titleId, type);
         var missingFolders = new List<string>();
         int skipped = 0;
+        ArtworkNetworkOperation? operation = ArtworkNetworkDiagnostics.Current;
 
         foreach (string folder in folders)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string path = Path.Combine(folder, fileName);
             try
             {
-                if (HasValidArtworkSlot(path, type))
+                bool hasValidArtwork = await Task.Run(
+                    () => HasValidArtworkSlot(path, type),
+                    cancellationToken);
+                if (hasValidArtwork)
                 {
                     skipped++;
+                    operation?.Record("ArtworkLocalCacheHit", new { assetType = label });
                     continue;
                 }
 
                 missingFolders.Add(folder);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
-                return new ArtworkSlotResult(label, 0, folders.Count, skipped, "", 
+                return new ArtworkSlotResult(label, 0, folders.Count, skipped, "local cache",
                     $"Cannot verify the existing {label.ToLowerInvariant()} in {Path.GetFileName(folder)}: {ex.Message}");
             }
         }
@@ -828,61 +840,132 @@ public sealed partial class MainForm
         if (missingFolders.Count == 0)
             return new ArtworkSlotResult(label, 0, folders.Count, skipped, "local cache", null);
 
-        _onlineStatusLabel.Text = $"Downloading {label.ToLowerInvariant()} ({stepNumber}/3) for {titleId}...";
-        await Task.Yield();
-
-        byte[]? bytes;
-        string source;
-        if (platform == ArtworkPlatform.Xbox360)
+        ArtworkNetworkDiagnostics.Current?.Record("ArtworkDownloadStarted", new
         {
-            string providerType = type switch
-            {
-                AssetType.Icon => "icon",
-                AssetType.Banner => "banner",
-                AssetType.Background => "background",
-                _ => throw new ArgumentOutOfRangeException(nameof(type))
-            };
-            Exception? x360DbFailure = null;
-            try
-            {
-                bytes = await _x360Db.DownloadArtworkAsync(providerTitleId, providerType);
-            }
-            catch (Exception ex)
-            {
-                bytes = null;
-                x360DbFailure = ex;
-            }
-            source = "x360db / Xbox Marketplace archive";
+            titleId,
+            providerTitleId,
+            assetType = label,
+            platform = platform.ToString(),
+            targetFolders = missingFolders.Count
+        });
 
-            if ((bytes is null || x360DbFailure is not null) && type == AssetType.Icon)
+        var downloadTimer = Stopwatch.StartNew();
+        byte[]? bytes = null;
+        string source = string.Empty;
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (platform == ArtworkPlatform.Xbox360)
             {
+                string providerType = type switch
+                {
+                    AssetType.Icon => "icon",
+                    AssetType.Banner => "banner",
+                    AssetType.Background => "background",
+                    _ => throw new ArgumentOutOfRangeException(nameof(type))
+                };
+
+                Exception? x360DbFailure = null;
                 try
                 {
-                    bytes = await _xboxUnity.DownloadIconAsync(providerTitleId);
-                    if (bytes is not null)
-                        source = "XboxUnity fallback";
+                    bytes = await _x360Db.DownloadArtworkAsync(
+                        providerTitleId,
+                        providerType,
+                        cachedXbox360Info,
+                        cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
-                    string x360Detail = x360DbFailure is null ? "x360db had no icon" : $"x360db failed: {x360DbFailure.Message}";
+                    x360DbFailure = ex;
+                }
+
+                source = "x360db / Xbox Marketplace archive";
+                if ((bytes is null || x360DbFailure is not null) && type == AssetType.Icon)
+                {
+                    try
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        bytes = await _xboxUnity.DownloadIconAsync(providerTitleId, cancellationToken);
+                        source = "XboxUnity fallback";
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        string x360Detail = x360DbFailure is null
+                            ? "x360db had no icon"
+                            : $"x360db failed: {x360DbFailure.Message}";
+                        downloadTimer.Stop();
+                        operation?.Record("ArtworkDownloadFailed", new
+                        {
+                            provider = source,
+                            assetType = label,
+                            durationMilliseconds = downloadTimer.Elapsed.TotalMilliseconds,
+                            reason = ex.Message
+                        });
+                        return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
+                            $"{x360Detail}; XboxUnity fallback failed: {ex.Message}");
+                    }
+                }
+                else if (x360DbFailure is not null)
+                {
+                    downloadTimer.Stop();
+                    operation?.Record("ArtworkDownloadFailed", new
+                    {
+                        provider = source,
+                        assetType = label,
+                        durationMilliseconds = downloadTimer.Elapsed.TotalMilliseconds,
+                        reason = x360DbFailure.Message
+                    });
                     return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
-                        $"{x360Detail}; XboxUnity fallback failed: {ex.Message}");
+                        $"x360db could not retrieve {label.ToLowerInvariant()}: {x360DbFailure.Message}");
                 }
             }
-            else if (x360DbFailure is not null)
+            else
             {
-                return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
-                    $"x360db could not retrieve {label.ToLowerInvariant()}: {x360DbFailure.Message}");
+                source = type == AssetType.Banner
+                    ? "LaunchBox Games Database"
+                    : "MobCat Original Xbox archive with LaunchBox fallback";
+                bytes = await _originalXboxArtwork.DownloadArtworkAsync(
+                    providerTitleId,
+                    type,
+                    providerGameName,
+                    alternateNames,
+                    cancellationToken);
             }
         }
-        else
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            bytes = await _originalXboxArtwork.DownloadArtworkAsync(
-                providerTitleId, type, providerGameName, alternateNames);
-            source = type == AssetType.Banner
-                ? "LaunchBox Games Database"
-                : "MobCat Original Xbox archive with LaunchBox fallback";
+            throw;
         }
+        catch (Exception ex)
+        {
+            downloadTimer.Stop();
+            operation?.Record("ArtworkDownloadFailed", new
+            {
+                provider = source,
+                assetType = label,
+                durationMilliseconds = downloadTimer.Elapsed.TotalMilliseconds,
+                reason = ex.Message
+            });
+            return new ArtworkSlotResult(label, 0, folders.Count, skipped, source, ex.Message);
+        }
+
+        downloadTimer.Stop();
+        operation?.Record(bytes is null ? "ArtworkDownloadCompletedEmpty" : "ArtworkDownloadCompleted", new
+        {
+            provider = source,
+            assetType = label,
+            durationMilliseconds = downloadTimer.Elapsed.TotalMilliseconds,
+            responseBytes = bytes?.LongLength ?? 0
+        });
 
         if (bytes is null)
         {
@@ -892,29 +975,92 @@ public sealed partial class MainForm
             return new ArtworkSlotResult(label, 0, folders.Count, skipped, source, error);
         }
 
-        using (var decoded = ImageIO.LoadBitmap(bytes))
+        cancellationToken.ThrowIfCancellationRequested();
+        var processingTimer = Stopwatch.StartNew();
+        try
         {
-            if (decoded.Width <= 0 || decoded.Height <= 0)
-                return new ArtworkSlotResult(label, 0, folders.Count, skipped, source,
-                    "The provider response decoded to an empty image.");
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException("The provider response decoded to an empty image.");
+            }, cancellationToken);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            processingTimer.Stop();
+            operation?.Record("ArtworkImageProcessingFailed", new
+            {
+                assetType = label,
+                durationMilliseconds = processingTimer.Elapsed.TotalMilliseconds,
+                reason = ex.Message
+            });
+            return new ArtworkSlotResult(label, 0, folders.Count, skipped, source, ex.Message);
+        }
+        processingTimer.Stop();
+        operation?.Record("ArtworkImageProcessingCompleted", new
+        {
+            assetType = label,
+            durationMilliseconds = processingTimer.Elapsed.TotalMilliseconds,
+            responseBytes = bytes.LongLength
+        });
 
         int saved = 0;
         var failures = new List<string>();
         foreach (string folder in missingFolders)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string path = Path.Combine(folder, fileName);
+            SemaphoreSlim fileLock = _artworkAssetFileLocks.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
+            await fileLock.WaitAsync(cancellationToken);
             try
             {
-                var target = AssetFile.LoadOrCreatePreservingExisting(path);
-                using var image = ImageIO.LoadBitmap(bytes);
-                target.ReplaceImage(type, image, _useCompression);
-                target.Save(path);
+                // Icon and Banner share GL{TitleId}.asset. The lock and second check prevent
+                // parallel downloads from overwriting each other's newly-written image slot.
+                bool alreadyWritten = await Task.Run(
+                    () => HasValidArtworkSlot(path, type),
+                    cancellationToken);
+                if (alreadyWritten)
+                {
+                    skipped++;
+                    operation?.Record("ArtworkLocalCacheHitAfterConcurrentWrite", new { assetType = label });
+                    continue;
+                }
+
+                var writeTimer = Stopwatch.StartNew();
+                await Task.Run(() =>
+                {
+                    var target = AssetFile.LoadOrCreatePreservingExisting(path);
+                    using var image = ImageIO.LoadBitmap(bytes);
+                    target.ReplaceImage(type, image, _useCompression);
+                    target.Save(path);
+                }, cancellationToken);
+                writeTimer.Stop();
+
                 saved++;
+                operation?.Record("ArtworkSavedToCache", new
+                {
+                    assetType = label,
+                    assetFileName = fileName,
+                    durationMilliseconds = writeTimer.Elapsed.TotalMilliseconds,
+                    responseBytes = bytes.LongLength
+                });
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 failures.Add($"{Path.GetFileName(folder)} ({ex.Message})");
+            }
+            finally
+            {
+                fileLock.Release();
             }
         }
 
