@@ -267,7 +267,7 @@ public sealed class XboxUnityClientTests
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(
-                        """<html><a href="225/">225/</a><a href="226/">226/</a><a href="227/">227/</a><a href="228/">228/</a></html>""")
+                        """<html><a href="https://archive.fixture.test/covers/5343080B/225/">225/</a><a href="https://archive.fixture.test/covers/5343080B/226/">226/</a><a href="https://archive.fixture.test/covers/5343080B/227/">227/</a><a href="https://archive.fixture.test/covers/5343080B/228/">228/</a></html>""")
                 };
             }
 
