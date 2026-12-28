@@ -161,6 +161,7 @@ public sealed partial class MainForm : Form
             }
 
             _artworkDownloadCts?.Cancel();
+            _coverSearchCts?.Cancel();
         };
         RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
