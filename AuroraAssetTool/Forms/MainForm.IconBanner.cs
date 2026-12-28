@@ -155,6 +155,10 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            // Restore both previews from disk after a failed save so the unsaved replacement
+            // is never shown as though it had been persisted.
+            LoadIconBannerAsset();
+            SelectIconOrBanner(type);
             MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
