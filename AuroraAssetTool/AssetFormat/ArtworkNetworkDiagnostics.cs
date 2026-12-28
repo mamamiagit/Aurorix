@@ -1,0 +1,231 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace AuroraAssetTool.AssetFormat;
+
+internal sealed class ArtworkNetworkOperation
+{
+    private const long MaxLogBytes = 5 * 1024 * 1024;
+    private readonly ConcurrentQueue<DiagnosticEvent> _events = new();
+    private readonly Stopwatch _elapsed = Stopwatch.StartNew();
+    private readonly DateTimeOffset _startedAtUtc = DateTimeOffset.UtcNow;
+    private readonly string _logPath;
+    private int _completed;
+    private int _requests;
+    private int _responses;
+    private int _failures;
+    private int _retries;
+    private int _timeouts;
+
+    internal ArtworkNetworkOperation(string? titleId, string? logPath = null)
+    {
+        TitleId = titleId ?? string.Empty;
+        Id = Guid.NewGuid().ToString("N");
+        _logPath = logPath ?? ArtworkNetworkDiagnostics.DefaultLogPath;
+        Record("GetArtCoversClicked", new { titleId = TitleId });
+    }
+
+    internal string Id { get; }
+    internal string TitleId { get; }
+
+    internal void Record(string name, object? details = null) =>
+        _events.Enqueue(new DiagnosticEvent(DateTimeOffset.UtcNow, _elapsed.Elapsed.TotalMilliseconds, name, details));
+
+    internal void RequestStarted(string provider, Uri? uri, int attempt)
+    {
+        Interlocked.Increment(ref _requests);
+        if (attempt > 1) Interlocked.Increment(ref _retries);
+        Record("ProviderRequestStarted", new
+        {
+            provider,
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            attempt
+        });
+    }
+
+    internal void ResponseReceived(
+        string provider, Uri? uri, int attempt, DateTimeOffset startedUtc,
+        double elapsedMs, System.Net.HttpStatusCode status, long? bytes)
+    {
+        Interlocked.Increment(ref _responses);
+        Record("ProviderResponseReceived", new
+        {
+            provider,
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            attempt,
+            requestStartedAtUtc = startedUtc,
+            responseReceivedAtUtc = DateTimeOffset.UtcNow,
+            durationMilliseconds = elapsedMs,
+            statusCode = (int)status,
+            status = status.ToString(),
+            responseBytes = bytes
+        });
+    }
+
+    internal void RequestFailed(
+        string provider, Uri? uri, int attempt, DateTimeOffset startedUtc,
+        double elapsedMs, Exception exception)
+    {
+        Interlocked.Increment(ref _failures);
+        if (exception is OperationCanceledException) Interlocked.Increment(ref _timeouts);
+        Record("ProviderRequestFailed", new
+        {
+            provider,
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            attempt,
+            requestStartedAtUtc = startedUtc,
+            failedAtUtc = DateTimeOffset.UtcNow,
+            durationMilliseconds = elapsedMs,
+            exceptionType = exception.GetType().Name,
+            failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(exception),
+            timeoutOrCancellation = exception is OperationCanceledException,
+            connectionError = exception is HttpRequestException
+        });
+    }
+
+    internal void CacheHit(string provider, string key) =>
+        Record("ArtworkMemoryCacheHit", new { provider, cacheKey = key });
+
+    internal async Task CompleteAsync(string outcome)
+    {
+        if (Interlocked.Exchange(ref _completed, 1) != 0) return;
+        _elapsed.Stop();
+        DiagnosticEvent[] events = _events.ToArray();
+        var summary = new
+        {
+            operationId = Id,
+            titleId = TitleId,
+            startedAtUtc = _startedAtUtc,
+            completedAtUtc = DateTimeOffset.UtcNow,
+            totalElapsedMilliseconds = _elapsed.Elapsed.TotalMilliseconds,
+            outcome,
+            requestAttempts = Volatile.Read(ref _requests),
+            responses = Volatile.Read(ref _responses),
+            failures = Volatile.Read(ref _failures),
+            retries = Volatile.Read(ref _retries),
+            timeoutsOrCancellations = Volatile.Read(ref _timeouts),
+            logFile = _logPath
+        };
+
+        try
+        {
+            string? directory = Path.GetDirectoryName(_logPath);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            if (File.Exists(_logPath) && new FileInfo(_logPath).Length >= MaxLogBytes)
+                File.Move(_logPath, _logPath + ".1", overwrite: true);
+
+            await using var stream = new FileStream(
+                _logPath, FileMode.Append, FileAccess.Write, FileShare.Read,
+                16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using var writer = new StreamWriter(stream);
+            foreach (DiagnosticEvent entry in events.OrderBy(item => item.TimestampUtc))
+            {
+                await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                {
+                    operationId = Id,
+                    titleId = TitleId,
+                    timestampUtc = entry.TimestampUtc,
+                    elapsedMilliseconds = entry.ElapsedMilliseconds,
+                    eventName = entry.Name,
+                    details = entry.Details
+                }));
+            }
+            await writer.WriteLineAsync(JsonSerializer.Serialize(new
+            {
+                operationId = Id,
+                titleId = TitleId,
+                timestampUtc = DateTimeOffset.UtcNow,
+                elapsedMilliseconds = _elapsed.Elapsed.TotalMilliseconds,
+                eventName = "ArtworkOperationCompleted",
+                details = summary
+            }));
+            await writer.FlushAsync();
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine("Aurorix network diagnostics could not be written: " + exception.Message);
+        }
+    }
+
+    private sealed record DiagnosticEvent(
+        DateTimeOffset TimestampUtc, double ElapsedMilliseconds, string Name, object? Details);
+}
+
+internal static class ArtworkNetworkDiagnostics
+{
+    private static readonly AsyncLocal<ArtworkNetworkOperation?> AmbientOperation = new();
+
+    internal static string DefaultLogPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "AuroraAssetTool", "Logs", "artwork-network.log");
+
+    internal static ArtworkNetworkOperation? Current => AmbientOperation.Value;
+
+    internal static ArtworkNetworkOperationScope Begin(string? titleId, string? logPath = null)
+    {
+        ArtworkNetworkOperation? previous = AmbientOperation.Value;
+        var operation = new ArtworkNetworkOperation(titleId, logPath);
+        AmbientOperation.Value = operation;
+        return new ArtworkNetworkOperationScope(operation, previous);
+    }
+
+    internal static void SetCurrent(ArtworkNetworkOperation? operation) => AmbientOperation.Value = operation;
+
+    internal static string SanitizeEndpoint(Uri? uri)
+    {
+        if (uri is null) return "(unknown endpoint)";
+        try
+        {
+            var builder = new UriBuilder(uri)
+            {
+                UserName = string.Empty,
+                Password = string.Empty,
+                Query = string.Empty,
+                Fragment = string.Empty
+            };
+            return builder.Uri.GetLeftPart(UriPartial.Path);
+        }
+        catch
+        {
+            return "(unavailable endpoint)";
+        }
+    }
+
+    internal static string SafeFailureMessage(Exception exception)
+    {
+        string message = exception.Message;
+        if (string.IsNullOrWhiteSpace(message)) return exception.GetType().Name;
+        int queryIndex = message.IndexOf('?');
+        if (queryIndex >= 0)
+        {
+            int end = message.IndexOfAny(new[] { ' ', '\r', '\n', '"', '\'' }, queryIndex);
+            message = end >= 0
+                ? message[..queryIndex] + "?[redacted]" + message[end..]
+                : message[..queryIndex] + "?[redacted]";
+        }
+        return message.Length > 500 ? message[..500] : message;
+    }
+}
+
+internal sealed class ArtworkNetworkOperationScope : IDisposable
+{
+    private readonly ArtworkNetworkOperation? _previous;
+    private bool _disposed;
+
+    internal ArtworkNetworkOperationScope(ArtworkNetworkOperation operation, ArtworkNetworkOperation? previous)
+    {
+        Operation = operation;
+        _previous = previous;
+        Operation.Record("ArtworkOperationInitialized");
+    }
+
+    internal ArtworkNetworkOperation Operation { get; }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        ArtworkNetworkDiagnostics.SetCurrent(_previous);
+    }
+}
