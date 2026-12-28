@@ -37,7 +37,7 @@ public sealed class MainFormTitleIdValidationTests
     }
 
     [Fact]
-    public void TitleIdFieldMatchesSharedInputMetrics_AndUseCoverUsesXboxGreenHoverStates()
+    public void TitleIdFieldMatchesSharedInputMetrics_AndArtworkDownloadButtonStaysNeutral()
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -67,7 +67,10 @@ public sealed class MainFormTitleIdValidationTests
                 Assert.Equal(gameDataBox.Margin, titleIdBox.Margin);
                 Assert.Equal(HorizontalAlignment.Left, titleIdBox.TextAlign);
                 Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
-                Assert.Equal(AurorixThemeColors.Xbox360Green, downloadAllArtworkButton.FlatAppearance.BorderColor);
+                Assert.Equal(Color.FromArgb(194, 199, 205), downloadAllArtworkButton.FlatAppearance.BorderColor);
+                Assert.Equal(SystemColors.Control, downloadAllArtworkButton.BackColor);
+                Assert.Equal(Color.FromArgb(235, 237, 239),
+                    downloadAllArtworkButton.FlatAppearance.MouseOverBackColor);
                 Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: false),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
 
@@ -77,7 +80,10 @@ public sealed class MainFormTitleIdValidationTests
                     .Invoke(form, null);
 
                 Assert.Equal(AurorixThemeColors.Xbox360Green, useCoverButton.FlatAppearance.BorderColor);
-                Assert.Equal(AurorixThemeColors.Xbox360Green, downloadAllArtworkButton.FlatAppearance.BorderColor);
+                Assert.Equal(Color.FromArgb(58, 58, 64), downloadAllArtworkButton.FlatAppearance.BorderColor);
+                Assert.Equal(Color.FromArgb(16, 16, 18), downloadAllArtworkButton.BackColor);
+                Assert.Equal(Color.FromArgb(38, 38, 42),
+                    downloadAllArtworkButton.FlatAppearance.MouseOverBackColor);
                 Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: true),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
             }
