@@ -177,24 +177,54 @@ public sealed class XboxUnityClient : IDisposable
         }
 
         Exception? archiveImageFailure = null;
-        for (int i = 0; i < archiveCovers.Count; i++)
+        const int maxConcurrentArchiveProbes = 4;
+        for (int offset = 0; offset < archiveCovers.Count; offset += maxConcurrentArchiveProbes)
         {
-            try
+            cancellationToken.ThrowIfCancellationRequested();
+            CoverInfo[] batch = archiveCovers
+                .Skip(offset)
+                .Take(maxConcurrentArchiveProbes)
+                .ToArray();
+
+            // Probe a small bounded group concurrently. A missing or slow archived image must
+            // not make every later candidate wait behind it. Results stay in source order so
+            // the first valid archive variant is selected deterministically.
+            var probeResults = await Task.WhenAll(batch.Select(async (cover, index) =>
             {
-                // Ensure the selected backup can actually be downloaded before presenting it.
-                await ProbeCoverImageAsync(archiveCovers[i], "large", cancellationToken);
-                if (i > 0)
+                try
                 {
-                    CoverInfo working = archiveCovers[i];
-                    archiveCovers.RemoveAt(i);
+                    await ProbeCoverImageAsync(cover, "large", cancellationToken);
+                    return (Index: index, Failure: (Exception?)null);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (IsFallbackEligible(ex) && !cancellationToken.IsCancellationRequested)
+                {
+                    ArtworkNetworkDiagnostics.Current?.Record("ArchiveCoverProbeFailed", new
+                    {
+                        coverId = cover.CoverId,
+                        failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+                    });
+                    return (Index: index, Failure: ex);
+                }
+            }));
+
+            int successfulProbe = Array.FindIndex(probeResults, result => result.Failure is null);
+            if (successfulProbe >= 0)
+            {
+                int workingIndex = offset + successfulProbe;
+                if (workingIndex > 0)
+                {
+                    CoverInfo working = archiveCovers[workingIndex];
+                    archiveCovers.RemoveAt(workingIndex);
                     archiveCovers.Insert(0, working);
                 }
                 return (archiveCovers, true);
             }
-            catch (Exception ex) when (IsFallbackEligible(ex) && !cancellationToken.IsCancellationRequested)
-            {
-                archiveImageFailure = ex;
-            }
+
+            archiveImageFailure = probeResults.LastOrDefault()?.Failure ?? archiveImageFailure;
         }
 
         throw new HttpRequestException(
