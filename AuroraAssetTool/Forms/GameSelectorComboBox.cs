@@ -31,7 +31,9 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     {
         DrawMode = DrawMode.OwnerDrawVariable;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = GameItemHeight;
+        // Keep the collapsed field aligned with the adjacent 22 px inputs. OwnerDrawVariable
+        // measures each dropdown row independently below, so richer entries do not inflate it.
+        ItemHeight = 22;
         DropDownHeight = 460;
         DropDownWidth = 640;
         IntegralHeight = false;
