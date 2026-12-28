@@ -121,6 +121,10 @@ public sealed class MainWindowSmokeTests
                 Assert.NotNull(toolbarButton);
             }
 
+            var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
+                ?? window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"));
+            Assert.NotNull(themeToggle);
+
             reportStep("checking the main navigation tabs");
             var tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
                 .Select(tab => tab.Name)
