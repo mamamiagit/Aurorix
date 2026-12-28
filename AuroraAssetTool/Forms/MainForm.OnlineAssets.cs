@@ -25,6 +25,7 @@ public sealed partial class MainForm
     private readonly Label _onlineStatusLabel = new();
     private readonly Button _downloadAllArtworkButton = new();
     private readonly Button _getScreenshotsButton = new();
+    private bool _downloadAllArtworkSucceeded;
     private readonly ToolTip _tooltips = new();
     // The Online Assets tab has ONE status line; these two names just point at it.
     private Label _x360DbStatusLabel => _metadataStatusLabel;
@@ -687,7 +688,7 @@ public sealed partial class MainForm
             bool selected = i == index;
             thumbnail.FlatAppearance.BorderSize = selected ? 2 : 1;
             thumbnail.FlatAppearance.BorderColor = selected
-                ? SystemColors.Highlight
+                ? AurorixThemeColors.Xbox360Green
                 : _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
         }
         if (index < _sidebarThumbnails.Count)
@@ -1404,6 +1405,8 @@ public sealed partial class MainForm
             startEvent: "DownloadAllArtworkClicked");
         ArtworkNetworkOperation operation = diagnosticScope.Operation;
         string outcome = "failed";
+        _downloadAllArtworkSucceeded = false;
+        bool showSuccessState = false;
 
         _downloadAllArtworkButton.Enabled = true;
         _downloadAllArtworkButton.Text = "Cancel Download";
@@ -1536,6 +1539,9 @@ public sealed partial class MainForm
                 result.TargetFolders > 0 && result.SavedFolders == 0 &&
                 result.SkippedFolders == result.TargetFolders);
             int failedSlots = results.Count(result => !result.Succeeded);
+            showSuccessState = !cancellation.IsCancellationRequested &&
+                results.Length == slots.Length &&
+                failedSlots == 0;
             string summary = $"Download All Artwork finished for {match.DisplayName} ({titleId}): " +
                 $"{savedSlots} downloaded, {skippedSlots} already valid, {failedSlots} unavailable or failed.";
             var failures = results.Where(result => !result.Succeeded)
@@ -1561,6 +1567,7 @@ public sealed partial class MainForm
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
+            showSuccessState = false;
             bool titleChanged = !clickedTitleId.Equals(_titleIdBox.Text.Trim(), StringComparison.OrdinalIgnoreCase);
             outcome = titleChanged ? "cancelled because the selected Title ID changed" : "cancelled by user";
             if (!IsDisposed && !Disposing)
@@ -1568,6 +1575,7 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            showSuccessState = false;
             outcome = "failed: " + ex.GetType().Name;
             if (!IsDisposed && !Disposing)
                 _onlineStatusLabel.Text = FileOperationError.Format(ex, "download all artwork");
@@ -1589,9 +1597,24 @@ public sealed partial class MainForm
             Interlocked.Exchange(ref _allArtworkDownloadRunning, 0);
             if (!IsDisposed && !Disposing)
             {
+                _downloadAllArtworkSucceeded = showSuccessState;
                 _downloadAllArtworkButton.Enabled = true;
-                _downloadAllArtworkButton.Text = "Download All Artwork";
+                _downloadAllArtworkButton.Text = showSuccessState
+                    ? "Download Complete"
+                    : "Download All Artwork";
+                ApplyButtonTheme(_downloadAllArtworkButton);
                 _getScreenshotsButton.Enabled = true;
+            }
+        }
+
+        if (showSuccessState)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1800));
+            if (!IsDisposed && !Disposing)
+            {
+                _downloadAllArtworkSucceeded = false;
+                _downloadAllArtworkButton.Text = "Download All Artwork";
+                ApplyButtonTheme(_downloadAllArtworkButton);
             }
         }
     }

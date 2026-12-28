@@ -46,7 +46,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ### Game browser
 
-Scan the selected `GameData` folder and resolve Title IDs to recognizable Xbox 360 and Original Xbox game names. Aurorix checks its local ISO2GOD game-list cache first, then uses online metadata providers for IDs not in the cache. Game names are sorted alphabetically, and their Title IDs remain visible. Once imported or downloaded, the lists work without Wi-Fi.
+Scan the selected `GameData` folder and resolve Title IDs using bundled and cached Original Xbox and Xbox 360 game lists. Known names and platform groups load locally without an internet connection. Imported or refreshed lists can extend the bundled index. Only IDs missing from local lists use online name providers. Game names are sorted alphabetically, and their Title IDs remain visible.
 
 ### Database editor
 

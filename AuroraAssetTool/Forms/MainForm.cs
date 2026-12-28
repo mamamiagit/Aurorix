@@ -46,8 +46,12 @@ public sealed partial class MainForm : Form
     private readonly HashSet<Button> _activeButtonIcons = new();
     private readonly HashSet<ToolStripItem> _hoveredToolbarItems = new();
     private readonly Dictionary<ToolStripItem, AurorixIcon> _toolbarIconKinds = new();
+    private readonly HashSet<Button> _buttonsWithFocusHandlers = new();
+    private readonly HashSet<Button> _buttonsWithFocus = new();
     private ToolStrip? _mainToolbar;
     private ToolStripButton? _themeToggleButton;
+    private ToolStripMenuItem? _darkModeMenuItem;
+    private Bitmap? _themeToggleBitmap;
 
 
     public MainForm(
@@ -261,30 +265,19 @@ public sealed partial class MainForm : Form
         _themeToggleButton = new ToolStripButton
         {
             Name = "ToolbarThemeToggle",
-            AccessibleName = "Toggle light/dark mode",
-            AccessibleDescription = "Switch between Light Mode and Dark Mode",
-            ToolTipText = "Switch theme",
             Alignment = ToolStripItemAlignment.Right,
-            DisplayStyle = ToolStripItemDisplayStyle.Text,
-            Text = _darkMode ? "☾" : "☀",
-            Font = new Font("Segoe UI Symbol", 17F, FontStyle.Regular),
-            TextDirection = ToolStripTextDirection.Horizontal,
+            DisplayStyle = ToolStripItemDisplayStyle.Image,
+            ImageScaling = ToolStripItemImageScaling.None,
+            ImageAlign = ContentAlignment.MiddleCenter,
             AutoSize = false,
             Size = new Size(34, 32),
             Margin = new Padding(2, 1, 2, 1),
-            Padding = new Padding(4, 1, 4, 1),
+            Padding = new Padding(7, 6, 7, 6),
+            AccessibleDescription = "Switch between Aurorix Light and Dark themes.",
         };
         _themeToggleButton.Click += (_, _) => SetDarkMode(!_darkMode);
-        _themeToggleButton.MouseEnter += (_, _) => RefreshThemeToggleAppearance(hovered: true);
-        _themeToggleButton.MouseLeave += (_, _) => RefreshThemeToggleAppearance(hovered: false);
-        _themeToggleButton.MouseDown += (_, _) => RefreshThemeToggleAppearance(hovered: true);
-        _themeToggleButton.MouseUp += (_, _) =>
-        {
-            bool pointerOver = _themeToggleButton.Owner is ToolStrip owner &&
-                _themeToggleButton.Bounds.Contains(owner.PointToClient(Cursor.Position));
-            RefreshThemeToggleAppearance(pointerOver);
-        };
         toolbar.Items.Add(_themeToggleButton);
+        RefreshThemeToggleButton();
 
         return toolbar;
     }
@@ -535,24 +528,11 @@ public sealed partial class MainForm : Form
 
         menuStrip.Items.Add(settingsMenu);
 
-        return menuStrip;
-    }
-
-    private void SetDarkMode(bool darkMode)
-    {
-        if (_darkMode == darkMode)
-            return;
-
-        _darkMode = darkMode;
-        _settings.DarkMode = darkMode;
-        _settings.Save();
-        ApplyTheme();
-    }
-
-    private void RefreshThemeToggleAppearance(bool hovered)
-    {
-        if (_themeToggleButton is null)
-            return;
+        var viewMenu = new ToolStripMenuItem("View");
+        _darkModeMenuItem = new ToolStripMenuItem("Dark Mode") { CheckOnClick = true, Checked = _darkMode };
+        _darkModeMenuItem.CheckedChanged += (_, _) => SetDarkMode(_darkModeMenuItem.Checked);
+        viewMenu.DropDownItems.Add(_darkModeMenuItem);
+        menuStrip.Items.Add(viewMenu);
 
         // The resting glyph describes the active theme. Hover previews the action that
         // clicking will perform, while using the same green selected state as other icons.
@@ -623,6 +603,157 @@ public sealed partial class MainForm : Form
 
         foreach ((ToolStripItem item, AurorixIcon icon) in _toolbarIconKinds)
             RefreshToolbarIcon(item, _hoveredToolbarItems.Contains(item) || item.Selected);
+
+        RefreshThemeToggleButton();
+    }
+
+    private void RefreshThemeToggleButton()
+    {
+        if (_themeToggleButton is null)
+            return;
+
+        Bitmap next = CreateThemeToggleBitmap();
+        Bitmap? previous = _themeToggleBitmap;
+        _themeToggleBitmap = next;
+        _themeToggleButton.Image = next;
+        previous?.Dispose();
+
+        string action = _darkMode ? "Switch to Light Mode" : "Switch to Dark Mode";
+        _themeToggleButton.AccessibleName = action;
+        _themeToggleButton.ToolTipText = action;
+    }
+
+    private Bitmap CreateThemeToggleBitmap()
+    {
+        const int size = 20;
+        var bitmap = new Bitmap(size, size);
+        using Graphics graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+
+        Color foreground = GetIconForeground();
+        Color surface = _darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
+        using var iconBrush = new SolidBrush(foreground);
+        using var iconPen = new Pen(foreground, 1.6f)
+        {
+            StartCap = System.Drawing.Drawing2D.LineCap.Round,
+            EndCap = System.Drawing.Drawing2D.LineCap.Round,
+        };
+
+        if (_darkMode)
+        {
+            // Show a sun as the action that switches the current dark theme to light.
+            const float center = 10f;
+            for (int ray = 0; ray < 8; ray++)
+            {
+                double angle = Math.PI * ray / 4d;
+                float x1 = center + (float)Math.Cos(angle) * 6f;
+                float y1 = center + (float)Math.Sin(angle) * 6f;
+                float x2 = center + (float)Math.Cos(angle) * 8.2f;
+                float y2 = center + (float)Math.Sin(angle) * 8.2f;
+                graphics.DrawLine(iconPen, x1, y1, x2, y2);
+            }
+            graphics.FillEllipse(iconBrush, 7f, 7f, 6f, 6f);
+        }
+        else
+        {
+            // Show a crescent as the action that switches the current light theme to dark.
+            using var mask = new SolidBrush(surface);
+            graphics.FillEllipse(iconBrush, 5f, 3f, 10f, 14f);
+            graphics.FillEllipse(mask, 10f, 1f, 10f, 13f);
+        }
+
+        return bitmap;
+    }
+
+    private void SetDarkMode(bool enabled)
+    {
+        if (_darkMode == enabled)
+            return;
+
+        _darkMode = enabled;
+        _settings.DarkMode = enabled;
+        _settings.Save();
+
+        if (_darkModeMenuItem is not null && _darkModeMenuItem.Checked != enabled)
+            _darkModeMenuItem.Checked = enabled;
+
+        ApplyTheme();
+    }
+
+    private void RegisterButtonFocusStyling(Button button)
+    {
+        if (!_buttonsWithFocusHandlers.Add(button))
+            return;
+
+        button.GotFocus += (_, _) =>
+        {
+            _buttonsWithFocus.Add(button);
+            ApplyButtonTheme(button);
+        };
+        button.LostFocus += (_, _) =>
+        {
+            _buttonsWithFocus.Remove(button);
+            ApplyButtonTheme(button);
+        };
+        button.EnabledChanged += (_, _) => ApplyButtonTheme(button);
+    }
+
+    private void ApplyButtonTheme(Button button)
+    {
+        bool darkMode = _darkMode;
+        bool focused = _buttonsWithFocus.Contains(button);
+        bool primarySave = button.Name == "SaveDatabaseChanges";
+        bool useThisCover = button.Name == "UseThisCover";
+        bool artworkDownloadSuccess = button.Name == "DownloadAllArtwork" && _downloadAllArtworkSucceeded;
+        bool accentAction = primarySave || useThisCover;
+
+        Color back = darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
+        Color fore = darkMode ? Color.Gainsboro : SystemColors.ControlText;
+        Color selectedBack = AurorixThemeColors.SelectedSurface(darkMode);
+        Color selectedFore = AurorixThemeColors.SelectedSurfaceForeground(darkMode);
+        Color neutralBorder = darkMode
+            ? Color.FromArgb(58, 58, 64)
+            : Color.FromArgb(194, 199, 205);
+        Color focusBorder = darkMode
+            ? Color.FromArgb(226, 226, 218)
+            : Color.FromArgb(75, 80, 75);
+
+        button.UseVisualStyleBackColor = false;
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = focused || primarySave || artworkDownloadSuccess ? 2 : 1;
+        button.FlatAppearance.BorderColor = artworkDownloadSuccess
+            ? AurorixThemeColors.Xbox360Green
+            : focused
+                ? focusBorder
+                : accentAction ? AurorixThemeColors.Xbox360Green : neutralBorder;
+        button.FlatAppearance.MouseOverBackColor = accentAction
+            ? selectedBack
+            : darkMode ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
+        button.FlatAppearance.MouseDownBackColor = accentAction
+            ? (darkMode ? Color.FromArgb(35, 58, 26) : Color.FromArgb(210, 230, 183))
+            : darkMode ? Color.FromArgb(48, 48, 53) : Color.FromArgb(220, 223, 226);
+
+        if (!button.Enabled)
+        {
+            button.BackColor = darkMode ? Color.FromArgb(27, 27, 30) : Color.FromArgb(239, 240, 242);
+            button.ForeColor = darkMode ? Color.FromArgb(112, 112, 118) : Color.FromArgb(145, 149, 154);
+            button.FlatAppearance.BorderColor = neutralBorder;
+            button.FlatAppearance.BorderSize = 1;
+            return;
+        }
+
+        if (artworkDownloadSuccess)
+        {
+            button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
+            button.ForeColor = darkMode ? Color.White : Color.FromArgb(22, 38, 14);
+            return;
+        }
+
+        button.BackColor = primarySave
+            ? (darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211))
+            : useThisCover && focused ? selectedBack : back;
+        button.ForeColor = primarySave || (useThisCover && focused) ? selectedFore : fore;
     }
 
     /// <summary>
@@ -706,7 +837,7 @@ public sealed partial class MainForm : Form
         // above never reaches them).
         ToolStripManager.Renderer = _darkMode
             ? new ToolStripProfessionalRenderer(new DarkMenuColorTable())
-            : new ToolStripProfessionalRenderer();
+            : new ToolStripProfessionalRenderer(new LightMenuColorTable());
         if (MainMenuStrip is not null)
         {
             MainMenuStrip.BackColor = back;
@@ -718,7 +849,7 @@ public sealed partial class MainForm : Form
         RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
 
-        RefreshThemeToggleAppearance(
+        RefreshThemeToggleButton(
             _themeToggleButton?.Selected == true);
 
         if (_mainToolbar is not null)
@@ -726,7 +857,7 @@ public sealed partial class MainForm : Form
             _mainToolbar.BackColor = back;
             _mainToolbar.ForeColor = fore;
             _mainToolbar.Renderer = new BorderlessToolStripRenderer(
-                _darkMode ? new DarkMenuColorTable() : new ProfessionalColorTable());
+                _darkMode ? new DarkMenuColorTable() : new LightMenuColorTable());
             foreach (ToolStripItem item in _mainToolbar.Items)
                 item.ForeColor = fore;
             _mainToolbar.Invalidate();
@@ -762,7 +893,7 @@ public sealed partial class MainForm : Form
                     if (combo is ThemedComboBox themedCombo)
                         themedCombo.DarkMode = darkMode;
                     ApplyNativeControlTheme(combo);
-                    if (combo.DrawMode != DrawMode.OwnerDrawFixed)
+                    if (combo is not GameSelectorComboBox && combo.DrawMode != DrawMode.OwnerDrawFixed)
                     {
                         combo.DrawMode = DrawMode.OwnerDrawFixed;
                         combo.ItemHeight = Math.Max(18, combo.Font.Height + 6);
@@ -776,34 +907,8 @@ public sealed partial class MainForm : Form
                     ApplyNativeControlTheme(textBox);
                     break;
                 case Button button:
-                    button.BackColor = back;
-                    button.ForeColor = fore;
-                    // Keep button geometry and interaction states consistent in both themes.
-                    // Hover and pressed fills are deliberately subtle so the app stays
-                    // task-focused instead of turning every action into a large visual tile.
-                    button.FlatStyle = FlatStyle.Flat;
-                    button.FlatAppearance.BorderSize = 1;
-                    bool primarySave = button.Name == "SaveDatabaseChanges";
-                    bool greenAction = button.Name is "UseThisCover" or "DownloadAllArtwork";
-                    button.FlatAppearance.BorderColor = primarySave || greenAction
-                        ? AurorixThemeColors.Xbox360Green
-                        : darkMode ? Color.FromArgb(58, 58, 64) : Color.FromArgb(194, 199, 205);
-                    button.FlatAppearance.MouseOverBackColor = primarySave
-                        ? (darkMode ? Color.FromArgb(58, 92, 35) : Color.FromArgb(213, 235, 190))
-                        : greenAction
-                            ? selectedBack
-                            : (darkMode ? Color.FromArgb(38, 38, 44) : Color.FromArgb(232, 237, 243));
-                    button.FlatAppearance.MouseDownBackColor = primarySave
-                        ? (darkMode ? Color.FromArgb(40, 68, 23) : Color.FromArgb(196, 226, 160))
-                        : greenAction
-                            ? (darkMode ? Color.FromArgb(35, 58, 26) : Color.FromArgb(210, 230, 183))
-                            : (darkMode ? Color.FromArgb(55, 55, 62) : Color.FromArgb(216, 226, 237));
-                    if (primarySave || button.Name == "DownloadAllArtwork")
-                    {
-                        button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
-                        button.ForeColor = darkMode ? Color.White : Color.FromArgb(22, 38, 14);
-                        button.FlatAppearance.BorderSize = 2;
-                    }
+                    RegisterButtonFocusStyling(button);
+                    ApplyButtonTheme(button);
                     break;
                 case Label:
                     control.ForeColor = fore;
@@ -1023,6 +1128,42 @@ public sealed partial class MainForm : Form
     }
 
 
+    /// <summary>Neutral light palette for menus and toolbar hover/pressed states.</summary>
+    private sealed class LightMenuColorTable : ProfessionalColorTable
+    {
+        private static readonly Color Surface = SystemColors.Control;
+        private static readonly Color DropDown = SystemColors.Window;
+        private static readonly Color Border = Color.FromArgb(201, 205, 211);
+        private static readonly Color Selected = Color.FromArgb(234, 237, 240);
+        private static readonly Color Pressed = Color.FromArgb(220, 223, 226);
+
+        public override Color ToolStripDropDownBackground => DropDown;
+        public override Color ImageMarginGradientBegin => DropDown;
+        public override Color ImageMarginGradientMiddle => DropDown;
+        public override Color ImageMarginGradientEnd => DropDown;
+        public override Color MenuBorder => Border;
+        public override Color MenuItemBorder => Border;
+        public override Color ToolStripGradientBegin => Surface;
+        public override Color ToolStripGradientMiddle => Surface;
+        public override Color ToolStripGradientEnd => Surface;
+        public override Color MenuStripGradientBegin => Surface;
+        public override Color MenuStripGradientEnd => Surface;
+        public override Color MenuItemSelected => Selected;
+        public override Color MenuItemSelectedGradientBegin => Selected;
+        public override Color MenuItemSelectedGradientEnd => Selected;
+        public override Color MenuItemPressedGradientBegin => Selected;
+        public override Color MenuItemPressedGradientMiddle => Pressed;
+        public override Color MenuItemPressedGradientEnd => Selected;
+        public override Color ToolStripBorder => Surface;
+        public override Color SeparatorDark => Border;
+        public override Color SeparatorLight => DropDown;
+        public override Color ButtonSelectedHighlight => Selected;
+        public override Color ButtonSelectedGradientBegin => Selected;
+        public override Color ButtonSelectedGradientEnd => Selected;
+        public override Color ButtonPressedGradientBegin => Pressed;
+        public override Color ButtonPressedGradientEnd => Pressed;
+    }
+
     /// <summary>Replaces a PictureBox image and releases the previous decoded bitmap.</summary>
     private static void SetPreviewImage(PictureBox preview, Image? image)
     {
@@ -1063,7 +1204,10 @@ public sealed partial class MainForm : Form
             _tabSizingImage?.Dispose();
             _buttonImages.Dispose();
             _compactButtonImages.Dispose();
-
+            if (_themeToggleButton is not null)
+                _themeToggleButton.Image = null;
+            _themeToggleBitmap?.Dispose();
+            _themeToggleBitmap = null;
             foreach (Bitmap image in _imageListBitmaps)
                 image.Dispose();
             _imageListBitmaps.Clear();

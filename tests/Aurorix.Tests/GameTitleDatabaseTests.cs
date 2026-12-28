@@ -33,6 +33,9 @@ public sealed class GameTitleDatabaseTests
             Assert.Equal("Batman: Arkham Asylum GOTY", database.LookupTitleName("5343080B"));
             Assert.Equal("Grand Theft Auto V", database.LookupTitleName("545408A7"));
             Assert.Equal("007: Agent Under Fire, Special Edition", database.LookupTitleName("4541000D"));
+            Assert.False(database.IsOriginalXboxTitle("5343080B"));
+            Assert.True(database.IsOriginalXboxTitle("4541000D"));
+            Assert.Null(database.IsOriginalXboxTitle("DEADBEEF"));
         }
         finally
         {

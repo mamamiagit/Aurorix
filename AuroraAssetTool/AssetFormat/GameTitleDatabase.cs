@@ -90,6 +90,23 @@ public sealed class GameTitleDatabase : IDisposable
         }
     }
 
+    /// <summary>Returns the console generation recorded by the cached list, or null when unknown.</summary>
+    public bool? IsOriginalXboxTitle(string? titleId)
+    {
+        string? normalized = NormalizeTitleId(titleId);
+        if (normalized is null)
+            return null;
+
+        lock (_indexGate)
+        {
+            if (_originalXboxTitles.ContainsKey(normalized))
+                return true;
+            if (_xbox360Titles.ContainsKey(normalized))
+                return false;
+            return null;
+        }
+    }
+
     /// <summary>
     /// Imports one or both ISO2GOD CSV/TSV game lists selected by the user.
     /// The header is used to identify the console generation, so file order and

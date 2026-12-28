@@ -45,6 +45,7 @@
 ## 0.9.5
 
 ### Improved
+- Bundle the Original Xbox and Xbox 360 game lists for immediate offline Title ID-to-name resolution. Only IDs missing from both lists use online name providers.
 - Retrieve Xbox 360 in-game screenshots from the x360db Title ID gallery and the legacy Xbox Marketplace image CDN before using IGDB as a fallback.
 - Validate screenshot records and decode every downloaded image before reporting it as available or saving it.
 - Add Original Xbox icon, background, and screenshot retrieval using MobCat's exact Title ID archive. Keep Original Xbox lookups separate from the Xbox 360 provider pipeline.
