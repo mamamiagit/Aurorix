@@ -669,7 +669,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (cancellationToken.IsCancellationRequested)
             return false;
 
-        if (exception is OperationCanceledException)
+        if (exception is OperationCanceledException or IOException)
             return true;
 
         if (exception is HttpRequestException requestException)
