@@ -321,6 +321,28 @@ jobs:
           }
           throw "Artwork provider smoke tests failed after $maxAttempts attempts."
 
+      - name: Collect artwork network diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path TestResults -Force | Out-Null
+          $diagnosticPath = Join-Path $env:LOCALAPPDATA "AuroraAssetTool/Logs/artwork-network.log"
+          if (Test-Path -LiteralPath $diagnosticPath -PathType Leaf) {
+            Copy-Item -LiteralPath $diagnosticPath -Destination (Join-Path $env:GITHUB_WORKSPACE "TestResults/artwork-network.log") -Force
+            Write-Host "Collected artwork network diagnostics from $diagnosticPath"
+          }
+          else {
+            "No network operation reached the diagnostics writer in this run." |
+              Set-Content -Path (Join-Path $env:GITHUB_WORKSPACE "TestResults/artwork-network-not-produced.txt")
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Aurorix-artwork-network-diagnostics
+          path: TestResults/artwork-network*
+          if-no-files-found: warn
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '' && github.ref == 'refs/heads/main')
     needs: build
