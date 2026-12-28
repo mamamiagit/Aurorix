@@ -17,6 +17,7 @@ internal sealed class ArtworkNetworkOperation
     private int _failures;
     private int _retries;
     private int _timeouts;
+    private int _httpStatusFailures;
 
     internal ArtworkNetworkOperation(string? titleId, string? logPath = null)
     {
@@ -49,6 +50,8 @@ internal sealed class ArtworkNetworkOperation
         double elapsedMs, System.Net.HttpStatusCode status, long? bytes)
     {
         Interlocked.Increment(ref _responses);
+        if ((int)status is < 200 or >= 300)
+            Interlocked.Increment(ref _httpStatusFailures);
         Record("ProviderResponseReceived", new
         {
             provider,
@@ -102,7 +105,8 @@ internal sealed class ArtworkNetworkOperation
             outcome,
             requestAttempts = Volatile.Read(ref _requests),
             responses = Volatile.Read(ref _responses),
-            failures = Volatile.Read(ref _failures),
+            transportFailures = Volatile.Read(ref _failures),
+            httpStatusFailures = Volatile.Read(ref _httpStatusFailures),
             retries = Volatile.Read(ref _retries),
             timeoutsOrCancellations = Volatile.Read(ref _timeouts),
             logFile = _logPath
