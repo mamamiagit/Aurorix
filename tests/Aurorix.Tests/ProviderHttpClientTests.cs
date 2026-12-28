@@ -246,6 +246,54 @@ public sealed class ProviderHttpClientTests
     }
 
     [Fact]
+    public async Task RetryBackoffDoesNotOccupyProviderConcurrencySlots()
+    {
+        int firstAttemptCount = 0;
+        int backoffCount = 0;
+        var allBackoffsEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseBackoffs = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handler = new ProviderDiagnosticsHandler(
+            "Retry slot fixture",
+            delay: async (_, cancellationToken) =>
+            {
+                if (Interlocked.Increment(ref backoffCount) == 8)
+                    allBackoffsEntered.TrySetResult();
+                await releaseBackoffs.Task.WaitAsync(cancellationToken);
+            },
+            jitterMilliseconds: _ => 0)
+        {
+            InnerHandler = new DelegateHandler((_, _) =>
+            {
+                int attempt = Interlocked.Increment(ref firstAttemptCount);
+                return Task.FromResult(new HttpResponseMessage(
+                    attempt <= 8 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK));
+            })
+        };
+        using var client = new HttpClient(handler);
+
+        Task<HttpResponseMessage>[] retryingRequests = Enumerable.Range(0, 8)
+            .Select(_ => client.GetAsync("https://provider.test/retry-slot"))
+            .ToArray();
+
+        await allBackoffsEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using HttpResponseMessage unrelatedResponse = await client.GetAsync(
+            "https://provider.test/unrelated").WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(HttpStatusCode.OK, unrelatedResponse.StatusCode);
+
+        releaseBackoffs.TrySetResult();
+        HttpResponseMessage[] responses = await Task.WhenAll(retryingRequests);
+        Assert.All(responses, response =>
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            response.Dispose();
+        });
+    }
+
+    [Fact]
     public async Task CallerCancellationStopsAnOutstandingRequestWithoutRetry()
     {
         int requests = 0;
