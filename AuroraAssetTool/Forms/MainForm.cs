@@ -26,12 +26,13 @@ public sealed partial class MainForm : Form
 
     // Settings toggles (Settings menu) - persisted via AppSettings, loaded from Program.cs
     private readonly AppSettings _settings;
+    private readonly GameTitleDatabase _gameTitleDatabase;
     private bool _darkMode;
     private bool _autoResizeCoverArt;
     private bool _useCompression;
 
     private const string DamagedFileNote =
-        "That file was damaged (maybe the drive was unplugged mid-save), so unreadable parts were treated as empty. Replacing will repair it.";
+        "This asset file is damaged. Aurorix can display surviving artwork. Replacing an image will ask before rebuilding the file, preserve readable artwork, and create a .bak backup. Unreadable artwork cannot be recovered.";
 
     // Top-level menu / tab tracking
     private readonly ThemedTabControl _tabs = new();
@@ -58,13 +59,26 @@ public sealed partial class MainForm : Form
         XboxUnityClient? xboxUnityClient = null,
         X360DbClient? x360DbClient = null,
         OriginalXboxMetadataClient? originalXboxMetadataClient = null,
-        OriginalXboxArtworkClient? originalXboxArtworkClient = null)
+        OriginalXboxArtworkClient? originalXboxArtworkClient = null,
+        IgdbClient? igdbClient = null)
     {
         _settings = settings;
-        _xboxUnity = xboxUnityClient ?? new XboxUnityClient();
-        _x360Db = x360DbClient ?? new X360DbClient();
+        _gameTitleDatabase = new GameTitleDatabase();
+        _titleIdBox.TextChanged += (_, _) => CancelArtworkDownloadForTitleChange();
+
+        Uri? uiTestXboxUnityBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
+        Uri? uiTestXboxUnityArchive = GetUiTestLoopbackUri("AURORIX_UI_TEST_ARCHIVE_BASE_URL");
+        Uri? uiTestX360DbBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_X360DB_BASE_URL");
+
+        _xboxUnity = xboxUnityClient ?? (uiTestXboxUnityBase is not null && uiTestXboxUnityArchive is not null
+            ? new XboxUnityClient(baseUri: uiTestXboxUnityBase, archiveBaseUri: uiTestXboxUnityArchive)
+            : new XboxUnityClient());
+        _x360Db = x360DbClient ?? (uiTestX360DbBase is not null
+            ? new X360DbClient(primaryBaseUri: uiTestX360DbBase, fallbackBaseUri: uiTestX360DbBase)
+            : new X360DbClient());
         _originalXbox = originalXboxMetadataClient ?? new OriginalXboxMetadataClient();
         _originalXboxArtwork = originalXboxArtworkClient ?? new OriginalXboxArtworkClient();
+        _igdb = igdbClient;
         _darkMode = settings.DarkMode;
         _autoResizeCoverArt = settings.AutoResizeCoverArt;
         _useCompression = settings.UseCompression;
@@ -81,6 +95,22 @@ public sealed partial class MainForm : Form
         BuildLayout();
         ApplyDesktopMetrics(Controls);
         ApplyTheme(); // reflect a loaded Dark Mode setting immediately, not just on toggle
+
+        // Refresh the local title lists in the background. GameData scanning uses the
+        // existing cache immediately, so the UI remains useful when the PC is offline.
+        if (!AppSettings.IsUiTestMode)
+            Shown += async (_, _) => await UpdateOfflineGameListsAsync(silent: true);
+    }
+
+    private static Uri? GetUiTestLoopbackUri(string variableName)
+    {
+        if (!AppSettings.IsUiTestMode)
+            return null;
+
+        string? value = Environment.GetEnvironmentVariable(variableName);
+        return Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) && uri.IsLoopback
+            ? uri
+            : null;
     }
 
     private void BuildLayout()
@@ -129,7 +159,13 @@ public sealed partial class MainForm : Form
         FormClosing += (_, e) =>
         {
             if (!ConfirmDatabaseTableTransition())
+            {
                 e.Cancel = true;
+                return;
+            }
+
+            _artworkDownloadCts?.Cancel();
+            _coverSearchCts?.Cancel();
         };
         RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
@@ -253,6 +289,7 @@ public sealed partial class MainForm : Form
         const int buttonHeight = 30;
         var inputMargin = new Padding(3, 2, 3, 2);
         var buttonMargin = new Padding(3, 1, 3, 1);
+        var buttonPadding = new Padding(8, 0, 8, 0);
 
         foreach (Control control in controls)
         {
@@ -306,7 +343,7 @@ public sealed partial class MainForm : Form
                 case Button button when !button.Name.StartsWith("CoverThumbnail_", StringComparison.Ordinal):
                     bool measuredAutoWidth = button.AutoSize;
                     int minimumWidth = button.MinimumSize.Width;
-                    button.Padding = new Padding(6, 1, 5, 1);
+                    button.Padding = buttonPadding;
                     Size preferred = button.GetPreferredSize(Size.Empty);
                     int width = measuredAutoWidth ? preferred.Width : button.Width;
                     width = Math.Max(minimumWidth, width);
@@ -350,7 +387,7 @@ public sealed partial class MainForm : Form
         button.ImageAlign = ContentAlignment.MiddleLeft;
         button.TextImageRelation = TextImageRelation.ImageBeforeText;
         button.TextAlign = ContentAlignment.MiddleCenter;
-        button.Padding = new Padding(6, 1, 5, 1);
+        button.Padding = new Padding(8, 0, 8, 0);
         _buttonIconControls[button] = (icon, images, imageIndex, 16);
 
         button.MouseEnter += (_, _) =>
@@ -360,9 +397,15 @@ public sealed partial class MainForm : Form
         };
         button.MouseLeave += (_, _) =>
         {
-            if (!button.Focused)
-                _activeButtonIcons.Remove(button);
-            RefreshButtonIcon(button, selected: button.Focused);
+            // Hover styling must end when the pointer leaves, even if the button
+            // retains keyboard focus after a click.
+            _activeButtonIcons.Remove(button);
+            RefreshButtonIcon(button, selected: false);
+            if (button.Name == "UseThisCover")
+            {
+                button.BackColor = _darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
+                button.ForeColor = _darkMode ? Color.Gainsboro : SystemColors.ControlText;
+            }
         };
         button.MouseDown += (_, _) =>
         {
@@ -404,7 +447,14 @@ public sealed partial class MainForm : Form
 
     private void RefreshButtonIcon(Button button, bool selected)
     {
-        if (!_buttonIconControls.TryGetValue(button, out var iconInfo))
+        if (IsDisposed || Disposing || button.IsDisposed || button.Disposing ||
+            !_buttonIconControls.TryGetValue(button, out var iconInfo))
+            return;
+
+        // ImageList.Images is emptied when its owner is disposed. WinForms can still
+        // deliver a final LostFocus event while child controls are being torn down.
+        // Ignore stale callbacks instead of indexing an already-disposed image list.
+        if (iconInfo.Index < 0 || iconInfo.Index >= iconInfo.Images.Images.Count)
             return;
 
         Bitmap image = AurorixIcons.CreateBitmap(
@@ -435,22 +485,27 @@ public sealed partial class MainForm : Form
         var menuStrip = new MenuStrip { Dock = DockStyle.Top };
 
         var fileMenu = new ToolStripMenuItem("File");
-
         var uploadItem = new ToolStripMenuItem("Upload Image to Current Tab...", null,
             (_, _) => UploadImageToCurrentTab())
         {
             ShortcutKeys = Keys.Control | Keys.O,
         };
         fileMenu.DropDownItems.Add(uploadItem);
-
+        fileMenu.DropDownItems.Add(new ToolStripSeparator());
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Import Offline Game Lists...", null, (_, _) => ImportOfflineGameLists()));
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Update Offline Game Lists", null, async (_, _) => await UpdateOfflineGameListsAsync(silent: false)));
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add(new ToolStripMenuItem("Exit", null, (_, _) => Close()));
-
         menuStrip.Items.Add(fileMenu);
 
         var settingsMenu = new ToolStripMenuItem("Settings");
-
-        var resizeItem = new ToolStripMenuItem("Auto-Resize Cover Art (900x600)") { CheckOnClick = true, Checked = _autoResizeCoverArt };
+        var resizeItem = new ToolStripMenuItem("Auto-Resize Cover Art (900x600)")
+        {
+            CheckOnClick = true,
+            Checked = _autoResizeCoverArt
+        };
         resizeItem.CheckedChanged += (_, _) =>
         {
             _autoResizeCoverArt = resizeItem.Checked;
@@ -459,7 +514,11 @@ public sealed partial class MainForm : Form
         };
         settingsMenu.DropDownItems.Add(resizeItem);
 
-        var compressionItem = new ToolStripMenuItem("Use BC3 Compression") { CheckOnClick = true, Checked = _useCompression };
+        var compressionItem = new ToolStripMenuItem("Use BC3 Compression")
+        {
+            CheckOnClick = true,
+            Checked = _useCompression
+        };
         compressionItem.CheckedChanged += (_, _) =>
         {
             _useCompression = compressionItem.Checked;
@@ -467,14 +526,17 @@ public sealed partial class MainForm : Form
             _settings.Save();
         };
         settingsMenu.DropDownItems.Add(compressionItem);
-
         settingsMenu.DropDownItems.Add(new ToolStripSeparator());
-        settingsMenu.DropDownItems.Add(new ToolStripMenuItem("IGDB API Credentials...", null, (_, _) => ShowIgdbCredentialsDialog()));
-
+        settingsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "IGDB API Credentials...", null, (_, _) => ShowIgdbCredentialsDialog()));
         menuStrip.Items.Add(settingsMenu);
 
         var viewMenu = new ToolStripMenuItem("View");
-        _darkModeMenuItem = new ToolStripMenuItem("Dark Mode") { CheckOnClick = true, Checked = _darkMode };
+        _darkModeMenuItem = new ToolStripMenuItem("Dark Mode")
+        {
+            CheckOnClick = true,
+            Checked = _darkMode
+        };
         _darkModeMenuItem.CheckedChanged += (_, _) => SetDarkMode(_darkModeMenuItem.Checked);
         viewMenu.DropDownItems.Add(_darkModeMenuItem);
         menuStrip.Items.Add(viewMenu);
@@ -522,6 +584,10 @@ public sealed partial class MainForm : Form
 
         foreach (var (button, iconInfo) in _buttonIconControls)
         {
+            if (button.IsDisposed || button.Disposing ||
+                iconInfo.Index < 0 || iconInfo.Index >= iconInfo.Images.Images.Count)
+                continue;
+
             bool selected = _activeButtonIcons.Contains(button) || button.Focused;
             Bitmap image = AurorixIcons.CreateBitmap(
                 iconInfo.Icon,
@@ -779,6 +845,8 @@ public sealed partial class MainForm : Form
         _tabs.DarkMode = _darkMode;
         RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
+
+        RefreshThemeToggleButton();
 
         if (_mainToolbar is not null)
         {
@@ -1112,13 +1180,24 @@ public sealed partial class MainForm : Form
             SetPreviewImage(_screenshotPreview, null);
             SetPreviewImage(_slidePreview, null);
             ClearSidebarThumbnails();
-            _tabSizingImages.Dispose();
-            _tabSizingImage?.Dispose();
             _xboxUnity.Dispose();
             _x360Db.Dispose();
             _originalXbox.Dispose();
             _originalXboxArtwork.Dispose();
+            _gameTitleDatabase.Dispose();
             _tooltips.Dispose();
+            _igdb?.Dispose();
+            _dbEditor?.Dispose();
+        }
+
+        // Dispose child controls before their ImageLists and backing bitmaps. During
+        // disposal, WinForms may raise LostFocus on a child button.
+        base.Dispose(disposing);
+
+        if (disposing)
+        {
+            _tabSizingImages.Dispose();
+            _tabSizingImage?.Dispose();
             _buttonImages.Dispose();
             _compactButtonImages.Dispose();
             if (_themeToggleButton is not null)
@@ -1128,13 +1207,11 @@ public sealed partial class MainForm : Form
             foreach (Bitmap image in _imageListBitmaps)
                 image.Dispose();
             _imageListBitmaps.Clear();
+
             foreach (Bitmap image in _toolbarBitmaps)
                 image.Dispose();
             _toolbarBitmaps.Clear();
-            _igdb?.Dispose();
-            _dbEditor?.Dispose();
         }
-        base.Dispose(disposing);
     }
 
     /// <summary>SetWindowTheme(hwnd, "", "") turns off Windows visual-style theming for a

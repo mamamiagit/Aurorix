@@ -144,17 +144,37 @@ public sealed partial class MainForm
             _loadedIconBannerFile.ReplaceImage(type, newImage, _useCompression);
             SetPreviewImage(preview, _loadedIconBannerFile.GetImage(type));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
+            AssetFileRepairResult saveResult = SaveToAllGameFolders(_loadedIconBannerFile, $"GL{titleId}.asset", type);
             string slotName = type == AssetType.Icon ? "Icon" : "Banner";
-            _iconBannerStatusLabel.Text = ArtworkSaveStatus.Format(slotName, savedCount);
+            int savedCount = saveResult.SavedCount;
+            _iconBannerStatusLabel.Text = saveResult.Cancelled
+                ? "Repair cancelled. No files were changed."
+                : ArtworkSaveStatus.Format(slotName, savedCount) + GetRepairStatusSuffix(saveResult);
+            if (saveResult.Cancelled)
+            {
+                LoadIconBannerAsset();
+                SelectIconOrBanner(type);
+                _iconBannerStatusLabel.Text = "Repair cancelled. No files were changed.";
+                return;
+            }
             if (savedCount == 0)
             {
-                MessageBox.Show(this, _iconBannerStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // No destination was written. Restore the on-disk previews instead of
+                // leaving the unpersisted replacement visible.
+                string failureMessage = _iconBannerStatusLabel.Text;
+                LoadIconBannerAsset();
+                SelectIconOrBanner(type);
+                _iconBannerStatusLabel.Text = failureMessage;
+                MessageBox.Show(this, failureMessage, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
         }
         catch (Exception ex)
         {
+            // Restore both previews from disk after a failed save so the unsaved replacement
+            // is never shown as though it had been persisted.
+            LoadIconBannerAsset();
+            SelectIconOrBanner(type);
             MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

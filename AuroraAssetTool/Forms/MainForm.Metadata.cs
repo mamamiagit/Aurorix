@@ -32,18 +32,24 @@ public sealed partial class MainForm
         OriginalXboxGameInfo? originalInfo = null;
         X360DbGameInfo? x360Info = null;
         string? originalError = null;
-        try
+        bool skipOriginalMetadata = AppSettings.IsUiTestMode &&
+            string.Equals(Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA"), "1", StringComparison.Ordinal);
+        if (!skipOriginalMetadata)
         {
-            originalInfo = await _originalXbox.GetGameInfoAsync(titleId);
-        }
-        catch (Exception ex)
-        {
-            originalError = ex.Message;
+            try
+            {
+                originalInfo = await _originalXbox.GetGameInfoAsync(titleId);
+            }
+            catch (Exception ex)
+            {
+                originalError = ex.Message;
+            }
         }
 
         // A Title ID match alone is not enough. The Original Xbox index may only have a title
         // and publisher, so ask x360db for any missing fields and merge the best available data.
-        bool needsFallback = MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfo);
+        // UI tests can skip the external Original Xbox source while using a local x360db fixture.
+        bool needsFallback = skipOriginalMetadata || MetadataFallbackPolicy.ShouldQueryXbox360Fallback(originalInfo);
         if (needsFallback)
         {
             _x360DbStatusLabel.Text = "Checking x360db...";
@@ -157,39 +163,44 @@ public sealed partial class MainForm
             // This avoids multiple first-run downloads racing to the same temporary cache file.
             var originalInfos = new OriginalXboxGameInfo?[titleIds.Count];
             var originalLookupFailed = new bool[titleIds.Count];
-            try
+            bool skipOriginalMetadata = AppSettings.IsUiTestMode &&
+                string.Equals(Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA"), "1", StringComparison.Ordinal);
+            if (!skipOriginalMetadata)
             {
-                originalInfos[0] = await _originalXbox.GetGameInfoAsync(titleIds[0]);
-            }
-            catch
-            {
-                originalLookupFailed[0] = true;
-            }
-
-            int originalCompleted = 1;
-            using (var throttle = new SemaphoreSlim(3))
-            {
-                var originalLookups = titleIds.Skip(1).Select(async (titleId, offset) =>
+                try
                 {
-                    await throttle.WaitAsync();
-                    try
+                    originalInfos[0] = await _originalXbox.GetGameInfoAsync(titleIds[0]);
+                }
+                catch
+                {
+                    originalLookupFailed[0] = true;
+                }
+
+                int originalCompleted = 1;
+                using (var throttle = new SemaphoreSlim(3))
+                {
+                    var originalLookups = titleIds.Skip(1).Select(async (titleId, offset) =>
                     {
-                        originalInfos[offset + 1] = await _originalXbox.GetGameInfoAsync(titleId);
-                    }
-                    catch
-                    {
-                        originalLookupFailed[offset + 1] = true;
-                    }
-                    finally
-                    {
-                        throttle.Release();
-                        int done = Interlocked.Increment(ref originalCompleted);
-                        if (IsHandleCreated)
-                            BeginInvoke((MethodInvoker)(() => _metadataStatusLabel.Text =
-                                $"Checking Original Xbox metadata... {done}/{titleIds.Count}"));
-                    }
-                });
-                await Task.WhenAll(originalLookups);
+                        await throttle.WaitAsync();
+                        try
+                        {
+                            originalInfos[offset + 1] = await _originalXbox.GetGameInfoAsync(titleId);
+                        }
+                        catch
+                        {
+                            originalLookupFailed[offset + 1] = true;
+                        }
+                        finally
+                        {
+                            throttle.Release();
+                            int done = Interlocked.Increment(ref originalCompleted);
+                            if (IsHandleCreated)
+                                BeginInvoke((MethodInvoker)(() => _metadataStatusLabel.Text =
+                                    $"Checking Original Xbox metadata... {done}/{titleIds.Count}"));
+                        }
+                    });
+                    await Task.WhenAll(originalLookups);
+                }
             }
 
             var x360Indexes = Enumerable.Range(0, titleIds.Count)

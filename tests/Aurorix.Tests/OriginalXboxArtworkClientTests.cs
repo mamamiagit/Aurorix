@@ -269,6 +269,80 @@ public sealed class OriginalXboxArtworkClientTests
             "4D530004", AssetType.Banner, "Halo: Combat Evolved"));
     }
 
+    [Fact]
+    public async Task DownloadScreenshotsAsync_HonorsCallerCancellationDuringArchiveRequest()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var client = new OriginalXboxArtworkClient(
+            FixtureBase,
+            new BlockingHandler());
+
+        Task<OriginalXboxScreenshotBatch> request = client.DownloadScreenshotsAsync(
+            "4D530004", cancellationToken: cancellation.Token);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+    }
+
+    [Fact]
+    public async Task Searches_launchbox_title_aliases_concurrently_with_a_limit_of_three()
+    {
+        int active = 0;
+        int maximumActive = 0;
+        var allAliasesStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        const string emptyResults = "<html><body>No matching Original Xbox game.</body></html>";
+
+        using var mobCatHandler = new StubHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var launchBoxHandler = new ConcurrentLaunchBoxHandler(async (_, cancellationToken) =>
+        {
+            int current = Interlocked.Increment(ref active);
+            int seen;
+            do
+            {
+                seen = Volatile.Read(ref maximumActive);
+                if (current <= seen)
+                    break;
+            }
+            while (Interlocked.CompareExchange(ref maximumActive, current, seen) != seen);
+
+            if (current >= 3)
+                allAliasesStarted.TrySetResult(true);
+
+            try
+            {
+                await allAliasesStarted.Task.WaitAsync(cancellationToken);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(emptyResults, System.Text.Encoding.UTF8, "text/html")
+                };
+            }
+            finally
+            {
+                Interlocked.Decrement(ref active);
+            }
+        });
+
+        using var client = new OriginalXboxArtworkClient(
+            FixtureBase,
+            mobCatHandler,
+            launchBoxBaseUri: FixtureBase,
+            launchBoxHandler: launchBoxHandler);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+        byte[]? result = await client.DownloadArtworkAsync(
+            "4D530004",
+            AssetType.Banner,
+            "Halo",
+            new[] { "Halo", "Halo: Combat Evolved", "Halo 2" },
+            timeout.Token);
+
+        Assert.Null(result);
+        Assert.Equal(3, maximumActive);
+        Assert.Equal(0, active);
+    }
+
     private static byte[] CreatePng()
     {
         using var bitmap = new Bitmap(3, 2, PixelFormat.Format32bppArgb);
@@ -287,6 +361,25 @@ public sealed class OriginalXboxArtworkClientTests
                 Headers = { ContentType = new MediaTypeHeaderValue(contentType) }
             }
         };
+
+    private sealed class BlockingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The blocking handler should never return a response.");
+        }
+    }
+
+    private sealed class ConcurrentLaunchBoxHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
+    }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {

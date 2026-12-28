@@ -257,6 +257,32 @@ public sealed class IgdbClientTests
             client.SearchScreenshotsAsync("Halo 2"));
     }
 
+    [Fact]
+    public async Task SearchScreenshotsAsync_HonorsCallerCancellationDuringTokenRequest()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var client = new IgdbClient(
+            "client-id", "client-secret", new TimeoutHandler(), TimeSpan.FromSeconds(5));
+
+        Task request = client.SearchScreenshotsAsync("Halo 2", cancellationToken: cancellation.Token);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+    }
+
+    [Fact]
+    public async Task DownloadImageAsync_HonorsCallerCancellationDuringRequest()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var client = new IgdbClient(
+            "", "", new TimeoutHandler(), TimeSpan.FromSeconds(5));
+
+        Task request = client.DownloadImageAsync("halo_ce_screen", cancellationToken: cancellation.Token);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+    }
+
     private sealed class TimeoutHandler : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(

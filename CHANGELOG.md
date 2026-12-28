@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased (1.0.0 candidate)
+
+### Improved
+- Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
+- Cap each provider client's in-flight requests at eight, including when HTTP/2 multiplexing is negotiated.
+- Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
+- Measure the complete Get Art Covers and Download All Artwork workflows, including per-provider request/response timings, response-body transfer, status failures, retries, image processing, asset writes, cache hits/misses, preview display, and operation totals.
+- Record retry triggers and actual backoff durations, and serialize concurrent operation-log writes so overlapping artwork operations do not drop diagnostics.
+- Measure provider-slot queue wait separately from HTTP response and body-download timing.
+- Attribute shared-client requests to the actual downstream provider so image-CDN and archive latency is reported separately from metadata API latency.
+- Restore XboxUnity's 15-second request timeout and cache Title ID cover lists (2-minute positive TTL, 15-second empty-result TTL) to avoid repeated metadata queries.
+- Parse Archive.org's current absolute directory links safely, probe variants in bounded groups of four, return on the first valid result, and stop the fallback phase after 20 seconds rather than waiting through a long serial list of broken covers.
+- Add an actual live fallback smoke test that forces the primary XboxUnity endpoint to fail and verifies an image fetched from Archive.org.
+- Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
+- Resolve GameData dropdown names from bundled Original Xbox and Xbox 360 title lists immediately, then use imported or refreshed ISO2GOD caches before attempting online providers.
+- Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
+- Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
+- Restore the previous Fluent-inspired desktop icon style using original vector-style WinForms drawings, without adding an icon-font or icon-package dependency.
+- Continue a screenshot lookup with the configured IGDB fallback when the primary archive fails, while retaining valid primary images if IGDB is unavailable or returns malformed data.
+- Report primary-provider and IGDB failure details when no verified screenshots can be saved.
+- Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
+
+### Fixed
+- Guard button icon refreshes against disposed buttons and empty ImageLists, and dispose child controls before their ImageLists to prevent a LostFocus `ArgumentOutOfRangeException` during shutdown.
+- Preserve per-host x360db HTTP, transport, timeout, and metadata-parse failures instead of silently returning an unresolved Title ID. Follow metadata redirects only on approved provider hosts.
+- Preserve caller-requested cancellation instead of treating it as a provider failure or starting another fallback request.
+- Stop XboxUnity requests immediately when cover search is cancelled, and report preview failures instead of reporting an incomplete cover search as successful.
+- Reuse already-resolved x360db game metadata for Marketplace artwork fallback rather than downloading the same info.json once per missing artwork slot.
+- Initialize screenshot source reporting on every provider path so fallback-only results compile and report consistently.
+
+### Testing
+- Add coverage for ISO2GOD tab/comma-delimited imports, CSV header detection, cached offline lookup, refresh validation, and preservation of the last good lists.
+- Add x360db diagnostics and metadata redirect tests, including HTTP failures and rejection of untrusted redirect targets.
+- Test bounded HTTP retries, Retry-After, preservation of IGDB POST bodies, cancellation, sanitized network logging, x360db metadata reuse, concurrent cover-list coalescing, archive probe concurrency, first-working-image selection, and per-provider timing summaries.
+- Add regression coverage for duplicate screenshot merging and existing-slot preservation.
+- Exercise screenshot-provider orchestration with deterministic fixtures, including primary archive failure followed by IGDB fallback, malformed IGDB responses, duplicate images across providers and existing slots, partial download failures, and caller cancellation.
+- Exercise the published executable's metadata preview and selected-field batch update workflow with local provider fixtures.
+- Exercise database navigation with cancel, discard, and save decisions, plus recovery when a previously selected GameData path becomes unavailable.
+- Add write-recovery tests for missing and malformed database sources, temporary-file cleanup, interrupted asset promotion, and SQLite batch-write rollback with a verified restorable backup.
+
+> This section describes unreleased work on the 1.0.0 candidate branch. The project version remains 0.9.5 until the owner approves the release process.
+
 ## 0.9.5
 
 ### Improved

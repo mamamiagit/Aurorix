@@ -20,7 +20,13 @@ public sealed class SqliteTableEditor : IDisposable
     public SqliteTableEditor(string databasePath)
     {
         _databasePath = databasePath;
-        _connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadWriteCreate;Pooling=False;");
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+        };
+        _connection = new SqliteConnection(connectionString.ToString());
         _connection.Open();
     }
 
@@ -85,6 +91,12 @@ public sealed class SqliteTableEditor : IDisposable
                 row[i] = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i);
             table.Rows.Add(row);
         }
+
+        // Rows created with DataTable.Rows.Add begin in the Added state. The rows were
+        // loaded from SQLite, not created by the user, so accept that baseline immediately.
+        // Without this, the editor asks users to save/discard changes when they leave a
+        // freshly loaded table even though they have not edited a cell.
+        table.AcceptChanges();
 
         // Keep the hidden row key and binary values visible but non-editable. Converting every
         // SQLite value to text can silently change numeric values and corrupt BLOB fields.

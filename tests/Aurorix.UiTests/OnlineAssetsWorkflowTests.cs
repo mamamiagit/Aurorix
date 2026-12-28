@@ -37,6 +37,59 @@ public sealed class OnlineAssetsWorkflowTests
     }
 
     [Fact]
+    public void Use_this_cover_with_damaged_asset_reports_error_without_writing_or_disabling_button()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunOnlineAssetsWorkflow(damagedExistingCover: true); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Damaged-cover UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void XboxUnity_sidebar_thumbnails_are_loaded_only_when_visible()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunOnlineAssetsWorkflow(8); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Lazy thumbnail UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void XboxUnity_sidebar_thumbnail_retries_after_a_transient_failure()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunOnlineAssetsWorkflow(8, failThumbnailOnce: true); }
+            catch (Exception ex) { failure = ex; }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)), "Thumbnail retry UI workflow did not finish within three minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void X360Db_download_saves_background_icon_and_banner_to_every_matching_folder()
     {
         Exception? failure = null;
@@ -289,7 +342,7 @@ public sealed class OnlineAssetsWorkflowTests
         Assert.Equal(expectedColor.A, pixel.A);
     }
 
-    private static void RunOnlineAssetsWorkflow()
+    private static void RunOnlineAssetsWorkflow(int coverCount = 3, bool failThumbnailOnce = false, bool damagedExistingCover = false)
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
@@ -297,14 +350,22 @@ public sealed class OnlineAssetsWorkflowTests
 
         string root = Path.Combine(Path.GetTempPath(), "AurorixOnlineAssetsUiTest", Guid.NewGuid().ToString("N"));
         string appData = Path.Combine(root, "AppData");
+        string localAppData = Path.Combine(root, "LocalAppData");
+        string networkLog = Path.Combine(
+            localAppData, "AuroraAssetTool", "Logs", "artwork-network.log");
         string gameData = Path.Combine(root, "GameData");
         string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
         string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");
         Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(localAppData);
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
 
-        using var fixtureServer = new XboxUnityFixtureServer();
+        using var fixtureServer = new XboxUnityFixtureServer
+        {
+            CoverCount = coverCount,
+            FailThumbnailFirstTwoRequestsForCoverId = failThumbnailOnce ? (100 + coverCount).ToString() : null
+        };
         fixtureServer.Start();
 
         var startInfo = new ProcessStartInfo(executable)
@@ -314,6 +375,8 @@ public sealed class OnlineAssetsWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["LOCALAPPDATA"] = localAppData;
+        startInfo.Environment["AURORIX_UI_TEST_NETWORK_DIAGNOSTICS_PATH"] = networkLog;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
         startInfo.Environment["AURORIX_UI_TEST_XBOXUNITY_BASE_URL"] = fixtureServer.BaseUri.ToString();
         startInfo.Environment["AURORIX_UI_TEST_ARCHIVE_BASE_URL"] = fixtureServer.ArchiveBaseUri.ToString();
@@ -359,13 +422,145 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.NotNull(nextButton);
             Assert.NotNull(useButton);
 
-            Assert.True(WaitUntil(() => SafeName(status!) == "Found 3 cover(s). Browse with Prev/Next or the list on the right.",
+            Assert.True(WaitUntil(() => SafeName(status!) == $"Found {coverCount} cover(s). Browse with Prev/Next or the list on the right.",
                 TimeSpan.FromSeconds(15)),
                 $"Search did not return the expected fixture results. Status: {SafeName(status!)}. Requests: {string.Join(" | ", fixtureServer.Requests)}. Server errors: {string.Join(" | ", fixtureServer.ServerErrors)}");
-            Assert.True(WaitUntil(() => SafeName(counter!) == "1 of 3", TimeSpan.FromSeconds(15)),
+            Assert.True(WaitUntil(() => SafeName(counter!) == $"1 of {coverCount}", TimeSpan.FromSeconds(15)),
                 $"The first result was not displayed. Counter: {SafeName(counter!)}");
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
                 "The first cover preview did not finish loading.");
+
+            // Verify the measured duration is anchored to the actual Search Covers click,
+            // and ends only after the main preview and requested thumbnails have completed.
+            Assert.True(WaitUntil(
+                    () => File.Exists(networkLog) &&
+                        File.ReadAllText(networkLog).Contains("GetArtCoversClicked", StringComparison.Ordinal) &&
+                        File.ReadAllText(networkLog).Contains("ArtworkOperationCompleted", StringComparison.Ordinal),
+                    TimeSpan.FromSeconds(20)),
+                "The Search Covers click-to-display network timing record was not written.");
+
+            var operationEvents = new List<(
+                string OperationId,
+                string EventName,
+                string TimestampUtc,
+                double ElapsedMs,
+                JsonElement Details)>();
+            foreach (string line in File.ReadLines(networkLog))
+            {
+                using JsonDocument document = JsonDocument.Parse(line);
+                JsonElement record = document.RootElement;
+                operationEvents.Add((
+                    record.GetProperty("operationId").GetString() ?? string.Empty,
+                    record.GetProperty("eventName").GetString() ?? string.Empty,
+                    record.GetProperty("timestampUtc").GetString() ?? string.Empty,
+                    record.GetProperty("elapsedMilliseconds").GetDouble(),
+                    record.TryGetProperty("details", out JsonElement details) ? details.Clone() : default));
+            }
+
+            var clickEvent = operationEvents.LastOrDefault(item => item.EventName == "GetArtCoversClicked");
+            Assert.False(string.IsNullOrWhiteSpace(clickEvent.OperationId),
+                "The network log did not contain the actual Get Art Covers click event.");
+            var completionEvent = operationEvents.LastOrDefault(item =>
+                item.OperationId == clickEvent.OperationId &&
+                item.EventName == "ArtworkOperationCompleted");
+            Assert.False(string.IsNullOrWhiteSpace(completionEvent.OperationId),
+                "The click operation did not write a matching completion event.");
+            double totalElapsedMs = completionEvent.Details.GetProperty("totalElapsedMilliseconds").GetDouble();
+            Assert.True(totalElapsedMs > 0 && totalElapsedMs < 15_000,
+                $"The fixture-backed Get Art Covers operation should complete within 15 seconds. Measured {totalElapsedMs:F1} ms.");
+
+            int displayedThumbnailCount = operationEvents.Count(item =>
+                item.OperationId == clickEvent.OperationId &&
+                item.EventName == "ArtworkThumbnailDisplayed");
+            Assert.True(displayedThumbnailCount > 0,
+                "The click-to-completion record must not be written before a requested visible sidebar thumbnail is displayed.");
+            Assert.Contains(operationEvents, item =>
+                item.OperationId == clickEvent.OperationId &&
+                item.EventName == "ArtworkDisplayedInApplication");
+
+            // Preserve the measured click-to-visible duration with the Windows UI test
+            // artifact so performance can be checked without requesting a screen recording.
+            string testResultsDirectory =
+                Environment.GetEnvironmentVariable("AURORIX_TEST_RESULTS_DIR") ??
+                Path.Combine(Environment.CurrentDirectory, "TestResults");
+            Directory.CreateDirectory(testResultsDirectory);
+            string timingEvidencePath = Path.Combine(
+                testResultsDirectory, "get-art-covers-ui-performance.json");
+            File.WriteAllText(timingEvidencePath, JsonSerializer.Serialize(new
+            {
+                operationId = clickEvent.OperationId,
+                titleId = "12345678",
+                clickedAtUtc = clickEvent.TimestampUtc,
+                completedAtUtc = completionEvent.TimestampUtc,
+                totalElapsedMilliseconds = totalElapsedMs,
+                requestAttempts = completionEvent.Details.GetProperty("requestAttempts").GetInt32(),
+                responses = completionEvent.Details.GetProperty("responses").GetInt32(),
+                retries = completionEvent.Details.GetProperty("retries").GetInt32(),
+                transportFailures = completionEvent.Details.GetProperty("transportFailures").GetInt32(),
+                httpStatusFailures = completionEvent.Details.GetProperty("httpStatusFailures").GetInt32(),
+                displayedThumbnailCount,
+                providers = completionEvent.Details.GetProperty("providers").Clone()
+            }, new JsonSerializerOptions { WriteIndented = true }));
+
+            if (coverCount > 3)
+            {
+                int initiallyDownloadedThumbnails = fixtureServer.Requests.Count(request =>
+                    request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                    request.Contains("size=small", StringComparison.Ordinal));
+                Assert.True(initiallyDownloadedThumbnails > 0,
+                    "The visible sidebar viewport did not start any thumbnail downloads.");
+                Assert.True(initiallyDownloadedThumbnails < coverCount,
+                    $"The initial search downloaded all {coverCount} thumbnails instead of only visible ones. Requests: {initiallyDownloadedThumbnails}.");
+
+                // Navigate through the slideshow to the final result. ShowSlide scrolls the
+                // matching sidebar button into view, which must trigger its lazy thumbnail.
+                for (int index = 2; index <= coverCount; index++)
+                {
+                    nextButton!.Click();
+                    Assert.True(WaitUntil(
+                        () => SafeName(counter!) == $"{index} of {coverCount}" && useButton!.IsEnabled,
+                        TimeSpan.FromSeconds(10)),
+                        $"The slideshow did not finish displaying result {index} of {coverCount}.");
+                }
+
+                Assert.True(WaitUntil(
+                    () => fixtureServer.Requests.Any(request =>
+                        request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                        request.Contains("size=small", StringComparison.Ordinal) &&
+                        request.Contains($"cid={100 + coverCount}", StringComparison.Ordinal)),
+                    TimeSpan.FromSeconds(10)),
+                    "Navigating to the last result did not trigger its lazy thumbnail download.");
+
+                if (failThumbnailOnce)
+                {
+                    string targetCoverId = (100 + coverCount).ToString();
+                    Assert.True(WaitUntil(
+                        () => fixtureServer.ThumbnailFailureCount == 2,
+                        TimeSpan.FromSeconds(10)),
+                        "The fixture did not inject the planned one-time thumbnail failure.");
+
+                    // Move away and back. The failed request must no longer be marked as
+                    // permanently started, so the newly visible thumbnail is requested again.
+                    previousButton!.Click();
+                    Assert.True(WaitUntil(
+                        () => SafeName(counter!) == $"{coverCount - 1} of {coverCount}",
+                        TimeSpan.FromSeconds(10)),
+                        "The slideshow did not move away from the failed thumbnail.");
+                    nextButton!.Click();
+                    Assert.True(WaitUntil(
+                        () => SafeName(counter!) == $"{coverCount} of {coverCount}",
+                        TimeSpan.FromSeconds(10)),
+                        "The slideshow did not return to the failed thumbnail.");
+                    Assert.True(WaitUntil(
+                        () => fixtureServer.Requests.Count(request =>
+                            request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                            request.Contains("size=small", StringComparison.Ordinal) &&
+                            request.Contains($"cid={targetCoverId}", StringComparison.Ordinal)) == 3,
+                        TimeSpan.FromSeconds(10)),
+                        "The thumbnail should make exactly two provider attempts, then one UI-level retry after navigation.");
+                }
+                return;
+            }
 
             Assert.False(previousButton!.IsEnabled, "Previous should be disabled on the first result.");
             Assert.True(nextButton!.IsEnabled, "Next should be enabled when multiple results exist.");
@@ -402,6 +597,14 @@ public sealed class OnlineAssetsWorkflowTests
             Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(15)),
                 "The selected cover preview did not finish loading.");
 
+            byte[] damagedAssetBytes = [0x41, 0x55, 0x52];
+            string damagedAssetPath = Path.Combine(firstFolder, "GC12345678.asset");
+            if (damagedExistingCover)
+                File.WriteAllBytes(damagedAssetPath, damagedAssetBytes);
+            int largeRequestsBeforeSave = fixtureServer.Requests.Count(request =>
+                request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                request.Contains("size=large", StringComparison.Ordinal));
+
             useButton!.Click();
 
             // The application must ask before overwriting an existing GC asset.
@@ -414,6 +617,24 @@ public sealed class OnlineAssetsWorkflowTests
                 TimeSpan.FromSeconds(5));
             Assert.NotNull(yesButton);
             yesButton!.Click();
+
+            if (damagedExistingCover)
+            {
+                Assert.True(WaitUntil(
+                    () => SafeName(status!).Contains("damaged", StringComparison.OrdinalIgnoreCase) &&
+                          SafeName(status!).Contains("GC12345678.asset", StringComparison.OrdinalIgnoreCase),
+                    TimeSpan.FromSeconds(10)),
+                    $"The damaged asset was not reported clearly. Status: {SafeName(status!)}");
+                Assert.True(WaitUntil(() => useButton!.IsEnabled, TimeSpan.FromSeconds(5)),
+                    "Use this cover remained disabled after rejecting a damaged asset.");
+                Assert.Equal(damagedAssetBytes, File.ReadAllBytes(damagedAssetPath));
+                Assert.False(File.Exists(Path.Combine(secondFolder, "GC12345678.asset")),
+                    "No other matching folder should be written when preflight finds a damaged asset.");
+                Assert.Equal(largeRequestsBeforeSave, fixtureServer.Requests.Count(request =>
+                    request.Contains("/Cover.php?", StringComparison.Ordinal) &&
+                    request.Contains("size=large", StringComparison.Ordinal)));
+                return;
+            }
 
             Assert.True(WaitUntil(() => SafeName(status!) == "Saved cover for 12345678 to 2/2 matching folders.",
                 TimeSpan.FromSeconds(20)), $"Cover was not saved successfully. Status: {SafeName(status!)}");
@@ -639,7 +860,7 @@ public sealed class OnlineAssetsWorkflowTests
         }
     }
 
-    private sealed class XboxUnityFixtureServer : IDisposable
+    internal sealed class XboxUnityFixtureServer : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
@@ -668,6 +889,11 @@ public sealed class OnlineAssetsWorkflowTests
         public string[] Requests => _requests.ToArray();
         public string[] ServerErrors => _serverErrors.ToArray();
         public bool FailBackground { get; set; }
+        public string? FailThumbnailFirstTwoRequestsForCoverId { get; set; }
+        private int _thumbnailFailureCount;
+        private int _thumbnailFailureAttempts;
+        public int ThumbnailFailureCount => Volatile.Read(ref _thumbnailFailureCount);
+        public int CoverCount { get; set; } = 3;
 
         public void ClearRequests()
         {
@@ -728,12 +954,15 @@ public sealed class OnlineAssetsWorkflowTests
                             {
                                 string json = JsonSerializer.Serialize(new
                                 {
-                                    Covers = new[]
+                                    Covers = Enumerable.Range(0, CoverCount).Select(index => new
                                     {
-                                        new { CoverID = "101", Rating = "5", Official = "1", Username = "Fixture", FileSize = "12", UploadedDate = "2026-01-01" },
-                                        new { CoverID = "102", Rating = "4", Official = "0", Username = "TestUser", FileSize = "14", UploadedDate = "2026-01-02" },
-                                        new { CoverID = "103", Rating = "3", Official = "0", Username = "AnotherUser", FileSize = "16", UploadedDate = "2026-01-03" },
-                                    }
+                                        CoverID = (101 + index).ToString(),
+                                        Rating = (5 - (index % 5)).ToString(),
+                                        Official = index == 0 ? "1" : "0",
+                                        Username = $"FixtureUser{index + 1}",
+                                        FileSize = (12 + index).ToString(),
+                                        UploadedDate = "2026-01-01"
+                                    }).ToArray()
                                 });
                                 body = Encoding.UTF8.GetBytes(json);
                                 contentType = "application/json";
@@ -742,7 +971,15 @@ public sealed class OnlineAssetsWorkflowTests
                         else if (requestUri.AbsolutePath.EndsWith("/titles/12345678/info.json", StringComparison.OrdinalIgnoreCase))
                         {
                             body = Encoding.UTF8.GetBytes("""
-                                {"title":{"full":"Fixture Xbox 360 Game","reduced":"Fixture Game"},"artwork":{"gallery":[]}}
+                                {
+                                  "title":{"full":"Fixture Xbox 360 Game","reduced":"Fixture Game"},
+                                  "description":{"full":"Fixture metadata description"},
+                                  "publisher":"Fixture Publisher",
+                                  "developer":"Fixture Developer",
+                                  "release_date":"2005-01-01",
+                                  "user_rating":"4.5",
+                                  "artwork":{"gallery":[]}
+                                }
                                 """);
                             contentType = "application/json";
                         }
@@ -772,22 +1009,27 @@ public sealed class OnlineAssetsWorkflowTests
                         else if (requestUri.AbsolutePath.EndsWith("/Cover.php", StringComparison.OrdinalIgnoreCase))
                         {
                             string coverId = GetQueryValue(requestUri, "cid") ?? "";
-                            int index = coverId switch
-                            {
-                                "101" => 0,
-                                "102" => 1,
-                                "103" => 2,
-                                _ => -1,
-                            };
-                            if (index < 0)
+                            int index = int.TryParse(coverId, out int parsedCoverId)
+                                ? parsedCoverId - 101
+                                : -1;
+                            if (index < 0 || index >= CoverCount)
                             {
                                 statusCode = 404;
                                 statusText = "Not Found";
                                 body = [];
                             }
+                            else if (GetQueryValue(requestUri, "size") == "small" &&
+                                string.Equals(coverId, FailThumbnailFirstTwoRequestsForCoverId, StringComparison.Ordinal) &&
+                                Interlocked.Increment(ref _thumbnailFailureAttempts) <= 2)
+                            {
+                                Interlocked.Increment(ref _thumbnailFailureCount);
+                                statusCode = 503;
+                                statusText = "Service Unavailable";
+                                body = Encoding.UTF8.GetBytes("temporary fixture failure");
+                            }
                             else
                             {
-                                body = _coverImages[index];
+                                body = _coverImages[index % _coverImages.Length];
                             }
                             contentType = "image/png";
                         }

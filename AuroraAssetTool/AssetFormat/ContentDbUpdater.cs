@@ -49,7 +49,7 @@ public static class ContentDbUpdater
         long titleId = HexTitleIdToDecimal(hexTitleId);
         var changes = new List<ContentDbFieldChange>();
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
 
         foreach (string table in TablesWithMetadata)
@@ -118,7 +118,7 @@ public static class ContentDbUpdater
         if (createBackup)
             BackupDatabase(databasePath);
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
         using var transaction = connection.BeginTransaction();
 
@@ -232,7 +232,7 @@ public static class ContentDbUpdater
     {
         var ids = new SortedSet<uint>();
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
 
         foreach (string table in TablesWithMetadata)
@@ -259,7 +259,7 @@ public static class ContentDbUpdater
     {
         var results = new List<ContentDbBatchChange>();
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
         var tables = TablesWithMetadata.Where(t => TableExists(connection, t)).ToList();
 
@@ -314,11 +314,23 @@ public static class ContentDbUpdater
         return ApplyPreviewBatch(databasePath, previewChanges);
     }
 
-    /// <summary>Applies the exact per-game preview shown to the user for a batch update.</summary>
+    /// <summary>
+    /// Applies the exact per-game preview shown to the user for a batch update.
+    /// This operation is synchronous and does not expose a mid-transaction cancellation point.
+    /// Callers should check cancellation before starting. Once the transaction begins, SQLite
+    /// either commits the complete batch or rolls it back if the process exits before commit.
+    /// </summary>
     public static int ApplyPreviewBatch(
         string databasePath,
         IReadOnlyCollection<ContentDbBatchChange> previewChanges,
-        bool createBackup = true)
+        bool createBackup = true) =>
+        ApplyPreviewBatch(databasePath, previewChanges, createBackup, beforeCommit: null);
+
+    internal static int ApplyPreviewBatch(
+        string databasePath,
+        IReadOnlyCollection<ContentDbBatchChange> previewChanges,
+        bool createBackup,
+        Action? beforeCommit)
     {
         var fieldChanges = previewChanges.SelectMany(item => item.Changes).ToList();
         if (fieldChanges.Count == 0)
@@ -327,11 +339,12 @@ public static class ContentDbUpdater
         if (createBackup)
             BackupDatabase(databasePath);
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        using var connection = CreateConnection(databasePath);
         connection.Open();
         using var transaction = connection.BeginTransaction();
 
         int updatedRows = ApplyPreviewChanges(connection, transaction, fieldChanges);
+        beforeCommit?.Invoke();
         transaction.Commit();
         return updatedRows;
     }
@@ -339,17 +352,66 @@ public static class ContentDbUpdater
     /// <summary>Saves a full copy of the database next to it (content.backup-yyyyMMdd-HHmmss.db)
     /// using SQLite's own backup routine, so the copy is consistent even if the file is in use.
     /// Returns the path of the copy.</summary>
-    public static string BackupDatabase(string databasePath)
+    public static string BackupDatabase(string databasePath) =>
+        BackupDatabase(databasePath, (sourcePath, destinationPath) => File.Move(sourcePath, destinationPath));
+
+    internal static string BackupDatabase(string databasePath, Action<string, string> promoteBackup)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        ArgumentNullException.ThrowIfNull(promoteBackup);
+        if (!File.Exists(databasePath))
+            throw new FileNotFoundException(
+                $"The content database '{databasePath}' does not exist. No backup was created.",
+                databasePath);
+
         string directory = Path.GetDirectoryName(databasePath) ?? ".";
         string baseName = Path.GetFileNameWithoutExtension(databasePath);
         string backupPath = Path.Combine(directory, $"{baseName}.backup-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
+        string temporaryBackupPath = backupPath + $".{Guid.NewGuid():N}.tmp";
 
-        using var source = new SqliteConnection($"Data Source={databasePath};Pooling=False");
-        using var destination = new SqliteConnection($"Data Source={backupPath};Pooling=False");
-        source.Open();
-        destination.Open();
-        source.BackupDatabase(destination);
-        return backupPath;
+        try
+        {
+            // Build the backup under a temporary name. A failed backup or validation must
+            // never leave a partial file that looks like a completed recovery point.
+            using (var source = CreateConnection(databasePath))
+            using (var destination = CreateConnection(temporaryBackupPath))
+            {
+                source.Open();
+                destination.Open();
+                source.BackupDatabase(destination);
+            }
+
+            using (var verification = CreateConnection(temporaryBackupPath, SqliteOpenMode.ReadOnly))
+            {
+                verification.Open();
+                using var command = verification.CreateCommand();
+                command.CommandText = "PRAGMA quick_check";
+                object? result = command.ExecuteScalar();
+                if (!string.Equals(Convert.ToString(result), "ok", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The SQLite backup did not pass PRAGMA quick_check.");
+            }
+
+            promoteBackup(temporaryBackupPath, backupPath);
+            return backupPath;
+        }
+        catch
+        {
+            try { if (File.Exists(temporaryBackupPath)) File.Delete(temporaryBackupPath); }
+            catch { /* preserve the original backup failure */ }
+            throw;
+        }
     }
+    private static SqliteConnection CreateConnection(
+        string databasePath,
+        SqliteOpenMode mode = SqliteOpenMode.ReadWriteCreate)
+    {
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = mode,
+            Pooling = false,
+        };
+        return new SqliteConnection(connectionString.ToString());
+    }
+
 }

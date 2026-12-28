@@ -95,6 +95,7 @@ public sealed class AssetFile
 
     public static AssetFile Load(string path)
     {
+        CleanupOrphanedTemporaryFiles(path);
         using var stream = File.OpenRead(path);
         using var reader = new BinaryReader(stream);
 
@@ -564,19 +565,78 @@ public sealed class AssetFile
     /// only once that is completely written does it replace the real file. If the drive is
     /// pulled mid-save, the original file is left as it was instead of half-overwritten.
     /// </summary>
-    public void Save(string path)
+    public void Save(string path) =>
+        Save(path, WriteTo, (temporaryPath, destinationPath) =>
+            File.Move(temporaryPath, destinationPath, overwrite: true));
+
+    /// <summary>
+    /// Writes through a temporary file and promotes it only after the write callback returns.
+    /// The callback overloads are internal so tests can deterministically simulate interrupted
+    /// writes and denied promotion without relying on filesystem timing or machine permissions.
+    /// Save is synchronous and has no mid-write cancellation point. Callers should check
+    /// cancellation before invoking it. Once started, it either promotes the complete file or
+    /// leaves the existing destination unchanged.
+    /// </summary>
+    internal void Save(string path, Action<string> writeTemporaryFile) =>
+        Save(path, writeTemporaryFile, (temporaryPath, destinationPath) =>
+            File.Move(temporaryPath, destinationPath, overwrite: true));
+
+    internal void Save(
+        string path,
+        Action<string> writeTemporaryFile,
+        Action<string, string> promoteTemporaryFile)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(writeTemporaryFile);
+        ArgumentNullException.ThrowIfNull(promoteTemporaryFile);
+
         string tempPath = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            WriteTo(tempPath);
-            File.Move(tempPath, path, overwrite: true);
+            writeTemporaryFile(tempPath);
+            promoteTemporaryFile(tempPath, path);
         }
         catch
         {
             try { File.Delete(tempPath); } catch { /* best effort */ }
             throw;
         }
+    }
+
+    private static void CleanupOrphanedTemporaryFiles(string path)
+    {
+        string directory = Path.GetDirectoryName(path) ?? ".";
+        if (!Directory.Exists(directory))
+            return;
+
+        string prefix = Path.GetFileName(path) + ".";
+        try
+        {
+            foreach (string candidate in Directory.EnumerateFiles(directory, prefix + "*.tmp"))
+            {
+                string name = Path.GetFileName(candidate);
+                if (!name.StartsWith(prefix, StringComparison.Ordinal) ||
+                    !name.EndsWith(".tmp", StringComparison.Ordinal))
+                    continue;
+
+                string token = name[prefix.Length..^4];
+                if (!Guid.TryParseExact(token, "N", out _))
+                    continue;
+
+                // A writer closes the temporary file just before promoting it. Do not
+                // delete a recently written file during that small hand-off window, or a concurrent
+                // reader could remove the file before File.Move. Crash leftovers are still cleaned
+                // on a later load once they are at least seven days old.
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(candidate) < TimeSpan.FromDays(7))
+                    continue;
+
+                try { File.Delete(candidate); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void WriteTo(string path)
