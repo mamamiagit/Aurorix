@@ -1375,12 +1375,22 @@ public sealed partial class MainForm
 
     private void CancelArtworkDownloadForTitleChange()
     {
-        CancellationTokenSource? cancellation = _artworkDownloadCts;
-        if (cancellation is null || cancellation.IsCancellationRequested)
-            return;
+        bool cancelled = false;
+        CancellationTokenSource? downloadCancellation = _artworkDownloadCts;
+        if (downloadCancellation is not null && !downloadCancellation.IsCancellationRequested)
+        {
+            downloadCancellation.Cancel();
+            cancelled = true;
+        }
 
-        cancellation.Cancel();
-        if (!IsDisposed && !Disposing)
+        CancellationTokenSource? coverSearchCancellation = _coverSearchCts;
+        if (coverSearchCancellation is not null && !coverSearchCancellation.IsCancellationRequested)
+        {
+            coverSearchCancellation.Cancel();
+            cancelled = true;
+        }
+
+        if (cancelled && !IsDisposed && !Disposing)
             _onlineStatusLabel.Text = "Cancelling artwork retrieval because the selected game changed...";
     }
 
