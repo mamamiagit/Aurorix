@@ -18,6 +18,11 @@ internal sealed class ArtworkNetworkOperation
     private int _retries;
     private int _timeouts;
     private int _httpStatusFailures;
+    private readonly ConcurrentDictionary<string, ProviderMetrics> _providerMetrics =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private ProviderMetrics GetProviderMetrics(string provider) =>
+        _providerMetrics.GetOrAdd(provider, _ => new ProviderMetrics());
 
     internal ArtworkNetworkOperation(string? titleId, string workflow, string? logPath = null)
     {
@@ -38,8 +43,14 @@ internal sealed class ArtworkNetworkOperation
 
     internal void RequestStarted(string provider, Uri? uri, int attempt)
     {
+        ProviderMetrics metrics = GetProviderMetrics(provider);
         Interlocked.Increment(ref _requests);
-        if (attempt > 1) Interlocked.Increment(ref _retries);
+        Interlocked.Increment(ref metrics.Requests);
+        if (attempt > 1)
+        {
+            Interlocked.Increment(ref _retries);
+            Interlocked.Increment(ref metrics.Retries);
+        }
         Record("ProviderRequestStarted", new
         {
             provider,
@@ -52,9 +63,17 @@ internal sealed class ArtworkNetworkOperation
         string provider, Uri? uri, int attempt, DateTimeOffset startedUtc,
         double elapsedMs, System.Net.HttpStatusCode status, long? bytes)
     {
+        ProviderMetrics metrics = GetProviderMetrics(provider);
         Interlocked.Increment(ref _responses);
+        Interlocked.Increment(ref metrics.Responses);
+        Interlocked.Add(ref metrics.ResponseTimeMicroseconds, (long)Math.Max(0, elapsedMs * 1000));
+        if (bytes is long contentLength && contentLength > 0)
+            Interlocked.Add(ref metrics.DeclaredResponseBytes, contentLength);
         if ((int)status is < 200 or >= 400)
+        {
             Interlocked.Increment(ref _httpStatusFailures);
+            Interlocked.Increment(ref metrics.HttpStatusFailures);
+        }
         Record("ProviderResponseReceived", new
         {
             provider,
@@ -73,8 +92,14 @@ internal sealed class ArtworkNetworkOperation
         string provider, Uri? uri, int attempt, DateTimeOffset startedUtc,
         double elapsedMs, Exception exception)
     {
+        ProviderMetrics metrics = GetProviderMetrics(provider);
         Interlocked.Increment(ref _failures);
-        if (exception is OperationCanceledException) Interlocked.Increment(ref _timeouts);
+        Interlocked.Increment(ref metrics.TransportFailures);
+        if (exception is OperationCanceledException)
+        {
+            Interlocked.Increment(ref _timeouts);
+            Interlocked.Increment(ref metrics.TimeoutsOrCancellations);
+        }
         Record("ProviderRequestFailed", new
         {
             provider,
@@ -88,6 +113,28 @@ internal sealed class ArtworkNetworkOperation
             timeoutOrCancellation = exception is OperationCanceledException,
             connectionError = exception is HttpRequestException
         });
+    }
+
+    internal void HttpStatusFailure(string provider)
+    {
+        Interlocked.Increment(ref GetProviderMetrics(provider).HttpStatusFailures);
+    }
+
+    internal void BodyDownloadCompleted(string provider, double elapsedMs, long bytes)
+    {
+        ProviderMetrics metrics = GetProviderMetrics(provider);
+        Interlocked.Increment(ref metrics.BodyDownloads);
+        Interlocked.Add(ref metrics.BodyTimeMicroseconds, (long)Math.Max(0, elapsedMs * 1000));
+        Interlocked.Add(ref metrics.DownloadedBodyBytes, Math.Max(0, bytes));
+    }
+
+    internal void BodyDownloadFailed(string provider, double elapsedMs, Exception exception)
+    {
+        ProviderMetrics metrics = GetProviderMetrics(provider);
+        Interlocked.Increment(ref metrics.BodyDownloadFailures);
+        Interlocked.Add(ref metrics.BodyTimeMicroseconds, (long)Math.Max(0, elapsedMs * 1000));
+        if (exception is OperationCanceledException)
+            Interlocked.Increment(ref metrics.TimeoutsOrCancellations);
     }
 
     internal void CacheHit(string provider, string key) =>
@@ -113,6 +160,10 @@ internal sealed class ArtworkNetworkOperation
             httpStatusFailures = Volatile.Read(ref _httpStatusFailures),
             retries = Volatile.Read(ref _retries),
             timeoutsOrCancellations = Volatile.Read(ref _timeouts),
+            providers = _providerMetrics
+                .OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(entry => entry.Value.CreateSummary(entry.Key))
+                .ToArray(),
             logFile = _logPath
         };
 
@@ -153,6 +204,51 @@ internal sealed class ArtworkNetworkOperation
         catch (Exception exception)
         {
             Debug.WriteLine("Aurorix network diagnostics could not be written: " + exception.Message);
+        }
+    }
+
+    private sealed class ProviderMetrics
+    {
+        internal int Requests;
+        internal int Responses;
+        internal int TransportFailures;
+        internal int HttpStatusFailures;
+        internal int Retries;
+        internal int TimeoutsOrCancellations;
+        internal int BodyDownloads;
+        internal int BodyDownloadFailures;
+        internal long ResponseTimeMicroseconds;
+        internal long BodyTimeMicroseconds;
+        internal long DeclaredResponseBytes;
+        internal long DownloadedBodyBytes;
+
+        internal object CreateSummary(string provider)
+        {
+            int responses = Volatile.Read(ref Responses);
+            int bodyDownloads = Volatile.Read(ref BodyDownloads) +
+                Volatile.Read(ref BodyDownloadFailures);
+            long responseMicroseconds = Volatile.Read(ref ResponseTimeMicroseconds);
+            long bodyMicroseconds = Volatile.Read(ref BodyTimeMicroseconds);
+            return new
+            {
+                provider,
+                requests = Volatile.Read(ref Requests),
+                responses,
+                transportFailures = Volatile.Read(ref TransportFailures),
+                httpStatusFailures = Volatile.Read(ref HttpStatusFailures),
+                retries = Volatile.Read(ref Retries),
+                timeoutsOrCancellations = Volatile.Read(ref TimeoutsOrCancellations),
+                bodyDownloads = Volatile.Read(ref BodyDownloads),
+                bodyDownloadFailures = Volatile.Read(ref BodyDownloadFailures),
+                averageResponseMilliseconds = responses == 0
+                    ? 0
+                    : responseMicroseconds / 1000.0 / responses,
+                averageBodyDownloadMilliseconds = bodyDownloads == 0
+                    ? 0
+                    : bodyMicroseconds / 1000.0 / bodyDownloads,
+                declaredResponseBytes = Volatile.Read(ref DeclaredResponseBytes),
+                downloadedBodyBytes = Volatile.Read(ref DownloadedBodyBytes)
+            };
         }
     }
 
@@ -206,6 +302,7 @@ internal static class ArtworkNetworkDiagnostics
             byte[] bytes = await HttpContentReader.ReadLimitedAsync(
                 content, maxBytes, cancellationToken);
             timer.Stop();
+            operation?.BodyDownloadCompleted(provider, timer.Elapsed.TotalMilliseconds, bytes.LongLength);
             operation?.Record("ProviderBodyDownloadCompleted", new
             {
                 provider,
@@ -220,6 +317,7 @@ internal static class ArtworkNetworkDiagnostics
         catch (Exception exception)
         {
             timer.Stop();
+            operation?.BodyDownloadFailed(provider, timer.Elapsed.TotalMilliseconds, exception);
             operation?.Record("ProviderBodyDownloadFailed", new
             {
                 provider,
