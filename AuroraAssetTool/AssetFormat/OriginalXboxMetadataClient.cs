@@ -401,9 +401,29 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                             contentLength = response.Content.Headers.ContentLength
                         });
 
-                        await using (var output = File.Create(temp))
+                        try
+                        {
+                            await using var output = File.Create(temp);
                             await HttpContentReader.CopyLimitedAsync(
                                 response.Content, output, HttpContentReader.MaxOriginalXboxMetadataBytes, attemptToken);
+                        }
+                        catch (Exception bodyException)
+                        {
+                            bodyTimer.Stop();
+                            ArtworkNetworkDiagnostics.Current?.BodyDownloadFailed(
+                                "MobCat Original Xbox metadata",
+                                bodyTimer.Elapsed.TotalMilliseconds,
+                                bodyException);
+                            ArtworkNetworkDiagnostics.Current?.Record("ProviderBodyDownloadFailed", new
+                            {
+                                provider = "MobCat Original Xbox metadata",
+                                endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(response.RequestMessage?.RequestUri ?? new Uri(url)),
+                                purpose = fileName,
+                                durationMilliseconds = bodyTimer.Elapsed.TotalMilliseconds,
+                                failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(bodyException)
+                            });
+                            throw;
+                        }
 
                         bodyTimer.Stop();
                         ArtworkNetworkDiagnostics.Current?.BodyDownloadCompleted(
