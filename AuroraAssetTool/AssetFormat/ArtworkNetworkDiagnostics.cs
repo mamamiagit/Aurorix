@@ -118,6 +118,10 @@ internal sealed class ArtworkNetworkOperation
             durationMilliseconds = elapsedMs,
             exceptionType = exception.GetType().Name,
             failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(exception),
+            innerExceptionType = exception.InnerException?.GetType().Name,
+            innerFailureReason = exception.InnerException is null
+                ? null
+                : ArtworkNetworkDiagnostics.SafeFailureMessage(exception.InnerException),
             timeoutOrCancellation = exception is OperationCanceledException,
             connectionError = exception is HttpRequestException
         });
@@ -142,7 +146,10 @@ internal sealed class ArtworkNetworkOperation
         Interlocked.Increment(ref metrics.BodyDownloadFailures);
         Interlocked.Add(ref metrics.BodyTimeMicroseconds, (long)Math.Max(0, elapsedMs * 1000));
         if (exception is OperationCanceledException)
+        {
             Interlocked.Increment(ref metrics.TimeoutsOrCancellations);
+            Interlocked.Increment(ref _timeouts);
+        }
     }
 
     internal void CacheHit(string provider, string key, string cacheType = "memory")
@@ -358,6 +365,10 @@ internal static class ArtworkNetworkDiagnostics
                 durationMilliseconds = timer.Elapsed.TotalMilliseconds,
                 exceptionType = exception.GetType().Name,
                 failureReason = SafeFailureMessage(exception),
+                innerExceptionType = exception.InnerException?.GetType().Name,
+                innerFailureReason = exception.InnerException is null
+                    ? null
+                    : SafeFailureMessage(exception.InnerException),
                 timeoutOrCancellation = exception is OperationCanceledException
             });
             throw;
