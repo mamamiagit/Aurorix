@@ -101,9 +101,9 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
             request.RequestUri,
             queueTimer.Elapsed.TotalMilliseconds);
 
+        bool requestGateHeld = true;
         try
         {
-
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
             // Retried GET/HEAD requests are cloned so each attempt has a fresh request.
@@ -170,7 +170,14 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                         });
                         response.Dispose();
                         clone?.Dispose();
+
+                        // A backoff wait is not an active provider request. Release the
+                        // concurrency slot so unrelated artwork requests can use it.
+                        _requestGate.Release();
+                        requestGateHeld = false;
                         await DelayAsync(delay, cancellationToken);
+                        await _requestGate.WaitAsync(cancellationToken);
+                        requestGateHeld = true;
                         continue;
                     }
                 }
@@ -198,7 +205,14 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                     delayMilliseconds = retryDelay.TotalMilliseconds
                 });
                 clone?.Dispose();
+
+                // Do not let a failing provider occupy a concurrency slot while waiting
+                // for retry backoff. Other requests should continue through the provider.
+                _requestGate.Release();
+                requestGateHeld = false;
                 await DelayAsync(retryDelay, cancellationToken);
+                await _requestGate.WaitAsync(cancellationToken);
+                requestGateHeld = true;
             }
             catch (Exception exception)
             {
@@ -214,7 +228,8 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
         }
         finally
         {
-            _requestGate.Release();
+            if (requestGateHeld)
+                _requestGate.Release();
         }
     }
 
