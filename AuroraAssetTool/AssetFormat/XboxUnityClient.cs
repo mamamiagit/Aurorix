@@ -78,6 +78,18 @@ public sealed class XboxUnityClient : IDisposable
 
     private static void ValidateHttpBaseUri(Uri uri, string parameterName)
     {
+        if (!uri.IsAbsoluteUri ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(uri.Host))
+            throw new ArgumentException("Base URI must be an absolute HTTP or HTTPS URI.", parameterName);
+    }
+
+    private static Uri NormalizeBaseUri(Uri uri)
+    {
+        var builder = new UriBuilder(uri) { Query = "", Fragment = "" };
+        return new Uri(builder.Uri.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
+    }
+
     public async Task<List<CoverInfo>> GetCoversAsync(
         string titleId,
         CancellationToken cancellationToken = default)
@@ -195,23 +207,6 @@ public sealed class XboxUnityClient : IDisposable
 
             _coverListCache[titleId] = new CachedCoverList(covers, DateTimeOffset.UtcNow + lifetime);
         }
-    }
-
-         break;
-
-            string? coverId = GetScalarString(item, "CoverID");
-            if (!IsValidCoverId(coverId))
-                continue;
-
-            int rating = TryGetInt(item, "Rating");
-            bool official = IsTruthy(item, "Official");
-            string username = GetScalarString(item, "Username") ?? "";
-            int fileSizeKb = TryGetInt(item, "FileSize");
-            string uploaded = GetScalarString(item, "UploadedDate") ?? "";
-
-            results.Add(new CoverInfo(coverId!, rating, official, username, fileSizeKb, uploaded));
-        }
-        return results;
     }
 
     /// <summary>
