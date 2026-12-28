@@ -15,6 +15,7 @@ public sealed partial class MainForm
     private int _missingArtworkScanRunning;
     private int _gameScanRunning;
     private int _batchScreenshotDownloadRunning;
+    private CancellationTokenSource? _gameNameResolutionCts;
 
     private Control BuildSharedHeader()
     {
@@ -499,6 +500,10 @@ public sealed partial class MainForm
                 Interlocked.Increment(ref failed);
                 Interlocked.CompareExchange(ref firstError,
                     FileOperationError.Format(ex, $"download artwork for {titleId}", gameData), null);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A newer scan or form shutdown invalidated this background lookup.
             }
             finally
             {
@@ -1031,6 +1036,9 @@ public sealed partial class MainForm
 
             _scanGamesButton.Enabled = false;
             SetToolbarButtonEnabled("ToolbarScanGames", enabled: false);
+            _gameNameResolutionCts?.Cancel();
+            _gameNameResolutionCts?.Dispose();
+            _gameNameResolutionCts = null;
             int artworkGeneration = ++_gameArtworkLoadGeneration;
             _suppressGameSelectionChanged = true;
             _gameSelector.BeginUpdate();
@@ -1119,7 +1127,10 @@ public sealed partial class MainForm
                 {
                     _ = LoadGameArtworkInBackgroundAsync(gameData, entries, artworkGeneration);
                     if (!AppSettings.IsUiTestMode)
-                        _ = ResolveGameNamesInBackgroundAsync(entries, artworkGeneration);
+                    {
+                        _gameNameResolutionCts = new CancellationTokenSource();
+                        _ = ResolveGameNamesInBackgroundAsync(entries, artworkGeneration, _gameNameResolutionCts.Token);
+                    }
                 }
             }
             catch (Exception ex)
@@ -1139,7 +1150,10 @@ public sealed partial class MainForm
         }
     }
 
-    private async Task ResolveGameNamesInBackgroundAsync(List<GameEntry> entries, int generation)
+    private async Task ResolveGameNamesInBackgroundAsync(
+        List<GameEntry> entries,
+        int generation,
+        CancellationToken cancellationToken)
     {
         using var throttle = new SemaphoreSlim(5);
         int completed = 0;
@@ -1155,9 +1169,18 @@ public sealed partial class MainForm
 
         var lookups = entries.Select(async entry =>
         {
-            await throttle.WaitAsync();
             try
             {
+                await throttle.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 // A cached ISO2GOD title list is already authoritative enough for the
                 // dropdown. Avoid unnecessary network calls for titles resolved offline.
                 if (!entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
@@ -1171,7 +1194,7 @@ public sealed partial class MainForm
                 try
                 {
                     X360DbLookupResult lookup =
-                        await _x360Db.GetGameInfoWithDiagnosticsAsync(entry.TitleId);
+                        await _x360Db.GetGameInfoWithDiagnosticsAsync(entry.TitleId, cancellationToken);
                     name = lookup.GameInfo?.TitleFull;
                     if (string.IsNullOrWhiteSpace(name))
                         name = lookup.GameInfo?.TitleReduced;
@@ -1186,6 +1209,10 @@ public sealed partial class MainForm
                             RecordProviderFailure("x360db", entry.TitleId, string.Join("; ", failures));
                     }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception ex)
                 {
                     RecordProviderFailure("x360db", entry.TitleId,
@@ -1198,7 +1225,11 @@ public sealed partial class MainForm
                 {
                     try
                     {
-                        name = await _originalXbox.GetTitleNameAsync(entry.TitleId);
+                        name = await _originalXbox.GetTitleNameAsync(entry.TitleId, cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
@@ -1211,7 +1242,11 @@ public sealed partial class MainForm
                 {
                     try
                     {
-                        name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId);
+                        name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId, cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
