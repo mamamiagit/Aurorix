@@ -1036,6 +1036,9 @@ public sealed partial class MainForm : Form
     {
         if (disposing)
         {
+            _gameNameResolutionCts?.Cancel();
+            _gameNameResolutionCts?.Dispose();
+            _gameNameResolutionCts = null;
             SetPreviewImage(_coverPreview, null);
             SetPreviewImage(_backgroundPreview, null);
             SetPreviewImage(_iconPreview, null);
