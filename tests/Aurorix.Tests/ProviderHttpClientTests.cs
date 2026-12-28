@@ -99,6 +99,34 @@ public sealed class ProviderHttpClientTests
     }
 
     [Fact]
+    public async Task GetAsync_DoesNotRetryBeforeLongRetryAfterExpires()
+    {
+        int requests = 0;
+        var handler = new ProviderDiagnosticsHandler(
+            "Long Retry-After fixture",
+            delay: (_, _) => throw new InvalidOperationException("Long Retry-After must not be shortened."),
+            jitterMilliseconds: _ => 0)
+        {
+            InnerHandler = new DelegateHandler((_, _) =>
+            {
+                requests++;
+                var response = new HttpResponseMessage(
+                    requests == 1 ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK);
+                if (requests == 1)
+                    response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(
+                        TimeSpan.FromSeconds(60));
+                return Task.FromResult(response);
+            })
+        };
+        using var client = new HttpClient(handler);
+
+        using HttpResponseMessage response = await client.GetAsync("https://provider.test/long-retry-after");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
     public async Task GetAsync_RetriesOneTransientConnectionError()
     {
         int requests = 0;
