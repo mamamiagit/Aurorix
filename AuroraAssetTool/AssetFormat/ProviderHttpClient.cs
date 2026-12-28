@@ -116,6 +116,17 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                     TimeSpan? retryDelay = GetRetryDelay(response, attempt);
                     if (retryDelay is TimeSpan delay)
                     {
+                        operation?.Record("ProviderRetryScheduled", new
+                        {
+                            provider = _providerName,
+                            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
+                            attempt,
+                            nextAttempt = attempt + 1,
+                            trigger = "http-status",
+                            statusCode = (int)response.StatusCode,
+                            retryAfter = response.Headers.RetryAfter?.ToString(),
+                            delayMilliseconds = delay.TotalMilliseconds
+                        });
                         response.Dispose();
                         clone?.Dispose();
                         await DelayAsync(delay, cancellationToken);
@@ -134,8 +145,19 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
                 operation?.RequestFailed(
                     _providerName, attemptRequest.RequestUri, attempt,
                     startedAtUtc, timer.Elapsed.TotalMilliseconds, exception);
+                TimeSpan retryDelay = GetBackoff(attempt);
+                operation?.Record("ProviderRetryScheduled", new
+                {
+                    provider = _providerName,
+                    endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(attemptRequest.RequestUri),
+                    attempt,
+                    nextAttempt = attempt + 1,
+                    trigger = "transport-failure",
+                    failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(exception),
+                    delayMilliseconds = retryDelay.TotalMilliseconds
+                });
                 clone?.Dispose();
-                await DelayAsync(GetBackoff(attempt), cancellationToken);
+                await DelayAsync(retryDelay, cancellationToken);
             }
             catch (Exception exception)
             {
