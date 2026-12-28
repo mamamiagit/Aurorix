@@ -260,7 +260,7 @@ public static class AurorixIcons
                 break;
 
             case AurorixIcon.GitHub:
-                DrawGitHubMark(g, pen, brush, filled);
+                // Handled by CreateGitHubMarkBitmap before allocating the drawing surface.
                 break;
         }
     }
