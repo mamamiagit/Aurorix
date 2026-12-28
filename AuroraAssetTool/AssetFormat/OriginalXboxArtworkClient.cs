@@ -215,7 +215,11 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             throw new HttpRequestException("The Original Xbox artwork archive returned a redirect. Redirects are not followed for archive image downloads.");
 
         response.EnsureSuccessStatusCode();
-        return await ReadAndValidateImageAsync(response.Content, timeout.Token, "Original Xbox archive");
+        return await ReadAndValidateImageAsync(
+            response.Content,
+            timeout.Token,
+            "Original Xbox archive",
+            response.RequestMessage?.RequestUri ?? uri);
     }
 
     private async Task<IReadOnlyDictionary<AssetType, Uri>> GetLaunchBoxImagesAsync(
@@ -503,8 +507,13 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                     !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
                     !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"LaunchBox returned '{mediaType}' instead of an image.");
-                return await HttpContentReader.ReadLimitedAsync(
-                    response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+                return await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                    "LaunchBox Games Database",
+                    response.RequestMessage?.RequestUri ?? current,
+                    response.Content,
+                    HttpContentReader.MaxArtworkResponseBytes,
+                    timeout.Token,
+                    "LaunchBox artwork image");
             }
 
             if (!string.IsNullOrWhiteSpace(mediaType) &&
@@ -512,8 +521,13 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                 !mediaType.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"LaunchBox returned '{mediaType}' instead of an HTML game page.");
 
-            return await HttpContentReader.ReadLimitedAsync(
-                response.Content, MaxLaunchBoxPageBytes, timeout.Token);
+            return await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                "LaunchBox Games Database",
+                response.RequestMessage?.RequestUri ?? current,
+                response.Content,
+                MaxLaunchBoxPageBytes,
+                timeout.Token,
+                "LaunchBox search or artwork HTML");
         }
 
         throw new HttpRequestException("The LaunchBox request did not complete.");
@@ -522,7 +536,8 @@ public sealed class OriginalXboxArtworkClient : IDisposable
     private static async Task<byte[]> ReadAndValidateImageAsync(
         HttpContent content,
         CancellationToken cancellationToken,
-        string providerName)
+        string providerName,
+        Uri? responseUri = null)
     {
         string? mediaType = content.Headers.ContentType?.MediaType;
         if (!string.IsNullOrWhiteSpace(mediaType) &&
@@ -530,8 +545,13 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"{providerName} returned '{mediaType}', not an image.");
 
-        byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-            content, HttpContentReader.MaxArtworkResponseBytes, cancellationToken);
+        byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            providerName,
+            responseUri,
+            content,
+            HttpContentReader.MaxArtworkResponseBytes,
+            cancellationToken,
+            "Original Xbox artwork image");
         try
         {
             using var decoded = ImageIO.LoadBitmap(bytes);
