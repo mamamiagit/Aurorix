@@ -149,6 +149,10 @@ public sealed partial class MainForm
             _iconBannerStatusLabel.Text = ArtworkSaveStatus.Format(slotName, savedCount);
             if (savedCount == 0)
             {
+                // No destination was written. Restore the on-disk previews instead of
+                // leaving the unpersisted replacement visible.
+                LoadIconBannerAsset();
+                SelectIconOrBanner(type);
                 MessageBox.Show(this, _iconBannerStatusLabel.Text, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
