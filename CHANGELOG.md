@@ -4,6 +4,7 @@
 
 ### Improved
 - Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
+- Cap each provider client's in-flight requests at eight, including when HTTP/2 multiplexing is negotiated.
 - Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
 - Measure the complete Get Art Covers and Download All Artwork workflows, including per-provider request/response timings, response-body transfer, status failures, retries, image processing, asset writes, cache hits/misses, preview display, and operation totals.
 - Record retry triggers and actual backoff durations, and serialize concurrent operation-log writes so overlapping artwork operations do not drop diagnostics.
