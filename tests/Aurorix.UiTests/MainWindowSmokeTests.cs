@@ -115,7 +115,6 @@ public sealed class MainWindowSmokeTests
                 "Open Aurorix GitHub repository",
                 "Open Aurorix credits",
                 "Send feedback or report an issue",
-                "Toggle light/dark mode",
             })
             {
                 var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
@@ -209,7 +208,9 @@ public sealed class MainWindowSmokeTests
 
             Assert.Null(window.FindFirstDescendant(cf => cf.ByName("View")));
 
-            var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Toggle light/dark mode"));
+            // The accessible action changes with the current theme.
+            var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"))
+                ?? window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"));
             Assert.NotNull(themeToggle);
 
             reportStep("checking File and Settings menus");
