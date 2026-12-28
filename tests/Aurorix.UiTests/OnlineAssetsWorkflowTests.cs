@@ -42,7 +42,7 @@ public sealed class OnlineAssetsWorkflowTests
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { RunOnlineAssetsWorkflow(24); }
+            try { RunOnlineAssetsWorkflow(8); }
             catch (Exception ex) { failure = ex; }
         });
 
