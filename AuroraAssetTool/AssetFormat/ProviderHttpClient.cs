@@ -174,12 +174,7 @@ internal sealed class ProviderDiagnosticsHandler : DelegatingHandler
     }
 
     private static bool IsTransientStatus(HttpStatusCode status) =>
-        status is HttpStatusCode.RequestTimeout or
-            HttpStatusCode.TooManyRequests or
-            HttpStatusCode.InternalServerError or
-            HttpStatusCode.BadGateway or
-            HttpStatusCode.ServiceUnavailable or
-            HttpStatusCode.GatewayTimeout;
+        (int)status is 408 or 425 or 429 or 500 or 502 or 503 or 504;
 
     private static HttpRequestMessage CloneRequest(HttpRequestMessage source)
     {
