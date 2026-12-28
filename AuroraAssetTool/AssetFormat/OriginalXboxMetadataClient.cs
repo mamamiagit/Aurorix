@@ -321,6 +321,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                     TimeSpan cacheAge = DateTime.UtcNow - File.GetLastWriteTimeUtc(path);
                     if (cacheAge < TimeSpan.FromDays(7))
                     {
+                        ArtworkNetworkDiagnostics.Current?.CacheHit(
+                            "MobCat Original Xbox metadata", fileName, cacheType: "disk");
                         ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheHit", new
                         {
                             provider = "MobCat Original Xbox metadata",
@@ -350,6 +352,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             }
             else
             {
+                ArtworkNetworkDiagnostics.Current?.CacheMiss(
+                    "MobCat Original Xbox metadata", fileName, cacheType: "disk");
                 ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheMiss", new
                 {
                     provider = "MobCat Original Xbox metadata",
@@ -402,6 +406,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                                 response.Content, output, HttpContentReader.MaxOriginalXboxMetadataBytes, attemptToken);
 
                         bodyTimer.Stop();
+                        ArtworkNetworkDiagnostics.Current?.BodyDownloadCompleted(
+                            "MobCat Original Xbox metadata", bodyTimer.Elapsed.TotalMilliseconds, new FileInfo(temp).Length);
                         ArtworkNetworkDiagnostics.Current?.Record("ProviderBodyDownloadCompleted", new
                         {
                             provider = "MobCat Original Xbox metadata",
