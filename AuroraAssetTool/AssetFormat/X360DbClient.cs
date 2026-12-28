@@ -67,12 +67,11 @@ public sealed class X360DbClient : IDisposable
         _fallbackBase = (fallbackBaseUri?.ToString() ?? ProductionFallbackBase).TrimEnd('/');
         // Marketplace URLs come from external metadata. Disable automatic redirects so a
         // trusted Xbox CDN URL cannot redirect this desktop client to an arbitrary host.
-        _http = new HttpClient(handler ?? (primaryBaseUri?.IsLoopback == true
-            ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
-            : new HttpClientHandler { AllowAutoRedirect = false }))
-        {
-            Timeout = timeout ?? TimeSpan.FromSeconds(15),
-        };
+        _http = ProviderHttpClient.Create(
+            "x360db",
+            timeout ?? TimeSpan.FromSeconds(15),
+            handler,
+            useProxy: primaryBaseUri?.IsLoopback != true);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
 
@@ -226,7 +225,17 @@ public sealed class X360DbClient : IDisposable
     /// the original Xbox Marketplace URL recorded in that title's info.json, if present.
     /// Returns null if none of those work (e.g. this title has no art of that type at all).
     /// </summary>
-    public async Task<byte[]?> DownloadArtworkAsync(string titleId, string type, CancellationToken cancellationToken = default)
+    public Task<byte[]?> DownloadArtworkAsync(
+        string titleId,
+        string type,
+        CancellationToken cancellationToken = default) =>
+        DownloadArtworkAsync(titleId, type, null, cancellationToken);
+
+    public async Task<byte[]?> DownloadArtworkAsync(
+        string titleId,
+        string type,
+        X360DbGameInfo? cachedGameInfo,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         titleId = NormalizeTitleId(titleId);
@@ -240,7 +249,7 @@ public sealed class X360DbClient : IDisposable
         if (bytes is not null) return bytes;
 
         // Last resort: the original Marketplace URL x360db recorded for this title, if any.
-        var info = await GetGameInfoAsync(titleId, cancellationToken);
+        var info = cachedGameInfo ?? await GetGameInfoAsync(titleId, cancellationToken);
         string? marketplaceUrl = type switch
         {
             "background" => info?.Artwork?.Background,
