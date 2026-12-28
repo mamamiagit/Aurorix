@@ -34,6 +34,28 @@ public sealed class XboxUnityClientTests
     }
 
     [Fact]
+    public async Task GetCoversWithFallbackAsync_UsesLargeProbeForTheInitialPreviewAndCachesIt()
+    {
+        byte[] imageBytes = CreatePng();
+        var handler = new PrimaryCoverProbeHandler(imageBytes);
+        using var client = new XboxUnityClient(new Uri("https://fixture.test/"), handler);
+
+        var result = await client.GetCoversWithFallbackAsync("4D5307E6");
+
+        Assert.False(result.UsedArchive);
+        Assert.Single(result.Covers);
+        Assert.Contains(handler.RequestUris, uri => uri.Query.Contains("size=large", StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.RequestUris, uri => uri.Query.Contains("size=small", StringComparison.Ordinal));
+
+        byte[] previewBytes = await client.DownloadCoverAsync(result.Covers[0], "large");
+
+        Assert.Equal(imageBytes, previewBytes);
+        Assert.Single(handler.RequestUris.Where(uri =>
+            uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal) &&
+            uri.Query.Contains("size=large", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task DefaultProductionEndpointUsesHttps()
     {
         var handler = new RecordingHandler();
@@ -680,6 +702,39 @@ public sealed class XboxUnityClientTests
 
         await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
             client.GetCoversAsync("4D5307E6"));
+    }
+
+    private sealed class PrimaryCoverProbeHandler(byte[] imageBytes) : HttpMessageHandler
+    {
+        public List<Uri> RequestUris { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Uri uri = request.RequestUri!;
+            RequestUris.Add(uri);
+
+            if (uri.AbsolutePath.EndsWith("/CoverInfo.php", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"Covers":[{"CoverID":"5514","Rating":"5","Official":"1"}]}""")
+                });
+            }
+
+            if (uri.AbsolutePath.EndsWith("/Cover.php", StringComparison.Ordinal) &&
+                uri.Query.Contains("size=large", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(imageBytes)
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
     }
 
     private sealed class StaticResponseHandler(string body) : HttpMessageHandler
