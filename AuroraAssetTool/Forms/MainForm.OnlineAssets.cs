@@ -503,6 +503,53 @@ public sealed partial class MainForm
         }
     }
 
+    private void StartSidebarThumbnailLoad(int index, CancellationToken cancellationToken)
+    {
+        if (index < 0 || index >= _sidebarThumbnails.Count || index >= _searchResults.Count)
+            return;
+
+        Button thumbnail = _sidebarThumbnails[index];
+        if (thumbnail.IsDisposed || !_sidebarThumbnailLoadsStarted.Add(thumbnail))
+            return;
+
+        _ = LoadSidebarThumbnailSafelyAsync(thumbnail, _searchResults[index], cancellationToken);
+    }
+
+    private async Task LoadSidebarThumbnailSafelyAsync(
+        Button thumbnail,
+        CoverInfo cover,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await LoadSidebarThumbnailAsync(thumbnail, cover, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // A newer search or a cleared result list owns this thumbnail now.
+        }
+    }
+
+    private void QueueVisibleSidebarThumbnailLoad()
+    {
+        if (IsDisposed || Disposing || !IsHandleCreated)
+            return;
+
+        try
+        {
+            BeginInvoke((Action)(() =>
+            {
+                CancellationTokenSource? thumbnailCancellation = _sidebarThumbnailCts;
+                if (thumbnailCancellation is not null && !thumbnailCancellation.IsCancellationRequested)
+                    _ = LoadVisibleSidebarThumbnailsSafelyAsync(thumbnailCancellation.Token);
+            }));
+        }
+        catch (InvalidOperationException)
+        {
+            // The form may close between the handle check and BeginInvoke.
+        }
+    }
+
     /// <summary>Disposes the detached bitmaps owned by the XboxUnity sidebar thumbnails.</summary>
     private void ClearSidebarThumbnails()
     {
@@ -611,7 +658,13 @@ public sealed partial class MainForm
             _coverSidebar.ScrollControlIntoView(_sidebarThumbnails[index]);
             CancellationTokenSource? thumbnailCancellation = _sidebarThumbnailCts;
             if (thumbnailCancellation is not null && !thumbnailCancellation.IsCancellationRequested)
-                _ = LoadVisibleSidebarThumbnailsSafelyAsync(thumbnailCancellation.Token);
+            {
+                // The selected cover is guaranteed to be in the viewport after scrolling.
+                // Start it directly, then queue a viewport scan after WinForms applies the
+                // new AutoScrollPosition so adjacent visible thumbnails are picked up too.
+                StartSidebarThumbnailLoad(index, thumbnailCancellation.Token);
+                QueueVisibleSidebarThumbnailLoad();
+            }
         }
 
         var cover = _searchResults[index];
