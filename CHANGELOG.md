@@ -5,7 +5,10 @@
 ### Improved
 - Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
 - Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
-- Measure the complete Get Art Covers and Download All Artwork workflows, including provider timings, status failures, retries, image processing, asset writes, cache hits, preview display, and operation totals.
+- Measure the complete Get Art Covers and Download All Artwork workflows, including per-provider request/response timings, response-body transfer, status failures, retries, image processing, asset writes, cache hits/misses, preview display, and operation totals.
+- Restore XboxUnity's 15-second request timeout and cache Title ID cover lists (2-minute positive TTL, 15-second empty-result TTL) to avoid repeated metadata queries.
+- Probe Internet Archive cover variants in bounded groups of four, return on the first valid result, and stop the fallback phase after 20 seconds rather than waiting through a long serial list of broken covers.
+- Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
 - Resolve GameData dropdown names from locally cached ISO2GOD Xbox 360 and Original Xbox game lists before attempting online providers.
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
 - Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
@@ -25,7 +28,7 @@
 ### Testing
 - Add coverage for ISO2GOD tab/comma-delimited imports, CSV header detection, cached offline lookup, refresh validation, and preservation of the last good lists.
 - Add x360db diagnostics and metadata redirect tests, including HTTP failures and rejection of untrusted redirect targets.
-- Test bounded HTTP retries, Retry-After, preservation of IGDB POST bodies, cancellation, sanitized network logging, x360db metadata reuse, and repeated XboxUnity artwork cache hits.
+- Test bounded HTTP retries, Retry-After, preservation of IGDB POST bodies, cancellation, sanitized network logging, x360db metadata reuse, concurrent cover-list coalescing, archive probe concurrency, first-working-image selection, and per-provider timing summaries.
 - Add regression coverage for duplicate screenshot merging and existing-slot preservation.
 - Exercise screenshot-provider orchestration with deterministic fixtures, including primary archive failure followed by IGDB fallback, malformed IGDB responses, duplicate images across providers and existing slots, partial download failures, and caller cancellation.
 - Exercise the published executable's metadata preview and selected-field batch update workflow with local provider fixtures.
