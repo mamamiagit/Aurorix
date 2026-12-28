@@ -1290,6 +1290,10 @@ public sealed partial class MainForm
                     }));
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A newer scan or form shutdown invalidated this background lookup.
+            }
             finally
             {
                 throttle.Release();
