@@ -77,9 +77,13 @@ if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
             durationMilliseconds = operationTimer.Elapsed.TotalMilliseconds,
             outcome = diagnosticOutcome
         });
+        Console.WriteLine(
+            $"[Network] {operation.Workflow} completed in {operationTimer.Elapsed.TotalMilliseconds:F0} ms. " +
+            $"Structured log: {ArtworkNetworkDiagnostics.DefaultLogPath}");
         await operation.CompleteAsync(diagnosticOutcome);
     }
-    return;}
+    return;
+}
 
 
 if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
