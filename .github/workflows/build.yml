@@ -282,6 +282,23 @@ jobs:
           }
           throw "XboxUnity live cover image test failed after $maxAttempts attempts."
 
+      - name: Internet Archive XboxUnity fallback smoke test
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            Write-Host "Internet Archive fallback test attempt $attempt of $maxAttempts"
+            dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore -- --xboxunity-archive-smoke
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -lt $maxAttempts) {
+              $delaySeconds = 10 * $attempt
+              Write-Warning "Archive fallback test failed with exit code $LASTEXITCODE. Retrying in $delaySeconds seconds."
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+          throw "Internet Archive XboxUnity fallback test failed after $maxAttempts attempts."
+
       - name: Original Xbox live metadata integration smoke tests
         # This legacy synopsis workbook is hosted on GitHub Raw and can return transient
         # 503 Backend.max_conn errors. Keep the result visible without blocking the
