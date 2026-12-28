@@ -973,7 +973,7 @@ public sealed partial class MainForm
                 if (hasValidArtwork)
                 {
                     skipped++;
-                    operation?.Record("ArtworkLocalCacheHit", new { assetType = label });
+                    operation?.LocalArtworkCacheHit(label);
                     continue;
                 }
 
@@ -1180,6 +1180,7 @@ public sealed partial class MainForm
                 if (alreadyWritten)
                 {
                     skipped++;
+                    operation?.LocalArtworkCacheHit(label);
                     operation?.Record("ArtworkLocalCacheHitAfterConcurrentWrite", new { assetType = label });
                     continue;
                 }
