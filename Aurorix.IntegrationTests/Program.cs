@@ -38,6 +38,53 @@ if (args.Length >= 2 && args[0].Equals("--crash-db-batch", StringComparison.Ordi
     return;
 }
 
+if (args.Contains("--xboxunity-archive-smoke", StringComparer.OrdinalIgnoreCase))
+{
+    using ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(
+        "4D5307E6",
+        workflow: "XboxUnityArchiveSmoke");
+    ArtworkNetworkOperation operation = diagnosticScope.Operation;
+    var operationTimer = Stopwatch.StartNew();
+    string diagnosticOutcome = "failed";
+    try
+    {
+        const string titleId = "4D5307E6";
+        Console.WriteLine($"Internet Archive fallback smoke test for Xbox 360 Title ID {titleId}...");
+
+        // Port 1 on loopback is deliberately unused. This forces the primary XboxUnity
+        // API path to fail immediately, exercising the real public Internet Archive fallback.
+        using var xboxUnity = new XboxUnityClient(
+            new Uri("http://127.0.0.1:1/Resources/Lib/"));
+        var (covers, usedArchive) = await xboxUnity.GetCoversWithFallbackAsync(titleId);
+        Require(usedArchive, "The archive smoke path did not use the Internet Archive fallback.");
+        Require(covers.Count > 0, $"Internet Archive returned no cover variants for {titleId}.");
+
+        CoverInfo selected = covers[0];
+        Require(selected.IsArchive, "The selected cover was not marked as an Internet Archive result.");
+        byte[] bytes = await xboxUnity.DownloadCoverAsync(selected, "large");
+        using var image = ImageIO.LoadBitmap(bytes);
+        Require(image.Width > 0 && image.Height > 0, "The archived XboxUnity image did not decode.");
+
+        Console.WriteLine(
+            $"Internet Archive cover {selected.CoverId}: {image.Width}x{image.Height}, {bytes.Length:N0} bytes.");
+        diagnosticOutcome = "Internet Archive fallback smoke completed successfully";
+    }
+    finally
+    {
+        operationTimer.Stop();
+        operation.Record("LiveProviderSmokeCompleted", new
+        {
+            durationMilliseconds = operationTimer.Elapsed.TotalMilliseconds,
+            outcome = diagnosticOutcome
+        });
+        Console.WriteLine(
+            $"[Network] {operation.Workflow} completed in {operationTimer.Elapsed.TotalMilliseconds:F0} ms. " +
+            $"Structured log: {ArtworkNetworkDiagnostics.DefaultLogPath}");
+        await operation.CompleteAsync(diagnosticOutcome);
+    }
+    return;
+}
+
 if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
 {
     using ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(
