@@ -587,13 +587,16 @@ public sealed partial class MainForm : Form
         }
         else
         {
-            // Build the crescent from two overlapping circles. Keeping the circles round
-            // avoids the distorted path geometry that made the previous moon look flattened.
-            using var moonPath = new System.Drawing.Drawing2D.GraphicsPath(
-                System.Drawing.Drawing2D.FillMode.Alternate);
-            moonPath.AddEllipse(1.5f, 1.5f, 17f, 17f);
-            moonPath.AddEllipse(7.5f, -2.5f, 17f, 17f);
-            graphics.FillPath(iconBrush, moonPath);
+            // Subtract a second round shape from the first to form a clean crescent.
+            // Region exclusion keeps the cutout transparent instead of painting over the
+            // toolbar surface, so it remains correct in both light and dark themes.
+            using var outerMoon = new System.Drawing.Drawing2D.GraphicsPath();
+            outerMoon.AddEllipse(2f, 1.5f, 16.5f, 17f);
+            using var moonCutout = new System.Drawing.Drawing2D.GraphicsPath();
+            moonCutout.AddEllipse(6.5f, -1f, 16.5f, 17f);
+            using var moonRegion = new System.Drawing.Region(outerMoon);
+            moonRegion.Exclude(moonCutout);
+            graphics.FillRegion(iconBrush, moonRegion);
         }
 
         return bitmap;
