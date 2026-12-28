@@ -43,6 +43,8 @@ public sealed class OriginalXboxArtworkClient : IDisposable
     private readonly SemaphoreSlim _launchBoxCacheGate = new(1, 1);
     private readonly Dictionary<string, IReadOnlyDictionary<AssetType, Uri>> _launchBoxImageCache =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _launchBoxImageCacheOrder = new();
+    private const int MaxLaunchBoxImageCacheEntries = 128;
 
     public OriginalXboxArtworkClient(
         Uri? baseUri = null,
@@ -318,6 +320,17 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                     discovered.TryAdd(type, imageUri);
                 if (discovered.Count == 3)
                     break;
+            }
+
+            if (!_launchBoxImageCache.ContainsKey(cacheKey))
+            {
+                while (_launchBoxImageCache.Count >= MaxLaunchBoxImageCacheEntries)
+                {
+                    string oldestKey = _launchBoxImageCacheOrder.Dequeue();
+                    _launchBoxImageCache.Remove(oldestKey);
+                }
+
+                _launchBoxImageCacheOrder.Enqueue(cacheKey);
             }
 
             _launchBoxImageCache[cacheKey] = discovered;
