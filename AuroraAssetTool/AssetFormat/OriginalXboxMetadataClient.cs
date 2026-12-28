@@ -363,7 +363,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             {
                 for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    TimeSpan retryDelay = TimeSpan.FromSeconds(attempt);
+                    TimeSpan retryDelay = GetDefaultRetryDelay(attempt);
+                    bool retryAllowed = true;
                     try
                     {
                         // HttpClient.Timeout stops at response headers when using
@@ -373,7 +374,12 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         CancellationToken attemptToken = attemptTimeout.Token;
 
                         using var response = await SendGetFollowingRedirectsAsync(new Uri(url, UriKind.Absolute), attemptToken);
-                        retryDelay = GetRetryDelay(response, attempt);
+                        TimeSpan? providerRetryDelay = GetRetryDelay(response, attempt);
+                        if (providerRetryDelay is TimeSpan requestedDelay)
+                            retryDelay = requestedDelay;
+                        else
+                            retryAllowed = false;
+
                         string finalUrl = response.RequestMessage?.RequestUri is Uri finalUri
                             ? finalUri.GetLeftPart(UriPartial.Path)
                             : new Uri(url).GetLeftPart(UriPartial.Path);
@@ -427,11 +433,22 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         });
                         return path;
                     }
-                    catch (Exception ex) when (IsTransientDownloadFailure(ex, cancellationToken) && attempt < 2)
+                    catch (Exception ex) when (
+                        retryAllowed &&
+                        IsTransientDownloadFailure(ex, cancellationToken) &&
+                        attempt < 2)
                     {
                         if (File.Exists(temp)) File.Delete(temp);
                         // Retry only transport failures, timeouts, rate limits, and server errors.
                         // Caller cancellation and permanent client/data errors are never retried.
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderRetryScheduled", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            cacheFile = fileName,
+                            attempt,
+                            delayMilliseconds = retryDelay.TotalMilliseconds,
+                            failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+                        });
                         await Task.Delay(retryDelay, cancellationToken);
                     }
                     catch
@@ -568,7 +585,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         statusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
             HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
-    private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
+    private static TimeSpan? GetRetryDelay(HttpResponseMessage response, int attempt)
     {
         if (response.Headers.RetryAfter is { } retryAfter)
         {
@@ -577,10 +594,23 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 requestedDelay = retryDate - DateTimeOffset.UtcNow;
 
             if (requestedDelay is TimeSpan delay)
-                return TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds, 0, 30_000));
+            {
+                if (delay < TimeSpan.Zero)
+                    delay = TimeSpan.Zero;
+
+                // Do not shorten Retry-After and send traffic earlier than requested.
+                // A long provider backoff uses the existing stale-cache or provider failure path.
+                return delay <= TimeSpan.FromSeconds(30) ? delay : null;
+            }
         }
 
-        return TimeSpan.FromSeconds(attempt);
+        return GetDefaultRetryDelay(attempt);
+    }
+
+    private static TimeSpan GetDefaultRetryDelay(int attempt)
+    {
+        double baseMilliseconds = Math.Min(2_000, 500 * Math.Pow(2, attempt - 1));
+        return TimeSpan.FromMilliseconds(baseMilliseconds + Random.Shared.Next(50, 251));
     }
 
     private static bool IsTransientDownloadFailure(Exception exception, CancellationToken cancellationToken)
