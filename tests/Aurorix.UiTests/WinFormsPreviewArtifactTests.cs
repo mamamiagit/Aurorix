@@ -170,13 +170,14 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(250);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-metadata-dark.png"));
 
-            viewMenu = window.FindFirstDescendant(cf =>
-                cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
-                ?? throw new InvalidOperationException("View menu was not found after theme change.");
-            viewMenu.Click();
-            darkMode = window.FindFirstDescendant(cf => cf.ByName("Dark Mode"))
-                ?? throw new InvalidOperationException("Dark Mode menu item was not found after theme change.");
-            darkMode.Click();
+            var lightModeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
+                ?? throw new InvalidOperationException("The Dark-to-Light toolbar toggle was not found.");
+            lightModeToggle.Click();
+            Assert.True(WaitUntil(
+                () => window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode")) is not null,
+                TimeSpan.FromSeconds(5)),
+                "The toolbar theme toggle did not return to Light Mode.");
+            Thread.Sleep(300);
 
             // Return to the primary artwork tab so both game-selector captures show the
             // actual main workspace rather than the Advanced database editor.
