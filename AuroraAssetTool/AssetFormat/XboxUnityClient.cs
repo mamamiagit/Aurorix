@@ -36,6 +36,14 @@ public sealed class XboxUnityClient : IDisposable
     private readonly Uri _archiveBaseUri;
     private readonly string _providerHost;
     private readonly HttpClient _http;
+    private readonly object _downloadCacheLock = new();
+    private readonly Dictionary<string, CachedArtworkResponse> _downloadCache =
+        new(StringComparer.Ordinal);
+    private long _downloadCacheBytes;
+    private const long MaxDownloadCacheBytes = 16 * 1024 * 1024;
+    private const int MaxDownloadCacheEntries = 64;
+
+    private sealed record CachedArtworkResponse(byte[] Bytes, long LastAccessTicks);
 
     public XboxUnityClient(
         Uri? baseUri = null,
@@ -52,12 +60,11 @@ public sealed class XboxUnityClient : IDisposable
         _archiveBaseUri = NormalizeBaseUri(requestedArchiveBaseUri);
         _providerHost = _baseUri.Host;
 
-        _http = new HttpClient(handler ?? (requestedBaseUri.IsLoopback || requestedArchiveBaseUri.IsLoopback
-            ? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }
-            : new HttpClientHandler { AllowAutoRedirect = false }))
-        {
-            Timeout = timeout ?? TimeSpan.FromSeconds(60),
-        };
+        _http = ProviderHttpClient.Create(
+            "XboxUnity",
+            timeout ?? TimeSpan.FromSeconds(20),
+            handler,
+            useProxy: !requestedBaseUri.IsLoopback && !requestedArchiveBaseUri.IsLoopback);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
     }
 
@@ -76,11 +83,14 @@ public sealed class XboxUnityClient : IDisposable
     }
 
     /// <summary>Looks up XboxUnity covers for the given 8-character hexadecimal Title ID.</summary>
-    public async Task<List<CoverInfo>> GetCoversAsync(string titleId)
+    public async Task<List<CoverInfo>> GetCoversAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
     {
         titleId = NormalizeTitleId(titleId);
         Uri uri = new(_baseUri, $"CoverInfo.php?titleid={Uri.EscapeDataString(titleId)}");
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
         response.EnsureSuccessStatusCode();
 
@@ -118,24 +128,27 @@ public sealed class XboxUnityClient : IDisposable
     /// CDN is returning errors, the archived XboxUnity dump is checked and its first working
     /// image is moved to the front of the list.
     /// </summary>
-    public async Task<(List<CoverInfo> Covers, bool UsedArchive)> GetCoversWithFallbackAsync(string titleId)
+    public async Task<(List<CoverInfo> Covers, bool UsedArchive)> GetCoversWithFallbackAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         titleId = NormalizeTitleId(titleId);
         List<CoverInfo> xboxUnityCovers = [];
         Exception? xboxUnityFailure = null;
 
         try
         {
-            xboxUnityCovers = await GetCoversAsync(titleId);
+            xboxUnityCovers = await GetCoversAsync(titleId, cancellationToken);
             if (xboxUnityCovers.Count > 0)
             {
                 // Probe one image, not only the metadata endpoint. CoverInfo.php can work
                 // while assets.xboxunity.net is unavailable.
-                await ProbeCoverImageAsync(xboxUnityCovers[0], "small");
+                await ProbeCoverImageAsync(xboxUnityCovers[0], "small", cancellationToken);
                 return (xboxUnityCovers, false);
             }
         }
-        catch (Exception ex) when (IsFallbackEligible(ex))
+        catch (Exception ex) when (IsFallbackEligible(ex) && !cancellationToken.IsCancellationRequested)
         {
             xboxUnityFailure = ex;
         }
@@ -143,9 +156,9 @@ public sealed class XboxUnityClient : IDisposable
         List<CoverInfo> archiveCovers;
         try
         {
-            archiveCovers = await GetArchiveCoversAsync(titleId);
+            archiveCovers = await GetArchiveCoversAsync(titleId, cancellationToken);
         }
-        catch (Exception archiveError) when (IsFallbackEligible(archiveError))
+        catch (Exception archiveError) when (IsFallbackEligible(archiveError) && !cancellationToken.IsCancellationRequested)
         {
             if (xboxUnityFailure is not null)
                 throw new HttpRequestException(
@@ -169,7 +182,7 @@ public sealed class XboxUnityClient : IDisposable
             try
             {
                 // Ensure the selected backup can actually be downloaded before presenting it.
-                await ProbeCoverImageAsync(archiveCovers[i], "large");
+                await ProbeCoverImageAsync(archiveCovers[i], "large", cancellationToken);
                 if (i > 0)
                 {
                     CoverInfo working = archiveCovers[i];
@@ -189,18 +202,24 @@ public sealed class XboxUnityClient : IDisposable
             archiveImageFailure ?? xboxUnityFailure);
     }
 
-    private async Task ProbeCoverImageAsync(CoverInfo cover, string size)
+    private async Task ProbeCoverImageAsync(
+        CoverInfo cover,
+        string size,
+        CancellationToken cancellationToken)
     {
-        byte[] bytes = await DownloadCoverAsync(cover, size);
+        byte[] bytes = await DownloadCoverAsync(cover, size, cancellationToken);
         using var decoded = ImageIO.LoadBitmap(bytes);
     }
 
     /// <summary>Reads the Internet Archive directory for a title and returns available cover variants.</summary>
-    public async Task<List<CoverInfo>> GetArchiveCoversAsync(string titleId)
+    public async Task<List<CoverInfo>> GetArchiveCoversAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
     {
         titleId = NormalizeTitleId(titleId);
         Uri uri = new(_archiveBaseUri, $"{titleId}/");
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
@@ -273,7 +292,10 @@ public sealed class XboxUnityClient : IDisposable
     }
 
     /// <summary>Downloads an XboxUnity cover by its decimal cover ID.</summary>
-    public async Task<byte[]> DownloadCoverAsync(string coverId, string size = "medium")
+    public async Task<byte[]> DownloadCoverAsync(
+        string coverId,
+        string size = "medium",
+        CancellationToken cancellationToken = default)
     {
         if (!IsValidCoverId(coverId))
             throw new ArgumentException("XboxUnity cover ID must be a positive decimal number.", nameof(coverId));
@@ -281,29 +303,34 @@ public sealed class XboxUnityClient : IDisposable
             throw new ArgumentOutOfRangeException(nameof(size), "Cover size must be small, medium, or large.");
 
         string query = $"Cover.php?size={size}&cid={Uri.EscapeDataString(coverId)}";
-        return await DownloadBytesAsync(new Uri(_baseUri, query));
+        return await DownloadBytesAsync(new Uri(_baseUri, query), cancellationToken);
     }
 
     /// <summary>Downloads either an XboxUnity cover or a direct Internet Archive backup image.</summary>
-    public Task<byte[]> DownloadCoverAsync(CoverInfo cover, string size = "medium")
+    public Task<byte[]> DownloadCoverAsync(
+        CoverInfo cover,
+        string size = "medium",
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(cover);
         if (cover.ImageUrl is null)
-            return DownloadCoverAsync(cover.CoverId, size);
+            return DownloadCoverAsync(cover.CoverId, size, cancellationToken);
 
         if (!Uri.TryCreate(cover.ImageUrl, UriKind.Absolute, out Uri? imageUri) ||
             !IsAllowedRedirect(imageUri, _archiveBaseUri))
             throw new ArgumentException("Archive cover URL must use the configured Internet Archive host.", nameof(cover));
 
-        return DownloadBytesAsync(imageUri);
+        return DownloadBytesAsync(imageUri, cancellationToken);
     }
 
     /// <summary>Downloads the raw PNG icon (64x64) for the given Title ID.</summary>
-    public async Task<byte[]> DownloadIconAsync(string titleId)
+    public async Task<byte[]> DownloadIconAsync(
+        string titleId,
+        CancellationToken cancellationToken = default)
     {
         titleId = NormalizeTitleId(titleId);
         Uri uri = new(_baseUri, $"Icon.php?tid={Uri.EscapeDataString(titleId)}");
-        return await DownloadBytesAsync(uri);
+        return await DownloadBytesAsync(uri, cancellationToken);
     }
 
     /// <summary>Looks up the display name for a Title ID.</summary>
@@ -335,9 +362,23 @@ public sealed class XboxUnityClient : IDisposable
         return null;
     }
 
-    private async Task<byte[]> DownloadBytesAsync(Uri uri)
+    private async Task<byte[]> DownloadBytesAsync(Uri uri, CancellationToken cancellationToken = default)
     {
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        string cacheKey = uri.AbsoluteUri;
+        lock (_downloadCacheLock)
+        {
+            if (_downloadCache.TryGetValue(cacheKey, out CachedArtworkResponse? cached))
+            {
+                _downloadCache[cacheKey] = cached with { LastAccessTicks = DateTime.UtcNow.Ticks };
+                ArtworkNetworkDiagnostics.Current?.CacheHit(
+                    "XboxUnity",
+                    ArtworkNetworkDiagnostics.SanitizeEndpoint(uri));
+                return cached.Bytes;
+            }
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var response = await SendGetFollowingRedirectsAsync(uri, timeout.Token);
         response.EnsureSuccessStatusCode();
 
@@ -355,7 +396,37 @@ public sealed class XboxUnityClient : IDisposable
             response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
         if (bytes.Length == 0)
             throw new InvalidDataException($"The cover provider returned an empty image response for {response.RequestMessage?.RequestUri ?? uri}.");
+
+        CacheDownloadedArtwork(cacheKey, bytes);
         return bytes;
+    }
+
+    private void CacheDownloadedArtwork(string cacheKey, byte[] bytes)
+    {
+        if (bytes.Length > MaxDownloadCacheBytes)
+            return;
+
+        lock (_downloadCacheLock)
+        {
+            if (_downloadCache.ContainsKey(cacheKey))
+                return;
+
+            while (_downloadCache.Count >= MaxDownloadCacheEntries ||
+                   _downloadCacheBytes + bytes.Length > MaxDownloadCacheBytes)
+            {
+                string? oldestKey = _downloadCache
+                    .OrderBy(entry => entry.Value.LastAccessTicks)
+                    .Select(entry => entry.Key)
+                    .FirstOrDefault();
+                if (oldestKey is null)
+                    break;
+                _downloadCacheBytes -= _downloadCache[oldestKey].Bytes.Length;
+                _downloadCache.Remove(oldestKey);
+            }
+
+            _downloadCache[cacheKey] = new CachedArtworkResponse(bytes, DateTime.UtcNow.Ticks);
+            _downloadCacheBytes += bytes.Length;
+        }
     }
 
     /// <summary>
