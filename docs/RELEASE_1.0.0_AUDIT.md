@@ -23,7 +23,7 @@
 ### Candidate executable
 
 - Artifact: `Aurorix-win-x64.exe`
-- Size: **56,664,624 bytes**
+- Executable size: **62,133,126 bytes** (the compressed Actions artifact ZIP is 56,664,624 bytes).
 - SHA-256: `bc1e344e1e3bf0f8e9bd79cc612bc831e3638d76a908e1244935b5bedb573a2d`
 - [Build and live-integration run 52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046)
 - [CodeQL run 52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043)
