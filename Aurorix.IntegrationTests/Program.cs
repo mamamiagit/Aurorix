@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AuroraAssetTool.AssetFormat;
 using Microsoft.Data.Sqlite;
 
@@ -39,6 +40,14 @@ if (args.Length >= 2 && args[0].Equals("--crash-db-batch", StringComparison.Ordi
 
 if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
 {
+    using ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(
+        "5343080B",
+        workflow: "GetArtCovers");
+    ArtworkNetworkOperation operation = diagnosticScope.Operation;
+    var operationTimer = Stopwatch.StartNew();
+    string diagnosticOutcome = "failed";
+    try
+    {
     const string titleId = "5343080B";
     Console.WriteLine($"XboxUnity live cover image smoke test for Title ID {titleId}...");
 
@@ -58,12 +67,31 @@ if (args.Contains("--xboxunity-cover-smoke", StringComparer.OrdinalIgnoreCase))
 
     Require(imagesVerified > 0, "No live cover images were verified.");
     Console.WriteLine($"Live cover image test passed using {(usedArchive ? "the Internet Archive fallback" : "XboxUnity")}. Verified {imagesVerified} cover image(s).");
-    return;
-}
+        diagnosticOutcome = "XboxUnity cover smoke completed successfully";
+    }
+    finally
+    {
+        operationTimer.Stop();
+        operation.Record("LiveProviderSmokeCompleted", new
+        {
+            durationMilliseconds = operationTimer.Elapsed.TotalMilliseconds,
+            outcome = diagnosticOutcome
+        });
+        await operation.CompleteAsync(diagnosticOutcome);
+    }
+    return;}
 
 
 if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
 {
+    using ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(
+        "MULTI",
+        workflow: "ArtworkProviderSmoke");
+    ArtworkNetworkOperation operation = diagnosticScope.Operation;
+    var operationTimer = Stopwatch.StartNew();
+    string diagnosticOutcome = "failed";
+    try
+    {
     Console.WriteLine("Xbox 360 screenshot gallery and Original Xbox artwork smoke tests");
 
     using (var x360 = new X360DbClient())
@@ -225,8 +253,19 @@ if (args.Contains("--artwork-provider-smoke", StringComparer.OrdinalIgnoreCase))
     }
 
     Console.WriteLine("Artwork provider smoke tests passed.");
-    return;
-}
+        diagnosticOutcome = "multi-provider artwork smoke completed successfully";
+    }
+    finally
+    {
+        operationTimer.Stop();
+        operation.Record("LiveProviderSmokeCompleted", new
+        {
+            durationMilliseconds = operationTimer.Elapsed.TotalMilliseconds,
+            outcome = diagnosticOutcome
+        });
+        await operation.CompleteAsync(diagnosticOutcome);
+    }
+    return;}
 
 static void Require(bool condition, string message)
 {
