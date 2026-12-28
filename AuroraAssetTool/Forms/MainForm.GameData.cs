@@ -1105,12 +1105,21 @@ public sealed partial class MainForm
                 var entries = await Task.Run(() => GetGameTitleIds(gameData)
                     .Select(titleId =>
                     {
+                        bool hasOfflineName = OfflineGameNameCatalog.TryGet(titleId, out OfflineGameTitle? offlineTitle);
                         string displayName = uiTestNames.TryGetValue(titleId, out string? configuredName)
                             ? configuredName
-                            : "Unknown Title";
-                        ArtworkPlatform platform = uiTestOriginalXboxIds.Contains(titleId)
-                            ? ArtworkPlatform.OriginalXbox
-                            : ArtworkPlatform.Xbox360;
+                            : hasOfflineName ? offlineTitle!.Name : "Unknown Title";
+
+                        // UI tests define their own fixture platform. Normal scans use the
+                        // platform in the bundled list, falling back to Xbox 360 for unknown IDs.
+                        ArtworkPlatform platform = AppSettings.IsUiTestMode
+                            ? uiTestOriginalXboxIds.Contains(titleId)
+                                ? ArtworkPlatform.OriginalXbox
+                                : ArtworkPlatform.Xbox360
+                            : hasOfflineName && offlineTitle!.IsOriginalXbox
+                                ? ArtworkPlatform.OriginalXbox
+                                : ArtworkPlatform.Xbox360;
+
                         return new GameEntry(titleId, $"{displayName} ({titleId})", platform);
                     })
                     .ToList());
@@ -1153,14 +1162,19 @@ public sealed partial class MainForm
                     ResetOnlineAssetsForGameChange();
                 }
 
+                int offlineResolvedCount = entries.Count(entry =>
+                    !entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase));
+                int unresolvedCount = entries.Count - offlineResolvedCount;
                 _gameScanStatusLabel.Text = entries.Count == 0
                     ? "No game folders found (expected TitleId_ContentId names)."
-                    : $"{entries.Count} game(s) loaded. Looking up names in the background.";
+                    : unresolvedCount == 0
+                        ? $"{entries.Count} game(s) loaded from the bundled offline title lists."
+                        : $"{entries.Count} game(s) loaded. {offlineResolvedCount} name(s) resolved offline; looking up {unresolvedCount} remaining name(s) online.";
 
                 if (entries.Count > 0)
                 {
                     _ = LoadGameArtworkInBackgroundAsync(gameData, entries, artworkGeneration);
-                    if (!AppSettings.IsUiTestMode)
+                    if (!AppSettings.IsUiTestMode && unresolvedCount > 0)
                         _ = ResolveGameNamesInBackgroundAsync(entries, artworkGeneration);
                 }
             }
@@ -1183,9 +1197,15 @@ public sealed partial class MainForm
 
     private async Task ResolveGameNamesInBackgroundAsync(List<GameEntry> entries, int generation)
     {
+        List<GameEntry> unresolvedEntries = entries
+            .Where(entry => entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (unresolvedEntries.Count == 0)
+            return;
+
         using var throttle = new SemaphoreSlim(5);
-        int completed = 0;
-        var lookups = entries.Select(async entry =>
+        int completed = entries.Count - unresolvedEntries.Count;
+        var lookups = unresolvedEntries.Select(async entry =>
         {
             await throttle.WaitAsync();
             try
