@@ -16,7 +16,7 @@ public sealed class ArtworkNetworkCacheTests
         using var client = new X360DbClient(
             new Uri("https://fixture-primary.test/"),
             new Uri("https://fixture-fallback.test/"),
-            new DelegateHandler(request =>
+            new RequestDelegateHandler(request =>
             {
                 Uri uri = request.RequestUri!;
                 requests.Add(uri);
@@ -60,7 +60,7 @@ public sealed class ArtworkNetworkCacheTests
         byte[] png = CreatePng();
         using var client = new XboxUnityClient(
             new Uri("https://fixture.test/"),
-            new DelegateHandler(_ =>
+            new RequestDelegateHandler(_ =>
             {
                 requests++;
                 return ImageResponse(png);
@@ -80,7 +80,7 @@ public sealed class ArtworkNetworkCacheTests
         int requests = 0;
         using var client = new XboxUnityClient(
             new Uri("https://fixture.test/"),
-            new DelegateHandler(async cancellationToken =>
+            new CancellationDelegateHandler(async cancellationToken =>
             {
                 Interlocked.Increment(ref requests);
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
@@ -110,7 +110,7 @@ public sealed class ArtworkNetworkCacheTests
             Content = new ByteArrayContent(bytes)
         };
 
-    private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    private sealed class RequestDelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -118,7 +118,7 @@ public sealed class ArtworkNetworkCacheTests
             Task.FromResult(responder(request));
     }
 
-    private sealed class DelegateHandler(Func<CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    private sealed class CancellationDelegateHandler(Func<CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
