@@ -438,7 +438,9 @@ public sealed class OnlineAssetsWorkflowTests
 
             // Preserve the measured click-to-visible duration with the Windows UI test
             // artifact so performance can be checked without requesting a screen recording.
-            string testResultsDirectory = Path.Combine(Environment.CurrentDirectory, "TestResults");
+            string testResultsDirectory =
+                Environment.GetEnvironmentVariable("AURORIX_TEST_RESULTS_DIR") ??
+                Path.Combine(Environment.CurrentDirectory, "TestResults");
             Directory.CreateDirectory(testResultsDirectory);
             string timingEvidencePath = Path.Combine(
                 testResultsDirectory, "get-art-covers-ui-performance.json");
