@@ -246,6 +246,9 @@ public sealed partial class MainForm
 
     private void ResetOnlineAssetsForGameChange()
     {
+        // Changing the selected Title ID invalidates the active provider search, not just
+        // its eventual UI update. Cancel the network token so obsolete work releases slots.
+        _coverSearchCts?.Cancel();
         _coverSearchGeneration++;
         _searchResults.Clear();
         _searchTitleId = null;
