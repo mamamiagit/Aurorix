@@ -253,13 +253,11 @@ public sealed partial class MainForm
     {
         string titleId = _titleIdBox.Text.Trim();
         using ArtworkNetworkOperationScope diagnosticScope =
-            ArtworkNetworkDiagnostics.Begin(titleId, workflow: "GetArtCovers");
+            ArtworkNetworkDiagnostics.Begin(
+                titleId,
+                workflow: "GetArtCovers",
+                startEvent: "GetArtCoversClicked");
         ArtworkNetworkOperation operation = diagnosticScope.Operation;
-        operation.Record("GetArtCoversClicked", new
-        {
-            titleId,
-            source = "WinForms"
-        });
         string outcome = "failed";
 
         if (!IsHex8(titleId))
@@ -1230,13 +1228,11 @@ public sealed partial class MainForm
         string clickedTitleId = _titleIdBox.Text.Trim();
         using var cancellation = new CancellationTokenSource();
         _artworkDownloadCts = cancellation;
-        ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(clickedTitleId);
+        ArtworkNetworkOperationScope diagnosticScope = ArtworkNetworkDiagnostics.Begin(
+            clickedTitleId,
+            workflow: "DownloadAllArtwork",
+            startEvent: "DownloadAllArtworkClicked");
         ArtworkNetworkOperation operation = diagnosticScope.Operation;
-        operation.Record("DownloadAllArtworkClicked", new
-        {
-            titleId = clickedTitleId,
-            source = "WinForms"
-        });
         string outcome = "failed";
 
         _downloadAllArtworkButton.Enabled = true;
