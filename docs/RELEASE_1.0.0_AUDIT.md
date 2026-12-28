@@ -4,19 +4,20 @@
 
 - PR #222, "Refine WinForms navigation, artwork previews, and selection workflow", was merged into `main` at `e67b1dbd273385a85d9093e4e3aa23c772d72298`. The merged tree is identical to the reviewed UI branch tree.
 - PR #229 now targets `main`. Its release branch was synchronized with the merged main commit using a two-parent merge commit `6dd5892c06a283b656b0368af75c44f2cd77f7d9`. The merge introduced no source-tree changes.
-- The latest hardening code before that ancestry-only merge is `9e73860a31a5cdac1a2fa3d21fea129bd60987d0`. The five commits after the previously tested candidate only update the audit document and add XboxUnity regression tests.
-- CodeQL run [52230851749](https://github.com/mamamiagit/Aurorix/actions/runs/52230851749) passed. Build run [52230851777](https://github.com/mamamiagit/Aurorix/actions/runs/52230851777) completed build, unit tests, NuGet audit, single-file publish, and staging; Windows UI automation was still running when this entry was written. A fresh validation run is required for the synchronized PR head.
-- PR #229 remains a draft until the synchronized head passes all required checks and the final merge review is complete. No version bump, tag, or release publication is part of this PR.
+- Current PR head: `6177a5265194c9f74e756a9640aec0e1fffa92cd`. The ancestry-only sync commit preserves the exact hardening tree. The latest code changes since the fully tested candidate are two XboxUnity regression-test additions and audit documentation updates.
+- Build and live integration run [52231446770](https://github.com/mamamiagit/Aurorix/actions/runs/52231446770) passed: 296 unit tests, 35 Windows UI tests, 0 warnings, 0 errors, NuGet audit with 0 advisory entries, single-file publish/staging, and all live provider smoke tests.
+- CodeQL run [52231446765](https://github.com/mamamiagit/Aurorix/actions/runs/52231446765) passed. The repository alert export reported 0 open alerts, including 0 high/critical and 0 moderate.
+- The PR is conflict-free and all automated checks have passed. It is ready for review and merge. No version bump, tag, or release publication is part of this PR.
 
 ## Current C# candidate validation (2026-12-28)
 
 **Candidate branch:** `release/1.0.0-hardening`  
-**Validated commit:** `17271e2dbb84de38bcefeabc9864e72a11b1b740`  
-**Pull request:** [#229](https://github.com/mamamiagit/Aurorix/pull/229), targeting `ui/215-winforms-refinement`. GitHub reports it conflict-free and mergeable. It remains a draft and is not merged.
+**Validated PR head:** `6177a5265194c9f74e756a9640aec0e1fffa92cd`  
+**Pull request:** [#229](https://github.com/mamamiagit/Aurorix/pull/229), targeting `main`. GitHub reports it conflict-free and mergeable. It is ready for review and merge.
 
 ### Automated validation
 
-- Unit tests: **295 passed, 0 failed, 0 skipped**.
+- Unit tests: **296 passed, 0 failed, 0 skipped**.
 - Windows UI automation: **35 passed, 0 failed, 0 skipped**.
 - Windows x64 single-file publish, staging in a path containing spaces, and executable hash verification passed.
 - NuGet vulnerability audit: **0 moderate/low and 0 high/critical advisory entries**.
@@ -33,15 +34,15 @@
 - Artifact: `Aurorix-win-x64.exe`
 - Executable size: **62,133,126 bytes** (the compressed Actions artifact ZIP is 56,664,624 bytes).
 - SHA-256: `bc1e344e1e3bf0f8e9bd79cc612bc831e3638d76a908e1244935b5bedb573a2d`
-- [Build and live-integration run 52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046)
-- [CodeQL run 52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043)
+- [Build and live-integration run 52231446770](https://github.com/mamamiagit/Aurorix/actions/runs/52231446770)
+- [CodeQL run 52231446765](https://github.com/mamamiagit/Aurorix/actions/runs/52231446765)
 
 Artifacts:
-- [Windows x64 executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18024465089)
-- [Windows UI test results and selected screenshots](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18023233500)
-- [NuGet dependency audit](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18022573460)
-- [Artwork network diagnostics](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046/artifacts/18023069337)
-- [CodeQL audit evidence](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043/artifacts/18022779380)
+- [Windows x64 executable package](https://github.com/mamamiagit/Aurorix/actions/runs/52231446770/artifacts/18025180416)
+- [Windows UI test results and selected screenshots](https://github.com/mamamiagit/Aurorix/actions/runs/52231446770/artifacts/18024611384)
+- [NuGet dependency audit](https://github.com/mamamiagit/Aurorix/actions/runs/52231446770/artifacts/18024427301)
+- [Artwork network diagnostics](https://github.com/mamamiagit/Aurorix/actions/runs/52231446770/artifacts/18023703409)
+- [CodeQL audit evidence](https://github.com/mamamiagit/Aurorix/actions/runs/52231446765/artifacts/18024846959)
 
 ### Additional verified data-safety fixes
 
