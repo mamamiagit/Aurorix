@@ -791,9 +791,35 @@ public sealed partial class MainForm
     }
 
     /// <summary>Display item for the Games dropdown - shows the resolved name, carries the Title ID.</summary>
-    private sealed record GameEntry(string TitleId, string DisplayName) : IGameSelectorEntry
+    private sealed record GameEntry(
+        string TitleId,
+        string DisplayName,
+        ArtworkPlatform Platform = ArtworkPlatform.Xbox360) : IGameSelectorEntry
     {
         public override string ToString() => DisplayName;
+    }
+
+    private static object[] BuildGameSelectorItems(IEnumerable<GameEntry> entries)
+    {
+        GameEntry[] xbox360 = entries
+            .Where(entry => entry.Platform == ArtworkPlatform.Xbox360)
+            .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        GameEntry[] originalXbox = entries
+            .Where(entry => entry.Platform == ArtworkPlatform.OriginalXbox)
+            .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        return new object[]
+        {
+            new GameSelectorGroupHeader("Xbox 360 Games"),
+        }
+        .Concat(xbox360.Cast<object>())
+        .Concat(new object[] { new GameSelectorGroupHeader("Original Xbox Games") })
+        .Concat(originalXbox.Cast<object>())
+        .ToArray();
     }
 
     private async Task LoadGameArtworkInBackgroundAsync(string gameData, List<GameEntry> entries, int generation)
@@ -990,6 +1016,27 @@ public sealed partial class MainForm
         return names;
     }
 
+    private static HashSet<string> GetUiTestOriginalXboxTitleIds()
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!AppSettings.IsUiTestMode)
+            return ids;
+
+        string? configured = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_ORIGINAL_XBOX_TITLE_IDS");
+        if (string.IsNullOrWhiteSpace(configured))
+            return ids;
+
+        foreach (string candidate in configured.Split(new[] { ',', ';', ' ', '\t', '\r', '\n' },
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string titleId = candidate.ToUpperInvariant();
+            if (IsHex8(titleId))
+                ids.Add(titleId);
+        }
+
+        return ids;
+    }
+
     internal static List<string> GetGameTitleIds(string gameData)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gameData);
@@ -1054,10 +1101,18 @@ public sealed partial class MainForm
                 // Directory enumeration can be slow on USB drives or large libraries, so keep it
                 // off the UI thread. Game discovery remains local and does not require a connection.
                 Dictionary<string, string> uiTestNames = GetUiTestGameNameOverrides();
+                HashSet<string> uiTestOriginalXboxIds = GetUiTestOriginalXboxTitleIds();
                 var entries = await Task.Run(() => GetGameTitleIds(gameData)
-                    .Select(titleId => uiTestNames.TryGetValue(titleId, out string? displayName)
-                        ? new GameEntry(titleId, $"{displayName} ({titleId})")
-                        : new GameEntry(titleId, $"Unknown Title ({titleId})"))
+                    .Select(titleId =>
+                    {
+                        string displayName = uiTestNames.TryGetValue(titleId, out string? configuredName)
+                            ? configuredName
+                            : "Unknown Title";
+                        ArtworkPlatform platform = uiTestOriginalXboxIds.Contains(titleId)
+                            ? ArtworkPlatform.OriginalXbox
+                            : ArtworkPlatform.Xbox360;
+                        return new GameEntry(titleId, $"{displayName} ({titleId})", platform);
+                    })
                     .ToList());
 
                 if (IsDisposed || Disposing || !IsHandleCreated)
@@ -1066,8 +1121,7 @@ public sealed partial class MainForm
                 _gameSelector.BeginUpdate();
                 try
                 {
-                    foreach (var entry in entries)
-                        _gameSelector.Items.Add(entry);
+                    _gameSelector.Items.AddRange(BuildGameSelectorItems(entries));
                 }
                 finally
                 {
@@ -1075,7 +1129,9 @@ public sealed partial class MainForm
                 }
 
                 GameEntry? selectedEntry = entries.FirstOrDefault(entry =>
-                    entry.TitleId.Equals(previousTitleId, StringComparison.OrdinalIgnoreCase)) ?? entries.FirstOrDefault();
+                    entry.TitleId.Equals(previousTitleId, StringComparison.OrdinalIgnoreCase)) ??
+                    entries.OrderBy(entry => entry.Platform).ThenBy(entry => entry.DisplayName,
+                        StringComparer.CurrentCultureIgnoreCase).FirstOrDefault();
                 _suppressGameSelectionChanged = true;
                 try
                 {
@@ -1133,31 +1189,42 @@ public sealed partial class MainForm
             try
             {
                 string? name = null;
+                ArtworkPlatform platform = entry.Platform;
 
-                // x360db is the primary source for Xbox 360 titles. The previous
-                // XboxUnity-only lookup often returned no exact match, leaving every
-                // entry with the placeholder name.
+                // x360db is the primary source for Xbox 360 titles.
                 try
                 {
                     var xbox360Info = await _x360Db.GetGameInfoAsync(entry.TitleId);
                     name = xbox360Info?.TitleFull;
+                    if (!string.IsNullOrWhiteSpace(name))
+                        platform = ArtworkPlatform.Xbox360;
                 }
                 catch { /* Continue to the other title databases. */ }
 
-                // GameData can also contain Original Xbox titles. MobCat's Title ID
-                // database provides a direct Title ID-to-name mapping for those.
+                // MobCat's exact Title ID index identifies Original Xbox entries when
+                // the Xbox 360 index has no matching game.
                 if (string.IsNullOrWhiteSpace(name))
                 {
                     try
                     {
-                        name = await _originalXbox.GetTitleNameAsync(entry.TitleId);
+                        string? originalName = await _originalXbox.GetTitleNameAsync(entry.TitleId);
+                        if (!string.IsNullOrWhiteSpace(originalName))
+                        {
+                            name = originalName;
+                            platform = ArtworkPlatform.OriginalXbox;
+                        }
                     }
                     catch { /* Continue to the final fallback. */ }
                 }
 
                 if (string.IsNullOrWhiteSpace(name))
                 {
-                    try { name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId); }
+                    try
+                    {
+                        name = await _xboxUnity.LookupTitleNameAsync(entry.TitleId);
+                        if (!string.IsNullOrWhiteSpace(name))
+                            platform = ArtworkPlatform.Xbox360;
+                    }
                     catch { /* Local game discovery must still work offline. */ }
                 }
 
@@ -1172,9 +1239,10 @@ public sealed partial class MainForm
                         var currentEntries = _gameSelector.Items.Cast<object>()
                             .OfType<GameEntry>()
                             .Select(current => current.TitleId.Equals(entry.TitleId, StringComparison.OrdinalIgnoreCase)
-                                ? new GameEntry(current.TitleId, $"{resolvedName} ({current.TitleId})")
+                                ? new GameEntry(current.TitleId, $"{resolvedName} ({current.TitleId})", platform)
                                 : current)
-                            .OrderBy(current => current.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                            .OrderBy(current => current.Platform)
+                            .ThenBy(current => current.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                             .ThenBy(current => current.TitleId, StringComparer.OrdinalIgnoreCase)
                             .ToArray();
 
@@ -1184,7 +1252,7 @@ public sealed partial class MainForm
                         try
                         {
                             _gameSelector.Items.Clear();
-                            _gameSelector.Items.AddRange(currentEntries);
+                            _gameSelector.Items.AddRange(BuildGameSelectorItems(currentEntries));
                             _gameSelector.SelectedItem = currentEntries.FirstOrDefault(current =>
                                 current.TitleId.Equals(selectedTitleId, StringComparison.OrdinalIgnoreCase));
                         }

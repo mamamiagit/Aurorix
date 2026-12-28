@@ -71,6 +71,7 @@ public sealed class WinFormsPreviewArtifactTests
                 ["4D53000D"] = "Fable",
                 ["4D530064"] = "Halo 2",
             });
+        startInfo.Environment["AURORIX_UI_TEST_ORIGINAL_XBOX_TITLE_IDS"] = "4D530064";
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix for preview capture.");
@@ -130,13 +131,13 @@ public sealed class WinFormsPreviewArtifactTests
                 "Use this cover must remain inside the right edge of the cover workspace.");
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "15-online-assets-light.png"));
 
-            var viewMenu = window.FindFirstDescendant(cf =>
-                cf.ByName("View").And(cf.ByControlType(ControlType.MenuItem)))
-                ?? throw new InvalidOperationException("View menu was not found.");
-            viewMenu.Click();
-            var darkMode = window.FindFirstDescendant(cf => cf.ByName("Dark Mode"))
-                ?? throw new InvalidOperationException("Dark Mode menu item was not found.");
-            darkMode.Click();
+            var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"))
+                ?? throw new InvalidOperationException("The Light-to-Dark toolbar toggle was not found.");
+            themeToggle.Click();
+            Assert.True(WaitUntil(
+                () => window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode")) is not null,
+                TimeSpan.FromSeconds(5)),
+                "The theme toggle icon and accessible action did not update after switching to Dark Mode.");
             Thread.Sleep(300);
 
             // Capture the main artwork workspace in dark mode, then the Advanced section
@@ -246,16 +247,34 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(1200); // allow local GL asset decoding and resized-image caching to finish
             selectorElement.Click();
             Thread.Sleep(400);
+            string[] dropdownNames = automation.GetDesktop()
+                .FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+                .Select(item => item.Name)
+                .ToArray();
+            Assert.Contains("Xbox 360 Games", dropdownNames);
+            Assert.Contains("Original Xbox Games", dropdownNames);
+            Assert.Contains("Halo 2 (4D530064)", dropdownNames);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "07-game-dropdown.png"));
 
-            // Test manual dropdown selection after the direct Title ID lookup.
-            Keyboard.Press(VirtualKeyShort.UP);
+            // The group headings are not selectable. Moving down from the last Xbox 360 title
+            // skips the Original Xbox header and lands on the first Original Xbox game.
             Keyboard.Press(VirtualKeyShort.DOWN);
             Keyboard.Press(VirtualKeyShort.ENTER);
+            Assert.True(WaitUntil(
+                () => titleIdBox.Patterns.Value.Pattern.Value == "4D530064",
+                TimeSpan.FromSeconds(5)),
+                "Keyboard navigation did not move from the Xbox 360 group into the Original Xbox group.");
+
+            // Restore the Fable selection to keep downstream artwork assertions unchanged.
+            titleIdBox.Click();
+            titleIdBox.Patterns.Value.Pattern.SetValue("4D53000D");
+            Keyboard.Press(VirtualKeyShort.ENTER);
+            Assert.True(WaitUntil(
+                () => titleIdBox.Patterns.Value.Pattern.Value == "4D53000D",
+                TimeSpan.FromSeconds(5)),
+                "The Title ID field could not restore the Xbox 360 game selection.");
             Thread.Sleep(300);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "08-game-selected.png"));
-
-            Assert.Equal("4D53000D", titleIdBox.Patterns.Value.Pattern.Value);
             var coverStatus = window.FindFirstDescendant(cf => cf.ByAutomationId("CoverStatus"))
                 ?? throw new InvalidOperationException("Cover status was not found.");
             Assert.Contains("Loaded", coverStatus.Name);
@@ -393,70 +412,58 @@ public sealed class WinFormsPreviewArtifactTests
             catch (UnauthorizedAccessException) { }
         }
 
-        CaptureSplashPreview(executable, output);
+        CaptureDefaultStartup(executable, output);
     }
 
-    private static void CaptureSplashPreview(string executable, string output)
+    private static void CaptureDefaultStartup(string executable, string output)
     {
-        string appData = Path.Combine(Path.GetTempPath(), "AurorixSplashPreview", Guid.NewGuid().ToString("N"));
+        string root = Path.Combine(Path.GetTempPath(), "AurorixDirectStartup", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        string localAppData = Path.Combine(root, "LocalAppData");
         Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(localAppData);
+
         var startInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
-        startInfo.ArgumentList.Add("--splash-preview");
         startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["LOCALAPPDATA"] = localAppData;
 
         using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to start the splash preview.");
-        int processId = process.Id;
+            ?? throw new InvalidOperationException("Failed to start Aurorix without test arguments.");
 
         try
         {
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
-            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(20))
-                ?? throw new InvalidOperationException("Aurorix splash window did not appear.");
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(25))
+                ?? throw new InvalidOperationException("The main Aurorix window did not open during default startup.");
 
             Assert.Equal("Aurorix", window.Name);
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("SplashStatus")));
-            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "14-startup-splash.png"));
-
-            var continueButton = window.FindFirstDescendant(cf =>
-                cf.ByName("Continue").And(cf.ByControlType(ControlType.Button)));
-            Assert.NotNull(continueButton);
-            continueButton!.Click();
-            Assert.True(WaitUntil(() => !IsProcessRunning(processId), TimeSpan.FromSeconds(5)),
-                "The splash preview did not close after Continue was clicked.");
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("MainToolbar")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode")));
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("SplashStatus")));
+            CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value),
+                Path.Combine(output, "14-direct-startup.png"));
         }
         finally
         {
             try
             {
-                using var runningProcess = Process.GetProcessById(processId);
-                if (!runningProcess.HasExited)
-                    runningProcess.Kill(entireProcessTree: true);
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
             }
-            catch (ArgumentException) { }
             catch (InvalidOperationException) { }
 
-            try { Directory.Delete(appData, recursive: true); }
+            try { Directory.Delete(root, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-        }
-    }
-
-    private static bool IsProcessRunning(int processId)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(processId);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false;
         }
     }
 

@@ -11,19 +11,9 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         bool isUiTestMode = args.Contains("--ui-test", StringComparer.OrdinalIgnoreCase);
-        bool isSplashPreview = args.Contains("--splash-preview", StringComparer.OrdinalIgnoreCase);
-        AppSettings.IsUiTestMode = isUiTestMode || isSplashPreview;
+        AppSettings.IsUiTestMode = isUiTestMode;
         var settings = AppSettings.Load();
 
-        if (isSplashPreview)
-        {
-            using var splashPreview = new SplashForm(settings.DarkMode, skipConnectivityCheck: true);
-            splashPreview.ShowDialog();
-            return;
-        }
-
-        // UI automation launches the real application but skips the network-dependent
-        // welcome screen so startup tests remain deterministic and do not require internet.
         if (isUiTestMode)
         {
             // UI tests can point service requests at local fixture servers. Normal launches
@@ -53,10 +43,8 @@ internal static class Program
             return;
         }
 
-        using var splash = new SplashForm(settings.DarkMode);
-        splash.ShowDialog();
-        if (!splash.Continue) return;
-
+        // Keep startup local and immediate. Network-backed metadata and artwork lookups remain
+        // lazy and run only after the user starts the related workflow.
         Application.Run(new MainForm(settings));
     }
 }

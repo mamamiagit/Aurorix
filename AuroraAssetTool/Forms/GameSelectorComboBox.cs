@@ -10,23 +10,85 @@ internal interface IGameSelectorEntry
     string DisplayName { get; }
 }
 
+internal sealed record GameSelectorGroupHeader(string DisplayName)
+{
+    public override string ToString() => DisplayName;
+}
+
 /// <summary>
 /// Owner-drawn native WinForms game selector. Artwork is supplied from local Aurora GameData
 /// assets and owned by this control until replaced or disposed.
 /// </summary>
 internal sealed class GameSelectorComboBox : ThemedComboBox
 {
+    private const int GameItemHeight = 28;
+    private const int GroupHeaderHeight = 26;
     private readonly Dictionary<string, Bitmap> _images = new(StringComparer.OrdinalIgnoreCase);
+    private int _lastSelectableIndex = -1;
+    private bool _normalizingSelection;
 
     public GameSelectorComboBox()
     {
-        DrawMode = DrawMode.OwnerDrawFixed;
+        DrawMode = DrawMode.OwnerDrawVariable;
         DropDownStyle = ComboBoxStyle.DropDownList;
-        ItemHeight = 22;
+        ItemHeight = GameItemHeight;
         DropDownHeight = 460;
         DropDownWidth = 640;
         IntegralHeight = false;
         DrawItem += DrawGameItem;
+        MeasureItem += (_, e) =>
+        {
+            if (e.Index < 0 || e.Index >= Items.Count)
+                return;
+
+            e.ItemHeight = Items[e.Index] is GameSelectorGroupHeader
+                ? GroupHeaderHeight
+                : GameItemHeight;
+        };
+    }
+
+    protected override void OnSelectedIndexChanged(EventArgs e)
+    {
+        if (!_normalizingSelection && SelectedIndex >= 0 &&
+            Items[SelectedIndex] is GameSelectorGroupHeader)
+        {
+            int direction = _lastSelectableIndex < 0 || SelectedIndex >= _lastSelectableIndex ? 1 : -1;
+            int next = FindSelectableIndex(SelectedIndex, direction);
+            if (next < 0)
+                next = FindSelectableIndex(SelectedIndex, -direction);
+
+            if (next >= 0)
+            {
+                _normalizingSelection = true;
+                try
+                {
+                    SelectedIndex = next;
+                }
+                finally
+                {
+                    _normalizingSelection = false;
+                }
+                return;
+            }
+        }
+
+        if (SelectedIndex < 0)
+            _lastSelectableIndex = -1;
+        else if (Items[SelectedIndex] is IGameSelectorEntry)
+            _lastSelectableIndex = SelectedIndex;
+
+        base.OnSelectedIndexChanged(e);
+    }
+
+    private int FindSelectableIndex(int startIndex, int direction)
+    {
+        for (int index = startIndex + direction; index >= 0 && index < Items.Count; index += direction)
+        {
+            if (Items[index] is IGameSelectorEntry)
+                return index;
+        }
+
+        return -1;
     }
 
     public void SetGameImage(string titleId, Bitmap image)
@@ -69,6 +131,12 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         }
 
         object item = Items[itemIndex]!;
+        if (item is GameSelectorGroupHeader groupHeader)
+        {
+            DrawGroupHeader(e, groupHeader);
+            return;
+        }
+
         string title = item is IGameSelectorEntry entry ? entry.DisplayName : item.ToString() ?? "";
         string titleId = item is IGameSelectorEntry game ? game.TitleId : "";
         string idSuffix = string.IsNullOrEmpty(titleId) ? string.Empty : $" ({titleId})";
@@ -120,6 +188,32 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         }
 
         DrawFocus(e, foreground, background);
+    }
+
+    private void DrawGroupHeader(DrawItemEventArgs e, GameSelectorGroupHeader header)
+    {
+        Color background = DarkMode
+            ? Color.FromArgb(34, 34, 39)
+            : Color.FromArgb(239, 241, 244);
+        Color foreground = DarkMode
+            ? Color.FromArgb(190, 194, 201)
+            : Color.FromArgb(82, 89, 98);
+
+        using (var brush = new SolidBrush(background))
+            e.Graphics.FillRectangle(brush, e.Bounds);
+
+        using var font = new Font(Font, FontStyle.Bold);
+        var textBounds = new Rectangle(e.Bounds.Left + 9, e.Bounds.Top,
+            Math.Max(0, e.Bounds.Width - 18), e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics, header.DisplayName, font, textBounds, foreground,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+
+        using var divider = new Pen(DarkMode
+            ? Color.FromArgb(54, 54, 60)
+            : Color.FromArgb(218, 221, 225));
+        e.Graphics.DrawLine(divider, e.Bounds.Left + 8, e.Bounds.Bottom - 1,
+            e.Bounds.Right - 8, e.Bounds.Bottom - 1);
     }
 
     private void DrawFocus(DrawItemEventArgs e, Color foreground, Color background)
