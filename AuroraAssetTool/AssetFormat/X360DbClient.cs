@@ -293,7 +293,10 @@ public sealed class X360DbClient : IDisposable
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_http.Timeout);
-            using var response = await _http.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var request = new HttpRequestMessage(HttpMethod.Get, current);
+            request.Options.Set(ProviderHttpClient.ProviderNameOption, "Xbox Marketplace");
+            using var response = await _http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 
             if ((int)response.StatusCode is >= 300 and < 400)
             {
