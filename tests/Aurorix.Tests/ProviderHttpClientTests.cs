@@ -46,10 +46,12 @@ public sealed class ProviderHttpClientTests
     public async Task PostAsync_IsNeverRetried()
     {
         int requests = 0;
-        using var handler = CreateHandler((_, _) =>
+        string? receivedBody = null;
+        using var handler = CreateHandler(async (request, cancellationToken) =>
         {
             requests++;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            receivedBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         });
         using var client = new HttpClient(handler);
 
@@ -59,6 +61,7 @@ public sealed class ProviderHttpClientTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal(1, requests);
+        Assert.Equal("query", receivedBody);
     }
 
     [Fact]
