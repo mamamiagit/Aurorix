@@ -30,7 +30,7 @@ public sealed class XboxUnityClient : IDisposable
     private const string ProductionArchiveBaseUrl =
         "https://archive.org/download/xboxunity-covers-fulldump_202311/xboxunity-covers-fulldump/";
     private static readonly Regex ArchiveDirectoryLink = new(
-        """<a\s+href="(?<id>[^"/]+)/">(?<label>[^<]+)/</a>""",
+        """<a\s+href="(?<href>[^"]+)">(?<label>[^<]+)/</a>""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly Uri _baseUri;
@@ -422,11 +422,27 @@ public sealed class XboxUnityClient : IDisposable
             if (results.Count >= MaxArchiveVariants)
                 break;
 
-            string variantId = WebUtility.HtmlDecode(match.Groups["id"].Value);
+            string href = WebUtility.HtmlDecode(match.Groups["href"].Value);
             string label = WebUtility.HtmlDecode(match.Groups["label"].Value);
-            if (!variantId.Equals(label, StringComparison.Ordinal) || !IsValidCoverId(variantId))
+            if (!IsValidCoverId(label) ||
+                !Uri.TryCreate(uri, href, out Uri? variantDirectory) ||
+                !variantDirectory.IsAbsoluteUri ||
+                !variantDirectory.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                !variantDirectory.Host.Equals(_archiveBaseUri.Host, StringComparison.OrdinalIgnoreCase) ||
+                !string.IsNullOrEmpty(variantDirectory.UserInfo) ||
+                !string.IsNullOrEmpty(variantDirectory.Query) ||
+                !string.IsNullOrEmpty(variantDirectory.Fragment))
                 continue;
 
+            string directoryPath = variantDirectory.AbsolutePath.TrimEnd('/');
+            string expectedParent = uri.AbsolutePath.TrimEnd('/');
+            int lastSlash = directoryPath.LastIndexOf('/');
+            if (lastSlash <= 0 ||
+                !directoryPath[..lastSlash].Equals(expectedParent, StringComparison.OrdinalIgnoreCase) ||
+                !directoryPath[(lastSlash + 1)..].Equals(label, StringComparison.Ordinal))
+                continue;
+
+            string variantId = label;
             string imageUrl = new Uri(_archiveBaseUri, $"{titleId}/{variantId}/boxart.png").AbsoluteUri;
             results.Add(new CoverInfo(
                 variantId,
