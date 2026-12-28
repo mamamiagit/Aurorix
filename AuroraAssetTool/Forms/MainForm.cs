@@ -563,7 +563,6 @@ public sealed partial class MainForm : Form
         graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
 
         Color foreground = GetIconForeground();
-        Color surface = _darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
         using var iconBrush = new SolidBrush(foreground);
         using var iconPen = new Pen(foreground, 1.6f)
         {
@@ -588,10 +587,15 @@ public sealed partial class MainForm : Form
         }
         else
         {
-            // Show a crescent as the action that switches the current light theme to dark.
-            using var mask = new SolidBrush(surface);
-            graphics.FillEllipse(iconBrush, 5f, 3f, 10f, 14f);
-            graphics.FillEllipse(mask, 10f, 1f, 10f, 13f);
+            // Draw a proportionate crescent directly instead of cutting one narrow
+            // ellipse out of another. The previous 10x14 base ellipse made the moon
+            // look vertically stretched and horizontally compressed at toolbar size.
+            using var moonPath = new System.Drawing.Drawing2D.GraphicsPath();
+            moonPath.AddBezier(13.5f, 2.5f, 6f, 2.5f, 2.5f, 5.8f, 2.5f, 10f);
+            moonPath.AddBezier(2.5f, 10f, 2.5f, 14.2f, 7f, 17.5f, 13.5f, 17.5f);
+            moonPath.AddBezier(13.5f, 17.5f, 9.5f, 14.5f, 9.5f, 5.5f, 13.5f, 2.5f);
+            moonPath.CloseFigure();
+            graphics.FillPath(iconBrush, moonPath);
         }
 
         return bitmap;
