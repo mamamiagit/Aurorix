@@ -621,11 +621,18 @@ public sealed partial class MainForm
                 box.BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke;
                 box.AccessibleDescription = $"Cover thumbnail unavailable: {ex.Message}";
                 _tooltips.SetToolTip(box, box.AccessibleDescription);
+
+                // A transient provider or decode failure must not permanently suppress this
+                // thumbnail. Keep it eligible for a later retry when it becomes visible again
+                // or the user selects it. Do not re-arm work owned by a cancelled search.
+                if (!cancellationToken.IsCancellationRequested)
+                    _sidebarThumbnailLoadsStarted.Remove(box);
             }
             ArtworkNetworkDiagnostics.Current?.Record("ArtworkThumbnailFailed", new
             {
                 coverId = cover.CoverId,
-                failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+                failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex),
+                retryEligible = !cancellationToken.IsCancellationRequested && !box.IsDisposed
             });
             return false;
         }
