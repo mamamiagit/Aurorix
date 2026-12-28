@@ -124,6 +124,9 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            // The in-memory asset and preview were changed before the multi-folder save.
+            // Restore the on-disk version so a failed write never looks like a saved image.
+            LoadCoverAsset();
             MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
