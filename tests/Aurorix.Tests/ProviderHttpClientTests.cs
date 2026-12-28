@@ -424,6 +424,8 @@ public sealed class ProviderHttpClientTests
             Assert.Contains("ProviderResponseReceived", log);
             Assert.Contains("ProviderBodyDownloadStarted", log);
             Assert.Contains("ProviderBodyDownloadCompleted", log);
+            Assert.Contains("averageQueueWaitMilliseconds", log);
+            Assert.Contains("totalQueueWaitMilliseconds", log);
             Assert.Contains("averageResponseMilliseconds", log);
             Assert.Contains("averageBodyDownloadMilliseconds", log);
             Assert.Contains("downloadedBodyBytes", log);
