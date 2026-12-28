@@ -17,7 +17,7 @@
 - Resolve GameData dropdown names from locally cached ISO2GOD Xbox 360 and Original Xbox game lists before attempting online providers.
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
 - Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
-- Restore the prior Fluent System Icons used by the previous desktop UI.
+- Restore the previous Fluent-inspired desktop icon style using original vector-style WinForms drawings, without adding an icon-font or icon-package dependency.
 - Continue a screenshot lookup with the configured IGDB fallback when the primary archive fails, while retaining valid primary images if IGDB is unavailable or returns malformed data.
 - Report primary-provider and IGDB failure details when no verified screenshots can be saved.
 - Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
