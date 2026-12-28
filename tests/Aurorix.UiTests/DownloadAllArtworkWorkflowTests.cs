@@ -90,8 +90,8 @@ public sealed class DownloadAllArtworkWorkflowTests
                     scanButton.PerformClick();
                     bool scanned = await WaitUntilAsync(
                         () => titleIdInput.Text.Equals("12345678", StringComparison.OrdinalIgnoreCase) &&
-                              gameSelector.SelectedItem?.GetType().GetProperty("TitleId")?.GetValue(gameSelector.SelectedItem)?
-                                  .ToString()?.Equals("12345678", StringComparison.OrdinalIgnoreCase) == true,
+                              gameSelector.Items.Cast<object>().OfType<IGameSelectorEntry>()
+                                  .Any(entry => entry.TitleId.Equals("12345678", StringComparison.OrdinalIgnoreCase)),
                         TimeSpan.FromSeconds(15));
                     if (!scanned)
                     {
