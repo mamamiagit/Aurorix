@@ -63,7 +63,7 @@ internal sealed class ArtworkNetworkOperation
         Record("ProviderRequestQueued", new
         {
             provider,
-            endpoint = SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             queueWaitMilliseconds = elapsedMs
         });
     }
@@ -81,7 +81,7 @@ internal sealed class ArtworkNetworkOperation
         Record("ProviderRequestStarted", new
         {
             provider,
-            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             attempt
         });
     }
@@ -104,7 +104,7 @@ internal sealed class ArtworkNetworkOperation
         Record("ProviderResponseReceived", new
         {
             provider,
-            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             attempt,
             requestStartedAtUtc = startedUtc,
             responseReceivedAtUtc = DateTimeOffset.UtcNow,
@@ -130,7 +130,7 @@ internal sealed class ArtworkNetworkOperation
         Record("ProviderRequestFailed", new
         {
             provider,
-            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             attempt,
             requestStartedAtUtc = startedUtc,
             failedAtUtc = DateTimeOffset.UtcNow,
@@ -374,7 +374,7 @@ internal static class ArtworkNetworkDiagnostics
         operation?.Record("ProviderBodyDownloadStarted", new
         {
             provider,
-            endpoint = SanitizeEndpoint(uri),
+            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
             purpose,
             contentLength = content.Headers.ContentLength
         });
@@ -391,7 +391,7 @@ internal static class ArtworkNetworkDiagnostics
             operation?.Record("ProviderBodyDownloadCompleted", new
             {
                 provider,
-                endpoint = SanitizeEndpoint(uri),
+                endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
                 purpose,
                 durationMilliseconds = timer.Elapsed.TotalMilliseconds,
                 responseBytes = bytes.LongLength,
@@ -406,7 +406,7 @@ internal static class ArtworkNetworkDiagnostics
             operation?.Record("ProviderBodyDownloadFailed", new
             {
                 provider,
-                endpoint = SanitizeEndpoint(uri),
+                endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(uri),
                 purpose,
                 durationMilliseconds = timer.Elapsed.TotalMilliseconds,
                 exceptionType = exception.GetType().Name,
