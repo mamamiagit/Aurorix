@@ -341,9 +341,23 @@ internal static class ArtworkNetworkDiagnostics
 {
     private static readonly AsyncLocal<ArtworkNetworkOperation?> AmbientOperation = new();
 
-    internal static string DefaultLogPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "AuroraAssetTool", "Logs", "artwork-network.log");
+    internal static string DefaultLogPath
+    {
+        get
+        {
+            // UI automation runs the application as a separate process and supplies an
+            // isolated diagnostics path so timing assertions never depend on the runner's
+            // shell/profile folder configuration.
+            string? testOverride = Environment.GetEnvironmentVariable(
+                "AURORIX_UI_TEST_NETWORK_DIAGNOSTICS_PATH");
+            if (!string.IsNullOrWhiteSpace(testOverride))
+                return Path.GetFullPath(testOverride);
+
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "AuroraAssetTool", "Logs", "artwork-network.log");
+        }
+    }
 
     internal static ArtworkNetworkOperation? Current => AmbientOperation.Value;
 
