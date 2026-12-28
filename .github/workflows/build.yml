@@ -172,6 +172,7 @@ jobs:
         shell: pwsh
         env:
           AURORIX_UI_TEST_EXE: ${{ runner.temp }}/Aurorix standalone smoke test/Aurorix.exe
+          AURORIX_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path TestResults -Force | Out-Null
