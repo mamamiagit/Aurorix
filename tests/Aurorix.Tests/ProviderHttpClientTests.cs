@@ -354,6 +354,31 @@ public sealed class ProviderHttpClientTests
     }
 
     [Fact]
+    public async Task BeginningAnIntegrationSmokeDoesNotPretendAWinFormsButtonWasClicked()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string logPath = Path.Combine(directory, "artwork-network.log");
+
+        try
+        {
+            using ArtworkNetworkOperationScope scope =
+                ArtworkNetworkDiagnostics.Begin("5343080B", logPath, workflow: "GetArtCovers");
+            await scope.Operation.CompleteAsync("smoke fixture completed");
+
+            string log = await File.ReadAllTextAsync(logPath);
+            Assert.Contains("ArtworkProviderOperationStarted", log);
+            Assert.DoesNotContain("GetArtCoversClicked", log);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public async Task DiagnosticsCaptureProviderTimingAndRemoveEndpointSecrets()
     {
         string directory = Path.Combine(Path.GetTempPath(), "AurorixNetworkTests", Guid.NewGuid().ToString("N"));
