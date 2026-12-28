@@ -32,7 +32,7 @@ public sealed partial class MainForm : Form
     private bool _useCompression;
 
     private const string DamagedFileNote =
-        "This asset file is damaged. Aurorix can display surviving artwork, but will refuse to overwrite it because unreadable or unrelated artwork could be lost. Restore a backup before editing.";
+        "This asset file is damaged. Aurorix can display surviving artwork. Replacing an image will ask before rebuilding the file, preserve readable artwork, and create a .bak backup. Unreadable artwork cannot be recovered.";
 
     // Top-level menu / tab tracking
     private readonly ThemedTabControl _tabs = new();
