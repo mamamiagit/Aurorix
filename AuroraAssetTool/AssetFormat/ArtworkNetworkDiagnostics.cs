@@ -344,8 +344,11 @@ internal static class ArtworkNetworkDiagnostics
 
         try
         {
+            if (maxBytes <= 0 || maxBytes > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(maxBytes), "Response byte limits must fit the supported reader size.");
+
             byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-                content, maxBytes, cancellationToken);
+                content, checked((int)maxBytes), cancellationToken);
             timer.Stop();
             operation?.BodyDownloadCompleted(provider, timer.Elapsed.TotalMilliseconds, bytes.LongLength);
             operation?.Record("ProviderBodyDownloadCompleted", new
