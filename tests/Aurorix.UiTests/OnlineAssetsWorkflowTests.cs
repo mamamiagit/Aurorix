@@ -344,7 +344,7 @@ public sealed class OnlineAssetsWorkflowTests
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
 
-        using var fixtureServer = new XboxUnityFixtureServer\n        {\n            CoverCount = coverCount,\n            FailThumbnailOnceForCoverId = failThumbnailOnce ? (100 + coverCount).ToString() : null\n        };
+        using var fixtureServer = new XboxUnityFixtureServer\n        {\n            CoverCount = coverCount,\n            FailThumbnailFirstTwoRequestsForCoverId = failThumbnailOnce ? (100 + coverCount).ToString() : null\n        };
         fixtureServer.Start();
 
         var startInfo = new ProcessStartInfo(executable)
@@ -512,7 +512,7 @@ public sealed class OnlineAssetsWorkflowTests
                 {
                     string targetCoverId = (100 + coverCount).ToString();
                     Assert.True(WaitUntil(
-                        () => fixtureServer.ThumbnailFailureCount == 1,
+                        () => fixtureServer.ThumbnailFailureCount == 2,
                         TimeSpan.FromSeconds(10)),
                         "The fixture did not inject the planned one-time thumbnail failure.");
 
@@ -532,9 +532,9 @@ public sealed class OnlineAssetsWorkflowTests
                         () => fixtureServer.Requests.Count(request =>
                             request.Contains("/Cover.php?", StringComparison.Ordinal) &&
                             request.Contains("size=small", StringComparison.Ordinal) &&
-                            request.Contains($"cid={targetCoverId}", StringComparison.Ordinal)) >= 2,
+                            request.Contains($"cid={targetCoverId}", StringComparison.Ordinal)) >= 3,
                         TimeSpan.FromSeconds(10)),
-                        "The failed thumbnail was not requested again after it became visible.");
+                        "The failed thumbnail was not requested again after its provider-level retries were exhausted.");
                 }
                 return;
             }
@@ -840,9 +840,9 @@ public sealed class OnlineAssetsWorkflowTests
         public string[] Requests => _requests.ToArray();
         public string[] ServerErrors => _serverErrors.ToArray();
         public bool FailBackground { get; set; }
-        public string? FailThumbnailOnceForCoverId { get; set; }
+        public string? FailThumbnailFirstTwoRequestsForCoverId { get; set; }
         private int _thumbnailFailureCount;
-        private int _thumbnailFailureSent;
+        private int _thumbnailFailureAttempts;
         public int ThumbnailFailureCount => Volatile.Read(ref _thumbnailFailureCount);
         public int CoverCount { get; set; } = 3;
 
@@ -970,8 +970,8 @@ public sealed class OnlineAssetsWorkflowTests
                                 body = [];
                             }
                             else if (GetQueryValue(requestUri, "size") == "small" &&
-                                string.Equals(coverId, FailThumbnailOnceForCoverId, StringComparison.Ordinal) &&
-                                Interlocked.CompareExchange(ref _thumbnailFailureSent, 1, 0) == 0)
+                                string.Equals(coverId, FailThumbnailFirstTwoRequestsForCoverId, StringComparison.Ordinal) &&
+                                Interlocked.Increment(ref _thumbnailFailureAttempts) <= 2)
                             {
                                 Interlocked.Increment(ref _thumbnailFailureCount);
                                 statusCode = 503;
