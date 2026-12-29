@@ -82,6 +82,25 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         base.OnSelectedIndexChanged(e);
     }
 
+    protected override void OnSelectionChangeCommitted(EventArgs e)
+    {
+        // Native ComboBox keyboard and mouse selection can commit a group heading after
+        // SelectedIndexChanged has already run. Normalize again at commit time so headings
+        // can never become the selected item through user interaction.
+        if (SelectedIndex >= 0 && Items[SelectedIndex] is GameSelectorGroupHeader)
+        {
+            int direction = _lastSelectableIndex < 0 || SelectedIndex >= _lastSelectableIndex ? 1 : -1;
+            int next = FindSelectableIndex(SelectedIndex, direction);
+            if (next < 0)
+                next = FindSelectableIndex(SelectedIndex, -direction);
+
+            if (next >= 0)
+                SelectedIndex = next;
+        }
+
+        base.OnSelectionChangeCommitted(e);
+    }
+
     private int FindSelectableIndex(int startIndex, int direction)
     {
         for (int index = startIndex + direction; index >= 0 && index < Items.Count; index += direction)
