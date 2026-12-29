@@ -157,6 +157,52 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task MobCatWebsiteFailure_RefreshesExpiredCacheFromOfficialGitHubBeforeUsingStaleCache()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-stale-official-fallback-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            byte[] databaseBytes = await CreateMobCatFixtureDatabaseAsync(cacheDirectory);
+            await File.WriteAllBytesAsync(cachePath, databaseBytes);
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri!.Host == "mobcat.zip")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("<!doctype html><html>temporary provider error</html>")
+                    });
+                }
+
+                Assert.Equal("raw.githubusercontent.com", request.RequestUri.Host);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(databaseBytes)
+                });
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var matches = await client.FindTitleIdsByNameAsync("Fable");
+
+            Assert.Equal("4D53000D", Assert.Single(matches).TitleId);
+            Assert.Equal(3, handler.RequestCount);
+            Assert.True(File.GetLastWriteTimeUtc(cachePath) > DateTime.UtcNow.AddMinutes(-1),
+                "The expired cache was returned without attempting the official GitHub refresh.");
+            Assert.True(await ValidateSqliteCacheAsync(cachePath));
+            Assert.False(File.Exists(cachePath + ".download"));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
     public async Task MetadataDownload_FollowsSameHostHttpsRedirect()
     {
         string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-safe-redirect-{Guid.NewGuid():N}");
