@@ -64,7 +64,7 @@ public sealed class GameDataDiscoveryWorkflowTests
         Directory.CreateDirectory(titleCache);
         File.WriteAllText(
             Path.Combine(titleCache, "gamelist_xbox360.csv"),
-            "title_id\\tmedia_id\\ttitle_name\\nDEADBEEF\\t12345678\\tCached Fixture Game\\n");
+            "title_id\tmedia_id\ttitle_name\nDEADBEEF\t12345678\tCached Fixture Game\n");
 
         var startInfo = CreateStartInfo(executable, appData);
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
