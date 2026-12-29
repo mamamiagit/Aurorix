@@ -297,7 +297,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         const string fileName = "MobCatsOGXboxTitleIDs-v2.db";
         try
         {
-            return await GetCachedFileAsync(fileName, MobCatUrl, cancellationToken);
+            // Do not stop at an expired but valid cache if the official GitHub source
+            // can refresh it. The stale copy remains available if both endpoints fail.
+            return await GetCachedFileCoreAsync(
+                fileName, MobCatUrl, cancellationToken, allowStaleCacheFallback: false);
         }
         catch (Exception websiteException) when (
             !cancellationToken.IsCancellationRequested &&
@@ -336,7 +339,14 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         }
     }
 
-    private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
+    private Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken) =>
+        GetCachedFileCoreAsync(fileName, url, cancellationToken, allowStaleCacheFallback: true);
+
+    private async Task<string> GetCachedFileCoreAsync(
+        string fileName,
+        string url,
+        CancellationToken cancellationToken,
+        bool allowStaleCacheFallback)
     {
         // Multiple Title ID lookups can request the same cache file at once. Serialize the
         // download so they cannot truncate or overwrite the shared .download temp file.
@@ -553,7 +563,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             {
                 throw;
             }
-            catch when (hasStaleValidCache)
+            catch when (hasStaleValidCache && allowStaleCacheFallback)
             {
                 // Keep the last known-good copy available when the provider is down or
                 // returns an invalid file. A failed refresh must never replace that copy.
