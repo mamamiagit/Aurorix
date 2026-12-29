@@ -62,9 +62,11 @@ public sealed class GameDataAvailabilityWorkflowTests
 
             var pathInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
             var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
+            var gameSelector = window.FindFirstDescendant(cf => cf.ByAutomationId("GameSelector"));
             var scanButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ScanForGames"));
             Assert.NotNull(pathInput);
             Assert.NotNull(titleIdInput);
+            Assert.NotNull(gameSelector);
             Assert.NotNull(scanButton);
 
             pathInput!.Patterns.Value.Pattern.SetValue(gameData);
@@ -74,6 +76,9 @@ public sealed class GameDataAvailabilityWorkflowTests
                 TimeSpan.FromSeconds(15)),
                 $"The valid fixture GameData folder was not scanned. Visible text: {GetVisibleText(window)}");
             Assert.Equal("12345678", titleIdInput!.Patterns.Value.Pattern.Value);
+            var initialSelection = gameSelector!.Patterns.Selection.Pattern.GetSelection();
+            Assert.Single(initialSelection);
+            Assert.Contains("12345678", initialSelection[0].Name, StringComparison.OrdinalIgnoreCase);
 
             // Simulate a removable USB drive being disconnected after the initial scan.
             Directory.Delete(Path.Combine(gameData, "12345678_ABCDEF12"), recursive: true);
@@ -85,6 +90,7 @@ public sealed class GameDataAvailabilityWorkflowTests
                 TimeSpan.FromSeconds(15)),
                 $"A disconnected GameData path was not reported. Visible text: {GetVisibleText(window)}");
             Assert.Equal(string.Empty, titleIdInput!.Patterns.Value.Pattern.Value);
+            Assert.Empty(gameSelector!.Patterns.Selection.Pattern.GetSelection());
         }
         finally
         {
