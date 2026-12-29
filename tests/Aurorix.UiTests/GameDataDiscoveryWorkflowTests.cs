@@ -104,7 +104,7 @@ public sealed class GameDataDiscoveryWorkflowTests
                        visible.Contains("Fixture Original Xbox Game", StringComparison.Ordinal) &&
                        visible.Contains("Unknown Title", StringComparison.Ordinal);
             }, TimeSpan.FromSeconds(5)),
-                $"The game selector did not expose the cached name, fixture name, and unknown-title fallback. Visible text: {GetVisibleText(window)}");
+                $"The game selector did not expose the fixture-provided Xbox 360 name, Original Xbox name, and unknown-title fallback. Visible text: {GetVisibleText(window)}");
 
         }
         finally
