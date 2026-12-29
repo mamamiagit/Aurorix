@@ -59,18 +59,12 @@ public sealed class GameDataDiscoveryWorkflowTests
         Directory.CreateDirectory(Path.Combine(gameData, "12345678_00000001"));
         Directory.CreateDirectory(Path.Combine(gameData, "FFFFFFFF_00000001"));
 
-        string localAppData = Path.Combine(appData, "LocalAppData");
-        string titleCache = Path.Combine(root, "GameListCache");
-        Directory.CreateDirectory(titleCache);
-        File.WriteAllText(
-            Path.Combine(titleCache, "gamelist_xbox360.csv"),
-            "title_id\tmedia_id\ttitle_name\nDEADBEEF\t12345678\tCached Fixture Game\n");
-
+        // GameTitleDatabase disk-cache parsing is covered by GameTitleDatabaseTests.
+        // Keep this UI workflow deterministic by supplying names through the UI-test fixture hook.
         var startInfo = CreateStartInfo(executable, appData);
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
-        startInfo.Environment["AURORIX_UI_TEST_GAME_LIST_DIRECTORY"] = titleCache;
         startInfo.Environment["AURORIX_UI_TEST_GAME_NAMES"] =
-            "{\"12345678\":\"Fixture Original Xbox Game\"}";
+            "{\"DEADBEEF\":\"Fixture Xbox 360 Game\",\"12345678\":\"Fixture Original Xbox Game\"}";
         startInfo.Environment["AURORIX_UI_TEST_ORIGINAL_XBOX_TITLE_IDS"] = "12345678";
 
         using var process = Process.Start(startInfo)
@@ -106,7 +100,7 @@ public sealed class GameDataDiscoveryWorkflowTests
             Assert.True(WaitUntil(() =>
             {
                 string visible = GetVisibleText(window);
-                return visible.Contains("Cached Fixture Game", StringComparison.Ordinal) &&
+                return visible.Contains("Fixture Xbox 360 Game", StringComparison.Ordinal) &&
                        visible.Contains("Fixture Original Xbox Game", StringComparison.Ordinal) &&
                        visible.Contains("Unknown Title", StringComparison.Ordinal);
             }, TimeSpan.FromSeconds(5)),
