@@ -60,7 +60,7 @@ public sealed class GameDataDiscoveryWorkflowTests
         Directory.CreateDirectory(Path.Combine(gameData, "FFFFFFFF_00000001"));
 
         string localAppData = Path.Combine(appData, "LocalAppData");
-        string titleCache = Path.Combine(localAppData, "Aurorix", "GameLists");
+        string titleCache = Path.Combine(root, "GameListCache");
         Directory.CreateDirectory(titleCache);
         File.WriteAllText(
             Path.Combine(titleCache, "gamelist_xbox360.csv"),
@@ -68,6 +68,7 @@ public sealed class GameDataDiscoveryWorkflowTests
 
         var startInfo = CreateStartInfo(executable, appData);
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
+        startInfo.Environment["AURORIX_UI_TEST_GAME_LIST_DIRECTORY"] = titleCache;
         startInfo.Environment["AURORIX_UI_TEST_GAME_NAMES"] =
             "{\"12345678\":\"Fixture Original Xbox Game\"}";
         startInfo.Environment["AURORIX_UI_TEST_ORIGINAL_XBOX_TITLE_IDS"] = "12345678";
