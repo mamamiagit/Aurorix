@@ -57,6 +57,7 @@ public sealed class GameDataDiscoveryWorkflowTests
         Directory.CreateDirectory(Path.Combine(gameData, "DEADBEEF_00000001"));
         Directory.CreateDirectory(Path.Combine(gameData, "DEADBEEF_00000002"));
         Directory.CreateDirectory(Path.Combine(gameData, "12345678_00000001"));
+        Directory.CreateDirectory(Path.Combine(gameData, "FFFFFFFF_00000001"));
 
         var startInfo = CreateStartInfo(executable, appData);
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
@@ -82,10 +83,10 @@ public sealed class GameDataDiscoveryWorkflowTests
 
             Assert.True(WaitUntil(
                 () => GetVisibleText(window).Contains(
-                    "2 game(s) loaded from the offline title lists.",
+                    "3 game(s) loaded. 2 name(s) resolved offline; looking up 1 remaining name(s) online.",
                     StringComparison.Ordinal),
                 TimeSpan.FromSeconds(20)),
-                $"Auto-detection did not load the two unique fixture titles. Visible text: {GetVisibleText(window)}");
+                $"Auto-detection did not load the two named fixture titles and one unknown title. Visible text: {GetVisibleText(window)}");
 
             string detectedPath = pathInput!.Patterns.Value.Pattern.Value;
             Assert.Equal(gameData, detectedPath);
@@ -98,9 +99,10 @@ public sealed class GameDataDiscoveryWorkflowTests
             {
                 string visible = GetVisibleText(window);
                 return visible.Contains("Fixture Xbox 360 Game", StringComparison.Ordinal) &&
-                       visible.Contains("Fixture Original Xbox Game", StringComparison.Ordinal);
+                       visible.Contains("Fixture Original Xbox Game", StringComparison.Ordinal) &&
+                       visible.Contains("Unknown Title", StringComparison.Ordinal);
             }, TimeSpan.FromSeconds(5)),
-                $"The game selector did not expose both fixture names. Visible text: {GetVisibleText(window)}");
+                $"The game selector did not expose the fixture names and unknown-title fallback. Visible text: {GetVisibleText(window)}");
 
         }
         finally
@@ -184,6 +186,9 @@ public sealed class GameDataDiscoveryWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
+        string localAppData = Path.Combine(appData, "LocalAppData");
+        Directory.CreateDirectory(localAppData);
+        startInfo.Environment["LOCALAPPDATA"] = localAppData;
         return startInfo;
     }
 
