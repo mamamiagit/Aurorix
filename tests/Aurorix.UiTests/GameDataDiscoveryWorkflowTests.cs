@@ -188,9 +188,6 @@ public sealed class GameDataDiscoveryWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
-        string localAppData = Path.Combine(appData, "LocalAppData");
-        Directory.CreateDirectory(localAppData);
-        startInfo.Environment["LOCALAPPDATA"] = localAppData;
         return startInfo;
     }
 
