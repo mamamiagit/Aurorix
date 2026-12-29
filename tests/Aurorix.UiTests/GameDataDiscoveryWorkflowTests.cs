@@ -59,10 +59,17 @@ public sealed class GameDataDiscoveryWorkflowTests
         Directory.CreateDirectory(Path.Combine(gameData, "12345678_00000001"));
         Directory.CreateDirectory(Path.Combine(gameData, "FFFFFFFF_00000001"));
 
+        string localAppData = Path.Combine(appData, "LocalAppData");
+        string titleCache = Path.Combine(localAppData, "Aurorix", "GameLists");
+        Directory.CreateDirectory(titleCache);
+        File.WriteAllText(
+            Path.Combine(titleCache, "gamelist_xbox360.csv"),
+            "title_id\\tmedia_id\\ttitle_name\\nDEADBEEF\\t12345678\\tCached Fixture Game\\n");
+
         var startInfo = CreateStartInfo(executable, appData);
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
         startInfo.Environment["AURORIX_UI_TEST_GAME_NAMES"] =
-            "{\"DEADBEEF\":\"Fixture Xbox 360 Game\",\"12345678\":\"Fixture Original Xbox Game\"}";
+            "{\"12345678\":\"Fixture Original Xbox Game\"}";
         startInfo.Environment["AURORIX_UI_TEST_ORIGINAL_XBOX_TITLE_IDS"] = "12345678";
 
         using var process = Process.Start(startInfo)
@@ -98,11 +105,11 @@ public sealed class GameDataDiscoveryWorkflowTests
             Assert.True(WaitUntil(() =>
             {
                 string visible = GetVisibleText(window);
-                return visible.Contains("Fixture Xbox 360 Game", StringComparison.Ordinal) &&
+                return visible.Contains("Cached Fixture Game", StringComparison.Ordinal) &&
                        visible.Contains("Fixture Original Xbox Game", StringComparison.Ordinal) &&
                        visible.Contains("Unknown Title", StringComparison.Ordinal);
             }, TimeSpan.FromSeconds(5)),
-                $"The game selector did not expose the fixture names and unknown-title fallback. Visible text: {GetVisibleText(window)}");
+                $"The game selector did not expose the cached name, fixture name, and unknown-title fallback. Visible text: {GetVisibleText(window)}");
 
         }
         finally
