@@ -144,12 +144,13 @@ public sealed class GameDataDiscoveryWorkflowTests
             detectButton!.Click();
 
             var desktop = automation.GetDesktop();
-            var dialog = desktop.FindFirstDescendant(cf =>
-                cf.ByName("Not found").And(cf.ByControlType(ControlType.Window)));
-            Assert.True(WaitUntil(() => dialog is not null, TimeSpan.FromSeconds(10)),
+            Assert.True(WaitUntil(
+                () => desktop.FindFirstDescendant(cf =>
+                    cf.ByName("Not found").And(cf.ByControlType(ControlType.Window))) is not null,
+                TimeSpan.FromSeconds(10)),
                 "Malformed GameData layout did not produce the expected validation dialog.");
 
-            dialog ??= desktop.FindFirstDescendant(cf =>
+            var dialog = desktop.FindFirstDescendant(cf =>
                 cf.ByName("Not found").And(cf.ByControlType(ControlType.Window)));
             Assert.NotNull(dialog);
             var closeDialog = dialog!.FindFirstDescendant(cf => cf.ByName("OK"));
