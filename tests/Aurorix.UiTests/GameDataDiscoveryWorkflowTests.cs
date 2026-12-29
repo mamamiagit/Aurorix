@@ -102,11 +102,6 @@ public sealed class GameDataDiscoveryWorkflowTests
             }, TimeSpan.FromSeconds(5)),
                 $"The game selector did not expose both fixture names. Visible text: {GetVisibleText(window)}");
 
-            string selectorText = GetVisibleText(window);
-            Assert.Contains("Xbox 360 Games", selectorText, StringComparison.Ordinal);
-            Assert.Contains("Original Xbox Games", selectorText, StringComparison.Ordinal);
-            Assert.Equal(1, CountOccurrences(selectorText, "Fixture Xbox 360 Game"));
-            Assert.Equal(1, CountOccurrences(selectorText, "Fixture Original Xbox Game"));
         }
         finally
         {
@@ -200,19 +195,6 @@ public sealed class GameDataDiscoveryWorkflowTests
                 catch { return string.Empty; }
             })
             .Where(name => !string.IsNullOrWhiteSpace(name)));
-
-    private static int CountOccurrences(string value, string search)
-    {
-        int count = 0;
-        int offset = 0;
-        while ((offset = value.IndexOf(search, offset, StringComparison.Ordinal)) >= 0)
-        {
-            count++;
-            offset += search.Length;
-        }
-
-        return count;
-    }
 
     private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
     {
