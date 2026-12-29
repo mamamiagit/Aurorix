@@ -79,10 +79,11 @@ This follow-up is separate from the original `main` baseline and remains unmerge
 
 - `GameDataDiscoveryWorkflowTests.Auto_detect_finds_fixture_drive_and_loads_duplicate_title_ids_once`
 - `GameDataDiscoveryWorkflowTests.Auto_detect_rejects_malformed_layout_with_actionable_feedback`
-- `GameDataAvailabilityWorkflowTests.Scan_reports_a_GameData_path_that_disappears_after_a_successful_scan`
+- `GameDataAvailabilityWorkflowTests.Scan_reports_a_GameData_path_that_disappears_after_a_successful_scan` (asserts Title ID and selected dropdown item clear after disconnect)
+- `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder` (verifies cover asset writes to both matching install folders)
 
 The auto-detection UI fixture supplies title names through a test-only environment hook. It does not exercise the on-disk cache in that UI workflow. Offline cache reload and failed-refresh preservation are covered separately by `GameTitleDatabaseTests.Refresh_downloads_valid_lists_and_the_next_instance_uses_them_offline` and `GameTitleDatabaseTests.Failed_refresh_preserves_the_last_valid_list_for_that_console`. Deterministic Xbox 360 name precedence for an ID present in both source lists is covered by `GameTitleDatabaseTests.Xbox_360_title_name_wins_when_a_Title_ID_is_present_in_both_lists`.
 
-The GameData coverage issue remains open because the new UI tests do not yet verify the complete selected-game UI state after a disconnected path, UI-level platform choice for an ID shared by both console lists, or on-disk asset destinations when duplicate install folders are targeted. General multi-install artwork import coverage exists elsewhere, but it does not close those specific assertions. Do not count branch results as main-branch evidence until the owner approves and the tests are merged.
+The GameData coverage issue remains open because the new UI tests still need UI-level platform choice for an ID shared by both console lists and an integrated scan-to-import assertion. The disconnected-path UI test now asserts that both the Title ID field and selected dropdown item are cleared. Existing test `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder` verifies that a cover import writes and validates the asset in both matching install folders, although it sets the Title ID manually rather than selecting the game from the scan dropdown. Do not count branch results as main-branch evidence until the owner approves and the tests are merged.
 
 The release candidate remains at project version `0.9.5`. The 1.0.0 release job was skipped for this branch run. No tag, release, or merge was created.
