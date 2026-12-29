@@ -61,3 +61,18 @@ No pull request is merged by this audit. No release version, tag, or publication
 **Automated baseline: PASS.** No build, unit-test, UI-test, packaging, dependency-audit, live-provider, or CodeQL failure was found on the reviewed `main` commit.
 
 **Full release sign-off: NOT CLAIMED.** The specific manual Windows executable check, hardware-only texture verification, final documentation/metadata review, and owner approval remain separate gates. The audit distinguishes these from automated software failures and does not request physical console testing as part of this work.
+
+
+## Follow-up validation after the baseline snapshot (2026-12-29)
+
+The original baseline above remains tied to the exact reviewed `main` commit and its 35-test UI suite. A separate test-only branch adds two GameData discovery UI tests without changing production code or `main`:
+
+- [GameData discovery UI regression coverage](https://github.com/mamamiagit/Aurorix/pull/246)
+- Build and live-integration run [52582869239](https://github.com/mamamiagit/Aurorix/actions/runs/52582869239): passed, including the new Windows UI tests, single-file publish/staging, dependency audit, and configured live-provider checks.
+- Windows UI results artifact: 37 passed, 0 failed, 0 skipped. The two added tests cover USB auto-detection against a fixture drive, duplicate Title IDs across separate install folders, fixture title-name/platform resolution, and malformed Aurora layout feedback.
+- CodeQL run [52582868596](https://github.com/mamamiagit/Aurorix/actions/runs/52582868596): passed.
+- NuGet vulnerability audit: 0 moderate/low and 0 high/critical advisory entries across all four projects.
+
+This follow-up is separate from the original `main` baseline and remains unmerged. It narrows the GameData coverage gap but does not complete every acceptance criterion in #245: cached and unknown title resolution, ambiguous cross-platform IDs, stale selection after inaccessible paths, and the full multi-install targeting assertions still need focused coverage or evidence. Do not count the branch results as main-branch evidence until the owner approves and the tests are merged.
+
+The release candidate remains at project version `0.9.5`. The 1.0.0 release job was skipped for this branch run. No tag, release, or merge was created.
