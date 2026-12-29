@@ -46,10 +46,6 @@ public sealed class GameDataAvailabilityWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
-        string localAppData = Path.Combine(appData, "LocalAppData");
-        Directory.CreateDirectory(localAppData);
-        startInfo.Environment["LOCALAPPDATA"] = localAppData;
-
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
 
