@@ -53,18 +53,25 @@ public sealed class GameDataDiscoveryWorkflowTests
         string appData = Path.Combine(root, "AppData");
         string usbRoot = Path.Combine(root, "RemovableDrive");
         string gameData = Path.Combine(usbRoot, "Apps", "Aurora", "Data", "GameData");
+        string gameListDirectory = Path.Combine(root, "GameLists");
         Directory.CreateDirectory(appData);
+        Directory.CreateDirectory(gameListDirectory);
         Directory.CreateDirectory(Path.Combine(gameData, "DEADBEEF_00000001"));
         Directory.CreateDirectory(Path.Combine(gameData, "DEADBEEF_00000002"));
         Directory.CreateDirectory(Path.Combine(gameData, "12345678_00000001"));
         Directory.CreateDirectory(Path.Combine(gameData, "FFFFFFFF_00000001"));
 
-        // GameTitleDatabase disk-cache parsing is covered by GameTitleDatabaseTests.
-        // Keep this UI workflow deterministic by supplying names through the UI-test fixture hook.
+        // The shared ID appears in both source lists. Xbox 360 should take precedence.
+        File.WriteAllText(Path.Combine(gameListDirectory, "gamelist_xbox360.csv"),
+            "title_id\tmedia_id\ttitle_name\r\nDEADBEEF\t1BBF41A8\tShared ID Xbox 360 Name\r\n");
+        File.WriteAllText(Path.Combine(gameListDirectory, "gamelist_xbox.csv"),
+            "title_id\txbe_md5\ttitle_name\r\nDEADBEEF\t053432B5CF87CF74D44ACD73E948CC8A\tShared ID Original Xbox Name\r\n");
+
         var startInfo = CreateStartInfo(executable, appData);
         startInfo.Environment["AURORIX_UI_TEST_USB_ROOT"] = usbRoot;
+        startInfo.Environment["AURORIX_UI_TEST_GAME_LIST_DIRECTORY"] = gameListDirectory;
         startInfo.Environment["AURORIX_UI_TEST_GAME_NAMES"] =
-            "{\"DEADBEEF\":\"Fixture Xbox 360 Game\",\"12345678\":\"Fixture Original Xbox Game\"}";
+            "{\"12345678\":\"Fixture Original Xbox Game\"}";
         startInfo.Environment["AURORIX_UI_TEST_ORIGINAL_XBOX_TITLE_IDS"] = "12345678";
 
         using var process = Process.Start(startInfo)
@@ -100,11 +107,18 @@ public sealed class GameDataDiscoveryWorkflowTests
             Assert.True(WaitUntil(() =>
             {
                 string visible = GetVisibleText(window);
-                return visible.Contains("Fixture Xbox 360 Game", StringComparison.Ordinal) &&
+                return visible.Contains("Shared ID Xbox 360 Name", StringComparison.Ordinal) &&
                        visible.Contains("Fixture Original Xbox Game", StringComparison.Ordinal) &&
                        visible.Contains("Unknown Title", StringComparison.Ordinal);
             }, TimeSpan.FromSeconds(5)),
-                $"The game selector did not expose the fixture-provided Xbox 360 name, Original Xbox name, and unknown-title fallback. Visible text: {GetVisibleText(window)}");
+                $"The game selector did not expose the cached Xbox 360 name, fixture Original Xbox name, and unknown-title fallback. Visible text: {GetVisibleText(window)}");
+
+            string selectorText = GetVisibleText(window);
+            int xbox360Group = selectorText.IndexOf("Xbox 360 Games", StringComparison.Ordinal);
+            int sharedTitle = selectorText.IndexOf("Shared ID Xbox 360 Name", StringComparison.Ordinal);
+            int originalXboxGroup = selectorText.IndexOf("Original Xbox Games", StringComparison.Ordinal);
+            Assert.True(xbox360Group >= 0 && sharedTitle > xbox360Group && originalXboxGroup > sharedTitle,
+                $"A Title ID present in both source lists was not placed in the Xbox 360 group. Visible text: {selectorText}");
 
         }
         finally
