@@ -63,11 +63,7 @@ public sealed partial class MainForm : Form
         IgdbClient? igdbClient = null)
     {
         _settings = settings;
-        string? uiTestGameListDirectory = AppSettings.IsUiTestMode
-            ? Environment.GetEnvironmentVariable("AURORIX_UI_TEST_GAME_LIST_DIRECTORY")
-            : null;
-        _gameTitleDatabase = new GameTitleDatabase(
-            string.IsNullOrWhiteSpace(uiTestGameListDirectory) ? null : uiTestGameListDirectory);
+        _gameTitleDatabase = new GameTitleDatabase();
         _titleIdBox.TextChanged += (_, _) => CancelArtworkDownloadForTitleChange();
 
         Uri? uiTestXboxUnityBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
