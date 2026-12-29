@@ -73,6 +73,14 @@ The original baseline above remains tied to the exact reviewed `main` commit and
 - CodeQL run [52582868596](https://github.com/mamamiagit/Aurorix/actions/runs/52582868596): passed.
 - NuGet vulnerability audit: 0 moderate/low and 0 high/critical advisory entries across all four projects.
 
-This follow-up is separate from the original `main` baseline and remains unmerged. It narrows the GameData coverage gap but does not complete every acceptance criterion in #245: cached and unknown title resolution, ambiguous cross-platform IDs, stale selection after inaccessible paths, and the full multi-install targeting assertions still need focused coverage or evidence. Do not count the branch results as main-branch evidence until the owner approves and the tests are merged.
+This follow-up is separate from the original `main` baseline and remains unmerged. The exact new UI test names are:
+
+- `GameDataDiscoveryWorkflowTests.Auto_detect_finds_fixture_drive_and_loads_duplicate_title_ids_once`
+- `GameDataDiscoveryWorkflowTests.Auto_detect_rejects_malformed_layout_with_actionable_feedback`
+- `GameDataAvailabilityWorkflowTests.Scan_reports_a_GameData_path_that_disappears_after_a_successful_scan`
+
+The auto-detection UI fixture supplies title names through a test-only environment hook. It does not exercise the on-disk cache in that UI workflow. Offline cache reload and failed-refresh preservation are covered separately by `GameTitleDatabaseTests.Refresh_downloads_valid_lists_and_the_next_instance_uses_them_offline` and `GameTitleDatabaseTests.Failed_refresh_preserves_the_last_valid_list_for_that_console`. Deterministic Xbox 360 name precedence for an ID present in both source lists is covered by `GameTitleDatabaseTests.Xbox_360_title_name_wins_when_a_Title_ID_is_present_in_both_lists`.
+
+The GameData coverage issue remains open because the new UI tests do not yet verify the complete selected-game UI state after a disconnected path, UI-level platform choice for an ID shared by both console lists, or on-disk asset destinations when duplicate install folders are targeted. General multi-install artwork import coverage exists elsewhere, but it does not close those specific assertions. Do not count branch results as main-branch evidence until the owner approves and the tests are merged.
 
 The release candidate remains at project version `0.9.5`. The 1.0.0 release job was skipped for this branch run. No tag, release, or merge was created.
