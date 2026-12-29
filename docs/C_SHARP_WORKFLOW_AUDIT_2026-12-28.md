@@ -52,7 +52,9 @@ These changes are not included in the reviewed `main` commit and are not counted
 - [#239 Fix compressed moon icon in theme toggle](https://github.com/mamamiagit/Aurorix/pull/239): Build and CodeQL passed on its latest head.
 - [#240 Add official MobCat database fallback](https://github.com/mamamiagit/Aurorix/pull/240): Build and CodeQL passed.
 - [#241 Update softprops/action-gh-release](https://github.com/mamamiagit/Aurorix/pull/241): Build and CodeQL passed.
-- [#242 Update xunit.runner.visualstudio](https://github.com/mamamiagit/Aurorix/pull/242): Build and CodeQL passed.
+- [#242 Update xunit.runner.visualstudio](https://github.com/mamamiagit/Aurorix/pull/242): Build and CodeQL passed. The 4.0.2 adapter supports xUnit v1, v2, and v3 and .NET 8 or later.
+- [#244 Remove stale Rust Dependabot configuration](https://github.com/mamamiagit/Aurorix/pull/244): Build and CodeQL passed. Removes only the Cargo update target for a Rust project directory that is absent from `main`.
+- [#246 GameData discovery UI regression coverage](https://github.com/mamamiagit/Aurorix/pull/246): Build and CodeQL passed. The latest Windows UI artifact for commit `bbcdba403f4848f1b6ae9ac0f363fefee0769da9` reports 37 passed, 0 failed, 0 skipped. This is a test-only branch and does not change the reviewed `main` baseline.
 
 No pull request is merged by this audit. No release version, tag, or publication is changed.
 
