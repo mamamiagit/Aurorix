@@ -1123,11 +1123,8 @@ public sealed partial class MainForm
                         // The bundled list provides the primary platform classification. Imported
                         // or refreshed cached lists fill IDs that are newer than the bundle.
                         bool? cachedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(titleId);
-                        ArtworkPlatform platform = AppSettings.IsUiTestMode
-                            ? uiTestOriginalXboxIds.Contains(titleId)
-                                ? ArtworkPlatform.OriginalXbox
-                                : ArtworkPlatform.Xbox360
-                            : (hasOfflineName && offlineTitle!.IsOriginalXbox) || cachedIsOriginalXbox == true
+                        ArtworkPlatform platform = uiTestOriginalXboxIds.Contains(titleId) ||
+                            (hasOfflineName && offlineTitle!.IsOriginalXbox) || cachedIsOriginalXbox == true
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360;
 
