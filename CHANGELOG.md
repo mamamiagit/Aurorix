@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (1.0.0 candidate)
+## Unreleased (0.9.x)
 
 ### Improved
 - Bundle tab-delimited Original Xbox and Xbox 360 title catalogs as embedded offline fallbacks. Imported and downloaded game lists take precedence over bundled names and platform classifications.
