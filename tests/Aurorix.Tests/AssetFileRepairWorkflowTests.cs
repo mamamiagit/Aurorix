@@ -162,12 +162,9 @@ public sealed class AssetFileRepairWorkflowTests : IDisposable
         Assert.Equal(2, result.SavedCount);
         Assert.Equal(2, result.RepairedCount);
         Assert.Equal(2, result.BackupPaths.Count);
-        Assert.Contains(firstOriginal, bytes => result.BackupPaths.Any(path =>
-            string.Equals(path, firstPath + Path.GetFileName(path)[firstPath.Length..], StringComparison.Ordinal)));
-        Assert.Contains(firstOriginal, original => result.BackupPaths.Any(path =>
-            File.ReadAllBytes(path).SequenceEqual(original)));
-        Assert.Contains(secondOriginal, original => result.BackupPaths.Any(path =>
-            File.ReadAllBytes(path).SequenceEqual(original)));
+        byte[][] backups = result.BackupPaths.Select(File.ReadAllBytes).ToArray();
+        Assert.Contains(backups, backup => backup.SequenceEqual(firstOriginal));
+        Assert.Contains(backups, backup => backup.SequenceEqual(secondOriginal));
 
         foreach (string path in new[] { firstPath, secondPath })
         {
