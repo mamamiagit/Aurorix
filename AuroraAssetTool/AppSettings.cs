@@ -77,6 +77,8 @@ public sealed class AppSettings
         }
     }
 
+    internal string SerializeForStorage() => JsonSerializer.Serialize(this);
+
     internal static AppSettings Deserialize(string json)
     {
         var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
