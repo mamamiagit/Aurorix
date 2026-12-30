@@ -19,13 +19,16 @@ internal sealed record GameSelectorGroupHeader(string DisplayName)
 /// Owner-drawn native WinForms game selector. Artwork is supplied from local Aurora GameData
 /// assets and owned by this control until replaced or disposed.
 /// </summary>
-internal sealed class GameSelectorComboBox : ThemedComboBox
+internal sealed class GameSelectorComboBox : ThemedComboBox, IMessageFilter
 {
+    private const int WmKeyDown = 0x0100;
+    private const int WmSysKeyDown = 0x0104;
     private const int GameItemHeight = 28;
     private const int GroupHeaderHeight = 26;
     private readonly Dictionary<string, Bitmap> _images = new(StringComparer.OrdinalIgnoreCase);
     private int _lastSelectableIndex = -1;
     private bool _normalizingSelection;
+    private bool _messageFilterActive;
 
     public GameSelectorComboBox()
     {
@@ -38,6 +41,12 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         DropDownWidth = 640;
         IntegralHeight = false;
         DrawItem += DrawGameItem;
+        DropDown += (_, _) =>
+        {
+            Application.AddMessageFilter(this);
+            _messageFilterActive = true;
+        };
+        DropDownClosed += (_, _) => RemoveKeyboardMessageFilter();
         MeasureItem += (_, e) =>
         {
             if (e.Index < 0 || e.Index >= Items.Count)
@@ -96,6 +105,31 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         }
 
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    public bool PreFilterMessage(ref Message message)
+    {
+        // The native ComboLBox popup owns keyboard focus while a DropDownList is open.
+        // Its arrow-key messages bypass this control's ProcessCmdKey/OnKeyDown overrides,
+        // so filter the UI thread's messages before the native list can highlight a header.
+        if (!_messageFilterActive || message.Msg is not (WmKeyDown or WmSysKeyDown))
+            return false;
+
+        int key = message.WParam.ToInt32();
+        if (key == (int)Keys.Down && TrySkipGroupHeader(1) ||
+            key == (int)Keys.Up && TrySkipGroupHeader(-1))
+            return true;
+
+        return false;
+    }
+
+    private void RemoveKeyboardMessageFilter()
+    {
+        if (!_messageFilterActive)
+            return;
+
+        Application.RemoveMessageFilter(this);
+        _messageFilterActive = false;
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -332,7 +366,10 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
+            RemoveKeyboardMessageFilter();
             ClearGameImages();
+        }
         base.Dispose(disposing);
     }
 }
