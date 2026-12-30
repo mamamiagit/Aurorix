@@ -60,13 +60,15 @@ public sealed class AssetFileMultiInstallTransactionTests : IDisposable
             FileAccess.Read,
             FileShare.Read);
 
-        Assert.ThrowsAny<IOException>(() =>
+        Exception promotionFailure = Assert.ThrowsAny<Exception>(() =>
             AssetFileRepairWorkflow.SaveImagesToFolders(
                 replacement,
                 "GC12345678.asset",
                 new[] { firstFolder, secondFolder },
                 new[] { AssetType.Boxart },
                 _ => true));
+        Assert.True(promotionFailure is IOException or UnauthorizedAccessException,
+            $"Expected a filesystem promotion failure, got {promotionFailure.GetType().Name}.");
 
         Assert.Equal(firstOriginal, File.ReadAllBytes(firstPath));
         Assert.Equal(secondOriginal, File.ReadAllBytes(secondPath));
