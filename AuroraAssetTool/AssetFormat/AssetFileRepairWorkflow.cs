@@ -162,6 +162,7 @@ internal static class AssetFileRepairWorkflow
                     try { File.Delete(rollbackPath); }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
+                    catch (System.Security.SecurityException) { }
                 }
             }
         }
