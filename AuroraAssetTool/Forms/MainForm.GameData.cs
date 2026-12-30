@@ -1113,18 +1113,23 @@ public sealed partial class MainForm
                     .Select(titleId =>
                     {
                         string? cachedName = _gameTitleDatabase.LookupTitleName(titleId);
+                        bool hasBundledName = OfflineGameNameCatalog.TryGet(titleId, out OfflineGameTitle? bundledTitle);
                         string displayName = uiTestNames.TryGetValue(titleId, out string? configuredName)
                             ? configuredName
-                            : !string.IsNullOrWhiteSpace(cachedName) ? cachedName
-                            : "Unknown Title";
+                            : OfflineGameNameCatalog.ResolveDisplayName(cachedName, hasBundledName ? bundledTitle!.Name : null)
+                                ?? "Unknown Title";
 
-                        // Imported or downloaded game lists provide the platform classification.
+                        // Imported/downloaded lists win when present. The embedded list is a fallback
+                        // for IDs not covered by the user's current offline-list cache.
                         bool? cachedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(titleId);
+                        bool? bundledIsOriginalXbox = hasBundledName ? bundledTitle!.IsOriginalXbox : null;
+                        bool isOriginalXbox = OfflineGameNameCatalog.ResolveIsOriginalXbox(
+                            cachedIsOriginalXbox, bundledIsOriginalXbox);
                         ArtworkPlatform platform = AppSettings.IsUiTestMode
                             ? uiTestOriginalXboxIds.Contains(titleId)
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360
-                            : cachedIsOriginalXbox == true
+                            : isOriginalXbox
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360;
 
@@ -1731,15 +1736,20 @@ public sealed partial class MainForm
             .OfType<GameEntry>()
             .Select(entry =>
             {
-                if (!entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
-                    return entry;
-
                 string? name = _gameTitleDatabase.LookupTitleName(entry.TitleId);
                 if (string.IsNullOrWhiteSpace(name))
                     return entry;
 
+                bool? importedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(entry.TitleId);
+                ArtworkPlatform platform = importedIsOriginalXbox.HasValue
+                    ? importedIsOriginalXbox.Value ? ArtworkPlatform.OriginalXbox : ArtworkPlatform.Xbox360
+                    : entry.Platform;
+                string displayName = $"{name.Trim()} ({entry.TitleId})";
+                if (entry.DisplayName.Equals(displayName, StringComparison.OrdinalIgnoreCase) && entry.Platform == platform)
+                    return entry;
+
                 updatedCount++;
-                return new GameEntry(entry.TitleId, $"{name} ({entry.TitleId})");
+                return new GameEntry(entry.TitleId, displayName, platform);
             })
             .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)

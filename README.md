@@ -46,7 +46,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ### Game browser
 
-Scan the selected `GameData` folder and resolve Title IDs using imported or downloaded Original Xbox and Xbox 360 game lists. Once a list is cached, its names and platform groups load without an internet connection. Aurorix does not ship with a game list. Only IDs missing from local lists use online name providers. Game names are sorted alphabetically, and their Title IDs remain visible.
+Scan the selected `GameData` folder and resolve Title IDs using imported or downloaded Original Xbox and Xbox 360 game lists first. A bundled offline catalog supplies fallback names and platform groups when the imported/downloaded lists do not contain an ID. The bundled catalog is embedded in the executable, so common game names remain available without an internet connection. Game names are sorted alphabetically, and their Title IDs remain visible.
 
 ### Database editor
 
@@ -124,9 +124,9 @@ Other preferences, including dark mode and image-processing options, are stored 
 
 Aurorix can identify game names without Wi-Fi using the same CSV game lists used by the modified ISO2GOD project. From **File**, select **Import Offline Game Lists...** and choose `gamelist_xbox360.csv` and `gamelist_xbox.csv`. Both files are optional, and the importer detects the console generation from each file's column headers. Excel can open these CSV files.
 
-When internet access is available, Aurorix downloads the latest copies in the background and stores them under `%LocalAppData%\Aurorix\GameLists`. The last valid copies are retained if an update fails. **File → Update Offline Game Lists** refreshes them manually. These lists resolve names only. Artwork, screenshots, and online metadata still require their respective providers.
+When internet access is available, Aurorix downloads the latest copies in the background and stores them under `%LocalAppData%\Aurorix\GameLists`. The last valid copies are retained if an update fails. **File → Update Offline Game Lists** refreshes them manually. Imported and downloaded lists take priority over the bundled fallback. These lists resolve names only. Artwork, screenshots, and online metadata still require their respective providers.
 
-Aurorix downloads the upstream files at runtime rather than bundling their contents because the source repositories do not publish an explicit redistribution license. Source: [ISO2GOD gamelist repository](https://github.com/r4dius/Iso2God).
+Aurorix also includes a bundled fallback catalog compiled from [x360db](https://github.com/xenia-manager/x360db) and [MobCat's Original Xbox game list](https://github.com/MobCat/MobCats-original-xbox-game-list). The source repositories did not contain a license file when checked. The bundled source files remain tab-delimited and are embedded as resources. See `THIRD-PARTY-NOTICES.md` and `AuroraAssetTool/Resources/SOURCES.md` for attribution and source details.
 
 ## Original Xbox metadata sources
 

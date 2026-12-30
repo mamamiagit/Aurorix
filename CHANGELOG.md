@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased (1.0.0 candidate)
+## Unreleased (0.9.x)
 
 ### Improved
+- Bundle tab-delimited Original Xbox and Xbox 360 title catalogs as embedded offline fallbacks. Imported and downloaded game lists take precedence over bundled names and platform classifications.
 - Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
 - Cap each provider client's in-flight requests at eight, including when HTTP/2 multiplexing is negotiated.
 - Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
