@@ -1589,12 +1589,6 @@ public sealed partial class MainForm
             _onlineStatusLabel.Text = $"Screenshot retrieval for {titleId} was cancelled.";
             ReportBatchProgress("Cancelled", 100, detail: _onlineStatusLabel.Text, terminal: true);
         }
-        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            _onlineStatusLabel.Text =
-                "IGDB authentication failed. Check the Twitch Client ID and Client Secret in Settings, then retry screenshots.";
-            ReportBatchProgress("Failed", 100, detail: _onlineStatusLabel.Text, terminal: true);
-        }
         catch (HttpRequestException ex)
         {
             _onlineStatusLabel.Text = $"A screenshot provider could not be reached: {ex.Message}";
