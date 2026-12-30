@@ -30,6 +30,7 @@ public sealed partial class MainForm : Form
     private bool _darkMode;
     private bool _autoResizeCoverArt;
     private bool _useCompression;
+    private bool _settingsSaveWarningShown;
 
     private const string DamagedFileNote =
         "This asset file is damaged. Aurorix can display surviving artwork. Replacing an image will ask before rebuilding the file, preserve readable artwork, and create a .bak backup. Unreadable artwork cannot be recovered.";
@@ -60,9 +61,20 @@ public sealed partial class MainForm : Form
         X360DbClient? x360DbClient = null,
         OriginalXboxMetadataClient? originalXboxMetadataClient = null,
         OriginalXboxArtworkClient? originalXboxArtworkClient = null,
-        IgdbClient? igdbClient = null)
+        IgdbClient? igdbClient = null,
+        string? settingsLoadWarning = null)
     {
         _settings = settings;
+        if (!string.IsNullOrWhiteSpace(settingsLoadWarning))
+        {
+            Shown += (_, _) => MessageBox.Show(
+                this,
+                settingsLoadWarning,
+                "Settings could not be loaded",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
         _gameTitleDatabase = new GameTitleDatabase();
         _titleIdBox.TextChanged += (_, _) => CancelArtworkDownloadForTitleChange();
 
@@ -510,7 +522,7 @@ public sealed partial class MainForm : Form
         {
             _autoResizeCoverArt = resizeItem.Checked;
             _settings.AutoResizeCoverArt = _autoResizeCoverArt;
-            _settings.Save();
+            SaveSettings();
         };
         settingsMenu.DropDownItems.Add(resizeItem);
 
@@ -661,6 +673,29 @@ public sealed partial class MainForm : Form
         }
 
         return bitmap;
+    }
+
+    private void SaveSettings()
+    {
+        if (_settings.Save(out string? error))
+        {
+            _settingsSaveWarningShown = false;
+            return;
+        }
+
+        // Keep the in-memory preference active. Avoid showing a modal dialog for every
+        // checkbox change while the settings location remains unavailable.
+        if (_settingsSaveWarningShown)
+            return;
+
+        _settingsSaveWarningShown = true;
+        MessageBox.Show(
+            this,
+            $"Your preference change is active for this session, but Aurorix could not save it. " +
+            $"It may be lost when the application closes. Check that the settings folder is writable.\n\nDetails: {error}",
+            "Settings could not be saved",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
     }
 
     private void SetDarkMode(bool enabled)
