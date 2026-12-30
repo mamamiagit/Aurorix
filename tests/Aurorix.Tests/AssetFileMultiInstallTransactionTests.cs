@@ -139,7 +139,7 @@ public sealed class AssetFileMultiInstallTransactionTests : IDisposable
         string recoveryPath = Assert.Single(Directory.GetFiles(firstFolder, "*.rollback"));
         Assert.Equal(firstOriginal, File.ReadAllBytes(recoveryPath));
         Assert.Contains(recoveryPath, failure.ToString(), StringComparison.OrdinalIgnoreCase);
-        Assert.NotEqual(firstOriginal, File.ReadAllBytes(firstPath));
+        Assert.False(firstOriginal.SequenceEqual(File.ReadAllBytes(firstPath)));
         Assert.Equal(secondOriginal, File.ReadAllBytes(secondPath));
         Assert.Empty(Directory.GetFiles(firstFolder, "*.stage"));
         Assert.Empty(Directory.GetFiles(secondFolder, "*.stage"));
