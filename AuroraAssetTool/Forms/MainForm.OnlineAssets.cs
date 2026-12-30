@@ -42,7 +42,6 @@ public sealed partial class MainForm
     private readonly ArtworkGameResolver _artworkGameResolver;
     private readonly ArtworkSlotDownloader _artworkSlotDownloader;
     private readonly ScreenshotProviderService _screenshotProviderService;
-    private Label _igdbStatusLabel => _onlineStatusLabel;
     private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
     private readonly SemaphoreSlim _sidebarThumbnailThrottle = new(4, 4);
@@ -116,7 +115,7 @@ public sealed partial class MainForm
         SetCompactButtonIcon(_getScreenshotsButton, AurorixIcon.Screenshot);
         _getScreenshotsButton.Click += async (_, _) => await FetchScreenshotsAsync();
         tips.SetToolTip(_getScreenshotsButton,
-            "Fetch verified in-game screenshots by the selected platform's Title ID. IGDB is used as a fallback when configured.");
+            "Fetch verified in-game screenshots from the selected platform's Title ID archive.");
         sourceRow.Controls.Add(_getScreenshotsButton);
 
         layout.Controls.Add(sourceRow, 0, 0);
@@ -877,10 +876,6 @@ public sealed partial class MainForm
         }
     }
 
-    /// <summary>Builds the IGDB client from current settings on first use, or reuses the
-    /// existing one (rebuilt automatically if the credentials dialog just changed them).</summary>
-    private IgdbClient GetIgdbClient() => _igdb ??= new IgdbClient(_settings.IgdbClientId, _settings.IgdbClientSecret);
-
     private async Task<ArtworkGameMatch?> ResolveArtworkGameAsync(
         string titleId,
         string? fallbackGameName = null,
@@ -1220,9 +1215,8 @@ public sealed partial class MainForm
     }
 
     /// <summary>
-    /// Uses the platform-specific screenshot archive first (x360db/Marketplace gallery or
-    /// MobCat Original Xbox screenshot archive). IGDB is a credentialed fallback, not the
-    /// primary Xbox screenshot provider.
+    /// Uses only the platform-specific screenshot archive:
+    /// x360db/Marketplace gallery for Xbox 360 or MobCat for Original Xbox.
     /// </summary>
     private async Task FetchScreenshotsAsync(
         string? requestedTitleId = null,
@@ -1379,23 +1373,15 @@ public sealed partial class MainForm
             int invalidImages = providerResult.InvalidImages;
             int? primaryGalleryCount = providerResult.PrimaryGalleryCount;
             string? primaryProviderIssue = providerResult.PrimaryProviderIssue;
-            int igdbImagesDownloaded = providerResult.IgdbImagesDownloaded;
-            bool igdbSupplementAttempted = providerResult.IgdbSupplementAttempted;
-            string? igdbSupplementIssue = providerResult.IgdbSupplementIssue;
-            bool igdbHasCredentials = providerResult.IgdbHasCredentials;
-
             cancellationToken.ThrowIfCancellationRequested();
             if (images.Count == 0)
             {
-                string providerIssues = string.Join(" ", new[] { primaryProviderIssue, igdbSupplementIssue }
-                    .Where(issue => !string.IsNullOrWhiteSpace(issue)));
+                string providerIssues = primaryProviderIssue ?? "";
                 _onlineStatusLabel.Text = invalidImages > 0
                     ? $"No usable screenshots were found from {source}. {invalidImages} image download(s) failed validation. {providerIssues}".Trim()
                     : !string.IsNullOrWhiteSpace(providerIssues)
                         ? $"No screenshots are available for {match.DisplayName}. {providerIssues}"
-                        : !igdbHasCredentials
-                            ? $"No screenshots were available from {source}. IGDB fallback requires a Client ID and Secret in Settings."
-                            : $"No screenshots are available for {match.DisplayName} from the configured providers.";
+                        : $"No screenshots are available for {match.DisplayName} from {source}.";
                 return;
             }
 
@@ -1570,12 +1556,6 @@ public sealed partial class MainForm
                 sourceNotes.Add(primaryProviderIssue);
             if (primaryGalleryCount is int galleryCount && galleryCount < 20)
                 sourceNotes.Add($"x360db currently lists {galleryCount} Xbox Marketplace gallery screenshot(s)");
-            if (igdbImagesDownloaded > 0)
-                sourceNotes.Add($"IGDB supplied {igdbImagesDownloaded} supplemental image(s)");
-            else if (images.Count < 20 && !igdbHasCredentials)
-                sourceNotes.Add("IGDB supplemental screenshots are not configured in Settings");
-            else if (igdbSupplementAttempted && igdbImagesDownloaded == 0 && !string.IsNullOrWhiteSpace(igdbSupplementIssue))
-                sourceNotes.Add(igdbSupplementIssue);
             if (invalidImages > 0)
                 sourceNotes.Add($"{invalidImages} screenshot download or validation failure(s)");
             if (duplicateScreenshotsSkipped > 0)
