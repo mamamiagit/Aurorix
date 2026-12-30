@@ -144,7 +144,7 @@ internal static class AssetFileRepairWorkflow
             {
                 rollbackErrors.Insert(0, saveException);
                 throw new IOException(
-                    "The multi-install artwork save failed, and one or more changed destinations could not be restored. Check the recovery-file paths in the error details.",
+                    "The multi-install artwork save failed, and one or more destinations could not be rolled back. Review the rollback details and any retained recovery-file paths.",
                     new AggregateException(rollbackErrors));
             }
 
