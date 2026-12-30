@@ -1,0 +1,147 @@
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
+using FlaUI.Core;
+using Application = FlaUI.Core.Application;
+using FlaUI.Core.Definitions;
+using FlaUI.UIA3;
+using Xunit;
+
+namespace Aurorix.UiTests;
+
+public sealed class SettingsPersistenceWorkflowTests
+{
+    [Fact]
+    public void Unreadable_settings_and_failed_save_are_reported_without_closing_the_application()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunSettingsPersistenceWorkflow(); }
+            catch (Exception ex) { failure = ex; }
+        })
+        {
+            IsBackground = true,
+            Name = "Aurorix settings persistence UI automation",
+        };
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)),
+            "Settings persistence UI workflow did not finish within two minutes.");
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunSettingsPersistenceWorkflow()
+    {
+        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
+            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
+        Assert.True(File.Exists(executable), $"Aurorix executable was not found: {executable}");
+
+        string root = Path.Combine(Path.GetTempPath(), "AurorixSettingsUiTest", Guid.NewGuid().ToString("N"));
+        string appData = Path.Combine(root, "AppData");
+        string settingsFileAsDirectory = Path.Combine(appData, "AuroraAssetTool", "settings.json");
+        Directory.CreateDirectory(settingsFileAsDirectory);
+
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["APPDATA"] = appData;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Aurorix.");
+
+        try
+        {
+            using var application = Application.Attach(process);
+            using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
+            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
+            Assert.NotNull(window);
+
+            var loadWarning = WaitForWindow(desktop, "Settings could not be loaded", TimeSpan.FromSeconds(10));
+            Assert.NotNull(loadWarning);
+            Assert.Contains("Default preferences are active",
+                string.Join(" ", loadWarning!.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
+                    .Select(element => element.Name)),
+                StringComparison.OrdinalIgnoreCase);
+            CloseMessageBox(loadWarning);
+
+            var settingsMenu = window!.FindFirstDescendant(cf => cf.ByName("Settings"));
+            Assert.NotNull(settingsMenu);
+            settingsMenu!.Click();
+
+            var compressionOption = WaitForElement(window,
+                cf => cf.ByName("Use BC3 Compression"), TimeSpan.FromSeconds(5));
+            Assert.NotNull(compressionOption);
+            compressionOption!.Click();
+
+            var saveWarning = WaitForWindow(desktop, "Settings could not be saved", TimeSpan.FromSeconds(10));
+            Assert.NotNull(saveWarning);
+            Assert.Contains("active for this session",
+                string.Join(" ", saveWarning!.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
+                    .Select(element => element.Name)),
+                StringComparison.OrdinalIgnoreCase);
+            CloseMessageBox(saveWarning);
+
+            // The failed persistence operation must not crash or close the running app.
+            Assert.False(process.HasExited);
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Settings")));
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                        process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) { }
+
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static AutomationElement? WaitForWindow(
+        AutomationElement desktop,
+        string name,
+        TimeSpan timeout) =>
+        WaitForElement(desktop,
+            cf => cf.ByName(name).And(cf.ByControlType(ControlType.Window)),
+            timeout);
+
+    private static AutomationElement? WaitForElement(
+        AutomationElement root,
+        Func<ConditionFactory, ConditionBase> condition,
+        TimeSpan timeout)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < timeout)
+        {
+            var element = root.FindFirstDescendant(condition);
+            if (element is not null)
+                return element;
+
+            Thread.Sleep(50);
+        }
+
+        return root.FindFirstDescendant(condition);
+    }
+
+    private static void CloseMessageBox(AutomationElement messageBox)
+    {
+        var ok = messageBox.FindFirstDescendant(cf =>
+            cf.ByName("OK").And(cf.ByControlType(ControlType.Button)));
+        Assert.NotNull(ok);
+        ok!.Click();
+    }
+}
