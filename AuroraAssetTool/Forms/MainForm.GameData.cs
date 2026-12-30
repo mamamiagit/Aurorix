@@ -1113,18 +1113,21 @@ public sealed partial class MainForm
                     .Select(titleId =>
                     {
                         string? cachedName = _gameTitleDatabase.LookupTitleName(titleId);
+                        string? resolvedName = OfflineGameNameCatalog.ResolveTitleName(
+                            cachedName, titleId, out OfflineGameTitle? bundledFallback);
                         string displayName = uiTestNames.TryGetValue(titleId, out string? configuredName)
                             ? configuredName
-                            : !string.IsNullOrWhiteSpace(cachedName) ? cachedName
-                            : "Unknown Title";
+                            : resolvedName ?? "Unknown Title";
 
-                        // Imported or downloaded game lists provide the platform classification.
+                        // Imported/downloaded platform metadata wins; the embedded catalog
+                        // supplies platform information only when the cache has no entry.
                         bool? cachedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(titleId);
+                        bool isOriginalXbox = cachedIsOriginalXbox ?? bundledFallback?.IsOriginalXbox ?? false;
                         ArtworkPlatform platform = AppSettings.IsUiTestMode
                             ? uiTestOriginalXboxIds.Contains(titleId)
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360
-                            : cachedIsOriginalXbox == true
+                            : isOriginalXbox
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360;
 
