@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using FlaUI.Core;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 using Application = FlaUI.Core.Application;
 using FlaUI.UIA3;
 using Xunit;
@@ -119,6 +121,25 @@ public sealed class GameDataDiscoveryWorkflowTests
             int originalXboxGroup = selectorText.IndexOf("Original Xbox Games", StringComparison.Ordinal);
             Assert.True(xbox360Group >= 0 && sharedTitle > xbox360Group && originalXboxGroup > sharedTitle,
                 $"A Title ID present in both source lists was not placed in the Xbox 360 group. Visible text: {selectorText}");
+
+            // The first Title ID from the scan is Original Xbox, but the dropdown is
+            // grouped with Xbox 360 first. Arrow Up crosses the group boundary and must
+            // select the last Xbox 360 game, never the non-selectable section heading.
+            var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
+            Assert.NotNull(titleIdInput);
+            Assert.Equal("12345678", titleIdInput!.Patterns.Value.Pattern.Value);
+
+            Keyboard.Press(VirtualKeyShort.UP);
+            Assert.True(WaitUntil(
+                () => string.Equals(titleIdInput.Patterns.Value.Pattern.Value, "FFFFFFFF", StringComparison.OrdinalIgnoreCase),
+                TimeSpan.FromSeconds(5)),
+                $"Arrow Up did not skip the Original Xbox group header. Selected Title ID: '{titleIdInput.Patterns.Value.Pattern.Value}'.");
+
+            Keyboard.Press(VirtualKeyShort.DOWN);
+            Assert.True(WaitUntil(
+                () => string.Equals(titleIdInput.Patterns.Value.Pattern.Value, "12345678", StringComparison.OrdinalIgnoreCase),
+                TimeSpan.FromSeconds(5)),
+                $"Arrow Down did not return across the group boundary. Selected Title ID: '{titleIdInput.Patterns.Value.Pattern.Value}'.");
 
         }
         finally
