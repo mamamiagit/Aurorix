@@ -2,6 +2,9 @@
 
 ## Unreleased (1.0.0 candidate)
 
+### Uncompressed artwork (needs console verification)
+- Store uncompressed artwork as A8R8G8B8 with 256-byte row alignment. Re-import artwork saved uncompressed by older builds.
+
 ### Improved
 - Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
 - Cap each provider client's in-flight requests at eight, including when HTTP/2 multiplexing is negotiated.

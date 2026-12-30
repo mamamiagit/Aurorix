@@ -61,6 +61,35 @@ public sealed class AssetFileTextureValidationTests
         }
     }
 
+    [Fact]
+    public void ReplaceImage_Uncompressed_StoresA8R8G8B8AndReadsItBack()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"aurorix-argb-{Guid.NewGuid():N}.asset");
+        try
+        {
+            Color color = Color.FromArgb(0x80, 0x11, 0x22, 0x33);
+            var asset = AssetFile.CreateNew();
+            using (var icon = CreateSolidBitmap(color))
+                asset.ReplaceImage(AssetType.Icon, icon, useCompression: false);
+            asset.Save(path);
+
+            byte[] bytes = File.ReadAllBytes(path);
+            uint Word(int offset) => BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(0x14 + offset, 4));
+            Assert.Equal(0x86u, Word(0x2C)); // 8_8_8_8, 8-in-32
+            Assert.Equal(0x0C14u, Word(0x34)); // BGRA swizzle
+            Assert.Equal(2u, Word(0x28) >> 22); // 64-texel rows
+            Assert.Equal(64u * 32 * 4, Word(0x04));
+            Assert.Equal(new byte[] { 0x80, 0x11, 0x22, 0x33 }, bytes.AsSpan(2048, 4).ToArray());
+
+            using Bitmap? loaded = AssetFile.Load(path).GetImage(AssetType.Icon);
+            Assert.Equal(color.ToArgb(), loaded!.GetPixel(0, 0).ToArgb());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     private static string CreateAssetWithIconAndBanner()
     {
         string path = Path.Combine(Path.GetTempPath(), $"aurorix-texture-validation-{Guid.NewGuid():N}.asset");
