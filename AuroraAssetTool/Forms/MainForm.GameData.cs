@@ -427,7 +427,7 @@ public sealed partial class MainForm
         {
             _settings.IgdbClientId = clientIdBox.Text.Trim();
             _settings.IgdbClientSecret = clientSecretBox.Text.Trim();
-            _settings.Save();
+            SaveSettings();
             _igdb?.Dispose();
             _igdb = null; // rebuilt lazily with the new credentials next time it's needed
             dialog.DialogResult = DialogResult.OK;
