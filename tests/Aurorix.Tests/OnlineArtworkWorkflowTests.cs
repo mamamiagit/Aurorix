@@ -284,31 +284,6 @@ public sealed class OnlineArtworkWorkflowTests
     }
 
     [Fact]
-    public async Task ScreenshotProviderService_UsesIgdbAfterPrimaryProviderFailure()
-    {
-        var providers = new FakeProviders
-        {
-            IgdbHasCredentials = true,
-            Xbox360Lookup = (_, _) => throw new HttpRequestException("x360db unavailable"),
-            IgdbSearch = (_, _, _, _, _) => Task.FromResult(new List<IgdbScreenshot> { new("igdb-fallback") }),
-            IgdbDownload = (_, _) => Task.FromResult(new byte[] { 9 })
-        };
-        var service = new ScreenshotProviderService(providers);
-
-        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
-            "4D5307E6",
-            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
-            null,
-            null,
-            CancellationToken.None);
-
-        Assert.Single(result.Images);
-        Assert.Equal(1, result.IgdbImagesDownloaded);
-        Assert.Contains("primary screenshot provider failed", result.PrimaryProviderIssue);
-        Assert.Contains("IGDB supplemental screenshots", result.Source);
-    }
-
-    [Fact]
     public async Task ScreenshotProviderService_PreservesGalleryOrderAndReportsIndividualFailures()
     {
         var providers = new FakeProviders
@@ -333,7 +308,6 @@ public sealed class OnlineArtworkWorkflowTests
         Assert.Equal(new byte[] { 3 }, result.Images[1]);
         Assert.Equal(1, result.InvalidImages);
         Assert.Equal(3, result.PrimaryGalleryCount);
-        Assert.False(result.IgdbHasCredentials);
     }
 
     [Fact]
@@ -360,106 +334,6 @@ public sealed class OnlineArtworkWorkflowTests
         Assert.Equal(new byte[] { 7 }, result.Images[0]);
         Assert.Equal(1, result.InvalidImages);
         Assert.Equal(2, result.PrimaryGalleryCount);
-    }
-
-    [Fact]
-    public async Task ScreenshotProviderService_ContinuesWhenIgdbImageProviderTimesOutIndependently()
-    {
-        var providers = new FakeProviders
-        {
-            IgdbHasCredentials = true,
-            Xbox360Lookup = (_, _) => Task.FromResult<X360DbGameInfo?>(
-                GameInfo("4D5307E6", "Halo 3", new[] { "primary" })),
-            Xbox360GalleryImage = (_, _) => Task.FromResult<byte[]?>(new byte[] { 1 }),
-            IgdbSearch = (_, _, _, _, _) => Task.FromResult(new List<IgdbScreenshot>
-            {
-                new("timed-out"),
-                new("valid")
-            }),
-            IgdbDownload = (id, _) => id == "timed-out"
-                ? Task.FromException<byte[]>(new OperationCanceledException("provider timeout"))
-                : Task.FromResult(new byte[] { 8 })
-        };
-        var service = new ScreenshotProviderService(providers);
-
-        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
-            "4D5307E6",
-            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
-            null,
-            null,
-            CancellationToken.None);
-
-        Assert.Equal(2, result.Images.Count);
-        Assert.Equal(new byte[] { 1 }, result.Images[0]);
-        Assert.Equal(new byte[] { 8 }, result.Images[1]);
-        Assert.Equal(1, result.IgdbImagesDownloaded);
-        Assert.Equal(1, result.InvalidImages);
-    }
-
-    [Fact]
-    public async Task ScreenshotProviderService_SupplementsShortPrimaryGalleryWithIgdb()
-    {
-        var providers = new FakeProviders
-        {
-            IgdbHasCredentials = true,
-            Xbox360Lookup = (_, _) => Task.FromResult<X360DbGameInfo?>(
-                GameInfo("4D5307E6", "Halo 3", new[] { "primary" })),
-            Xbox360GalleryImage = (_, _) => Task.FromResult<byte[]?>(new byte[] { 1 }),
-            IgdbSearch = (_, _, platform, names, _) =>
-            {
-                Assert.Equal(IgdbClient.Xbox360PlatformId, platform);
-                Assert.Contains("Halo 3", names);
-                return Task.FromResult(new List<IgdbScreenshot>
-                {
-                    new("igdb-one"),
-                    new("igdb-two")
-                });
-            },
-            IgdbDownload = (id, _) => Task.FromResult(new byte[] { (byte)(id == "igdb-one" ? 2 : 3) })
-        };
-        var service = new ScreenshotProviderService(providers);
-
-        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
-            "4D5307E6",
-            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
-            null,
-            null,
-            CancellationToken.None);
-
-        Assert.Equal(3, result.Images.Count);
-        Assert.Equal(2, result.IgdbImagesDownloaded);
-        Assert.True(result.IgdbSupplementAttempted);
-        Assert.Contains("IGDB supplemental screenshots", result.Source);
-        Assert.True(result.IgdbHasCredentials);
-    }
-
-    [Fact]
-    public async Task ScreenshotProviderService_PropagatesCancellationWithoutStartingIgdbFallback()
-    {
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
-        int igdbSearches = 0;
-        var providers = new FakeProviders
-        {
-            IgdbHasCredentials = true,
-            Xbox360Lookup = (_, _) => Task.FromCanceled<X360DbGameInfo?>(cancellation.Token),
-            IgdbSearch = (_, _, _, _, _) =>
-            {
-                igdbSearches++;
-                return Task.FromResult(new List<IgdbScreenshot>());
-            }
-        };
-        var service = new ScreenshotProviderService(providers);
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            service.DownloadAsync(
-                "4D5307E6",
-                new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
-                null,
-                null,
-                cancellation.Token));
-
-        Assert.Equal(0, igdbSearches);
     }
 
     private static X360DbGameInfo GameInfo(string titleId, string title, IReadOnlyList<string>? gallery = null) =>
@@ -508,12 +382,6 @@ public sealed class OnlineArtworkWorkflowTests
             (_, _) => Task.FromResult<byte[]?>(null);
         public Func<string, int, CancellationToken, Task<OriginalXboxScreenshotBatch>> OriginalXboxScreenshots { get; set; } =
             (_, _, _) => Task.FromResult(new OriginalXboxScreenshotBatch(Array.Empty<byte[]>(), 0, 0));
-        public bool IgdbHasCredentials { get; set; }
-        public Func<string, int, int, IReadOnlyList<string>, CancellationToken, Task<List<IgdbScreenshot>>> IgdbSearch { get; set; } =
-            (_, _, _, _, _) => Task.FromResult(new List<IgdbScreenshot>());
-        public Func<string, CancellationToken, Task<byte[]>> IgdbDownload { get; set; } =
-            (_, _) => Task.FromResult(Array.Empty<byte>());
-
         public Task<X360DbGameInfo?> GetXbox360GameInfoAsync(string titleId, CancellationToken cancellationToken) =>
             Xbox360Lookup(titleId, cancellationToken);
         public Task<IReadOnlyList<string>> GetOriginalXboxTitleNamesAsync(string titleId, CancellationToken cancellationToken) =>
@@ -530,9 +398,5 @@ public sealed class OnlineArtworkWorkflowTests
             Xbox360GalleryImage(imageUrl, cancellationToken);
         public Task<OriginalXboxScreenshotBatch> DownloadOriginalXboxScreenshotsAsync(string titleId, int maxResults, CancellationToken cancellationToken) =>
             OriginalXboxScreenshots(titleId, maxResults, cancellationToken);
-        public Task<List<IgdbScreenshot>> SearchIgdbScreenshotsAsync(string gameName, int maxResults, int platformId, IReadOnlyList<string> candidateNames, CancellationToken cancellationToken) =>
-            IgdbSearch(gameName, maxResults, platformId, candidateNames, cancellationToken);
-        public Task<byte[]> DownloadIgdbImageAsync(string imageId, CancellationToken cancellationToken) =>
-            IgdbDownload(imageId, cancellationToken);
     }
 }
