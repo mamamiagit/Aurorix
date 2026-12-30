@@ -77,7 +77,9 @@ public sealed class AppSettings
         }
     }
 
-    internal string SerializeForStorage() => JsonSerializer.Serialize(this);
+    internal string SerializeForStorage() => JsonSerializer.Serialize(
+        this,
+        new JsonSerializerOptions { WriteIndented = true });
 
     internal static AppSettings Deserialize(string json)
     {
