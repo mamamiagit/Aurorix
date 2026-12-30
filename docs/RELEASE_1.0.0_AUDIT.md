@@ -350,3 +350,11 @@ The PR #261 Build run [52803184513](https://github.com/mamamiagit/Aurorix/action
 
 - Ported PR #247's multiple-damaged-install backup test into PR #249 so it exercises the current transactional implementation. It verifies both original damaged files are backed up byte-for-byte, both replacements reopen without damage, and the expected image data is present.
 - Current PR #249 head: `7087545ea57853fb0018b23ed004bc3b16bb6468`. Compared directly to main `84c193bda3b494e3be05e1c3090e9fe1bada6850`: 14 commits ahead, zero behind, exactly three changed files (transaction workflow, transaction tests, repair workflow tests). Build [52808158634](https://github.com/mamamiagit/Aurorix/actions/runs/52808158634) and CodeQL [52808158642](https://github.com/mamamiagit/Aurorix/actions/runs/52808158642) are running. PR #247's isolated test is now functionally superseded by the port; it remains open pending an explicit close decision.
+
+
+### Small-scope PR review pass (2026-12-30)
+
+- **#239 theme toggle icon:** reviewed transparent crescent geometry and pixel assertions for the light-theme cutout and dark-theme sun. Build/live integration [52782958212](https://github.com/mamamiagit/Aurorix/actions/runs/52782958212) and CodeQL [52782958104](https://github.com/mamamiagit/Aurorix/actions/runs/52782958104) passed. No blocker found.
+- **#241 GitHub release action pin:** reviewed the single immutable SHA update to softprops/action-gh-release v3.1.1. Build/live integration [52692797488](https://github.com/mamamiagit/Aurorix/actions/runs/52692797488) and CodeQL [52692797496](https://github.com/mamamiagit/Aurorix/actions/runs/52692797496) passed. No blocker found.
+- **#244 Dependabot cleanup:** reviewed removal of the missing `/rust` Cargo target while preserving NuGet and GitHub Actions update targets. Build/live integration [52692781713](https://github.com/mamamiagit/Aurorix/actions/runs/52692781713) and CodeQL [52692781757](https://github.com/mamamiagit/Aurorix/actions/runs/52692781757) passed. The next scheduled Dependabot run remains the operational confirmation that the missing-manifest failure is gone.
+- All three PRs remain open and unmerged. No blocker found in this pass.
