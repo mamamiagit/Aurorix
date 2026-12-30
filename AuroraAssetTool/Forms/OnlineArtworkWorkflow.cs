@@ -685,7 +685,7 @@ internal sealed class ScreenshotProviderService
                             cancellationToken);
                         return (Bytes: bytes, Failed: false);
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
                         throw;
                     }
@@ -791,7 +791,7 @@ internal sealed class ScreenshotProviderService
                             byte[] bytes = await _providers.DownloadIgdbImageAsync(shot.ImageId, cancellationToken);
                             return (Bytes: (byte[]?)bytes, Failed: false);
                         }
-                        catch (OperationCanceledException)
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                         {
                             throw;
                         }

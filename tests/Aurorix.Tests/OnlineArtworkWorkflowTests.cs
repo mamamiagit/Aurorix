@@ -337,6 +337,66 @@ public sealed class OnlineArtworkWorkflowTests
     }
 
     [Fact]
+    public async Task ScreenshotProviderService_ContinuesWhenGalleryImageProviderTimesOutIndependently()
+    {
+        var providers = new FakeProviders
+        {
+            Xbox360Lookup = (_, _) => Task.FromResult<X360DbGameInfo?>(
+                GameInfo("4D5307E6", "Halo 3", new[] { "timed-out", "valid" })),
+            Xbox360GalleryImage = (url, _) => url == "timed-out"
+                ? Task.FromException<byte[]?>(new OperationCanceledException("provider timeout"))
+                : Task.FromResult<byte[]?>(new byte[] { 7 })
+        };
+        var service = new ScreenshotProviderService(providers);
+
+        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
+            "4D5307E6",
+            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
+            null,
+            null,
+            CancellationToken.None);
+
+        Assert.Single(result.Images);
+        Assert.Equal(new byte[] { 7 }, result.Images[0]);
+        Assert.Equal(1, result.InvalidImages);
+        Assert.Equal(2, result.PrimaryGalleryCount);
+    }
+
+    [Fact]
+    public async Task ScreenshotProviderService_ContinuesWhenIgdbImageProviderTimesOutIndependently()
+    {
+        var providers = new FakeProviders
+        {
+            IgdbHasCredentials = true,
+            Xbox360Lookup = (_, _) => Task.FromResult<X360DbGameInfo?>(
+                GameInfo("4D5307E6", "Halo 3", new[] { "primary" })),
+            Xbox360GalleryImage = (_, _) => Task.FromResult<byte[]?>(new byte[] { 1 }),
+            IgdbSearch = (_, _, _, _, _) => Task.FromResult(new List<IgdbScreenshot>
+            {
+                new("timed-out"),
+                new("valid")
+            }),
+            IgdbDownload = (id, _) => id == "timed-out"
+                ? Task.FromException<byte[]>(new OperationCanceledException("provider timeout"))
+                : Task.FromResult(new byte[] { 8 })
+        };
+        var service = new ScreenshotProviderService(providers);
+
+        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
+            "4D5307E6",
+            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
+            null,
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(2, result.Images.Count);
+        Assert.Equal(new byte[] { 1 }, result.Images[0]);
+        Assert.Equal(new byte[] { 8 }, result.Images[1]);
+        Assert.Equal(1, result.IgdbImagesDownloaded);
+        Assert.Equal(1, result.InvalidImages);
+    }
+
+    [Fact]
     public async Task ScreenshotProviderService_SupplementsShortPrimaryGalleryWithIgdb()
     {
         var providers = new FakeProviders
