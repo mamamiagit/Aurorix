@@ -106,13 +106,23 @@ public sealed partial class MainForm
             _loadedBackgroundFile.ReplaceImage(AssetType.Background, newImage, _useCompression);
             SetPreviewImage(_backgroundPreview, _loadedBackgroundFile.GetImage(AssetType.Background));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
+            AssetFileRepairResult saveResult = SaveToAllGameFolders(_loadedBackgroundFile, $"BK{titleId}.asset", AssetType.Background);
+            if (saveResult.Cancelled)
+            {
+                LoadBackgroundAsset();
+                _backgroundStatusLabel.Text = "Repair cancelled. No files were changed.";
+                return;
+            }
+            int savedCount = saveResult.SavedCount;
             if (savedCount == 0)
                 throw new IOException("No matching GameData folders were found. The background was not saved.");
-            _backgroundStatusLabel.Text = savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.";
+            _backgroundStatusLabel.Text = (savedCount > 1 ? $"Saved to {savedCount} matching folders." : "Saved.") + GetRepairStatusSuffix(saveResult);
         }
         catch (Exception ex)
         {
+            // Restore the disk version after a failed save. The edited preview must not
+            // imply that the replacement was persisted.
+            LoadBackgroundAsset();
             MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

@@ -37,15 +37,17 @@ public sealed class IgdbClient : IDisposable
     {
         _clientId = clientId;
         _clientSecret = clientSecret;
-        _http = handler is null
-            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = timeout ?? TimeSpan.FromSeconds(15) }
-            : new HttpClient(handler) { Timeout = timeout ?? TimeSpan.FromSeconds(15) };
+        _http = ProviderHttpClient.Create(
+            "IGDB / Twitch",
+            timeout ?? TimeSpan.FromSeconds(15),
+            handler);
     }
 
     public bool HasCredentials => !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_clientSecret);
 
-    private async Task<string> GetAccessTokenAsync()
+    private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Tokens last ~60 days per IGDB's docs; cache in memory and only re-fetch once actually
         // expired (with a minute of slack) rather than on every call.
         if (_accessToken != null && DateTime.UtcNow < _tokenExpiresAtUtc)
@@ -57,13 +59,19 @@ public sealed class IgdbClient : IDisposable
             new KeyValuePair<string, string>("client_secret", _clientSecret),
             new KeyValuePair<string, string>("grant_type", "client_credentials"),
         });
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var request = new HttpRequestMessage(HttpMethod.Post, TwitchTokenUrl) { Content = tokenContent };
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
 
-        byte[] tokenJson = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxTokenResponseBytes, timeout.Token);
+        byte[] tokenJson = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "Twitch OAuth",
+            response.RequestMessage?.RequestUri,
+            response.Content,
+            HttpContentReader.MaxTokenResponseBytes,
+            timeout.Token,
+            "OAuth token JSON");
         using var doc = JsonDocument.Parse(tokenJson);
         _accessToken = doc.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("Twitch token response had no access_token.");
@@ -73,9 +81,10 @@ public sealed class IgdbClient : IDisposable
         return _accessToken;
     }
 
-    private async Task<JsonDocument> QueryAsync(string endpoint, string apicalypseBody)
+    private async Task<JsonDocument> QueryAsync(string endpoint, string apicalypseBody, CancellationToken cancellationToken)
     {
-        string token = await GetAccessTokenAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        string token = await GetAccessTokenAsync(cancellationToken);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{IgdbBaseUrl}/{endpoint}")
         {
@@ -84,11 +93,17 @@ public sealed class IgdbClient : IDisposable
         request.Headers.Add("Client-ID", _clientId);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        using var timeout = new CancellationTokenSource(_http.Timeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_http.Timeout);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
-        byte[] json = await HttpContentReader.ReadLimitedAsync(
-            response.Content, HttpContentReader.MaxJsonResponseBytes, timeout.Token);
+        byte[] json = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            "IGDB / Twitch",
+            response.RequestMessage?.RequestUri,
+            response.Content,
+            HttpContentReader.MaxJsonResponseBytes,
+            timeout.Token,
+            "IGDB query JSON");
         return JsonDocument.Parse(json);
     }
 
@@ -100,8 +115,10 @@ public sealed class IgdbClient : IDisposable
         string gameName,
         int maxResults = 10,
         int platformId = Xbox360PlatformId,
-        IReadOnlyCollection<string>? candidateNames = null)
+        IReadOnlyCollection<string>? candidateNames = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(gameName))
             throw new ArgumentException("A game name is required.", nameof(gameName));
         if (maxResults is <= 0 or > 500)
@@ -141,7 +158,7 @@ public sealed class IgdbClient : IDisposable
                           "fields name, alternative_names.name, platforms.id, screenshots.image_id, screenshots.url, screenshots.width, screenshots.height; " +
                           $"where platforms = ({platformId}); limit {maxResults};";
 
-            using var doc = await QueryAsync("games", body);
+            using var doc = await QueryAsync("games", body, cancellationToken);
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("IGDB screenshot search returned a non-array response.");
 
@@ -277,7 +294,10 @@ public sealed class IgdbClient : IDisposable
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_http.Timeout);
-            using var response = await _http.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var request = new HttpRequestMessage(HttpMethod.Get, current);
+            request.Options.Set(ProviderHttpClient.ProviderNameOption, "IGDB image CDN");
+            using var response = await _http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 
             if ((int)response.StatusCode is >= 300 and < 400)
             {
@@ -302,9 +322,19 @@ public sealed class IgdbClient : IDisposable
                 !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"IGDB image CDN returned '{mediaType}', not an image.");
 
-            byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-                response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
-            using var decoded = ImageIO.LoadBitmap(bytes);
+            byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                "IGDB image CDN",
+                response.RequestMessage?.RequestUri ?? current,
+                response.Content,
+                HttpContentReader.MaxArtworkResponseBytes,
+                timeout.Token,
+                "screenshot image");
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException("The IGDB screenshot has empty dimensions.");
+            }, timeout.Token);
             return bytes;
         }
 

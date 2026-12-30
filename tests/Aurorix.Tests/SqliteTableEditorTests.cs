@@ -34,6 +34,38 @@ public sealed class SqliteTableEditorTests : IDisposable
     }
 
     [Fact]
+    public void Editor_OpensDatabasePathContainingSemicolons()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"aurorix;sqlite-editor-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "content.db");
+
+        try
+        {
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Pooling = false,
+            };
+            using (var connection = new SqliteConnection(connectionString.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE Games (Id INTEGER PRIMARY KEY, TitleName TEXT); INSERT INTO Games (TitleName) VALUES ('Halo');";
+                command.ExecuteNonQuery();
+            }
+
+            using var editor = new SqliteTableEditor(path);
+            var table = editor.LoadTable("Games");
+            Assert.Equal("Halo", table.Rows[0]["TitleName"]);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SaveChanges_QuotesTableAndColumnIdentifiers_AndOnlyWritesEditedCells()
     {
         using (var connection = Open())
@@ -114,6 +146,36 @@ public sealed class SqliteTableEditorTests : IDisposable
         Assert.Equal("External title", reader.GetString(0));
         Assert.Equal("Original publisher", reader.GetString(1));
     }
+    [Fact]
+    public void LoadTable_MarksDatabaseRowsAsUnchangedUntilTheUserEditsThem()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE Games (
+                    Id INTEGER PRIMARY KEY,
+                    TitleName TEXT NOT NULL,
+                    Publisher TEXT NOT NULL
+                );
+                INSERT INTO Games (TitleName, Publisher)
+                VALUES ('Call of Duty: Modern Warfare 2', 'Activision'),
+                       ('Halo 3', 'Microsoft Game Studios');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using var editor = new SqliteTableEditor(_databasePath);
+        var table = editor.LoadTable("Games");
+
+        Assert.Null(table.GetChanges());
+        Assert.All(table.Rows.Cast<System.Data.DataRow>(),
+            row => Assert.Equal(System.Data.DataRowState.Unchanged, row.RowState));
+
+        table.Rows[0]["TitleName"] = "Edited title";
+        Assert.NotNull(table.GetChanges());
+    }
+
     [Fact]
     public void LoadTable_UsesRowidForTableWithoutDeclaredPrimaryKey()
     {

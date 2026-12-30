@@ -114,16 +114,26 @@ public sealed partial class MainForm
             }
             SetPreviewImage(_coverPreview, _loadedCoverFile.GetImage(AssetType.Boxart));
             string titleId = _titleIdBox.Text.Trim();
-            int savedCount = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
+            AssetFileRepairResult saveResult = SaveToAllGameFolders(_loadedCoverFile, $"GC{titleId}.asset", AssetType.Boxart);
+            if (saveResult.Cancelled)
+            {
+                LoadCoverAsset();
+                _coverStatusLabel.Text = "Repair cancelled. No files were changed.";
+                return;
+            }
+            int savedCount = saveResult.SavedCount;
             if (savedCount == 0)
                 throw new IOException("No matching GameData folders were found. The cover was not saved.");
             string sizeNote = _autoResizeCoverArt ? $"resized to {ImageIO.AuroraCoverWidth}x{ImageIO.AuroraCoverHeight}, " : "";
-            _coverStatusLabel.Text = savedCount > 1
+            _coverStatusLabel.Text = (savedCount > 1
                 ? $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}) to {savedCount} matching folders."
-                : $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}).";
+                : $"Saved ({sizeNote}{(_useCompression ? "BC3" : "uncompressed")}).") + GetRepairStatusSuffix(saveResult);
         }
         catch (Exception ex)
         {
+            // The in-memory asset and preview were changed before the multi-folder save.
+            // Restore the on-disk version so a failed write never looks like a saved image.
+            LoadCoverAsset();
             MessageBox.Show(this, FileOperationError.Format(ex, "apply the image"), "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

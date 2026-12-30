@@ -110,6 +110,278 @@ public sealed class OriginalXboxMetadataClientTests
     }
 
     [Fact]
+    public async Task MobCatWebsiteInvalidHtml_FallsBackToOfficialGitHubDatabase()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-official-fallback-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            byte[] databaseBytes = await CreateMobCatFixtureDatabaseAsync(cacheDirectory);
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri!.Host == "mobcat.zip")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("<!doctype html><html>temporary provider error</html>")
+                    });
+                }
+
+                Assert.Equal("raw.githubusercontent.com", request.RequestUri.Host);
+                Assert.Equal(
+                    "/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db",
+                    request.RequestUri.AbsolutePath);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(databaseBytes)
+                });
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var matches = await client.FindTitleIdsByNameAsync("Fable");
+
+            Assert.Equal("4D53000D", Assert.Single(matches).TitleId);
+            Assert.Equal(3, handler.RequestCount);
+            Assert.Equal("mobcat.zip", new Uri(handler.Requests[0]).Host);
+            Assert.Equal("mobcat.zip", new Uri(handler.Requests[1]).Host);
+            Assert.Equal("raw.githubusercontent.com", new Uri(handler.Requests[2]).Host);
+            Assert.True(await ValidateSqliteCacheAsync(
+                Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MobCatWebsiteFailure_RefreshesExpiredCacheFromOfficialGitHubBeforeUsingStaleCache()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-stale-official-fallback-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        string cachePath = Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db");
+        try
+        {
+            byte[] databaseBytes = await CreateMobCatFixtureDatabaseAsync(cacheDirectory);
+            await File.WriteAllBytesAsync(cachePath, databaseBytes);
+            File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow.AddDays(-8));
+
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri!.Host == "mobcat.zip")
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("<!doctype html><html>temporary provider error</html>")
+                    });
+                }
+
+                Assert.Equal("raw.githubusercontent.com", request.RequestUri.Host);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(databaseBytes)
+                });
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var matches = await client.FindTitleIdsByNameAsync("Fable");
+
+            Assert.Equal("4D53000D", Assert.Single(matches).TitleId);
+            Assert.Equal(3, handler.RequestCount);
+            Assert.True(File.GetLastWriteTimeUtc(cachePath) > DateTime.UtcNow.AddMinutes(-1),
+                "The expired cache was returned without attempting the official GitHub refresh.");
+            Assert.True(await ValidateSqliteCacheAsync(cachePath));
+            Assert.False(File.Exists(cachePath + ".download"));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_FollowsSameHostHttpsRedirect()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-safe-redirect-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            byte[] databaseBytes = await CreateMobCatFixtureDatabaseAsync(cacheDirectory);
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/titleids.db")
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri("/downloads/titleids.db", UriKind.Relative);
+                    return Task.FromResult(redirect);
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(databaseBytes)
+                });
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            string result = await GetCachedFileAsync(
+                client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db");
+
+            Assert.Equal(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db"), result);
+            Assert.Equal(2, handler.RequestCount);
+            Assert.Equal("https://metadata.invalid/titleids.db", handler.Requests[0]);
+            Assert.Equal("https://metadata.invalid/downloads/titleids.db", handler.Requests[1]);
+            Assert.True(await ValidateSqliteCacheAsync(result));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_RejectsRedirectWithoutLocationHeader()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-missing-location-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found)));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Contains("without a redirect location", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(1, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_StopsAfterMaximumRedirectCount()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-redirect-limit-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((request, _) =>
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri($"/redirect-{handlerRequestNumber(request)}", UriKind.Relative);
+                return Task.FromResult(redirect);
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Contains("exceeded 5 redirects", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(6, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+
+        static int handlerRequestNumber(HttpRequestMessage request) =>
+            request.RequestUri!.AbsolutePath == "/titleids.db"
+                ? 1
+                : int.Parse(request.RequestUri.AbsolutePath["/redirect-".Length..],
+                    System.Globalization.CultureInfo.InvariantCulture) + 2;
+    }
+
+    [Theory]
+    [InlineData("https://untrusted.invalid/titleids.db")]
+    [InlineData("http://metadata.invalid/titleids.db")]
+    public async Task MetadataDownload_RejectsCrossHostAndHttpsDowngradeRedirects(string redirectUrl)
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-unsafe-redirect-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri(redirectUrl);
+                return Task.FromResult(redirect);
+            });
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "https://metadata.invalid/titleids.db"));
+
+            Assert.Contains("untrusted URL", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(1, handler.RequestCount);
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.False(File.Exists(Path.Combine(cacheDirectory, "MobCatsOGXboxTitleIDs-v2.db.download")));
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataDownload_RejectsNonHttpsInitialUrlBeforeSendingRequest()
+    {
+        string cacheDirectory = Path.Combine(Path.GetTempPath(), $"og-xbox-http-url-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(cacheDirectory);
+        try
+        {
+            using var handler = new StubHttpMessageHandler((_, _) =>
+                throw new InvalidOperationException("An HTTP metadata URL must not be requested."));
+            using var http = new HttpClient(handler);
+            using var client = new OriginalXboxMetadataClient(http, cacheDirectory);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GetCachedFileAsync(client, "MobCatsOGXboxTitleIDs-v2.db", "http://metadata.invalid/titleids.db"));
+
+            Assert.Equal(0, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, true);
+        }
+    }
+
+    private static async Task<byte[]> CreateMobCatFixtureDatabaseAsync(string directory)
+    {
+        string path = Path.Combine(directory, $"mobcat-fixture-{Guid.NewGuid():N}.db");
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false
+        };
+        await using (var connection = new SqliteConnection(builder.ToString()))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE TitleIDs (TitleID TEXT NOT NULL, EnglishName TEXT NOT NULL);
+                INSERT INTO TitleIDs VALUES ('4D53000D', 'Fable');
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        return await File.ReadAllBytesAsync(path);
+    }
+
+    [Fact]
     public async Task SqliteCacheValidation_AcceptsHealthyDatabase()
     {
         string path = Path.Combine(Path.GetTempPath(), $"og-xbox-valid-{Guid.NewGuid():N}.db");

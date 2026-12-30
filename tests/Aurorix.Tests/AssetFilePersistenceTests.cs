@@ -16,6 +16,11 @@ public sealed class AssetFilePersistenceTests : IDisposable
         {
             if (File.Exists(_assetPath))
                 File.Delete(_assetPath);
+
+            string directory = Path.GetDirectoryName(_assetPath)!;
+            string fileName = Path.GetFileName(_assetPath);
+            foreach (string temporaryPath in Directory.GetFiles(directory, fileName + ".*.tmp"))
+                File.Delete(temporaryPath);
         }
         catch
         {
@@ -135,6 +140,144 @@ public sealed class AssetFilePersistenceTests : IDisposable
         Assert.NotNull(preservedBanner);
         Assert.Equal(Color.Blue.ToArgb(), copiedBoxart!.GetPixel(0, 0).ToArgb());
         Assert.Equal(Color.Lime.ToArgb(), preservedBanner!.GetPixel(0, 0).ToArgb());
+    }
+
+    [Fact]
+    public void Save_WhenDestinationIsLocked_PreservesOriginalAndRemovesTemporaryFile()
+    {
+        var initial = AssetFile.CreateNew();
+        initial.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+
+        var updated = AssetFile.Load(_assetPath);
+        using var replacement = new Bitmap(2, 2);
+        replacement.SetPixel(0, 0, Color.OrangeRed);
+        updated.ReplaceImage(AssetType.Icon, replacement, useCompression: false);
+
+        using (var lockedFile = new FileStream(
+            _assetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Exception? saveError = Record.Exception(() => updated.Save(_assetPath));
+            Assert.NotNull(saveError);
+            Assert.True(
+                saveError is IOException or UnauthorizedAccessException,
+                $"Expected a file-system access error, got {saveError.GetType().Name}.");
+        }
+
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public void Save_WhenTemporaryWriteIsInterrupted_PreservesOriginalAndRemovesTemporaryFile()
+    {
+        var initial = AssetFile.CreateNew();
+        initial.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+        var updated = AssetFile.Load(_assetPath);
+
+        var error = Assert.Throws<IOException>(() => updated.Save(_assetPath, temporaryPath =>
+        {
+            File.WriteAllBytes(temporaryPath, new byte[] { 0x52, 0x58, 0x45 });
+            throw new IOException("Simulated interrupted write.");
+        }));
+
+        Assert.Contains("interrupted", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public void Save_WhenPromotionIsDenied_PreservesOriginalAndRemovesTemporaryFile()
+    {
+        var initial = AssetFile.CreateNew();
+        initial.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+        var updated = AssetFile.Load(_assetPath);
+
+        var error = Assert.Throws<UnauthorizedAccessException>(() =>
+            updated.Save(
+                _assetPath,
+                temporaryPath => File.WriteAllBytes(temporaryPath, new byte[] { 0x52, 0x58, 0x45 }),
+                (_, _) => throw new UnauthorizedAccessException("Simulated destination permission denial.")));
+
+        Assert.Contains("permission denial", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public void Save_WhenDestinationDirectoryIsUnavailable_PreservesExistingDirectoryAndCleansTemporaryFile()
+    {
+        string destinationDirectory = Path.Combine(
+            Path.GetTempPath(), $"aurorix-asset-destination-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(destinationDirectory);
+
+        try
+        {
+            var asset = AssetFile.CreateNew();
+            Exception? error = Record.Exception(() => asset.Save(destinationDirectory));
+
+            Assert.NotNull(error);
+            Assert.True(error is IOException or UnauthorizedAccessException,
+                $"Expected a destination access error, got {error.GetType().Name}.");
+            Assert.True(Directory.Exists(destinationDirectory));
+            Assert.Empty(Directory.GetFiles(
+                Path.GetDirectoryName(destinationDirectory)!,
+                Path.GetFileName(destinationDirectory) + ".*.tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(destinationDirectory))
+                Directory.Delete(destinationDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Save_WhenChildProcessTerminatesBeforePromotion_PreservesOriginalAndLeavesUnpromotedTemporaryFile()
+    {
+        var original = AssetFile.CreateNew();
+        original.Save(_assetPath);
+        byte[] originalBytes = File.ReadAllBytes(_assetPath);
+
+        int exitCode = CrashHarnessRunner.Run("--crash-asset-write", _assetPath);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Equal(originalBytes, File.ReadAllBytes(_assetPath));
+
+        string directory = Path.GetDirectoryName(_assetPath)!;
+        string fileName = Path.GetFileName(_assetPath);
+        string temporaryPath = Assert.Single(Directory.GetFiles(directory, fileName + ".*.tmp"));
+        Assert.Equal(
+            new byte[] { 0x41, 0x55, 0x52, 0x4F, 0x52, 0x49, 0x58 },
+            File.ReadAllBytes(temporaryPath));
+
+        File.SetLastWriteTimeUtc(temporaryPath, DateTime.UtcNow.AddDays(-8));
+
+        var reopened = AssetFile.Load(_assetPath);
+        Assert.False(reopened.HadDamage);
+        Assert.Empty(Directory.GetFiles(directory, fileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public void Load_DoesNotDeleteRecentlyWrittenTemporaryFile()
+    {
+        var asset = AssetFile.CreateNew();
+        asset.Save(_assetPath);
+
+        string temporaryPath = _assetPath + $".{Guid.NewGuid():N}.tmp";
+        File.WriteAllBytes(temporaryPath, new byte[] { 0x41, 0x55, 0x52, 0x4F });
+
+        var loaded = AssetFile.Load(_assetPath);
+
+        Assert.False(loaded.HadDamage);
+        Assert.True(File.Exists(temporaryPath));
     }
 
     [Fact]

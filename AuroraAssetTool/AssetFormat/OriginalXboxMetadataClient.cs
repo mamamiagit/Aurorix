@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -25,6 +26,9 @@ public sealed record OriginalXboxTitleMatch(string TitleId, string Name);
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
     private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
+    private const string MobCatGitHubUrl =
+        "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
+    private const int MaxMetadataRedirects = 5;
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
@@ -52,7 +56,10 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     public OriginalXboxMetadataClient(HttpClient? httpClient, string? cacheDirectory)
     {
         _ownsHttpClient = httpClient is null;
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        _http = httpClient ?? ProviderHttpClient.Create(
+            "MobCat Original Xbox metadata",
+            TimeSpan.FromSeconds(45),
+            enableRetries: false);
         if (!_http.DefaultRequestHeaders.UserAgent.Any())
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("AuroraAssetTool/1.0");
 
@@ -82,7 +89,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (id.Length != 8 || !id.All(Uri.IsHexDigit))
             throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetMobCatDatabasePathAsync(cancellationToken);
         MobCatTitle? title = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
         if (string.IsNullOrWhiteSpace(title?.Name)) return null;
 
@@ -107,7 +114,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (id.Length != 8 || !id.All(Uri.IsHexDigit))
             throw new ArgumentException("Title ID must be eight hexadecimal characters.", nameof(titleId));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetMobCatDatabasePathAsync(cancellationToken);
         MobCatTitle? preferred = await LookupEnglishNameAsync(databasePath, id, cancellationToken);
         IReadOnlyList<string> aliases = await LookupEnglishNamesAsync(databasePath, id, cancellationToken);
         if (string.IsNullOrWhiteSpace(preferred?.Name))
@@ -141,7 +148,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (string.IsNullOrWhiteSpace(gameName))
             throw new ArgumentException("A game name is required.", nameof(gameName));
 
-        string databasePath = await GetCachedFileAsync("MobCatsOGXboxTitleIDs-v2.db", MobCatUrl, cancellationToken);
+        string databasePath = await GetMobCatDatabasePathAsync(cancellationToken);
         return await LookupTitleIdsByNameAsync(databasePath, gameName, cancellationToken);
     }
 
@@ -285,7 +292,61 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             .ToArray();
     }
 
-    private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
+    private async Task<string> GetMobCatDatabasePathAsync(CancellationToken cancellationToken)
+    {
+        const string fileName = "MobCatsOGXboxTitleIDs-v2.db";
+        try
+        {
+            // Do not stop at an expired but valid cache if the official GitHub source
+            // can refresh it. The stale copy remains available if both endpoints fail.
+            return await GetCachedFileCoreAsync(
+                fileName, MobCatUrl, cancellationToken, allowStaleCacheFallback: false);
+        }
+        catch (Exception websiteException) when (
+            !cancellationToken.IsCancellationRequested &&
+            websiteException is HttpRequestException or InvalidDataException or TimeoutException)
+        {
+            // The GitHub repository belongs to MobCat and contains the same published
+            // database. Use it only when the primary MobCat download endpoint is unavailable
+            // or serves an invalid payload such as an HTML anti-bot/error page.
+            ArtworkNetworkDiagnostics.Current?.Record("ProviderFallbackStarted", new
+            {
+                provider = "MobCat Original Xbox metadata",
+                primaryEndpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(new Uri(MobCatUrl)),
+                fallbackEndpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(new Uri(MobCatGitHubUrl)),
+                reason = ArtworkNetworkDiagnostics.SafeFailureMessage(websiteException)
+            });
+
+            try
+            {
+                string path = await GetCachedFileAsync(fileName, MobCatGitHubUrl, cancellationToken);
+                ArtworkNetworkDiagnostics.Current?.Record("ProviderFallbackCompleted", new
+                {
+                    provider = "MobCat Original Xbox metadata",
+                    source = "MobCat official GitHub repository"
+                });
+                return path;
+            }
+            catch (Exception fallbackException) when (
+                !cancellationToken.IsCancellationRequested &&
+                fallbackException is HttpRequestException or InvalidDataException or TimeoutException)
+            {
+                throw new InvalidDataException(
+                    "MobCat's metadata database could not be downloaded from either its website or its official GitHub repository. " +
+                    $"Website failure: {websiteException.Message} Official GitHub fallback failure: {fallbackException.Message}",
+                    new AggregateException(websiteException, fallbackException));
+            }
+        }
+    }
+
+    private Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken) =>
+        GetCachedFileCoreAsync(fileName, url, cancellationToken, allowStaleCacheFallback: true);
+
+    private async Task<string> GetCachedFileCoreAsync(
+        string fileName,
+        string url,
+        CancellationToken cancellationToken,
+        bool allowStaleCacheFallback)
     {
         // Multiple Title ID lookups can request the same cache file at once. Serialize the
         // download so they cannot truncate or overwrite the shared .download temp file.
@@ -307,15 +368,49 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
                 if (isValidCache)
                 {
-                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
+                    TimeSpan cacheAge = DateTime.UtcNow - File.GetLastWriteTimeUtc(path);
+                    if (cacheAge < TimeSpan.FromDays(7))
+                    {
+                        ArtworkNetworkDiagnostics.Current?.CacheHit(
+                            "MobCat Original Xbox metadata", fileName, cacheType: "disk");
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheHit", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            cacheFile = fileName,
+                            cacheAgeHours = cacheAge.TotalHours
+                        });
                         return path;
+                    }
 
+                    ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheStale", new
+                    {
+                        provider = "MobCat Original Xbox metadata",
+                        cacheFile = fileName,
+                        cacheAgeHours = cacheAge.TotalHours
+                    });
                     hasStaleValidCache = true;
                 }
                 else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(7))
                 {
+                    ArtworkNetworkDiagnostics.Current?.CacheMiss(
+                        "MobCat Original Xbox metadata", fileName, cacheType: "disk");
+                    ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheInvalid", new
+                    {
+                        provider = "MobCat Original Xbox metadata",
+                        cacheFile = fileName
+                    });
                     File.Delete(path);
                 }
+            }
+            else
+            {
+                ArtworkNetworkDiagnostics.Current?.CacheMiss(
+                    "MobCat Original Xbox metadata", fileName, cacheType: "disk");
+                ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheMiss", new
+                {
+                    provider = "MobCat Original Xbox metadata",
+                    cacheFile = fileName
+                });
             }
 
             string temp = path + ".download";
@@ -324,7 +419,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             {
                 for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    TimeSpan retryDelay = TimeSpan.FromSeconds(attempt);
+                    TimeSpan retryDelay = GetDefaultRetryDelay(attempt);
+                    bool retryAllowed = true;
                     try
                     {
                         // HttpClient.Timeout stops at response headers when using
@@ -333,8 +429,13 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         attemptTimeout.CancelAfter(_http.Timeout);
                         CancellationToken attemptToken = attemptTimeout.Token;
 
-                        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptToken);
-                        retryDelay = GetRetryDelay(response, attempt);
+                        using var response = await SendGetFollowingRedirectsAsync(new Uri(url, UriKind.Absolute), attemptToken);
+                        TimeSpan? providerRetryDelay = GetRetryDelay(response, attempt);
+                        if (providerRetryDelay is TimeSpan requestedDelay)
+                            retryDelay = requestedDelay;
+                        else
+                            retryAllowed = false;
+
                         string finalUrl = response.RequestMessage?.RequestUri is Uri finalUri
                             ? finalUri.GetLeftPart(UriPartial.Path)
                             : new Uri(url).GetLeftPart(UriPartial.Path);
@@ -343,9 +444,51 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                             System.Globalization.CultureInfo.InvariantCulture) ?? "(not supplied)";
                         lastResponseDiagnostics = $"HTTP {(int)response.StatusCode} {response.StatusCode}; final URL '{finalUrl}'; content type '{contentType}'; content length '{contentLength}'.";
                         response.EnsureSuccessStatusCode();
-                        await using (var output = File.Create(temp))
+                        var bodyTimer = System.Diagnostics.Stopwatch.StartNew();
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderBodyDownloadStarted", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(response.RequestMessage?.RequestUri ?? new Uri(url)),
+                            purpose = fileName,
+                            contentLength = response.Content.Headers.ContentLength
+                        });
+
+                        try
+                        {
+                            await using var output = File.Create(temp);
                             await HttpContentReader.CopyLimitedAsync(
                                 response.Content, output, HttpContentReader.MaxOriginalXboxMetadataBytes, attemptToken);
+                        }
+                        catch (Exception bodyException)
+                        {
+                            bodyTimer.Stop();
+                            ArtworkNetworkDiagnostics.Current?.BodyDownloadFailed(
+                                "MobCat Original Xbox metadata",
+                                bodyTimer.Elapsed.TotalMilliseconds,
+                                bodyException);
+                            ArtworkNetworkDiagnostics.Current?.Record("ProviderBodyDownloadFailed", new
+                            {
+                                provider = "MobCat Original Xbox metadata",
+                                endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(response.RequestMessage?.RequestUri ?? new Uri(url)),
+                                purpose = fileName,
+                                durationMilliseconds = bodyTimer.Elapsed.TotalMilliseconds,
+                                failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(bodyException)
+                            });
+                            throw;
+                        }
+
+                        bodyTimer.Stop();
+                        ArtworkNetworkDiagnostics.Current?.BodyDownloadCompleted(
+                            "MobCat Original Xbox metadata", bodyTimer.Elapsed.TotalMilliseconds, new FileInfo(temp).Length);
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderBodyDownloadCompleted", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            endpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(response.RequestMessage?.RequestUri ?? new Uri(url)),
+                            purpose = fileName,
+                            durationMilliseconds = bodyTimer.Elapsed.TotalMilliseconds,
+                            responseBytes = new FileInfo(temp).Length,
+                            contentLength = response.Content.Headers.ContentLength
+                        });
 
                         bool isValidDownload = true;
                         if (validateSqlite)
@@ -380,13 +523,31 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                         {
                             File.Move(temp, path, true);
                         }
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheUpdated", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            cacheFile = fileName,
+                            attempt
+                        });
                         return path;
                     }
-                    catch (Exception ex) when (IsTransientDownloadFailure(ex, cancellationToken) && attempt < 2)
+                    catch (Exception ex) when (
+                        retryAllowed &&
+                        IsTransientDownloadFailure(ex, cancellationToken) &&
+                        attempt < 2)
                     {
                         if (File.Exists(temp)) File.Delete(temp);
                         // Retry only transport failures, timeouts, rate limits, and server errors.
                         // Caller cancellation and permanent client/data errors are never retried.
+                        ArtworkNetworkDiagnostics.Current?.RetryScheduled("MobCat Original Xbox metadata");
+                        ArtworkNetworkDiagnostics.Current?.Record("ProviderRetryScheduled", new
+                        {
+                            provider = "MobCat Original Xbox metadata",
+                            cacheFile = fileName,
+                            attempt,
+                            delayMilliseconds = retryDelay.TotalMilliseconds,
+                            failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+                        });
                         await Task.Delay(retryDelay, cancellationToken);
                     }
                     catch
@@ -402,11 +563,19 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             {
                 throw;
             }
-            catch when (hasStaleValidCache)
+            catch when (hasStaleValidCache && allowStaleCacheFallback)
             {
                 // Keep the last known-good copy available when the provider is down or
                 // returns an invalid file. A failed refresh must never replace that copy.
                 if (File.Exists(temp)) File.Delete(temp);
+                ArtworkNetworkDiagnostics.Current?.CacheHit(
+                    "MobCat Original Xbox metadata", fileName, cacheType: "stale-disk-fallback");
+                ArtworkNetworkDiagnostics.Current?.Record("ProviderDiskCacheFallback", new
+                {
+                    provider = "MobCat Original Xbox metadata",
+                    cacheFile = fileName,
+                    reason = "Provider refresh failed. Last known-good metadata was retained."
+                });
                 return path;
             }
             catch (HttpRequestException ex)
@@ -444,7 +613,80 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         return $"File signature: {classification}; first {read} bytes (hex): {hex}.";
     }
 
-    private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
+    private async Task<HttpResponseMessage> SendGetFollowingRedirectsAsync(
+        Uri initialUri,
+        CancellationToken cancellationToken)
+    {
+        if (!initialUri.IsAbsoluteUri ||
+            !initialUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !initialUri.IsDefaultPort ||
+            !string.IsNullOrEmpty(initialUri.UserInfo))
+        {
+            throw new InvalidDataException(
+                "Original Xbox metadata resources must use HTTPS on the default port without URL credentials.");
+        }
+
+        Uri currentUri = initialUri;
+        for (int redirectCount = 0; ; redirectCount++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            HttpResponseMessage response = await _http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (!IsMetadataRedirect(response.StatusCode))
+                return response;
+
+            if (response.Headers.Location is null)
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider returned HTTP {(int)response.StatusCode} without a redirect location.");
+            }
+
+            Uri nextUri;
+            try
+            {
+                nextUri = response.Headers.Location.IsAbsoluteUri
+                    ? response.Headers.Location
+                    : new Uri(currentUri, response.Headers.Location);
+            }
+            catch (UriFormatException ex)
+            {
+                response.Dispose();
+                throw new InvalidDataException("Original Xbox metadata provider returned an invalid redirect URL.", ex);
+            }
+
+            if (redirectCount >= MaxMetadataRedirects)
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider exceeded {MaxMetadataRedirects} redirects.");
+            }
+
+            if (!IsAllowedMetadataRedirect(nextUri, initialUri))
+            {
+                response.Dispose();
+                throw new InvalidDataException(
+                    $"Original Xbox metadata provider redirected to an untrusted URL '{nextUri}'. " +
+                    $"Redirects must remain on HTTPS at '{initialUri.IdnHost}'.");
+            }
+
+            response.Dispose();
+            currentUri = nextUri;
+        }
+    }
+
+    private static bool IsAllowedMetadataRedirect(Uri uri, Uri initialUri) =>
+        uri.IsAbsoluteUri &&
+        uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+        uri.IsDefaultPort &&
+        string.IsNullOrEmpty(uri.UserInfo) &&
+        string.Equals(uri.IdnHost, initialUri.IdnHost, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMetadataRedirect(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+            HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
+
+    private static TimeSpan? GetRetryDelay(HttpResponseMessage response, int attempt)
     {
         if (response.Headers.RetryAfter is { } retryAfter)
         {
@@ -453,10 +695,23 @@ public sealed class OriginalXboxMetadataClient : IDisposable
                 requestedDelay = retryDate - DateTimeOffset.UtcNow;
 
             if (requestedDelay is TimeSpan delay)
-                return TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds, 0, 30_000));
+            {
+                if (delay < TimeSpan.Zero)
+                    delay = TimeSpan.Zero;
+
+                // Do not shorten Retry-After and send traffic earlier than requested.
+                // A long provider backoff uses the existing stale-cache or provider failure path.
+                return delay <= TimeSpan.FromSeconds(30) ? delay : null;
+            }
         }
 
-        return TimeSpan.FromSeconds(attempt);
+        return GetDefaultRetryDelay(attempt);
+    }
+
+    private static TimeSpan GetDefaultRetryDelay(int attempt)
+    {
+        double baseMilliseconds = Math.Min(2_000, 500 * Math.Pow(2, attempt - 1));
+        return TimeSpan.FromMilliseconds(baseMilliseconds + Random.Shared.Next(50, 251));
     }
 
     private static bool IsTransientDownloadFailure(Exception exception, CancellationToken cancellationToken)
@@ -464,7 +719,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (cancellationToken.IsCancellationRequested)
             return false;
 
-        if (exception is OperationCanceledException)
+        if (exception is OperationCanceledException or IOException)
             return true;
 
         if (exception is HttpRequestException requestException)

@@ -6,7 +6,6 @@
 
 **A Windows desktop tool for managing artwork and metadata in the Aurora dashboard on modded Xbox 360 consoles.**
 
-
 Aurorix works with the `GameData` folder and `content.db`. It can replace local artwork, find artwork from online sources, check for missing assets, and review metadata changes before writing them to the database.
 
 > [!WARNING]
@@ -21,7 +20,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 3. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
 
 > [!TIP]
-> The usual USB path is `\\Apps\\Aurora\\Data\\GameData`. The tool can scan connected drives for this layout.
+> The usual USB path is `\Apps\Aurora\Data\GameData`. The tool can scan connected drives for this layout.
 
 ## Features
 
@@ -47,7 +46,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ### Game browser
 
-Scan the selected `GameData` folder and resolve Title IDs using bundled Original Xbox and Xbox 360 game lists. Known names and platform groups load locally without an internet connection. Only Title IDs missing from both lists use online name providers. Game names are sorted alphabetically, and their Title IDs remain visible.
+Scan the selected `GameData` folder and resolve Title IDs using imported or downloaded Original Xbox and Xbox 360 game lists. Once a list is cached, its names and platform groups load without an internet connection. Aurorix does not ship with a game list. Only IDs missing from local lists use online name providers. Game names are sorted alphabetically, and their Title IDs remain visible.
 
 ### Database editor
 
@@ -64,13 +63,26 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 **Rating fields:** x360db's average user rating can populate Aurora's `LiveRating` field. The current provider does not supply a rating count, so `LiveRaters` is preserved. The tool does not write to `GenreFlag`, whose Aurora bit encoding has not been verified.
 
+## Supported Windows versions
+
+Aurorix is a 64-bit Windows desktop application targeting .NET 10. The application is intended for Windows 11 x64. The exact 1.0.0 executable still requires owner smoke testing before the project can claim a verified Windows baseline.
+
+| Windows edition | .NET 10 compatibility | Aurorix 1.0.0 status |
+|---|---|---|
+| Windows 11 x64 | Listed by Microsoft as supported | Intended target. Final executable verification is pending. |
+| Windows 10 Enterprise/LTSC x64 | Only specific Enterprise/LTSC releases are listed by Microsoft | Not yet verified with the release candidate. Support must be limited to editions that remain in Microsoft's servicing lifecycle. |
+| Windows 10 Home/Pro 22H2 | Not listed as a supported .NET 10 baseline. Standard servicing ended October 14, 2025. | Not an officially supported 1.0.0 baseline. |
+
+Windows 10 LTSC releases have different servicing dates. Windows 10 LTSC 2019 (1809) remains in extended support until January 9, 2029. Windows 10 Enterprise LTSC 2021 (21H2) reaches the end of updates on January 12, 2027. Windows 10 LTSB 2016 (1607) reached the end of updates on October 13, 2026. Check Microsoft's [.NET on Windows support table](https://learn.microsoft.com/dotnet/core/install/windows) and [Windows client lifecycle table](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client) before treating an edition as supported.
+
 ## Requirements
 
 | Use | Requirement |
 |---|---|
-| Run the Windows x64 release | Windows x64. No separate .NET installation required. |
+| Run the Windows x64 release | 64-bit Windows version listed above. No separate .NET installation is required for the self-contained executable. |
 | Build from source | Windows and .NET 10 SDK |
 | Retrieve IGDB screenshots | Twitch developer Client ID and Client Secret |
+
 
 Internet access is needed for online artwork and metadata lookups. Local asset editing and database editing do not require the online providers.
 
@@ -100,19 +112,27 @@ See [Artwork Providers](docs/ARTWORK-PROVIDERS.md) for screenshot-source selecti
 IGDB credentials are entered under **Settings** and stored locally in:
 
 ```
-%AppData%\\AuroraAssetTool\\settings.json
+%AppData%\AuroraAssetTool\settings.json
 ```
 
-Other preferences, including dark mode and image-processing options, are stored in the same settings file. Credentials and settings are not committed to this repository.
+Other preferences, including dark mode and image-processing options, are stored in the same settings file. The IGDB Client Secret is protected with Windows DPAPI for the current Windows user. It is not stored as plaintext. The Client ID is stored as a normal setting. The protected secret is tied to the Windows user profile that saved it, so re-enter it after moving the settings file to another Windows account or installation. Credentials and settings are not committed to this repository.
 
 > [!NOTE]
 > XboxUnity can experience intermittent downtime. If a lookup fails, try again later. A failed online request does not necessarily mean the local asset or database is damaged.
+
+## Offline game-name lists
+
+Aurorix can identify game names without Wi-Fi using the same CSV game lists used by the modified ISO2GOD project. From **File**, select **Import Offline Game Lists...** and choose `gamelist_xbox360.csv` and `gamelist_xbox.csv`. Both files are optional, and the importer detects the console generation from each file's column headers. Excel can open these CSV files.
+
+When internet access is available, Aurorix downloads the latest copies in the background and stores them under `%LocalAppData%\Aurorix\GameLists`. The last valid copies are retained if an update fails. **File → Update Offline Game Lists** refreshes them manually. These lists resolve names only. Artwork, screenshots, and online metadata still require their respective providers.
+
+Aurorix downloads the upstream files at runtime rather than bundling their contents because the source repositories do not publish an explicit redistribution license. Source: [ISO2GOD gamelist repository](https://github.com/r4dius/Iso2God).
 
 ## Original Xbox metadata sources
 
 The Original Xbox metadata lookup uses two datasets:
 
-- [MobCat's Original Xbox Title ID database](https://www.mobcat.zip/XboxIDs/) resolves Title IDs to game names and publisher information.
+- [MobCat's Original Xbox Title ID database](https://www.mobcat.zip/XboxIDs/) resolves Title IDs to game names and publisher information. Aurorix downloads it from the MobCat XboxIDs service at runtime and validates it as SQLite before caching. The upstream repository README says its data is intended to be downloaded and used in Xbox projects, but the repository has no standard license file. Aurorix attributes the source and does not bundle or mirror the database. If the provider returns invalid or unavailable data, lookup reports the failure rather than silently switching to an unaudited source.
 - [XBMC4Gamers Synopsis Information](https://github.com/jazzycian/XBMC4Gamers-Synopsis-Information) provides descriptions, developers, release dates, and genre information.
 
 The workbook is matched by normalized game title rather than Title ID. If no matching synopsis entry is found, the tool can still identify the game from MobCat, but unavailable descriptive fields are left unchanged. Regional workbook entries are combined so a partial row does not hide fields available in another region.
@@ -120,7 +140,7 @@ The workbook is matched by normalized game title rather than Title ID. If no mat
 Source data is downloaded when needed and cached locally for seven days under:
 
 ```
-%LocalAppData%\\AuroraAssetTool\\MetadataCache
+%LocalAppData%\AuroraAssetTool\MetadataCache
 ```
 
 ## Troubleshooting
@@ -129,7 +149,7 @@ Source data is downloaded when needed and cached locally for seven days under:
 Use **Browse** to select the folder manually. For a USB drive, check that it contains the expected Aurora folder structure and that Windows has mounted it.
 
 **An online search returns no results.**  
-Check your internet connection and try again later. XboxUnity may be temporarily unavailable. Also confirm that the selected game has the correct Title ID.
+Check the metadata-provider results shown on Aurorix's startup screen. A service-specific DNS, TLS, HTTP, or timeout error is more useful than a generic internet warning. Confirm that the selected game has the correct Title ID. Cached game names remain available offline, but online artwork and metadata do not.
 
 **Screenshots are unavailable.**  
 Aurorix checks the selected console's Title ID archive first. Xbox 360 games use x360db's Marketplace gallery, and Original Xbox games use MobCat's screenshot archive. IGDB is a fallback and requires a valid Twitch developer Client ID and Client Secret under Settings. A provider can legitimately have no in-game images for a title. Aurorix will report this instead of claiming that empty results were loaded.
@@ -142,17 +162,28 @@ Close other applications that may be using `content.db`, confirm the USB drive i
 
 ## Testing
 
-Automated tests are in `tests/Aurorix.Tests`. Run them with:
+The repository has separate unit, Windows UI automation, and live integration test projects.
+
+Run the unit tests with:
 
 ```powershell
 dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 ```
 
-The xUnit tests cover asset/database behavior and metadata update logic. The integration smoke-test project also builds in GitHub Actions. You can run it manually with `dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj`. It contacts live Original Xbox metadata sources, so it requires internet access.
+Run the Windows UI automation suite on Windows with:
+
+```powershell
+dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release
+```
+
+The UI suite launches the published Windows executable with isolated fixture data and local provider fixtures. It covers startup/navigation, artwork workflows, metadata preview and selected-field batch updates, screenshot provider fallback and partial failures, database edit/save/discard navigation, and recovery when the selected GameData path becomes unavailable. GitHub Actions publishes the self-contained executable first and runs the UI tests against that exact output. The hosted UI runner is configured for 1920 × 1080. This automated environment does not replace owner verification on Windows 10 and Windows 11 at the intended display resolutions and scaling settings.
+
+The integration smoke-test project also builds in GitHub Actions. You can run it manually with `dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj`. It contacts live Original Xbox metadata and artwork sources, so it requires internet access. Live-provider results are time-specific and are reported separately from deterministic tests.
 
 ## Project documentation
 
 - [Changelog](CHANGELOG.md)
+- [1.0.0 draft release notes](docs/RELEASE_NOTES_1.0.0.md)
 - [Developer notes](docs/DEVELOPER_NOTES.md): asset format details, implementation notes, provider behavior, and known limitations.
 - [Rust feature parity checklist](docs/RUST_FEATURE_PARITY.md): tracked C# versus Rust implementation status, required verification, and the release-readiness gate.
 - [Aurora asset format reference](https://github.com/jrobiche/xbox360-aurora-developer-documentation)

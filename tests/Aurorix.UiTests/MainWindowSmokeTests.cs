@@ -14,26 +14,60 @@ public sealed class MainWindowSmokeTests
     public void Application_launches_and_exposes_primary_workflows()
     {
         Exception? failure = null;
+        int applicationProcessId = 0;
+        string activeStep = "starting UI automation";
+        void ReportStep(string step) => Volatile.Write(ref activeStep, step);
+
         var thread = new Thread(() =>
         {
             try
             {
-                RunUiTest();
+                RunUiTest(
+                    ReportStep,
+                    processId => Volatile.Write(ref applicationProcessId, processId));
             }
             catch (Exception ex)
             {
                 failure = ex;
             }
-        });
+        })
+        {
+            IsBackground = true,
+            Name = "Aurorix Windows UI automation",
+        };
 
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "UI automation did not finish within two minutes.");
+        if (!thread.Join(TimeSpan.FromMinutes(2)))
+        {
+            int processId = Volatile.Read(ref applicationProcessId);
+            if (processId > 0)
+            {
+                try
+                {
+                    using var applicationProcess = Process.GetProcessById(processId);
+                    if (!applicationProcess.HasExited)
+                        applicationProcess.Kill(entireProcessTree: true);
+                }
+                catch (ArgumentException)
+                {
+                    // The application already exited.
+                }
+                catch (InvalidOperationException)
+                {
+                    // The process exited while the timeout handler was checking it.
+                }
+            }
+
+            throw new TimeoutException(
+                $"UI automation did not finish within two minutes. Last recorded step: {Volatile.Read(ref activeStep)}.");
+        }
+
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static void RunUiTest()
+    private static void RunUiTest(Action<string> reportStep, Action<int> onProcessStarted)
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
@@ -51,18 +85,23 @@ public sealed class MainWindowSmokeTests
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = isolatedAppData;
 
+        reportStep("starting the standalone Aurorix executable");
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
+        onProcessStarted(process.Id);
 
         try
         {
+            reportStep("attaching FlaUI to the application process");
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
 
+            reportStep("waiting for the main window");
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
             Assert.Equal("Aurorix", window!.Name);
 
+            reportStep("checking the main toolbar");
             foreach (string toolbarAction in new[]
             {
                 "Browse for GameData folder",
@@ -79,9 +118,14 @@ public sealed class MainWindowSmokeTests
             })
             {
                 var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
-                Assert.NotNull(toolbarButton);
+                Assert.True(toolbarButton is not null, $"Missing accessible toolbar action: {toolbarAction}");
             }
 
+            var themeToggleButton = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
+                ?? window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"));
+            Assert.NotNull(themeToggleButton);
+
+            reportStep("checking the main navigation tabs");
             var tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
                 .Select(tab => tab.Name)
                 .ToHashSet(StringComparer.Ordinal);
@@ -112,6 +156,7 @@ public sealed class MainWindowSmokeTests
                 Assert.NotNull(control);
             }
 
+            reportStep("checking Advanced and Database workflows");
             var advancedTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Advanced").And(cf.ByControlType(ControlType.TabItem)));
             Assert.NotNull(advancedTab);
@@ -134,28 +179,63 @@ public sealed class MainWindowSmokeTests
                 Assert.NotNull(control);
             }
 
+            reportStep("checking online asset actions and layout");
             var onlineAssetsTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Online Assets").And(cf.ByControlType(ControlType.TabItem)));
             Assert.NotNull(onlineAssetsTab);
             onlineAssetsTab!.Click();
-            foreach (string automationId in new[]
+            string[] onlineActionIds =
             {
-                "SearchCovers", "DownloadAllArtwork", "GetScreenshots"
-            })
+                "SearchCovers",
+                "DownloadAllArtwork",
+                "GetScreenshots",
+                "BatchDownloadAllScreenshots",
+            };
+            var onlineActionButtons = onlineActionIds
+                .Select(automationId => window.FindFirstDescendant(cf => cf.ByAutomationId(automationId)))
+                .ToArray();
+            Assert.All(onlineActionButtons, Assert.NotNull);
+
+            // These four actions must remain in one horizontal row. Comparing their
+            // automation bounds catches layout regressions that place batch screenshots
+            // on a separate line or shift one button vertically.
+            double actionRowTop = onlineActionButtons[0]!.BoundingRectangle.Top;
+            double actionButtonHeight = onlineActionButtons[0]!.BoundingRectangle.Height;
+            foreach (var actionButton in onlineActionButtons.Skip(1))
             {
-                var control = window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
-                Assert.NotNull(control);
+                Assert.InRange(Math.Abs(actionButton!.BoundingRectangle.Top - actionRowTop), 0, 2);
+                Assert.InRange(Math.Abs(actionButton.BoundingRectangle.Height - actionButtonHeight), 0, 1);
             }
 
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
             Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Browse...")));
 
-            foreach (string menuName in new[] { "File", "Settings", "View" })
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("View")));
+
+            reportStep("checking File and Settings menus");
+            foreach (string menuName in new[] { "File", "Settings" })
             {
                 var menu = window.FindFirstDescendant(cf => cf.ByName(menuName));
                 Assert.NotNull(menu);
             }
 
+            var fileMenu = window.FindFirstDescendant(cf => cf.ByName("File"));
+            Assert.NotNull(fileMenu);
+            fileMenu!.Click();
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Import Offline Game Lists...")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Update Offline Game Lists")));
+
+            reportStep("moving focus across icon-bearing toolbar buttons");
+            // Repeatedly move keyboard focus across icon-bearing WinForms buttons.
+            // Their LostFocus handlers replace the corresponding ImageList glyph.
+            foreach (string buttonName in new[] { "Browse", "Scan For Games", "Check Missing Artwork" })
+            {
+                var iconButton = window.FindFirstDescendant(cf => cf.ByName(buttonName));
+                Assert.NotNull(iconButton);
+                iconButton!.Focus();
+            }
+
+            reportStep("opening the Credits window");
             var creditsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix credits"));
             Assert.NotNull(creditsButton);
             creditsButton!.Click();
@@ -173,6 +253,7 @@ public sealed class MainWindowSmokeTests
             var closeCredits = creditsWindow.FindFirstDescendant(cf => cf.ByAutomationId("CreditsClose"));
             Assert.NotNull(closeCredits);
             closeCredits!.Click();
+            reportStep("finishing UI verification");
         }
         finally
         {
@@ -181,8 +262,15 @@ public sealed class MainWindowSmokeTests
                 if (!process.HasExited)
                 {
                     process.CloseMainWindow();
-                    if (!process.WaitForExit(5000))
+                    bool exitedCleanly = process.WaitForExit(10000);
+                    int? exitCode = exitedCleanly ? process.ExitCode : null;
+                    if (!exitedCleanly)
                         process.Kill(entireProcessTree: true);
+
+                    Assert.True(exitedCleanly,
+                        "Aurorix did not close cleanly after repeatedly changing focus on icon-bearing buttons. " +
+                        "A WinForms exception dialog may have blocked shutdown.");
+                    Assert.Equal(0, exitCode);
                 }
             }
             catch (InvalidOperationException)

@@ -8,7 +8,7 @@ namespace Aurorix.UiTests;
 public sealed class IconContactSheetTests
 {
     [Fact]
-    public void Writes_the_complete_fluent_icon_contact_sheet()
+    public void Writes_the_complete_vector_icon_contact_sheet()
     {
         RunOnSta(() =>
         {
@@ -154,7 +154,7 @@ public sealed class IconContactSheetTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "Fluent icon rendering did not finish within 30 seconds.");
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "Vector icon rendering did not finish within 30 seconds.");
         if (failure is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }

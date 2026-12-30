@@ -1,0 +1,88 @@
+name: CodeQL
+
+on:
+  push:
+    branches:
+      - main
+      - "ui/**"
+  pull_request:
+    branches:
+      - main
+      - "ui/**"
+      - "release/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: read
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze C# source
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: csharp
+          build-mode: autobuild
+          queries: security-extended
+
+      - name: Build with CodeQL
+        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+
+      - name: Analyze and upload SARIF
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: "/language:csharp"
+          output: codeql-results
+
+      - name: Export open repository CodeQL alerts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $reportPath = "codeql-alerts.json"
+          try {
+            $alerts = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/code-scanning/alerts?state=open&per_page=100" -Headers @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = "application/vnd.github+json"
+              "X-GitHub-Api-Version" = "2022-11-28"
+            }
+            $alerts | ConvertTo-Json -Depth 100 | Set-Content -Path $reportPath -Encoding utf8
+            $high = @($alerts | Where-Object { $_.rule.severity -in @("error", "critical", "high") }).Count
+            $warning = @($alerts | Where-Object { $_.rule.severity -in @("warning", "moderate", "medium") }).Count
+            Write-Host "Open repository CodeQL alerts: $($alerts.Count). High/critical: $high. Moderate: $warning."
+          }
+          catch {
+            @{
+              available = $false
+              message = "The GitHub code-scanning alerts API could not be read by this workflow."
+              error = $_.Exception.Message
+            } | ConvertTo-Json -Depth 5 | Set-Content -Path $reportPath -Encoding utf8
+            Write-Warning "Could not export repository CodeQL alerts: $($_.Exception.Message)"
+          }
+
+      - name: Upload CodeQL audit evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Aurorix-codeql-audit
+          path: |
+            codeql-results
+            codeql-alerts.json
+          if-no-files-found: warn

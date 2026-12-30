@@ -52,10 +52,10 @@ public sealed class OriginalXboxArtworkClient : IDisposable
         HttpMessageHandler? launchBoxHandler = null)
     {
         _baseUri = new Uri((baseUri?.ToString() ?? ProductionBase).TrimEnd('/') + "/");
-        _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = timeout ?? TimeSpan.FromSeconds(15),
-        };
+        _http = ProviderHttpClient.Create(
+            "MobCat Original Xbox artwork",
+            timeout ?? TimeSpan.FromSeconds(15),
+            handler);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Aurorix/0.9");
 
         _launchBoxBaseUri = new Uri((launchBoxBaseUri?.ToString() ?? LaunchBoxBase).TrimEnd('/') + "/");
@@ -65,10 +65,10 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             (!_launchBoxBaseUri.IsDefaultPort && !_launchBoxBaseUri.IsLoopback))
             throw new ArgumentException("The LaunchBox database endpoint must use HTTPS or a local test endpoint.", nameof(launchBoxBaseUri));
 
-        _launchBoxHttp = new HttpClient(launchBoxHandler ?? new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = timeout ?? TimeSpan.FromSeconds(20),
-        };
+        _launchBoxHttp = ProviderHttpClient.Create(
+            "LaunchBox Games Database",
+            timeout ?? TimeSpan.FromSeconds(20),
+            launchBoxHandler);
         _launchBoxHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Aurorix/0.9");
         _launchBoxHttp.DefaultRequestHeaders.Accept.ParseAdd("text/html");
     }
@@ -108,7 +108,7 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                     return archived;
             }
             catch (Exception ex) when (
-                ex is HttpRequestException or InvalidDataException ||
+                ex is HttpRequestException or IOException or InvalidDataException ||
                 ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 if (string.IsNullOrWhiteSpace(gameName))
@@ -215,7 +215,11 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             throw new HttpRequestException("The Original Xbox artwork archive returned a redirect. Redirects are not followed for archive image downloads.");
 
         response.EnsureSuccessStatusCode();
-        return await ReadAndValidateImageAsync(response.Content, timeout.Token, "Original Xbox archive");
+        return await ReadAndValidateImageAsync(
+            response.Content,
+            timeout.Token,
+            "MobCat Original Xbox artwork",
+            response.RequestMessage?.RequestUri ?? uri);
     }
 
     private async Task<IReadOnlyDictionary<AssetType, Uri>> GetLaunchBoxImagesAsync(
@@ -227,32 +231,91 @@ public sealed class OriginalXboxArtworkClient : IDisposable
         try
         {
             if (_launchBoxImageCache.TryGetValue(cacheKey, out IReadOnlyDictionary<AssetType, Uri>? cached))
+            {
+                ArtworkNetworkDiagnostics.Current?.CacheHit(
+                    "LaunchBox Games Database", cacheKey);
                 return cached;
+            }
+
+            ArtworkNetworkDiagnostics.Current?.CacheMiss(
+                "LaunchBox Games Database", cacheKey);
+
+            // Search independent exact-title aliases concurrently, but cap this provider at
+            // three active alias searches. Each alias keeps its own ordered detail-page
+            // traversal. Results are merged in the original alias order so the most specific
+            // title continues to win when multiple aliases return different artwork.
+            const int maxConcurrentAliasSearches = 3;
+            using var aliasThrottle = new SemaphoreSlim(maxConcurrentAliasSearches, maxConcurrentAliasSearches);
+            var aliasResults = new IReadOnlyDictionary<AssetType, Uri>[titleAliases.Count];
+            int successfulAliasRequests = 0;
+            Exception? firstAliasFailure = null;
+
+            Task[] aliasTasks = titleAliases.Select(async (title, index) =>
+            {
+                await aliasThrottle.WaitAsync(cancellationToken);
+                try
+                {
+                    var discoveredForAlias = new Dictionary<AssetType, Uri>();
+                    string? searchHtml = await DownloadLaunchBoxPageAsync(
+                        BuildLaunchBoxSearchUri(title), cancellationToken);
+                    Interlocked.Increment(ref successfulAliasRequests);
+
+                    if (searchHtml is not null)
+                    {
+                        IReadOnlyList<Uri> detailPages = FindExactOriginalXboxGamePages(searchHtml, title);
+                        foreach (Uri detailPage in detailPages)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            string imagesPath = detailPage.AbsolutePath.Replace(
+                                "/games/details/", "/games/images/", StringComparison.OrdinalIgnoreCase);
+                            string? imagesHtml = await DownloadLaunchBoxPageAsync(
+                                new Uri(_launchBoxBaseUri, imagesPath), cancellationToken);
+                            Interlocked.Increment(ref successfulAliasRequests);
+                            if (imagesHtml is null)
+                                continue;
+
+                            foreach ((AssetType type, Uri imageUri) in FindLaunchBoxArtwork(imagesHtml, title))
+                                discoveredForAlias.TryAdd(type, imageUri);
+
+                            if (discoveredForAlias.Count == 3)
+                                break;
+                        }
+                    }
+
+                    aliasResults[index] = discoveredForAlias;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (
+                    ex is HttpRequestException or TimeoutException or TaskCanceledException or IOException or InvalidDataException)
+                {
+                    Interlocked.CompareExchange(ref firstAliasFailure, ex, null);
+                    ArtworkNetworkDiagnostics.Current?.Record("LaunchBoxAliasSearchFailed", new
+                    {
+                        titleAlias = title,
+                        failureReason = ArtworkNetworkDiagnostics.SafeFailureMessage(ex)
+                    });
+                    aliasResults[index] = new Dictionary<AssetType, Uri>();
+                }
+                finally
+                {
+                    aliasThrottle.Release();
+                }
+            }).ToArray();
+
+            await Task.WhenAll(aliasTasks);
+            if (successfulAliasRequests == 0 && firstAliasFailure is not null)
+                throw new HttpRequestException(
+                    "LaunchBox artwork lookup failed for every exact Original Xbox title alias.",
+                    firstAliasFailure);
 
             var discovered = new Dictionary<AssetType, Uri>();
-            foreach (string title in titleAliases)
+            foreach (IReadOnlyDictionary<AssetType, Uri> aliasResult in aliasResults)
             {
-                string? searchHtml = await DownloadLaunchBoxPageAsync(BuildLaunchBoxSearchUri(title), cancellationToken);
-                if (searchHtml is null)
-                    continue;
-
-                IReadOnlyList<Uri> detailPages = FindExactOriginalXboxGamePages(searchHtml, title);
-                foreach (Uri detailPage in detailPages)
-                {
-                    string imagesPath = detailPage.AbsolutePath.Replace(
-                        "/games/details/", "/games/images/", StringComparison.OrdinalIgnoreCase);
-                    string? imagesHtml = await DownloadLaunchBoxPageAsync(
-                        new Uri(_launchBoxBaseUri, imagesPath), cancellationToken);
-                    if (imagesHtml is null)
-                        continue;
-
-                    foreach ((AssetType type, Uri imageUri) in FindLaunchBoxArtwork(imagesHtml, title))
-                        discovered.TryAdd(type, imageUri);
-
-                    if (discovered.Count == 3)
-                        break;
-                }
-
+                foreach ((AssetType type, Uri imageUri) in aliasResult)
+                    discovered.TryAdd(type, imageUri);
                 if (discovered.Count == 3)
                     break;
             }
@@ -387,9 +450,12 @@ public sealed class OriginalXboxArtworkClient : IDisposable
 
         try
         {
-            using var decoded = ImageIO.LoadBitmap(bytes);
-            if (decoded.Width <= 0 || decoded.Height <= 0)
-                throw new InvalidDataException("The LaunchBox image has empty dimensions.");
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException("The LaunchBox image has empty dimensions.");
+            }, cancellationToken);
         }
         catch (ArgumentException ex)
         {
@@ -438,8 +504,13 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                     !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
                     !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"LaunchBox returned '{mediaType}' instead of an image.");
-                return await HttpContentReader.ReadLimitedAsync(
-                    response.Content, HttpContentReader.MaxArtworkResponseBytes, timeout.Token);
+                return await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                    "LaunchBox Games Database",
+                    response.RequestMessage?.RequestUri ?? current,
+                    response.Content,
+                    HttpContentReader.MaxArtworkResponseBytes,
+                    timeout.Token,
+                    "LaunchBox artwork image");
             }
 
             if (!string.IsNullOrWhiteSpace(mediaType) &&
@@ -447,8 +518,13 @@ public sealed class OriginalXboxArtworkClient : IDisposable
                 !mediaType.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"LaunchBox returned '{mediaType}' instead of an HTML game page.");
 
-            return await HttpContentReader.ReadLimitedAsync(
-                response.Content, MaxLaunchBoxPageBytes, timeout.Token);
+            return await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+                "LaunchBox Games Database",
+                response.RequestMessage?.RequestUri ?? current,
+                response.Content,
+                MaxLaunchBoxPageBytes,
+                timeout.Token,
+                "LaunchBox search or artwork HTML");
         }
 
         throw new HttpRequestException("The LaunchBox request did not complete.");
@@ -457,7 +533,8 @@ public sealed class OriginalXboxArtworkClient : IDisposable
     private static async Task<byte[]> ReadAndValidateImageAsync(
         HttpContent content,
         CancellationToken cancellationToken,
-        string providerName)
+        string providerName,
+        Uri? responseUri = null)
     {
         string? mediaType = content.Headers.ContentType?.MediaType;
         if (!string.IsNullOrWhiteSpace(mediaType) &&
@@ -465,13 +542,21 @@ public sealed class OriginalXboxArtworkClient : IDisposable
             !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"{providerName} returned '{mediaType}', not an image.");
 
-        byte[] bytes = await HttpContentReader.ReadLimitedAsync(
-            content, HttpContentReader.MaxArtworkResponseBytes, cancellationToken);
+        byte[] bytes = await ArtworkNetworkDiagnostics.ReadResponseBytesAsync(
+            providerName,
+            responseUri,
+            content,
+            HttpContentReader.MaxArtworkResponseBytes,
+            cancellationToken,
+            "Original Xbox artwork image");
         try
         {
-            using var decoded = ImageIO.LoadBitmap(bytes);
-            if (decoded.Width <= 0 || decoded.Height <= 0)
-                throw new InvalidDataException($"{providerName} returned an image with empty dimensions.");
+            await Task.Run(() =>
+            {
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                if (decoded.Width <= 0 || decoded.Height <= 0)
+                    throw new InvalidDataException($"{providerName} returned an image with empty dimensions.");
+            }, cancellationToken);
         }
         catch (ArgumentException ex)
         {

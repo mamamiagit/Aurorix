@@ -1,7 +1,7 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Threading;
 using System.Windows.Forms;
 using AuroraAssetTool.AssetFormat;
@@ -578,13 +578,20 @@ public sealed partial class MainForm
                 return new ScreenshotBatchGame(titleId, name);
             }).ToArray();
 
-            var confirmation = MessageBox.Show(this,
-                $"Fetch screenshots for all {games.Length} game(s) in GameData?\r\n\r\n" +
-                "Existing screenshots will be kept, duplicate downloads will be skipped, and new images will fill the next available slots. " +
-                "Each game's result will be shown in the progress window.",
-                "Confirm batch screenshot download",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
+            bool autoConfirmUiTestBatch = AppSettings.IsUiTestMode &&
+                string.Equals(
+                    Environment.GetEnvironmentVariable("AURORIX_UI_TEST_AUTO_CONFIRM_SCREENSHOT_BATCH"),
+                    "1",
+                    StringComparison.Ordinal);
+            var confirmation = autoConfirmUiTestBatch
+                ? DialogResult.Yes
+                : MessageBox.Show(this,
+                    $"Fetch screenshots for all {games.Length} game(s) in GameData?\r\n\r\n" +
+                    "Existing screenshots will be kept, duplicate downloads will be skipped, and new images will fill the next available slots. " +
+                    "Each game's result will be shown in the progress window.",
+                    "Confirm batch screenshot download",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
             if (confirmation != DialogResult.Yes)
                 return;
 
@@ -1001,7 +1008,7 @@ public sealed partial class MainForm
             return names;
 
         Dictionary<string, string>? configured =
-            JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+            System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json);
         if (configured is null)
             return names;
 
@@ -1088,13 +1095,13 @@ public sealed partial class MainForm
             ResetOnlineAssetsForGameChange();
             _selectedGameTitleId = null;
             _titleIdBox.Clear();
-            _gameScanStatusLabel.Text = "Scanning folders...";
+            SetGameScanStatus("Scanning folders...");
 
             try
             {
                 if (!Directory.Exists(gameData))
                 {
-                    _gameScanStatusLabel.Text = $"GameData folder not found: {gameData}";
+                    SetGameScanStatus($"GameData folder not found: {gameData}");
                     return;
                 }
 
@@ -1105,18 +1112,19 @@ public sealed partial class MainForm
                 var entries = await Task.Run(() => GetGameTitleIds(gameData)
                     .Select(titleId =>
                     {
-                        bool hasOfflineName = OfflineGameNameCatalog.TryGet(titleId, out OfflineGameTitle? offlineTitle);
+                        string? cachedName = _gameTitleDatabase.LookupTitleName(titleId);
                         string displayName = uiTestNames.TryGetValue(titleId, out string? configuredName)
                             ? configuredName
-                            : hasOfflineName ? offlineTitle!.Name : "Unknown Title";
+                            : !string.IsNullOrWhiteSpace(cachedName) ? cachedName
+                            : "Unknown Title";
 
-                        // UI tests define their own fixture platform. Normal scans use the
-                        // platform in the bundled list, falling back to Xbox 360 for unknown IDs.
+                        // Imported or downloaded game lists provide the platform classification.
+                        bool? cachedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(titleId);
                         ArtworkPlatform platform = AppSettings.IsUiTestMode
                             ? uiTestOriginalXboxIds.Contains(titleId)
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360
-                            : hasOfflineName && offlineTitle!.IsOriginalXbox
+                            : cachedIsOriginalXbox == true
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360;
 
@@ -1165,11 +1173,11 @@ public sealed partial class MainForm
                 int offlineResolvedCount = entries.Count(entry =>
                     !entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase));
                 int unresolvedCount = entries.Count - offlineResolvedCount;
-                _gameScanStatusLabel.Text = entries.Count == 0
+                SetGameScanStatus(entries.Count == 0
                     ? "No game folders found (expected TitleId_ContentId names)."
                     : unresolvedCount == 0
-                        ? $"{entries.Count} game(s) loaded from the bundled offline title lists."
-                        : $"{entries.Count} game(s) loaded. {offlineResolvedCount} name(s) resolved offline; looking up {unresolvedCount} remaining name(s) online.";
+                        ? $"{entries.Count} game(s) loaded from the offline title lists."
+                        : $"{entries.Count} game(s) loaded. {offlineResolvedCount} name(s) resolved offline; looking up {unresolvedCount} remaining name(s) online.");
 
                 if (entries.Count > 0)
                 {
@@ -1181,7 +1189,7 @@ public sealed partial class MainForm
             catch (Exception ex)
             {
                 if (!IsDisposed && !Disposing)
-                    _gameScanStatusLabel.Text = FileOperationError.Format(ex, "scan the GameData folder", gameData);
+                    SetGameScanStatus(FileOperationError.Format(ex, "scan the GameData folder", gameData));
             }
         }
         finally
@@ -1205,38 +1213,73 @@ public sealed partial class MainForm
 
         using var throttle = new SemaphoreSlim(5);
         int completed = entries.Count - unresolvedEntries.Count;
+        var providerFailureCounts = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var providerFailureExamples = new ConcurrentQueue<string>();
+
+        void RecordProviderFailure(string provider, string titleId, string detail)
+        {
+            providerFailureCounts.AddOrUpdate(provider, 1, (_, count) => count + 1);
+            if (providerFailureExamples.Count < 4)
+                providerFailureExamples.Enqueue(provider + " (" + titleId + "): " + detail);
+        }
+
         var lookups = unresolvedEntries.Select(async entry =>
         {
             await throttle.WaitAsync();
             try
             {
+                // A cached ISO2GOD title list is already authoritative enough for the
+                // dropdown. Avoid unnecessary network calls for titles resolved offline.
+                if (!entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
+                    return;
+
                 string? name = null;
                 ArtworkPlatform platform = entry.Platform;
 
-                // x360db is the primary source for Xbox 360 titles.
+                // x360db is the primary source for Xbox 360 titles. The previous
+                // XboxUnity-only lookup often returned no exact match, leaving every
+                // entry with the placeholder name.
                 try
                 {
-                    var xbox360Info = await _x360Db.GetGameInfoAsync(entry.TitleId);
-                    name = xbox360Info?.TitleFull;
+                    X360DbLookupResult lookup =
+                        await _x360Db.GetGameInfoWithDiagnosticsAsync(entry.TitleId);
+                    name = lookup.GameInfo?.TitleFull;
+                    if (string.IsNullOrWhiteSpace(name))
+                        name = lookup.GameInfo?.TitleReduced;
                     if (!string.IsNullOrWhiteSpace(name))
                         platform = ArtworkPlatform.Xbox360;
-                }
-                catch { /* Continue to the other title databases. */ }
 
-                // MobCat's exact Title ID index identifies Original Xbox entries when
-                // the Xbox 360 index has no matching game.
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        string[] failures = lookup.Attempts
+                            .Where(attempt => attempt.IsFailure)
+                            .Select(attempt => attempt.FailureDescription)
+                            .ToArray();
+                        if (failures.Length > 0)
+                            RecordProviderFailure("x360db", entry.TitleId, string.Join("; ", failures));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    RecordProviderFailure("x360db", entry.TitleId,
+                        ex.GetType().Name + ": " + ex.Message);
+                }
+
+                // GameData can also contain Original Xbox titles. MobCat's Title ID
+                // database provides a direct Title ID-to-name mapping for those.
                 if (string.IsNullOrWhiteSpace(name))
                 {
                     try
                     {
-                        string? originalName = await _originalXbox.GetTitleNameAsync(entry.TitleId);
-                        if (!string.IsNullOrWhiteSpace(originalName))
-                        {
-                            name = originalName;
+                        name = await _originalXbox.GetTitleNameAsync(entry.TitleId);
+                        if (!string.IsNullOrWhiteSpace(name))
                             platform = ArtworkPlatform.OriginalXbox;
-                        }
                     }
-                    catch { /* Continue to the final fallback. */ }
+                    catch (Exception ex)
+                    {
+                        RecordProviderFailure("Original Xbox", entry.TitleId,
+                            ex.GetType().Name + ": " + ex.Message);
+                    }
                 }
 
                 if (string.IsNullOrWhiteSpace(name))
@@ -1247,10 +1290,14 @@ public sealed partial class MainForm
                         if (!string.IsNullOrWhiteSpace(name))
                             platform = ArtworkPlatform.Xbox360;
                     }
-                    catch { /* Local game discovery must still work offline. */ }
+                    catch (Exception ex)
+                    {
+                        RecordProviderFailure("XboxUnity", entry.TitleId,
+                            ex.GetType().Name + ": " + ex.Message);
+                    }
                 }
 
-                if (generation == _gameArtworkLoadGeneration && !string.IsNullOrWhiteSpace(name) && !IsDisposed && IsHandleCreated)
+                if (generation == _gameArtworkLoadGeneration && !string.IsNullOrWhiteSpace(name) && !IsDisposed && !Disposing && IsHandleCreated)
                 {
                     string resolvedName = name.Trim();
                     BeginInvoke((MethodInvoker)(() =>
@@ -1290,7 +1337,7 @@ public sealed partial class MainForm
             {
                 throttle.Release();
                 int done = Interlocked.Increment(ref completed);
-                if (generation == _gameArtworkLoadGeneration && !IsDisposed && IsHandleCreated)
+                if (generation == _gameArtworkLoadGeneration && !IsDisposed && !Disposing && IsHandleCreated)
                 {
                     BeginInvoke((MethodInvoker)(() =>
                     {
@@ -1302,9 +1349,38 @@ public sealed partial class MainForm
                             int unresolved = _gameSelector.Items.Cast<object>()
                                 .OfType<GameEntry>()
                                 .Count(item => item.DisplayName.StartsWith("Unknown Title", StringComparison.Ordinal));
-                            _gameScanStatusLabel.Text = unresolved == 0
-                                ? $"{entries.Count} game(s) loaded and sorted by title."
-                                : $"{entries.Count} game(s) loaded and sorted. {unresolved} title name(s) could not be resolved.";
+
+                            if (unresolved == 0)
+                            {
+                                SetGameScanStatus($"{entries.Count} game(s) loaded and sorted by title.");
+                            }
+                            else if (!providerFailureCounts.IsEmpty)
+                            {
+                                string counts = string.Join(", ", providerFailureCounts
+                                    .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                                    .Select(pair => pair.Key + ": " + pair.Value));
+                                string details =
+                                    "Some title-name providers failed. " + unresolved +
+                                    " name(s) remain unresolved. Provider failures: " + counts + "." +
+                                    Environment.NewLine +
+                                    string.Join(Environment.NewLine, providerFailureExamples);
+
+                                SetGameScanStatus(
+                                    $"{entries.Count} game(s) loaded. {unresolved} unresolved. Lookup errors detected. Hover for details.");
+                                _gameScanStatusLabel.AccessibleDescription = details;
+                                _tooltips.SetToolTip(_gameScanStatusLabel, details);
+                            }
+                            else
+                            {
+                                const string noMatchDetails =
+                                    "The metadata providers completed without a reported connection or parsing error, " +
+                                    "but did not return a matching title. Check that the GameData folder contains the correct eight-character Title IDs.";
+
+                                SetGameScanStatus(
+                                    $"{entries.Count} game(s) loaded. {unresolved} title name(s) were not found by metadata providers.");
+                                _gameScanStatusLabel.AccessibleDescription = noMatchDetails;
+                                _tooltips.SetToolTip(_gameScanStatusLabel, noMatchDetails);
+                            }
                         }
                     }));
                 }
@@ -1312,6 +1388,15 @@ public sealed partial class MainForm
         });
 
         await Task.WhenAll(lookups);
+    }
+
+    private void SetGameScanStatus(string message)
+    {
+        _gameScanStatusLabel.Text = message;
+        // Keep the live status text available to UI automation and assistive technology.
+        _gameScanStatusLabel.AccessibleName = message;
+        _gameScanStatusLabel.AccessibleDescription = string.Empty;
+        _tooltips.SetToolTip(_gameScanStatusLabel, string.Empty);
     }
 
     private void CommitTitleIdLookup()
@@ -1329,7 +1414,7 @@ public sealed partial class MainForm
         string titleId = entered.ToUpperInvariant();
         if (!IsHex8(titleId))
         {
-            _gameScanStatusLabel.Text = "Invalid Title ID. Enter exactly 8 hexadecimal characters.";
+            SetGameScanStatus("Invalid Title ID. Enter exactly 8 hexadecimal characters.");
             RestoreSelectedTitleIdText();
             return;
         }
@@ -1340,7 +1425,7 @@ public sealed partial class MainForm
 
         if (entry is null)
         {
-            _gameScanStatusLabel.Text = $"Title ID {titleId} was not found in the scanned GameData folder. Current selection was kept.";
+            SetGameScanStatus($"Title ID {titleId} was not found in the scanned GameData folder. Current selection was kept.");
             RestoreSelectedTitleIdText();
             return;
         }
@@ -1369,7 +1454,7 @@ public sealed partial class MainForm
         }
 
         ApplySelectedGame(entry, requireConfirmation: false);
-        _gameScanStatusLabel.Text = $"Selected {entry.DisplayName}.";
+        SetGameScanStatus($"Selected {entry.DisplayName}.");
     }
 
     private void RestoreSelectedTitleIdText()
@@ -1435,8 +1520,36 @@ public sealed partial class MainForm
     /// to be loaded from. Returns how many folders were actually written to, so callers can
     /// reflect that in their status label.
     /// </summary>
-    private int SaveToAllGameFolders(AssetFile assetFile, string fileName, params AssetType[] changedTypes) =>
-        SaveImagesToFolders(assetFile, fileName, FindAllGameFolders(out _), changedTypes);
+    private AssetFileRepairResult SaveToAllGameFolders(
+        AssetFile assetFile, string fileName, params AssetType[] changedTypes)
+    {
+        var folders = FindAllGameFolders(out _);
+        return AssetFileRepairWorkflow.SaveImagesToFolders(
+            assetFile,
+            fileName,
+            folders,
+            changedTypes,
+            damagedPaths =>
+            {
+                string names = string.Join(Environment.NewLine,
+                    damagedPaths.Select(path => $"  • {Path.GetFileName(Path.GetDirectoryName(path))}: {Path.GetFileName(path)}"));
+                string message =
+                    "One or more existing asset files are damaged. Aurorix can rebuild them using the replacement image and any artwork it can still read. " +
+                    "Unreadable images will be lost. Byte-for-byte .bak backups will be created before any file is changed.\n\n" +
+                    names + "\n\nContinue with repair?";
+                return MessageBox.Show(
+                    this,
+                    message,
+                    "Repair damaged artwork",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning) == DialogResult.Yes;
+            });
+    }
+
+    private static string GetRepairStatusSuffix(AssetFileRepairResult result) =>
+        result.RepairedCount == 0
+            ? string.Empty
+            : $" Repaired {result.RepairedCount} damaged asset file(s). Original files were backed up as .bak files.";
 
     private bool ConfirmArtworkOverwrite(
         IReadOnlyList<string> targetFolders, string fileName, params AssetType[] assetTypes)
@@ -1480,28 +1593,6 @@ public sealed partial class MainForm
             "Confirm artwork overwrite", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
     }
 
-    private static int SaveImagesToFolders(
-        AssetFile assetFile, string fileName, IReadOnlyList<string> folders, params AssetType[] changedTypes)
-    {
-        if (changedTypes.Length == 0)
-            throw new ArgumentException("At least one changed asset slot must be specified.", nameof(changedTypes));
-
-        // Preflight every destination before the first write so one damaged file cannot
-        // cause a partially completed multi-folder update.
-        foreach (string folder in folders)
-            _ = AssetFile.LoadOrCreatePreservingExisting(Path.Combine(folder, fileName));
-
-        foreach (string folder in folders)
-        {
-            string path = Path.Combine(folder, fileName);
-            var target = AssetFile.LoadOrCreatePreservingExisting(path);
-            foreach (AssetType type in changedTypes)
-                target.CopyImageFrom(assetFile, type);
-            target.Save(path);
-        }
-        return folders.Count;
-    }
-
     // ---------------- Drag-and-drop support ----------------
 
     private static void EnableImageDrop(PictureBox box, Action<string> onFileDropped)
@@ -1522,5 +1613,158 @@ public sealed partial class MainForm
                 onFileDropped(files[0]);
         };
     }
+
+
+    private void ImportOfflineGameLists()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import ISO2GOD Offline Game Lists",
+            Filter = "ISO2GOD game lists (*.csv)|*.csv|All files (*.*)|*.*",
+            Multiselect = true,
+            CheckFileExists = true,
+            RestoreDirectory = true,
+        };
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            GameListImportResult result = _gameTitleDatabase.ImportFiles(dialog.FileNames);
+            int resolved = ApplyOfflineTitleNamesToCurrentGames();
+
+            string message =
+                "Offline title lists imported successfully.\r\n\r\n" +
+                "Xbox 360 titles: " + result.Xbox360Titles.ToString("N0") + "\r\n" +
+                "Original Xbox titles: " + result.OriginalXboxTitles.ToString("N0") + "\r\n" +
+                "Current dropdown names updated: " + resolved.ToString("N0");
+
+            SetGameScanStatus("Offline game lists imported. The dropdown can now resolve matching Title IDs without Wi-Fi.");
+            MessageBox.Show(this, message, "Offline game lists imported",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Aurorix could not import the selected game lists.\r\n\r\n" + ex.Message,
+                "Game-list import failed",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task UpdateOfflineGameListsAsync(bool silent)
+    {
+        try
+        {
+            GameListRefreshResult result = await _gameTitleDatabase.RefreshAsync();
+            if (IsDisposed || Disposing)
+                return;
+
+            int resolved = ApplyOfflineTitleNamesToCurrentGames();
+            string sourceCounts =
+                "Xbox 360: " + _gameTitleDatabase.Xbox360Count.ToString("N0") +
+                ", Original Xbox: " + _gameTitleDatabase.OriginalXboxCount.ToString("N0");
+
+            if (result.Updated)
+            {
+                string status = "Offline title lists ready (" + sourceCounts + ").";
+                if (resolved > 0)
+                    status += " " + resolved.ToString("N0") + " current game name(s) resolved locally.";
+                SetGameScanStatus(status);
+
+                if (!silent)
+                {
+                    string details = string.Join(Environment.NewLine, result.Failures);
+                    string message = "Offline title lists updated.\r\n\r\n" + sourceCounts;
+                    if (!string.IsNullOrWhiteSpace(details))
+                        message += "\r\n\r\nSome sources could not be refreshed. Existing cached lists were kept:\r\n" + details;
+                    MessageBox.Show(this, message, "Offline game lists",
+                        MessageBoxButtons.OK,
+                        result.Failures.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                }
+            }
+            else
+            {
+                string cachedStatus = _gameTitleDatabase.Xbox360Count + _gameTitleDatabase.OriginalXboxCount > 0
+                    ? "Using cached offline title lists (" + sourceCounts + ")."
+                    : "Offline title lists are not installed. Import the ISO2GOD CSV files or connect to the internet to download them.";
+
+                SetGameScanStatus(cachedStatus);
+
+                if (!silent)
+                {
+                    string failures = result.Failures.Count == 0
+                        ? "No new title-list data was received."
+                        : string.Join(Environment.NewLine, result.Failures);
+                    MessageBox.Show(this,
+                        cachedStatus + "\r\n\r\n" + failures,
+                        "Offline game lists",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            string message = "Offline title-list update failed: " + ex.Message;
+            SetGameScanStatus(message);
+            if (!silent)
+                MessageBox.Show(this, message, "Offline game lists",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private int ApplyOfflineTitleNamesToCurrentGames()
+    {
+        if (_gameSelector.Items.Count == 0)
+            return 0;
+
+        int updatedCount = 0;
+        string? selectedTitleId = _selectedGameTitleId;
+
+        GameEntry[] entries = _gameSelector.Items.Cast<object>()
+            .OfType<GameEntry>()
+            .Select(entry =>
+            {
+                if (!entry.DisplayName.StartsWith("Unknown Title", StringComparison.OrdinalIgnoreCase))
+                    return entry;
+
+                string? name = _gameTitleDatabase.LookupTitleName(entry.TitleId);
+                if (string.IsNullOrWhiteSpace(name))
+                    return entry;
+
+                updatedCount++;
+                return new GameEntry(entry.TitleId, $"{name} ({entry.TitleId})");
+            })
+            .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (updatedCount == 0)
+            return 0;
+
+        _suppressGameSelectionChanged = true;
+        _gameSelector.BeginUpdate();
+        try
+        {
+            _gameSelector.Items.Clear();
+            _gameSelector.Items.AddRange(entries);
+            _gameSelector.SelectedItem = entries.FirstOrDefault(entry =>
+                entry.TitleId.Equals(selectedTitleId, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            _gameSelector.EndUpdate();
+            _suppressGameSelectionChanged = false;
+        }
+
+        return updatedCount;
+    }
+
 
 }
