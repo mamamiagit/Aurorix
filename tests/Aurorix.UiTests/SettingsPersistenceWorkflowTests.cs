@@ -63,30 +63,43 @@ public sealed class SettingsPersistenceWorkflowTests
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
 
-            var loadWarning = WaitForWindow(desktop, "Settings could not be loaded", TimeSpan.FromSeconds(10));
+            var loadWarning = WaitFor(
+                () => desktop.FindFirstDescendant(cf =>
+                    cf.ByName("Settings could not be loaded").And(cf.ByControlType(ControlType.Window))),
+                TimeSpan.FromSeconds(10));
             Assert.NotNull(loadWarning);
             Assert.Contains("Default preferences are active",
                 string.Join(" ", loadWarning!.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
                     .Select(element => element.Name)),
                 StringComparison.OrdinalIgnoreCase);
-            CloseMessageBox(loadWarning);
+            var loadOk = loadWarning.FindFirstDescendant(cf =>
+                cf.ByName("OK").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(loadOk);
+            loadOk!.Click();
 
             var settingsMenu = window!.FindFirstDescendant(cf => cf.ByName("Settings"));
             Assert.NotNull(settingsMenu);
             settingsMenu!.Click();
 
-            var compressionOption = WaitForElement(window,
-                cf => cf.ByName("Use BC3 Compression"), TimeSpan.FromSeconds(5));
+            var compressionOption = WaitFor(
+                () => window.FindFirstDescendant(cf => cf.ByName("Use BC3 Compression")),
+                TimeSpan.FromSeconds(5));
             Assert.NotNull(compressionOption);
             compressionOption!.Click();
 
-            var saveWarning = WaitForWindow(desktop, "Settings could not be saved", TimeSpan.FromSeconds(10));
+            var saveWarning = WaitFor(
+                () => desktop.FindFirstDescendant(cf =>
+                    cf.ByName("Settings could not be saved").And(cf.ByControlType(ControlType.Window))),
+                TimeSpan.FromSeconds(10));
             Assert.NotNull(saveWarning);
             Assert.Contains("active for this session",
                 string.Join(" ", saveWarning!.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
                     .Select(element => element.Name)),
                 StringComparison.OrdinalIgnoreCase);
-            CloseMessageBox(saveWarning);
+            var saveOk = saveWarning.FindFirstDescendant(cf =>
+                cf.ByName("OK").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(saveOk);
+            saveOk!.Click();
 
             // The failed persistence operation must not crash or close the running app.
             Assert.False(process.HasExited);
@@ -111,37 +124,18 @@ public sealed class SettingsPersistenceWorkflowTests
         }
     }
 
-    private static AutomationElement? WaitForWindow(
-        AutomationElement desktop,
-        string name,
-        TimeSpan timeout) =>
-        WaitForElement(desktop,
-            cf => cf.ByName(name).And(cf.ByControlType(ControlType.Window)),
-            timeout);
-
-    private static AutomationElement? WaitForElement(
-        AutomationElement root,
-        Func<ConditionFactory, ConditionBase> condition,
-        TimeSpan timeout)
+    private static T? WaitFor<T>(Func<T?> find, TimeSpan timeout) where T : class
     {
         var stopwatch = Stopwatch.StartNew();
         while (stopwatch.Elapsed < timeout)
         {
-            var element = root.FindFirstDescendant(condition);
+            T? element = find();
             if (element is not null)
                 return element;
 
             Thread.Sleep(50);
         }
 
-        return root.FindFirstDescendant(condition);
-    }
-
-    private static void CloseMessageBox(AutomationElement messageBox)
-    {
-        var ok = messageBox.FindFirstDescendant(cf =>
-            cf.ByName("OK").And(cf.ByControlType(ControlType.Button)));
-        Assert.NotNull(ok);
-        ok!.Click();
+        return find();
     }
 }
