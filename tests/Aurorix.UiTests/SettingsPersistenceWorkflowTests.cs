@@ -54,6 +54,7 @@ public sealed class SettingsPersistenceWorkflowTests
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
+        int processId = process.Id;
 
         try
         {
@@ -102,21 +103,30 @@ public sealed class SettingsPersistenceWorkflowTests
             saveOk!.Click();
 
             // The failed persistence operation must not crash or close the running app.
-            Assert.False(process.HasExited);
+            using (var currentProcess = Process.GetProcessById(processId))
+                Assert.False(currentProcess.HasExited);
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Settings")));
         }
         finally
         {
             try
             {
-                if (!process.HasExited)
+                using var cleanupProcess = Process.GetProcessById(processId);
+                if (!cleanupProcess.HasExited)
                 {
-                    process.CloseMainWindow();
-                    if (!process.WaitForExit(5000))
-                        process.Kill(entireProcessTree: true);
+                    cleanupProcess.CloseMainWindow();
+                    if (!cleanupProcess.WaitForExit(5000))
+                        cleanupProcess.Kill(entireProcessTree: true);
                 }
             }
-            catch (InvalidOperationException) { }
+            catch (ArgumentException)
+            {
+                // The application has already exited.
+            }
+            catch (InvalidOperationException)
+            {
+                // The process exited while the cleanup handle was being inspected.
+            }
 
             try { Directory.Delete(root, recursive: true); }
             catch (IOException) { }
