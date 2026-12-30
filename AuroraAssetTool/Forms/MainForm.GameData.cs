@@ -390,56 +390,6 @@ public sealed partial class MainForm
         dialog.ShowDialog(this);
     }
 
-    /// <summary>Small modal for entering/updating IGDB (Twitch) API credentials, persisted via
-    /// AppSettings. Get a free Client ID/Secret at https://dev.twitch.tv/console/apps -
-    /// self-service, no approval wait, unlike some other scraper APIs.</summary>
-    private void ShowIgdbCredentialsDialog()
-    {
-        using var dialog = new Form
-        {
-            Text = "IGDB API Credentials",
-            Width = 460,
-            Height = 220,
-            StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false,
-            MinimizeBox = false,
-        };
-
-        var info = new Label
-        {
-            Text = "Get a free key at dev.twitch.tv/console/apps.",
-            AutoSize = true,
-            Location = new Point(12, 12),
-        };
-        dialog.Controls.Add(info);
-
-        dialog.Controls.Add(new Label { Text = "Client ID:", AutoSize = true, Location = new Point(12, 45) });
-        var clientIdBox = new TextBox { Name = "IgdbClientId", Text = _settings.IgdbClientId, Location = new Point(110, 42), Width = 320 };
-        dialog.Controls.Add(clientIdBox);
-
-        dialog.Controls.Add(new Label { Text = "Client Secret:", AutoSize = true, Location = new Point(12, 75) });
-        var clientSecretBox = new TextBox { Name = "IgdbClientSecret", Text = _settings.IgdbClientSecret, Location = new Point(110, 72), Width = 320, UseSystemPasswordChar = true };
-        dialog.Controls.Add(clientSecretBox);
-
-        var saveButton = new Button { Name = "SaveIgdbCredentials", Text = "Save", Location = new Point(270, 115), Width = 80 };
-        saveButton.Click += (_, _) =>
-        {
-            _settings.IgdbClientId = clientIdBox.Text.Trim();
-            _settings.IgdbClientSecret = clientSecretBox.Text.Trim();
-            _settings.Save();
-            _igdb?.Dispose();
-            _igdb = null; // rebuilt lazily with the new credentials next time it's needed
-            dialog.DialogResult = DialogResult.OK;
-        };
-        dialog.Controls.Add(saveButton);
-
-        var cancelButton = new Button { Text = "Cancel", Location = new Point(360, 115), Width = 70 };
-        cancelButton.Click += (_, _) => dialog.DialogResult = DialogResult.Cancel;
-        dialog.Controls.Add(cancelButton);
-
-        dialog.ShowDialog(this);
-    }
 
     /// <summary>Fetches cover + icon for every detected game from XboxUnity, throttled to avoid hammering it.</summary>
     private async Task BatchDownloadAllArtworkAsync()
@@ -668,7 +618,7 @@ public sealed partial class MainForm
                                 failed++;
                                 string? detail = lastUpdate?.Detail;
                                 if (string.IsNullOrWhiteSpace(detail))
-                                    detail = "No screenshots were saved. Check provider availability and IGDB settings.";
+                                    detail = "No screenshots were saved. Check provider availability and try again.";
                                 progressDialog.MarkGameFailed(game.TitleId, detail);
                                 failureDetails.Add($"{game.DisplayName}: {detail}");
                             }

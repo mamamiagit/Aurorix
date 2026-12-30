@@ -22,8 +22,8 @@ should take over.
 - `AssetFormat/Bc3Codec.cs` — hand-written BC3 (DXT5) encoder/decoder, no external dependency.
 - `AssetFormat/ImageIO.cs` — loads image files (including WebP/GIF, via SkiaSharp) into a
   Bitmap for use everywhere else in the app.
-- `AssetFormat/XboxUnityClient.cs`, `X360DbClient.cs`, and `IgdbClient.cs` — retrieve covers,
-  icons, backgrounds, banners, screenshots, and supplemental game metadata from their providers.
+- `AssetFormat/XboxUnityClient.cs`, `X360DbClient.cs`, and `OriginalXboxArtworkClient.cs` — retrieve covers,
+  icons, backgrounds, banners, and platform-specific archived screenshots.
 - `AssetFormat/OriginalXboxMetadataClient.cs` — downloads, validates, and caches the MobCat
   Title ID database and XBMC4Gamers synopsis workbook.
 - `Forms/SplashForm.cs` — startup screen: checks internet connectivity against a few
@@ -39,8 +39,8 @@ should take over.
   - **Screenshots** — same, for `SS{TitleId}.asset`, with a dropdown to pick which of the 20
     screenshot slots you're viewing/replacing.
   - **Online Assets** — search XboxUnity for covers and icons, retrieve backgrounds/banners
-    and supplemental metadata from x360db, and search IGDB for screenshots. The tab also previews
-    metadata changes before writing them to content.db.
+    and supplemental metadata from x360db, and retrieve screenshots from the selected console's
+    Title ID archive. The tab also previews metadata changes before writing them to content.db.
 
 ## Format, in short
 
@@ -241,8 +241,8 @@ plus a temporary `content.db` preview/write/read-back cycle.
 - **x360db** (`X360DbClient.cs`, `xenia-manager.github.io/x360db`): backgrounds, banners, icons
   and per-title metadata (`titles/{TitleID}/info.json`, `titles/{TitleID}/artwork/{type}.{ext}`).
   It has no screenshots.
-- **IGDB** (`IgdbClient.cs`): screenshots. Needs a free Twitch Client ID/Secret entered under
-  Settings, and searches by game name, not Title ID.
+- **MobCat Original Xbox archive** (`OriginalXboxArtworkClient.cs`): Original Xbox screenshots by exact Title ID.
+- **x360db / Xbox Marketplace gallery** (`X360DbClient.cs`): Xbox 360 screenshots by Title ID.
 - Not usable: MobyGames (now paid) and ScreenScraper (needs manual approval). LaunchBox has not
   been investigated.
 
@@ -295,8 +295,7 @@ The tab has three sections and one status line:
   x360db **boxart is intentionally not offered** (poor quality); use the XboxUnity covers.
   *Apply Metadata (this game)* writes title info to content.db after showing the changes; the
   all-games version is the Batch Apply Metadata button at the top.
-- **Screenshots (IGDB):** Get Screenshots. Credentials are set once under Settings > IGDB API
-  Credentials...
+- **Screenshots:** Get Screenshots retrieves archived images for the selected console and Title ID. No third-party screenshot catalogue credentials are required.
 
 When artwork is saved across multiple detected GameData folders, each destination asset file is
 loaded independently and only the selected image slot is copied into it. Existing unrelated
@@ -311,7 +310,7 @@ The XboxUnity cover search uses these free, no-account-required endpoints:
 
 **Heads up:** XboxUnity has a history of intermittent downtime, so treat search failures as
 "try again later", not necessarily a bug. Backgrounds and banners come from x360db and
-screenshots from IGDB (see "Artwork and metadata sources" above).
+screenshots from the selected console's archive (see "Artwork and metadata sources" above).
 
 
 ## Drag and drop
@@ -336,8 +335,7 @@ forget. The status label next to each Replace button confirms once it's written.
 - The Database tab is a plain table editor, not a full SQL client (see above). Its save operation
 uses quoted SQLite identifiers and checks original cell values before updating, so a concurrent
 change to an edited cell is reported instead of silently overwritten.
-- Screenshots need an IGDB key (free Twitch credentials) and match by game name, so results can
-  be wrong for similarly named games.
+- Screenshot availability depends on the selected console's Title ID archive; some titles have no archived images.
 
 ## Source for the file format
 
