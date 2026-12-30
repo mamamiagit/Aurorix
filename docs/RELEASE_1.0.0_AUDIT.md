@@ -373,3 +373,10 @@ The PR #261 Build run [52803184513](https://github.com/mamamiagit/Aurorix/action
 - Updated the failure detail to identify the newly created destination and state that manual cleanup may be needed. The aggregate error now directs users to review rollback details and any retained recovery paths without assuming a snapshot exists.
 - Added a Windows failure-injection regression: the first install is initially missing the asset; its promoted file is held open to prevent deletion; the later install promotion is forced to fail. The test verifies the error identifies the path/manual-cleanup condition and the later destination remains byte-for-byte unchanged.
 - Current PR #249 head `bc8f1827b33fcc3ebf57f34b7b93de79e2f295de`, 18 commits ahead and zero behind production main `84c193bda3b494e3be05e1c3090e9fe1bada6850`, exactly three files changed. Build [52809975884](https://github.com/mamamiagit/Aurorix/actions/runs/52809975884) and CodeQL [52809976023](https://github.com/mamamiagit/Aurorix/actions/runs/52809976023) are running. PR remains open and unmerged.
+
+
+### Bundled game-list redistribution review (#262)
+
+- Created follow-up issue [#262](https://github.com/mamamiagit/Aurorix/issues/262) because neither the x360db nor MobCat upstream repository exposed a license file during review.
+- The user-approved decision to bundle the new CSV datasets remains in place. This issue does not undo that product decision or change the runtime import precedence.
+- Attribution and source provenance do not establish redistribution permission. The issue tracks checking linked upstream terms, obtaining written permission if needed, or replacing the data with a source whose terms permit redistribution. Do not claim a permissive license unless the actual terms are verified.
