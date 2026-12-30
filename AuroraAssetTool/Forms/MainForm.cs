@@ -535,7 +535,7 @@ public sealed partial class MainForm : Form
         {
             _useCompression = compressionItem.Checked;
             _settings.UseCompression = _useCompression;
-            _settings.Save();
+            SaveSettings();
         };
         settingsMenu.DropDownItems.Add(compressionItem);
         settingsMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -705,7 +705,7 @@ public sealed partial class MainForm : Form
 
         _darkMode = enabled;
         _settings.DarkMode = enabled;
-        _settings.Save();
+        SaveSettings();
 
         if (_darkModeMenuItem is not null && _darkModeMenuItem.Checked != enabled)
             _darkModeMenuItem.Checked = enabled;
