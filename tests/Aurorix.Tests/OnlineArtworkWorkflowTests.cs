@@ -284,6 +284,27 @@ public sealed class OnlineArtworkWorkflowTests
     }
 
     [Fact]
+    public async Task ScreenshotProviderService_ReportsPrimaryProviderFailureWithoutSupplementalLookup()
+    {
+        var providers = new FakeProviders
+        {
+            Xbox360Lookup = (_, _) => throw new HttpRequestException("x360db unavailable")
+        };
+        var service = new ScreenshotProviderService(providers);
+
+        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
+            "4D5307E6",
+            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
+            null,
+            null,
+            CancellationToken.None);
+
+        Assert.Empty(result.Images);
+        Assert.Contains("primary screenshot provider failed", result.PrimaryProviderIssue);
+        Assert.Contains("x360db unavailable", result.PrimaryProviderIssue);
+    }
+
+    [Fact]
     public async Task ScreenshotProviderService_PreservesGalleryOrderAndReportsIndividualFailures()
     {
         var providers = new FakeProviders
