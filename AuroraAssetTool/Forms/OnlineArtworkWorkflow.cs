@@ -47,10 +47,7 @@ internal sealed record ScreenshotProviderDownloadResult(
     int InvalidImages,
     int? PrimaryGalleryCount,
     string? PrimaryProviderIssue,
-    int IgdbImagesDownloaded,
-    bool IgdbSupplementAttempted,
-    string? IgdbSupplementIssue,
-    bool IgdbHasCredentials);
+    string? PrimaryProviderIssue);
 
 internal interface IOnlineArtworkProviderGateway
 {
@@ -62,9 +59,6 @@ internal interface IOnlineArtworkProviderGateway
     Task<byte[]?> DownloadOriginalXboxArtworkAsync(string titleId, AssetType type, string? gameName, IReadOnlyList<string>? titleAliases, CancellationToken cancellationToken);
     Task<byte[]?> DownloadXbox360GalleryImageAsync(string imageUrl, CancellationToken cancellationToken);
     Task<OriginalXboxScreenshotBatch> DownloadOriginalXboxScreenshotsAsync(string titleId, int maxResults, CancellationToken cancellationToken);
-    bool IgdbHasCredentials { get; }
-    Task<List<IgdbScreenshot>> SearchIgdbScreenshotsAsync(string gameName, int maxResults, int platformId, IReadOnlyList<string> candidateNames, CancellationToken cancellationToken);
-    Task<byte[]> DownloadIgdbImageAsync(string imageId, CancellationToken cancellationToken);
 }
 
 internal sealed class OnlineArtworkProviderGateway : IOnlineArtworkProviderGateway
@@ -73,20 +67,16 @@ internal sealed class OnlineArtworkProviderGateway : IOnlineArtworkProviderGatew
     private readonly OriginalXboxMetadataClient _originalXbox;
     private readonly OriginalXboxArtworkClient _originalXboxArtwork;
     private readonly XboxUnityClient _xboxUnity;
-    private readonly Func<IgdbClient> _getIgdbClient;
-
     public OnlineArtworkProviderGateway(
         X360DbClient x360Db,
         OriginalXboxMetadataClient originalXbox,
         OriginalXboxArtworkClient originalXboxArtwork,
-        XboxUnityClient xboxUnity,
-        Func<IgdbClient> getIgdbClient)
+        XboxUnityClient xboxUnity)
     {
         _x360Db = x360Db;
         _originalXbox = originalXbox;
         _originalXboxArtwork = originalXboxArtwork;
         _xboxUnity = xboxUnity;
-        _getIgdbClient = getIgdbClient;
     }
 
     public Task<X360DbGameInfo?> GetXbox360GameInfoAsync(string titleId, CancellationToken cancellationToken) =>
@@ -121,23 +111,6 @@ internal sealed class OnlineArtworkProviderGateway : IOnlineArtworkProviderGatew
         CancellationToken cancellationToken) =>
         _originalXboxArtwork.DownloadScreenshotsAsync(titleId, maxResults, cancellationToken);
 
-    public bool IgdbHasCredentials => _getIgdbClient().HasCredentials;
-
-    public Task<List<IgdbScreenshot>> SearchIgdbScreenshotsAsync(
-        string gameName,
-        int maxResults,
-        int platformId,
-        IReadOnlyList<string> candidateNames,
-        CancellationToken cancellationToken) =>
-        _getIgdbClient().SearchScreenshotsAsync(
-            gameName,
-            maxResults,
-            platformId,
-            candidateNames,
-            cancellationToken);
-
-    public Task<byte[]> DownloadIgdbImageAsync(string imageId, CancellationToken cancellationToken) =>
-        _getIgdbClient().DownloadImageAsync(imageId, cancellationToken: cancellationToken);
 }
 
 internal sealed class ArtworkGameResolver
@@ -646,10 +619,6 @@ internal sealed class ScreenshotProviderService
         int invalidImages = 0;
         int? primaryGalleryCount = null;
         string? primaryProviderIssue = null;
-        int igdbImagesDownloaded = 0;
-        bool igdbSupplementAttempted = false;
-        string? igdbSupplementIssue = null;
-
         void Report(string stage, int percent, int processed, int total, string detail) =>
             reportProgress?.Invoke(stage, percent, processed, total, detail);
 
@@ -749,114 +718,12 @@ internal sealed class ScreenshotProviderService
             primaryProviderIssue = match.Platform + " primary screenshot provider failed: " + ex.Message;
         }
 
-        bool igdbHasCredentials = _providers.IgdbHasCredentials;
-        if (images.Count < 20 && igdbHasCredentials)
-        {
-            string gameName = match.DisplayName;
-            if (string.IsNullOrWhiteSpace(gameName))
-            {
-                igdbSupplementIssue =
-                    "The " + match.Platform + " title name could not be resolved for IGDB supplemental screenshots.";
-            }
-            else
-            {
-                igdbSupplementAttempted = true;
-                statusChanged?.Invoke("Searching IGDB for additional " + match.Platform + " screenshots of " + gameName + "...");
-                int platformId = match.Platform == ArtworkPlatform.Xbox360
-                    ? IgdbClient.Xbox360PlatformId
-                    : IgdbClient.OriginalXboxPlatformId;
-                var candidateNames = new List<string> { gameName };
-                if (match.AlternateNames is not null)
-                    candidateNames.AddRange(match.AlternateNames);
-
-                try
-                {
-                    var igdbResults = await _providers.SearchIgdbScreenshotsAsync(
-                        gameName,
-                        20,
-                        platformId,
-                        candidateNames,
-                        cancellationToken);
-
-                    using var igdbThrottle = new SemaphoreSlim(4, 4);
-                    int igdbDownloadsCompleted = 0;
-                    var igdbDownloads = igdbResults.Select(async shot =>
-                    {
-                        bool entered = false;
-                        try
-                        {
-                            await igdbThrottle.WaitAsync(cancellationToken);
-                            entered = true;
-                            cancellationToken.ThrowIfCancellationRequested();
-                            byte[] bytes = await _providers.DownloadIgdbImageAsync(shot.ImageId, cancellationToken);
-                            return (Bytes: (byte[]?)bytes, Failed: false);
-                        }
-                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                        {
-                            throw;
-                        }
-                        catch (Exception)
-                        {
-                            return (Bytes: (byte[]?)null, Failed: true);
-                        }
-                        finally
-                        {
-                            if (entered)
-                                igdbThrottle.Release();
-                            int completed = Interlocked.Increment(ref igdbDownloadsCompleted);
-                            int percent = igdbResults.Count == 0
-                                ? 68
-                                : 53 + (int)Math.Round(15d * completed / igdbResults.Count);
-                            Report(
-                                "Downloading supplemental screenshots",
-                                percent,
-                                completed,
-                                igdbResults.Count,
-                                "Downloading supplemental screenshots " + completed + "/" + igdbResults.Count);
-                        }
-                    }).ToArray();
-
-                    foreach (var result in await Task.WhenAll(igdbDownloads))
-                    {
-                        if (result.Bytes is not null)
-                        {
-                            images.Add(result.Bytes);
-                            igdbImagesDownloaded++;
-                        }
-                        if (result.Failed)
-                            invalidImages++;
-                    }
-
-                    if (igdbImagesDownloaded > 0)
-                        source += " + IGDB supplemental screenshots";
-                    else
-                        igdbSupplementIssue = "IGDB returned no additional verified screenshots.";
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    igdbSupplementIssue = ex switch
-                    {
-                        HttpRequestException => "IGDB supplemental lookup failed. Check its credentials and connection.",
-                        OperationCanceledException => "IGDB supplemental lookup timed out.",
-                        _ => "IGDB supplemental lookup failed: " + ex.Message
-                    };
-                }
-            }
-        }
 
         return new ScreenshotProviderDownloadResult(
             images,
             source,
             invalidImages,
             primaryGalleryCount,
-            primaryProviderIssue,
-            igdbImagesDownloaded,
-            igdbSupplementAttempted,
-            igdbSupplementIssue,
-            igdbHasCredentials);
+            primaryProviderIssue);
     }
 }
