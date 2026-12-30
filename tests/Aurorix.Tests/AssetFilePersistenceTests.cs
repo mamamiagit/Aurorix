@@ -425,7 +425,9 @@ public sealed class AssetFilePersistenceTests : IDisposable
         Assert.Equal(
             original.AsSpan(reservedHeaderOffset, 2048 - reservedHeaderOffset).ToArray(),
             saved.AsSpan(reservedHeaderOffset, 2048 - reservedHeaderOffset).ToArray());
-        Assert.Equal(128u, BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(bannerEntryOffset, 4)));
+        uint relocatedBannerOffset = BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(bannerEntryOffset, 4));
+        Assert.Equal(8192u, relocatedBannerOffset);
+        Assert.Equal(original[2048 + 1], saved[2048 + (int)relocatedBannerOffset]);
     }
 
     private static byte[] CreateOpaqueAssetFixture(int populatedSlots)
