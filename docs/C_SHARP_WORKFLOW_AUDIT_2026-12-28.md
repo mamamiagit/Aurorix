@@ -1,23 +1,23 @@
 # C# workflow audit snapshot
 
 **Reviewed branch:** `main`  
-**Reviewed commit:** `a1bd4b324e6fcfb0007f9ab9b1836315a5d6374e`  
+**Reviewed commit:** `84c193bda3b494e3be05e1c3090e9fe1bada6850`  
 **Project version:** `0.9.5`  
-**Audit date:** 2026-12-28  
+**Audit date:** 2026-12-30  
 **Scope:** Automated evidence and static workflow review of the production C# WinForms application. This snapshot does not claim that every manual or hardware-dependent behavior has been verified.
 
 ## Automated baseline
 
 The exact reviewed `main` commit has successful Windows CI and CodeQL runs:
 
-- [Build and live integration, run 52237606457](https://github.com/mamamiagit/Aurorix/actions/runs/52237606457)
+- [Build and live integration, run 52684535930](https://github.com/mamamiagit/Aurorix/actions/runs/52237606457)
   - Application restore and Release build: passed, 0 warnings and 0 errors.
-  - Unit tests: 296 passed, 0 failed, 0 skipped.
+  - Unit tests: 292 passed, 0 failed, 0 skipped.
   - Windows UI automation: 35 passed, 0 failed, 0 skipped.
   - NuGet vulnerability audit: 0 advisory entries across the application, unit tests, UI tests, and integration tests.
   - Self-contained single-file Windows x64 publish, staging in a path containing spaces, and SHA-256 verification: passed.
   - Live provider integration: XboxUnity cover, Internet Archive fallback, Original Xbox metadata, and Xbox 360 / Original Xbox artwork smoke tests all passed.
-- [CodeQL, run 52237606470](https://github.com/mamamiagit/Aurorix/actions/runs/52237606470): passed.
+- [CodeQL, run 52684535933](https://github.com/mamamiagit/Aurorix/actions/runs/52237606470): passed.
 
 These results establish that the reviewed commit builds, passes its current automated suites, packages, and completes the configured live-provider checks. They do not prove that every workflow or every Windows installation environment has been manually exercised.
 
@@ -54,7 +54,7 @@ These changes are not included in the reviewed `main` commit and are not counted
 - [#241 Update softprops/action-gh-release](https://github.com/mamamiagit/Aurorix/pull/241): Build and CodeQL passed.
 - [#242 Update xunit.runner.visualstudio](https://github.com/mamamiagit/Aurorix/pull/242): Build and CodeQL passed. The 4.0.2 adapter supports xUnit v1, v2, and v3 and .NET 8 or later.
 - [#244 Remove stale Rust Dependabot configuration](https://github.com/mamamiagit/Aurorix/pull/244): Build and CodeQL passed. Removes only the Cargo update target for a Rust project directory that is absent from `main`.
-- [#246 GameData discovery UI regression coverage](https://github.com/mamamiagit/Aurorix/pull/246): the earlier validated commit `4a8fda2dc493632ee0ec3f8100ecab3e36364c96` reported 37 passed, 0 failed, 0 skipped. The latest checked head `1ef7918d46f98db868ed4449f5d914ba416f9df5` passed Build compilation, all 296 unit tests, NuGet audit, single-file publish/staging, and CodeQL. Its Windows UI suite reported 36 passed and 1 failed. The failure is `WinFormsPreviewArtifactTests.Captures_light_dark_advanced_and_game_selector_previews`, which reports that keyboard navigation did not move from the Xbox 360 group into the Original Xbox group. The new GameData discovery, malformed-layout, disconnected-path, and multi-install import UI tests passed in that run. This test-only branch remains unmerged and is not part of the reviewed `main` baseline.
+- [#246 GameData discovery UI regression coverage](https://github.com/mamamiagit/Aurorix/pull/246): latest head `d27902d52be38e1c1a47760ad2f64992db9965c1` is based on current `main` commit `84c193bda3b494e3be05e1c3090e9fe1bada6850`. The previous keyboard-navigation regression was fixed by handling Up/Down before the native ComboBox changes its highlighted row. Build run [52685949039](https://github.com/mamamiagit/Aurorix/actions/runs/52685949039) passed with 292 unit tests and 37 Windows UI tests; NuGet audit, single-file publish/staging, and live integration passed. CodeQL run [52685949042](https://github.com/mamamiagit/Aurorix/actions/runs/52685949042) passed. This test/regression branch remains unmerged and is not part of the reviewed `main` baseline.
 
 No pull request is merged by this audit. No release version, tag, or publication is changed.
 
@@ -88,3 +88,22 @@ The auto-detection UI fixture supplies title names through a test-only environme
 The GameData branch now adds a UI fixture with one Title ID present in both cached console lists under conflicting names, then asserts the Xbox 360 name appears in the Xbox 360 selector group. The disconnected-path UI test asserts that the Title ID field clears. The scan implementation also clears the selector items and backing selected Title ID before rescanning. `ArtworkWorkflowTests.Cover_import_through_file_picker_saves_asset_to_every_matching_game_folder` has been extended on the GameData branch to scan the fixture folder, use the selected dropdown entry, import a cover, and verify valid asset files in both matching install folders. On the latest branch head `1ef7918d46f98db868ed4449f5d914ba416f9df5`, the GameData discovery, malformed-layout, disconnected-path, and multi-install import UI tests passed. The full UI suite is not green: 36 passed and 1 failed because `WinFormsPreviewArtifactTests.Captures_light_dark_advanced_and_game_selector_previews` could not navigate from the Xbox 360 group into the Original Xbox group. CodeQL passed on this head. The selector guard added to prevent group headings from becoming committed selections needs further review because it currently conflicts with the existing keyboard-navigation preview test. Do not count branch results as main-branch evidence until the UI failure is fixed, the full suite passes, and the owner approves and the tests are merged.
 
 The release candidate remains at project version `0.9.5`. The 1.0.0 release job was skipped for this branch run. No tag, release, or merge was created.
+
+
+## Current main validation and changes since the original snapshot (2026-12-30)
+
+The audit baseline has been refreshed to the current production `main` commit `84c193bda3b494e3be05e1c3090e9fe1bada6850`, project version `0.9.5`.
+
+- [Build and live integration, run 52684535930](https://github.com/mamamiagit/Aurorix/actions/runs/52684535930): passed. Release build completed with 0 warnings and 0 errors; 292 unit tests passed, 0 failed, 0 skipped; 35 Windows UI tests passed; NuGet audit reported 0 moderate/low and 0 high/critical advisory entries across all four projects; self-contained single-file Windows x64 publish, staging in a path containing spaces, and executable verification passed.
+- Live integration passed for XboxUnity artwork, Internet Archive fallback, Original Xbox metadata, and Xbox 360 / Original Xbox artwork providers.
+- [CodeQL, run 52684535933](https://github.com/mamamiagit/Aurorix/actions/runs/52684535933): passed.
+
+### Production changes since the previous audit baseline
+
+- **MobCat metadata resilience:** the primary MobCat XboxIDs endpoint is attempted first. If it is unavailable or returns invalid content, Aurorix tries the database in MobCat's own official GitHub repository. Both sources are subject to the existing download and SQLite validation checks. A last-known-good validated cache remains available if both sources fail. Unit tests cover invalid-HTML fallback and refreshing an expired cache from the official source.
+- **Game-list distribution:** bundled Original Xbox and Xbox 360 CSV resources and the `OfflineGameNameCatalog` have been removed from production. Aurorix no longer ships those lists. Users can import or refresh ISO2GOD game lists; validated cached lists support offline title resolution after they have been obtained. Online providers remain the fallback for IDs not resolved locally. This is intentional and must not be reversed by this audit.
+- **Release metadata:** the project remains at `0.9.5`; the build workflow's release job was skipped. No version, tag, or release was changed.
+
+The current-main evidence above supersedes the original 2026-12-28 automated baseline counts and the earlier 2026-12-29 branch-status note where they differ. PR #246's earlier 36-pass/1-failure result was resolved on head `d27902d52be38e1c1a47760ad2f64992db9965c1`, with all 37 Windows UI tests passing. PR #246 remains unmerged, so its branch-only tests are not counted in the current-main 35-test UI baseline.
+
+The audit branch itself is still three commits behind current `main` (the PR's merge base is the earlier baseline commit). Its documentation now reflects the current main evidence and production behavior, but the PR must be synchronized with `main` before merge. No merge, release, version bump, or tag was performed.
