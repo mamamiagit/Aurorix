@@ -134,6 +134,19 @@ public sealed class SettingsPersistenceWorkflowTests
         }
     }
 
+    private static bool IsProcessRunning(int processId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private static T? WaitFor<T>(Func<T?> find, TimeSpan timeout) where T : class
     {
         var stopwatch = Stopwatch.StartNew();
