@@ -135,6 +135,80 @@ public sealed class AssetFileMultiInstallTransactionTests : IDisposable
     }
 
     [Fact]
+    public void SaveImagesToFolders_WhenRollbackCannotDeleteNewDestination_ReportsManualCleanupPath()
+    {
+        string firstFolder = Path.Combine(_root, "FirstGameData");
+        string secondFolder = Path.Combine(_root, "SecondGameData");
+        Directory.CreateDirectory(firstFolder);
+        Directory.CreateDirectory(secondFolder);
+        string firstPath = Path.Combine(firstFolder, "GC12345678.asset");
+        string secondPath = Path.Combine(secondFolder, "GC12345678.asset");
+
+        static void CreateAsset(string path, Color color)
+        {
+            var asset = AssetFile.CreateNew();
+            using var image = new Bitmap(8, 8);
+            using (Graphics graphics = Graphics.FromImage(image))
+                graphics.Clear(color);
+            asset.ReplaceImage(AssetType.Boxart, image, useCompression: false);
+            asset.Save(path);
+        }
+
+        CreateAsset(secondPath, Color.MediumPurple);
+        byte[] secondOriginal = File.ReadAllBytes(secondPath);
+
+        var replacement = AssetFile.CreateNew();
+        using (var image = new Bitmap(4, 4))
+        {
+            using Graphics graphics = Graphics.FromImage(image);
+            graphics.Clear(Color.DodgerBlue);
+            replacement.ReplaceImage(AssetType.Boxart, image, useCompression: false);
+        }
+
+        FileStream? lockedCreatedDestination = null;
+        try
+        {
+            void Promote(string sourcePath, string destinationPath)
+            {
+                if (destinationPath.Equals(secondPath, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Injected later-install promotion failure.");
+
+                File.Move(sourcePath, destinationPath, overwrite: true);
+                if (destinationPath.Equals(firstPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // The first destination did not exist before this save. Prevent
+                    // rollback from deleting the newly promoted file.
+                    lockedCreatedDestination = new FileStream(
+                        firstPath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.Read);
+                }
+            }
+
+            IOException failure = Assert.Throws<IOException>(() =>
+                AssetFileRepairWorkflow.SaveImagesToFolders(
+                    replacement,
+                    "GC12345678.asset",
+                    new[] { firstFolder, secondFolder },
+                    new[] { AssetType.Boxart },
+                    _ => true,
+                    Promote));
+
+            string details = failure.ToString();
+            Assert.Contains("newly created destination", details, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(firstPath, details, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("manual cleanup", details, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(firstPath));
+            Assert.Equal(secondOriginal, File.ReadAllBytes(secondPath));
+        }
+        finally
+        {
+            lockedCreatedDestination?.Dispose();
+        }
+    }
+
+    [Fact]
     public void SaveImagesToFolders_WhenRollbackAlsoFails_RetainsOriginalRecoverySnapshotAndReportsItsPath()
     {
         string firstFolder = Path.Combine(_root, "FirstGameData");
