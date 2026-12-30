@@ -80,10 +80,6 @@ public sealed class AppSettings
     internal static AppSettings Deserialize(string json)
     {
         var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
-        using var document = JsonDocument.Parse(json);
-        JsonElement root = document.RootElement;
-
-
         return settings;
     }
 
