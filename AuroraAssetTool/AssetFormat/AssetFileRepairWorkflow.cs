@@ -13,7 +13,8 @@ internal static class AssetFileRepairWorkflow
         string fileName,
         IReadOnlyList<string> folders,
         IReadOnlyList<AssetType> changedTypes,
-        Func<IReadOnlyList<string>, bool> confirmRepair)
+        Func<IReadOnlyList<string>, bool> confirmRepair,
+        Action<string, string>? promoteFile = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -47,6 +48,8 @@ internal static class AssetFileRepairWorkflow
         var promotedPaths = new List<string>(prepared.Count);
         var backups = new List<string>(damagedPaths.Length);
         bool rollbackFailed = false;
+        Action<string, string> promote = promoteFile ??
+            ((sourcePath, destinationPath) => File.Move(sourcePath, destinationPath, overwrite: true));
 
         try
         {
@@ -97,7 +100,7 @@ internal static class AssetFileRepairWorkflow
 
             foreach (var item in prepared)
             {
-                File.Move(stagedPaths[item.Path], item.Path, overwrite: true);
+                promote(stagedPaths[item.Path], item.Path);
                 stagedPaths.Remove(item.Path);
                 promotedPaths.Add(item.Path);
             }
@@ -118,7 +121,7 @@ internal static class AssetFileRepairWorkflow
                 {
                     if (rollbackPaths.TryGetValue(path, out string? rollbackPath))
                     {
-                        File.Move(rollbackPath, path, overwrite: true);
+                        promote(rollbackPath, path);
                         rollbackPaths.Remove(path);
                     }
                     else if (File.Exists(path))
