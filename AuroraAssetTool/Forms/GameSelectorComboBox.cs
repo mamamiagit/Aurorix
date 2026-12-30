@@ -43,7 +43,6 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         IntegralHeight = false;
         _dropdownListWindow = new DropdownListWindow(this);
         DrawItem += DrawGameItem;
-        DropDown += (_, _) => AttachDropdownListWindow();
         DropDownClosed += (_, _) => _dropdownListWindow.Release();
         MeasureItem += (_, e) =>
         {
@@ -115,6 +114,26 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         }
 
         base.OnKeyDown(e);
+    }
+
+    protected override void OnDropDown(EventArgs e)
+    {
+        base.OnDropDown(e);
+
+        // CBN_DROPDOWN can be raised before the native popup is fully shown. Defer
+        // GetComboBoxInfo until the current window-message dispatch completes so the
+        // list HWND is attached before it receives keyboard input.
+        if (IsHandleCreated && !IsDisposed)
+        {
+            try
+            {
+                BeginInvoke((Action)AttachDropdownListWindow);
+            }
+            catch (InvalidOperationException)
+            {
+                // The control may be disposed while the dropdown is being opened.
+            }
+        }
     }
 
     private void AttachDropdownListWindow()
