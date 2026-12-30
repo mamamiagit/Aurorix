@@ -17,4 +17,12 @@
     <PackageReference Include="FluentIcons.WinForms" Version="2.1.348-preview" />
   </ItemGroup>
 
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\gamelistxbox.csv"
+                      LogicalName="AuroraAssetTool.GameLists.gamelistxbox.csv" />
+    <EmbeddedResource Include="Resources\gamelistxbox360.csv"
+                      LogicalName="AuroraAssetTool.GameLists.gamelistxbox360.csv" />
+  </ItemGroup>
+
 </Project>
