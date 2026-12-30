@@ -10,14 +10,14 @@
 
 The exact reviewed `main` commit has successful Windows CI and CodeQL runs:
 
-- [Build and live integration, run 52684535930](https://github.com/mamamiagit/Aurorix/actions/runs/52237606457)
+- [Build and live integration, run 52684535930](https://github.com/mamamiagit/Aurorix/actions/runs/52684535930)
   - Application restore and Release build: passed, 0 warnings and 0 errors.
   - Unit tests: 292 passed, 0 failed, 0 skipped.
   - Windows UI automation: 35 passed, 0 failed, 0 skipped.
   - NuGet vulnerability audit: 0 advisory entries across the application, unit tests, UI tests, and integration tests.
   - Self-contained single-file Windows x64 publish, staging in a path containing spaces, and SHA-256 verification: passed.
   - Live provider integration: XboxUnity cover, Internet Archive fallback, Original Xbox metadata, and Xbox 360 / Original Xbox artwork smoke tests all passed.
-- [CodeQL, run 52684535933](https://github.com/mamamiagit/Aurorix/actions/runs/52237606470): passed.
+- [CodeQL, run 52684535933](https://github.com/mamamiagit/Aurorix/actions/runs/52684535933): passed.
 
 These results establish that the reviewed commit builds, passes its current automated suites, packages, and completes the configured live-provider checks. They do not prove that every workflow or every Windows installation environment has been manually exercised.
 
@@ -41,7 +41,7 @@ These results establish that the reviewed commit builds, passes its current auto
 
 1. **Uncompressed texture channel order (#234):** This is explicitly a physical Xbox 360 verification task and is not safe to mark fixed from a round-trip unit test alone. The issue states that another agent owns the investigation. No duplicate implementation change is made here.
 2. **Exact standalone executable smoke test (#214):** The CI publish and staging checks pass, but they do not replace the owner's Windows 10/11 desktop launch and disposable-data smoke test.
-3. **Final end-to-end audit (#224):** This document records the automated coverage snapshot against the named `main` commit. The remaining GameData auto-detection, malformed-layout, duplicate-install, and Title ID resolution coverage gaps are tracked in [#245](https://github.com/mamamiagit/Aurorix/issues/245) rather than being marked verified.
+3. **Final end-to-end audit (#224):** This document records the automated coverage snapshot against the named `main` commit. The GameData auto-detection, malformed-layout, duplicate-install, selector reset, platform grouping, and multi-install import regressions have automated coverage on PR [#246](https://github.com/mamamiagit/Aurorix/pull/246). Its latest pre-sync head passed all 37 Windows UI tests and CodeQL, but it remains unmerged, so those tests are not counted in the reviewed `main` baseline. Remaining gaps are explicitly listed in the manual and coverage follow-up section below.
 4. **Release documentation and metadata (#228):** The project file currently reports `0.9.5`. This audit does not change the version, changelog, release tag, or published release. Final 1.0.0 metadata must be reconciled against an owner-approved release candidate.
 5. **Rust rewrite:** Rust feature parity remains a separate paused workstream and is not part of this C# production audit.
 
@@ -106,4 +106,15 @@ The audit baseline has been refreshed to the current production `main` commit `8
 
 The current-main evidence above supersedes the original 2026-12-28 automated baseline counts and the earlier 2026-12-29 branch-status note where they differ. PR #246's earlier 36-pass/1-failure result was resolved on head `d27902d52be38e1c1a47760ad2f64992db9965c1`, with all 37 Windows UI tests passing. PR #246 remains unmerged, so its branch-only tests are not counted in the current-main 35-test UI baseline.
 
-The audit branch itself is still three commits behind current `main` (the PR's merge base is the earlier baseline commit). Its documentation now reflects the current main evidence and production behavior, but the PR must be synchronized with `main` before merge. No merge, release, version bump, or tag was performed.
+The audit branch has been synchronized with current `main` by a merge commit. The synchronization commit still requires fresh Build and CodeQL validation before merge. The pre-sync audit head passed Build run [52687215066](https://github.com/mamamiagit/Aurorix/actions/runs/52687215066) and CodeQL run [52687215087](https://github.com/mamamiagit/Aurorix/actions/runs/52687215087). No PR was merged, and no release, version bump, or tag was performed.
+
+
+## Coverage status and remaining evidence
+
+- **Verified by automation on reviewed main:** startup/primary workflow availability; settings serialization and protected-secret migration; theme rendering; core artwork import/save and asset persistence; provider search/download and retry/cancellation paths; screenshot orchestration and batch cancellation; metadata preview/selected-field apply; fixture content.db editing, backup, rollback, and unsaved database navigation.
+- **Covered on unmerged PR branches, not counted as main evidence:** GameData USB auto-detection, duplicate Title IDs across install folders, malformed layout feedback, conflicting platform-name precedence, disconnected selector reset, and selected-game multi-install cover import are exercised by PR #246. Its pre-sync head passed 292 unit tests, 37 UI tests, live integration, and CodeQL. Synchronization and fresh CI remain required.
+- **Manual owner verification:** exact published single-file executable launch and disposable-data workflow on Windows 10 and Windows 11 (#214). CI verifies publish, staging, and file integrity but is not a substitute for launching the final executable on those operating systems.
+- **Hardware-only owner verification:** uncompressed artwork channel order on a physical Xbox 360 (#234/#257). Automated byte-layout tests are useful but cannot establish console rendering behavior.
+- **Not fully covered / follow-up:** exhaustive settings UX and DPAPI/filesystem failure combinations; all possible GameData scan and Title ID resolution edge cases; every local asset replace/slot-preview interaction; every online provider failure mode in the full UI; complete navigation/progress/error-recovery combinations. These should be tracked as discrete test cases or issues rather than inferred from broad suite success.
+
+The audit issue #224 remains open until the remaining workflow inventory is mapped to exact tests or explicit manual procedures, discovered gaps are tracked, and the final report is synchronized to a validated current-main commit.

@@ -20,7 +20,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 3. Select your Aurora `GameData` folder. You can browse to it or use **Auto-detect (USB)** when the drive is connected.
 
 > [!TIP]
-> The usual USB path is `\\Apps\\Aurora\\Data\\GameData`. The tool can scan connected drives for this layout.
+> The usual USB path is `\Apps\Aurora\Data\GameData`. The tool can scan connected drives for this layout.
 
 ## Features
 
@@ -46,7 +46,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 
 ### Game browser
 
-Scan the selected `GameData` folder and resolve Title IDs using bundled and cached Original Xbox and Xbox 360 game lists. Known names and platform groups load locally without an internet connection. Imported or refreshed lists can extend the bundled index. Only IDs missing from local lists use online name providers. Game names are sorted alphabetically, and their Title IDs remain visible.
+Scan the selected `GameData` folder and resolve Title IDs using imported or downloaded Original Xbox and Xbox 360 game lists. Once a list is cached, its names and platform groups load without an internet connection. Aurorix does not ship with a game list. Only IDs missing from local lists use online name providers. Game names are sorted alphabetically, and their Title IDs remain visible.
 
 ### Database editor
 
@@ -112,7 +112,7 @@ See [Artwork Providers](docs/ARTWORK-PROVIDERS.md) for screenshot-source selecti
 IGDB credentials are entered under **Settings** and stored locally in:
 
 ```
-%AppData%\\AuroraAssetTool\\settings.json
+%AppData%\AuroraAssetTool\settings.json
 ```
 
 Other preferences, including dark mode and image-processing options, are stored in the same settings file. The IGDB Client Secret is protected with Windows DPAPI for the current Windows user. It is not stored as plaintext. The Client ID is stored as a normal setting. The protected secret is tied to the Windows user profile that saved it, so re-enter it after moving the settings file to another Windows account or installation. Credentials and settings are not committed to this repository.
@@ -124,9 +124,9 @@ Other preferences, including dark mode and image-processing options, are stored 
 
 Aurorix can identify game names without Wi-Fi using the same CSV game lists used by the modified ISO2GOD project. From **File**, select **Import Offline Game Lists...** and choose `gamelist_xbox360.csv` and `gamelist_xbox.csv`. Both files are optional, and the importer detects the console generation from each file's column headers. Excel can open these CSV files.
 
-When internet access is available, Aurorix downloads the latest copies in the background and stores them under `%LocalAppData%\\Aurorix\\GameLists`. The last valid copies are retained if an update fails. **File → Update Offline Game Lists** refreshes them manually. These lists resolve names only. Artwork, screenshots, and online metadata still require their respective providers.
+When internet access is available, Aurorix downloads the latest copies in the background and stores them under `%LocalAppData%\Aurorix\GameLists`. The last valid copies are retained if an update fails. **File → Update Offline Game Lists** refreshes them manually. These lists resolve names only. Artwork, screenshots, and online metadata still require their respective providers.
 
-Aurorix downloads the upstream files at runtime rather than bundling their contents because the source repositories do not publish an explicit redistribution license. Sources: [ISO2GOD gamelist repository](https://github.com/r4dius/Iso2God), [Xbox 360 game-list source](https://github.com/IronRingX/xbox360-gamelist).
+Aurorix downloads the upstream files at runtime rather than bundling their contents because the source repositories do not publish an explicit redistribution license. Source: [ISO2GOD gamelist repository](https://github.com/r4dius/Iso2God).
 
 ## Original Xbox metadata sources
 
@@ -140,7 +140,7 @@ The workbook is matched by normalized game title rather than Title ID. If no mat
 Source data is downloaded when needed and cached locally for seven days under:
 
 ```
-%LocalAppData%\\AuroraAssetTool\\MetadataCache
+%LocalAppData%\AuroraAssetTool\MetadataCache
 ```
 
 ## Troubleshooting

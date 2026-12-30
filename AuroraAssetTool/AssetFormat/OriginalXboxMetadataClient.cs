@@ -26,6 +26,8 @@ public sealed record OriginalXboxTitleMatch(string TitleId, string Name);
 public sealed class OriginalXboxMetadataClient : IDisposable
 {
     private const string MobCatUrl = "https://mobcat.zip/XboxIDs/titleIDs.db";
+    private const string MobCatGitHubUrl =
+        "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
     private const int MaxMetadataRedirects = 5;
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
     private readonly HttpClient _http;
@@ -290,13 +292,61 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             .ToArray();
     }
 
-    private Task<string> GetMobCatDatabasePathAsync(CancellationToken cancellationToken) =>
-        GetCachedFileAsync(
-            "MobCatsOGXboxTitleIDs-v2.db",
-            MobCatUrl,
-            cancellationToken);
+    private async Task<string> GetMobCatDatabasePathAsync(CancellationToken cancellationToken)
+    {
+        const string fileName = "MobCatsOGXboxTitleIDs-v2.db";
+        try
+        {
+            // Do not stop at an expired but valid cache if the official GitHub source
+            // can refresh it. The stale copy remains available if both endpoints fail.
+            return await GetCachedFileCoreAsync(
+                fileName, MobCatUrl, cancellationToken, allowStaleCacheFallback: false);
+        }
+        catch (Exception websiteException) when (
+            !cancellationToken.IsCancellationRequested &&
+            websiteException is HttpRequestException or InvalidDataException or TimeoutException)
+        {
+            // The GitHub repository belongs to MobCat and contains the same published
+            // database. Use it only when the primary MobCat download endpoint is unavailable
+            // or serves an invalid payload such as an HTML anti-bot/error page.
+            ArtworkNetworkDiagnostics.Current?.Record("ProviderFallbackStarted", new
+            {
+                provider = "MobCat Original Xbox metadata",
+                primaryEndpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(new Uri(MobCatUrl)),
+                fallbackEndpoint = ArtworkNetworkDiagnostics.SanitizeEndpoint(new Uri(MobCatGitHubUrl)),
+                reason = ArtworkNetworkDiagnostics.SafeFailureMessage(websiteException)
+            });
 
-    private async Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken)
+            try
+            {
+                string path = await GetCachedFileAsync(fileName, MobCatGitHubUrl, cancellationToken);
+                ArtworkNetworkDiagnostics.Current?.Record("ProviderFallbackCompleted", new
+                {
+                    provider = "MobCat Original Xbox metadata",
+                    source = "MobCat official GitHub repository"
+                });
+                return path;
+            }
+            catch (Exception fallbackException) when (
+                !cancellationToken.IsCancellationRequested &&
+                fallbackException is HttpRequestException or InvalidDataException or TimeoutException)
+            {
+                throw new InvalidDataException(
+                    "MobCat's metadata database could not be downloaded from either its website or its official GitHub repository. " +
+                    $"Website failure: {websiteException.Message} Official GitHub fallback failure: {fallbackException.Message}",
+                    new AggregateException(websiteException, fallbackException));
+            }
+        }
+    }
+
+    private Task<string> GetCachedFileAsync(string fileName, string url, CancellationToken cancellationToken) =>
+        GetCachedFileCoreAsync(fileName, url, cancellationToken, allowStaleCacheFallback: true);
+
+    private async Task<string> GetCachedFileCoreAsync(
+        string fileName,
+        string url,
+        CancellationToken cancellationToken,
+        bool allowStaleCacheFallback)
     {
         // Multiple Title ID lookups can request the same cache file at once. Serialize the
         // download so they cannot truncate or overwrite the shared .download temp file.
@@ -513,7 +563,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
             {
                 throw;
             }
-            catch when (hasStaleValidCache)
+            catch when (hasStaleValidCache && allowStaleCacheFallback)
             {
                 // Keep the last known-good copy available when the provider is down or
                 // returns an invalid file. A failed refresh must never replace that copy.
