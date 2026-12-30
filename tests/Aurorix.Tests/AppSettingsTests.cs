@@ -76,4 +76,110 @@ public sealed class AppSettingsTests
 
         Assert.Equal("", settings.IgdbClientSecret);
     }
+
+    [Fact]
+    public void LoadFromFile_MissingSettingsFileIsNormalFirstRunWithoutWarning()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string path = Path.Combine(root, "settings.json");
+
+        AppSettings settings = AppSettings.LoadFromFile(path, out string? warning);
+
+        Assert.Null(warning);
+        Assert.True(settings.AutoResizeCoverArt);
+        Assert.True(settings.UseCompression);
+    }
+
+    [Fact]
+    public void LoadFromFile_MalformedExistingFileReturnsDefaultsAndWarning()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        string path = Path.Combine(root, "settings.json");
+        File.WriteAllText(path, "{ this is not valid json");
+
+        try
+        {
+            AppSettings settings = AppSettings.LoadFromFile(path, out string? warning);
+
+            Assert.NotNull(warning);
+            Assert.Contains("damaged", warning, StringComparison.OrdinalIgnoreCase);
+            Assert.True(settings.AutoResizeCoverArt);
+            Assert.True(settings.UseCompression);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadFromFile_UnreadableExistingPathReturnsDefaultsAndWarning()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string path = Path.Combine(root, "settings.json");
+        Directory.CreateDirectory(path);
+
+        try
+        {
+            AppSettings settings = AppSettings.LoadFromFile(path, out string? warning);
+
+            Assert.NotNull(warning);
+            Assert.Contains("could not read", warning, StringComparison.OrdinalIgnoreCase);
+            Assert.True(settings.AutoResizeCoverArt);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveToFile_WriteFailureReturnsFalseAndCleansTemporaryFile()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string path = Path.Combine(root, "settings.json");
+        Directory.CreateDirectory(path);
+
+        try
+        {
+            var settings = new AppSettings { DarkMode = true };
+
+            bool saved = settings.SaveToFile(path, out string? error);
+
+            Assert.False(saved);
+            Assert.False(string.IsNullOrWhiteSpace(error));
+            Assert.Empty(Directory.GetFiles(root));
+            Assert.True(Directory.Exists(path));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveToFile_SuccessReturnsTrueAndPersistsCurrentPreferences()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string path = Path.Combine(root, "settings.json");
+
+        try
+        {
+            var settings = new AppSettings { DarkMode = true, AutoResizeCoverArt = false };
+
+            Assert.True(settings.SaveToFile(path, out string? error), error);
+
+            AppSettings loaded = AppSettings.LoadFromFile(path, out string? warning);
+            Assert.Null(warning);
+            Assert.True(loaded.DarkMode);
+            Assert.False(loaded.AutoResizeCoverArt);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
 }
