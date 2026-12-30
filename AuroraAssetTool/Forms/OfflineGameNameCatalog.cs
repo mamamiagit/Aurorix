@@ -46,6 +46,20 @@ internal static class OfflineGameNameCatalog
         return TryGet(titleId, out bundledFallback) ? bundledFallback!.Name : null;
     }
 
+    /// <summary>
+    /// Resolves platform metadata from the imported/downloaded catalog first, using the
+    /// embedded catalog when the preferred local catalog has no classification.
+    /// </summary>
+    internal static bool? ResolveIsOriginalXbox(bool? preferredIsOriginalXbox, string? titleId)
+    {
+        if (preferredIsOriginalXbox.HasValue)
+            return preferredIsOriginalXbox;
+
+        return TryGet(titleId, out OfflineGameTitle? bundledFallback)
+            ? bundledFallback!.IsOriginalXbox
+            : null;
+    }
+
     internal static IReadOnlyDictionary<string, OfflineGameTitle> LoadFromStreams(
         Stream originalXboxList,
         Stream xbox360List)
