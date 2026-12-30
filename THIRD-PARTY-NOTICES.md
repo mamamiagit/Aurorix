@@ -2,6 +2,12 @@
 
 Aurorix uses FluentIcons.WinForms 2.1.348-preview and its transitive FluentIcons.Common 2.1.348 package to render Microsoft Fluent UI System Icons in the WinForms interface. The wrapper and upstream icon set are MIT-licensed and their license texts are included below. The GitHub toolbar mark is a separate CC0 icon.
 
+## Game-name lists
+
+The bundled `gamelistxbox.csv` and `gamelistxbox360.csv` files were compiled from the maintainer's own research and a list compiled with AI assistance.
+
+Updated lists downloaded at runtime from https://github.com/r4dius/Iso2God are not bundled with Aurorix.
+
 ## GitHub toolbar mark
 
 The monochrome GitHub mark used by the repository-link toolbar action is sourced from the GitHub icon path in Simple Icons.
