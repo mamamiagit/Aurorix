@@ -8,7 +8,7 @@ Aurorix is a Windows desktop application for managing artwork and metadata in th
 
 - Browse and replace Boxart/Cover, Background, Icon, Banner, and Screenshot assets.
 - Find Xbox 360 artwork through XboxUnity and x360db, with Original Xbox artwork from the MobCat archive and verified LaunchBox fallbacks for supported image types.
-- Retrieve and validate screenshot galleries, supplement short galleries with IGDB, and retain valid images when a provider partially fails.
+- Retrieve and validate screenshots from the selected console's Title ID archive, retaining valid images when individual downloads fail.
 - Download artwork for all supported slots in one operation and review metadata changes before applying them.
 - Browse and edit individual `content.db` cells, with backups created before metadata writes.
 - Run as a self-contained Windows x64 executable without installing a separate .NET runtime.
@@ -18,7 +18,7 @@ Aurorix is a Windows desktop application for managing artwork and metadata in th
 1. Download the Windows x64 executable from the GitHub Releases page after the 1.0.0 release is published.
 2. Run `Aurorix-win-x64.exe` on a supported 64-bit Windows installation.
 3. Select the Aurora `GameData` folder from the app. The usual USB location is `Apps/Aurora/Data/GameData`.
-4. Configure Twitch developer Client ID and Client Secret in Settings only if you want IGDB screenshot fallback.
+4. Connect to the internet for online artwork and metadata lookups. Screenshot retrieval does not require third-party credentials.
 
 The app targets .NET 10. Windows 11 x64 is the intended target. The exact release candidate must pass owner verification before a verified Windows support statement is made. Windows 10 Home/Pro 22H2 is not listed as a supported .NET 10 baseline. Specific Enterprise/LTSC editions have separate .NET and Microsoft servicing requirements. See the README for the current compatibility caveats.
 
@@ -28,7 +28,7 @@ Aurorix reads and writes files under the selected Aurora `GameData` folder and c
 
 ## Online providers and limitations
 
-Online artwork and metadata lookups require internet access. IGDB screenshots require Twitch developer credentials. Provider coverage varies by title, and provider services can be unavailable. Missing or invalid provider data is reported rather than treated as a successful download. Image rights remain with their respective rights holders. See [Artwork Providers](ARTWORK-PROVIDERS.md) for source selection, response limits, fallback behavior, and known coverage gaps.
+Online artwork and metadata lookups require internet access. Screenshot coverage varies by title and depends on the selected console's archive; provider services can be unavailable. Missing or invalid provider data is reported rather than treated as a successful download. Image rights remain with their respective rights holders. See [Artwork Providers](ARTWORK-PROVIDERS.md) for source selection, response limits, and known coverage gaps.
 
 ## Verification and release files
 
