@@ -56,8 +56,9 @@ internal static class AssetFileRepairWorkflow
                     item.Asset.CopyImageFrom(source, type);
 
                 string stagedPath = item.Path + "." + Guid.NewGuid().ToString("N") + ".stage";
-                item.Asset.Save(stagedPath);
+                // Track the path before writing so a failed/partial Save is still cleaned up.
                 stagedPaths.Add(item.Path, stagedPath);
+                item.Asset.Save(stagedPath);
             }
 
             // Keep the existing user-visible .bak files for damaged assets. These are
@@ -65,8 +66,19 @@ internal static class AssetFileRepairWorkflow
             foreach (string path in damagedPaths)
             {
                 string backupPath = path + "." + Guid.NewGuid().ToString("N") + ".bak";
-                File.Copy(path, backupPath, overwrite: false);
-                backups.Add(backupPath);
+                try
+                {
+                    File.Copy(path, backupPath, overwrite: false);
+                    backups.Add(backupPath);
+                }
+                catch
+                {
+                    // File.Copy can leave a partial destination when interrupted.
+                    try { File.Delete(backupPath); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    throw;
+                }
             }
 
             // Snapshot every existing destination, not just damaged ones, so a later
@@ -77,8 +89,9 @@ internal static class AssetFileRepairWorkflow
                     continue;
 
                 string rollbackPath = item.Path + "." + Guid.NewGuid().ToString("N") + ".rollback";
-                File.Copy(item.Path, rollbackPath, overwrite: false);
+                // Track before copying so partial snapshots are removed on failure.
                 rollbackPaths.Add(item.Path, rollbackPath);
+                File.Copy(item.Path, rollbackPath, overwrite: false);
             }
 
             foreach (var item in prepared)
