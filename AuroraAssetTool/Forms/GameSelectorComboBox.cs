@@ -82,30 +82,50 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         base.OnSelectedIndexChanged(e);
     }
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        // A dropped native ComboBox handles arrow keys in its popup window and may not
+        // raise OnKeyDown on the managed control. ProcessCmdKey runs earlier in the
+        // WinForms message pipeline, before the native list can highlight a group header.
+        if ((keyData & Keys.Modifiers) == Keys.None)
+        {
+            Keys keyCode = keyData & Keys.KeyCode;
+            if (keyCode == Keys.Down && TrySkipGroupHeader(1) ||
+                keyCode == Keys.Up && TrySkipGroupHeader(-1))
+                return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        // Intercept navigation before the native ComboBox can move its highlighted
-        // selection onto a non-selectable group heading. Normalizing after the native
-        // move is too late for some owner-drawn DropDownList keyboard sequences.
-        if (DroppedDown && e.KeyCode is Keys.Down or Keys.Up && SelectedIndex >= 0)
+        if (e.KeyCode is Keys.Down or Keys.Up && TrySkipGroupHeader(e.KeyCode == Keys.Down ? 1 : -1))
         {
-            int direction = e.KeyCode == Keys.Down ? 1 : -1;
-            int nextIndex = SelectedIndex + direction;
-            if (nextIndex >= 0 && nextIndex < Items.Count &&
-                Items[nextIndex] is GameSelectorGroupHeader)
-            {
-                int selectableIndex = FindSelectableIndex(nextIndex, direction);
-                if (selectableIndex >= 0)
-                {
-                    SelectedIndex = selectableIndex;
-                    e.Handled = true;
-                    e.SuppressKeyPress = true;
-                    return;
-                }
-            }
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
         }
 
         base.OnKeyDown(e);
+    }
+
+    private bool TrySkipGroupHeader(int direction)
+    {
+        if (!DroppedDown || SelectedIndex < 0)
+            return false;
+
+        int nextIndex = SelectedIndex + direction;
+        if (nextIndex < 0 || nextIndex >= Items.Count ||
+            Items[nextIndex] is not GameSelectorGroupHeader)
+            return false;
+
+        int selectableIndex = FindSelectableIndex(nextIndex, direction);
+        if (selectableIndex < 0)
+            return false;
+
+        SelectedIndex = selectableIndex;
+        return true;
     }
 
     protected override void OnSelectionChangeCommitted(EventArgs e)
