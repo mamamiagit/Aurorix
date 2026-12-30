@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace AuroraAssetTool.Forms;
@@ -19,16 +20,16 @@ internal sealed record GameSelectorGroupHeader(string DisplayName)
 /// Owner-drawn native WinForms game selector. Artwork is supplied from local Aurora GameData
 /// assets and owned by this control until replaced or disposed.
 /// </summary>
-internal sealed class GameSelectorComboBox : ThemedComboBox, IMessageFilter
+internal sealed class GameSelectorComboBox : ThemedComboBox
 {
     private const int WmKeyDown = 0x0100;
     private const int WmSysKeyDown = 0x0104;
     private const int GameItemHeight = 28;
     private const int GroupHeaderHeight = 26;
     private readonly Dictionary<string, Bitmap> _images = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DropdownListWindow _dropdownListWindow;
     private int _lastSelectableIndex = -1;
     private bool _normalizingSelection;
-    private bool _messageFilterActive;
 
     public GameSelectorComboBox()
     {
@@ -40,13 +41,10 @@ internal sealed class GameSelectorComboBox : ThemedComboBox, IMessageFilter
         DropDownHeight = 460;
         DropDownWidth = 640;
         IntegralHeight = false;
+        _dropdownListWindow = new DropdownListWindow(this);
         DrawItem += DrawGameItem;
-        DropDown += (_, _) =>
-        {
-            Application.AddMessageFilter(this);
-            _messageFilterActive = true;
-        };
-        DropDownClosed += (_, _) => RemoveKeyboardMessageFilter();
+        DropDown += (_, _) => AttachDropdownListWindow();
+        DropDownClosed += (_, _) => _dropdownListWindow.Release();
         MeasureItem += (_, e) =>
         {
             if (e.Index < 0 || e.Index >= Items.Count)
@@ -107,31 +105,6 @@ internal sealed class GameSelectorComboBox : ThemedComboBox, IMessageFilter
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    public bool PreFilterMessage(ref Message message)
-    {
-        // The native ComboLBox popup owns keyboard focus while a DropDownList is open.
-        // Its arrow-key messages bypass this control's ProcessCmdKey/OnKeyDown overrides,
-        // so filter the UI thread's messages before the native list can highlight a header.
-        if (!_messageFilterActive || message.Msg is not (WmKeyDown or WmSysKeyDown))
-            return false;
-
-        int key = message.WParam.ToInt32();
-        if (key == (int)Keys.Down && TrySkipGroupHeader(1) ||
-            key == (int)Keys.Up && TrySkipGroupHeader(-1))
-            return true;
-
-        return false;
-    }
-
-    private void RemoveKeyboardMessageFilter()
-    {
-        if (!_messageFilterActive)
-            return;
-
-        Application.RemoveMessageFilter(this);
-        _messageFilterActive = false;
-    }
-
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.KeyCode is Keys.Down or Keys.Up && TrySkipGroupHeader(e.KeyCode == Keys.Down ? 1 : -1))
@@ -142,6 +115,16 @@ internal sealed class GameSelectorComboBox : ThemedComboBox, IMessageFilter
         }
 
         base.OnKeyDown(e);
+    }
+
+    private void AttachDropdownListWindow()
+    {
+        if (!IsHandleCreated)
+            return;
+
+        var info = new ComboBoxInfo { Size = Marshal.SizeOf<ComboBoxInfo>() };
+        if (GetComboBoxInfo(Handle, ref info) && info.ListHandle != IntPtr.Zero)
+            _dropdownListWindow.Assign(info.ListHandle);
     }
 
     private bool TrySkipGroupHeader(int direction)
@@ -209,6 +192,69 @@ internal sealed class GameSelectorComboBox : ThemedComboBox, IMessageFilter
         _images.Clear();
         Invalidate();
     }
+
+
+    private sealed class DropdownListWindow : NativeWindow
+    {
+        private readonly GameSelectorComboBox _owner;
+
+        public DropdownListWindow(GameSelectorComboBox owner) => _owner = owner;
+
+        public void Assign(IntPtr handle)
+        {
+            if (Handle == handle)
+                return;
+
+            ReleaseHandle();
+            AssignHandle(handle);
+        }
+
+        public void Release()
+        {
+            if (Handle != IntPtr.Zero)
+                ReleaseHandle();
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            // The popup list has its own native window and receives arrow keys directly;
+            // neither ProcessCmdKey nor a thread message filter reliably sees these messages.
+            if (message.Msg is WmKeyDown or WmSysKeyDown)
+            {
+                int key = message.WParam.ToInt32();
+                if (key == (int)Keys.Down && _owner.TrySkipGroupHeader(1) ||
+                    key == (int)Keys.Up && _owner.TrySkipGroupHeader(-1))
+                    return;
+            }
+
+            base.WndProc(ref message);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ComboBoxInfo
+    {
+        public int Size;
+        public NativeRect ItemRect;
+        public NativeRect ButtonRect;
+        public int ButtonState;
+        public IntPtr ComboHandle;
+        public IntPtr EditHandle;
+        public IntPtr ListHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetComboBoxInfo(IntPtr comboHandle, ref ComboBoxInfo info);
 
     private void DrawGameItem(object? sender, DrawItemEventArgs e)
     {
@@ -367,7 +413,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox, IMessageFilter
     {
         if (disposing)
         {
-            RemoveKeyboardMessageFilter();
+            _dropdownListWindow.Release();
             ClearGameImages();
         }
         base.Dispose(disposing);
