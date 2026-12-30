@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using AuroraAssetTool.AssetFormat;
 using Xunit;
 
@@ -69,7 +70,7 @@ public sealed class AssetFileTextureValidationTests
         {
             Color color = Color.FromArgb(0x80, 0x11, 0x22, 0x33);
             var asset = AssetFile.CreateNew();
-            using (var icon = CreateSolidBitmap(color))
+            using (var icon = CreateExactSolidBitmap(color))
                 asset.ReplaceImage(AssetType.Icon, icon, useCompression: false);
             asset.Save(path);
 
@@ -100,6 +101,27 @@ public sealed class AssetFileTextureValidationTests
             asset.ReplaceImage(AssetType.Banner, banner, useCompression: false);
         asset.Save(path);
         return path;
+    }
+
+    private static Bitmap CreateExactSolidBitmap(Color color)
+    {
+        var bitmap = new Bitmap(1, 1, PixelFormat.Format32bppArgb);
+        var data = bitmap.LockBits(
+            new Rectangle(0, 0, 1, 1),
+            ImageLockMode.WriteOnly,
+            PixelFormat.Format32bppArgb);
+        try
+        {
+            // Write straight BGRA bytes. Graphics.Clear can round translucent channel values
+            // through GDI+ premultiplication, making the test fixture itself lossy.
+            Marshal.Copy(new byte[] { color.B, color.G, color.R, color.A }, 0, data.Scan0, 4);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        return bitmap;
     }
 
     private static Bitmap CreateSolidBitmap(Color color)
