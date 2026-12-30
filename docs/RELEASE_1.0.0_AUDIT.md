@@ -314,3 +314,17 @@ The PR #261 Build run [52803184513](https://github.com/mamamiagit/Aurorix/action
 - The failure-injection test verifies byte-for-byte restoration of the earlier install and cleanup of stage/rollback files. Follow-up cleanup commits catch `SecurityException` during best-effort cleanup so cleanup does not mask the original save failure or discard recovery snapshots.
 - Source review found no blocking defect in this pass. A remaining test gap is the rollback-itself-fails path: the implementation retains recovery snapshots and reports their paths, but that preservation behavior is not yet covered by a deterministic regression test.
 - Earlier head `a1101cf9b4e1a7bb1a5b5357461422d00e7c8a9d` passed Build/live integration [52775183774](https://github.com/mamamiagit/Aurorix/actions/runs/52775183774) and CodeQL [52775183770](https://github.com/mamamiagit/Aurorix/actions/runs/52775183770). The latest cleanup-hardened head `ed6103f4a1aa4b3d82f4a0784f06ab9deaf3fb9f` has Build [52806178382](https://github.com/mamamiagit/Aurorix/actions/runs/52806178382) and CodeQL [52806178379](https://github.com/mamamiagit/Aurorix/actions/runs/52806178379) running. PR #249 remains open and unmerged.
+
+
+### Uncompressed texture-format review: PR #257 / issue #234 (2026-12-30)
+
+- Reviewed the A8R8G8B8 write path, 8-in-32 endian conversion, BGRA swizzle, 256-byte row alignment, 32-row surface padding, screenshot copy/move propagation, and compatibility handling for older identity-swizzle RGBA8 assets.
+- Added a regression test that constructs a legacy-format asset (RGBA8, no endian conversion, identity swizzle, prior 32-texel pitch) and checks exact RGBA/alpha decoding: commit `73692828d871fc60dcb6745f4d7df2619d31a949`.
+- Build [52806826646](https://github.com/mamamiagit/Aurorix/actions/runs/52806826646) and CodeQL [52806826669](https://github.com/mamamiagit/Aurorix/actions/runs/52806826669) are running on the new test commit. Previous Build [52787596733](https://github.com/mamamiagit/Aurorix/actions/runs/52787596733) and CodeQL [52787596926](https://github.com/mamamiagit/Aurorix/actions/runs/52787596926) passed.
+- Physical Xbox 360/Aurora validation is still required for an uncompressed image with distinct red/blue regions and transparency, including a 900x600 cover. This is the explicit acceptance gate; PR #257 remains draft and must not be merged until the console result is recorded.
+
+### Bundled offline catalog decision: PR #256 / issue #250
+
+- User-approved implementation is PR #256, head `051aae05caa3bea2706957adca52ba9b945caf86`, which bundles only the newly sourced x360db Xbox 360 list and MobCat Original Xbox list, keeps imported/downloaded data authoritative, and restores `OfflineGameNameCatalog` as fallback. The older ISO2GOD lists are excluded.
+- Build/live integration [52800152579](https://github.com/mamamiagit/Aurorix/actions/runs/52800152579) and CodeQL [52800152624](https://github.com/mamamiagit/Aurorix/actions/runs/52800152624) passed (299 unit tests, 35 Windows UI tests, dependency audit, single-file publish/executable verification, and live provider checks). PR #256 remains open and unmerged.
+- The source repositories did not expose license files when checked. Attribution and provenance are documented, but redistribution permission has not been established. Treat this as a legal/permission review item; do not describe the datasets as permissively licensed.
