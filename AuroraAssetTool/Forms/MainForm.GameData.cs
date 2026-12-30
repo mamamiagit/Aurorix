@@ -1122,7 +1122,8 @@ public sealed partial class MainForm
                         // Imported/downloaded platform metadata wins; the embedded catalog
                         // supplies platform information only when the cache has no entry.
                         bool? cachedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(titleId);
-                        bool isOriginalXbox = cachedIsOriginalXbox ?? bundledFallback?.IsOriginalXbox ?? false;
+                        bool isOriginalXbox = OfflineGameNameCatalog.ResolveIsOriginalXbox(
+                            cachedIsOriginalXbox, titleId) ?? false;
                         ArtworkPlatform platform = AppSettings.IsUiTestMode
                             ? uiTestOriginalXboxIds.Contains(titleId)
                                 ? ArtworkPlatform.OriginalXbox
