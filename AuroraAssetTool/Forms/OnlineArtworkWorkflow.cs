@@ -46,7 +46,6 @@ internal sealed record ScreenshotProviderDownloadResult(
     string Source,
     int InvalidImages,
     int? PrimaryGalleryCount,
-    string? PrimaryProviderIssue,
     string? PrimaryProviderIssue);
 
 internal interface IOnlineArtworkProviderGateway
