@@ -82,6 +82,32 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         base.OnSelectedIndexChanged(e);
     }
 
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        // Intercept navigation before the native ComboBox can move its highlighted
+        // selection onto a non-selectable group heading. Normalizing after the native
+        // move is too late for some owner-drawn DropDownList keyboard sequences.
+        if (DroppedDown && e.KeyCode is Keys.Down or Keys.Up && SelectedIndex >= 0)
+        {
+            int direction = e.KeyCode == Keys.Down ? 1 : -1;
+            int nextIndex = SelectedIndex + direction;
+            if (nextIndex >= 0 && nextIndex < Items.Count &&
+                Items[nextIndex] is GameSelectorGroupHeader)
+            {
+                int selectableIndex = FindSelectableIndex(nextIndex, direction);
+                if (selectableIndex >= 0)
+                {
+                    SelectedIndex = selectableIndex;
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+            }
+        }
+
+        base.OnKeyDown(e);
+    }
+
     protected override void OnSelectionChangeCommitted(EventArgs e)
     {
         // Native ComboBox keyboard and mouse selection can commit a group heading after
