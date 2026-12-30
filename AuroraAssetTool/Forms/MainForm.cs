@@ -79,6 +79,15 @@ public sealed partial class MainForm : Form
         _originalXbox = originalXboxMetadataClient ?? new OriginalXboxMetadataClient();
         _originalXboxArtwork = originalXboxArtworkClient ?? new OriginalXboxArtworkClient();
         _igdb = igdbClient;
+        var onlineArtworkProviders = new OnlineArtworkProviderGateway(
+            _x360Db,
+            _originalXbox,
+            _originalXboxArtwork,
+            _xboxUnity,
+            GetIgdbClient);
+        _artworkGameResolver = new ArtworkGameResolver(onlineArtworkProviders);
+        _artworkSlotDownloader = new ArtworkSlotDownloader(onlineArtworkProviders);
+        _screenshotProviderService = new ScreenshotProviderService(onlineArtworkProviders);
         _darkMode = settings.DarkMode;
         _autoResizeCoverArt = settings.AutoResizeCoverArt;
         _useCompression = settings.UseCompression;
