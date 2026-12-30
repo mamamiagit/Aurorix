@@ -78,6 +78,62 @@ public sealed class AssetFileMultiInstallTransactionTests : IDisposable
         Assert.Empty(Directory.GetFiles(secondFolder, "*.rollback"));
     }
 
+
+    [Fact]
+    public void SaveImagesToFolders_WhenLaterInstallFails_RemovesEarlierDestinationThatDidNotPreviouslyExist()
+    {
+        string firstFolder = Path.Combine(_root, "FirstGameData");
+        string secondFolder = Path.Combine(_root, "SecondGameData");
+        Directory.CreateDirectory(firstFolder);
+        Directory.CreateDirectory(secondFolder);
+        string firstPath = Path.Combine(firstFolder, "GC12345678.asset");
+        string secondPath = Path.Combine(secondFolder, "GC12345678.asset");
+
+        static void CreateAsset(string path, Color color)
+        {
+            var asset = AssetFile.CreateNew();
+            using var image = new Bitmap(8, 8);
+            using (Graphics graphics = Graphics.FromImage(image))
+                graphics.Clear(color);
+            asset.ReplaceImage(AssetType.Boxart, image, useCompression: false);
+            asset.Save(path);
+        }
+
+        CreateAsset(secondPath, Color.MediumPurple);
+        byte[] secondOriginal = File.ReadAllBytes(secondPath);
+
+        var replacement = AssetFile.CreateNew();
+        using (var image = new Bitmap(4, 4))
+        {
+            using Graphics graphics = Graphics.FromImage(image);
+            graphics.Clear(Color.DodgerBlue);
+            replacement.ReplaceImage(AssetType.Boxart, image, useCompression: false);
+        }
+
+        using var lockedDestination = new FileStream(
+            secondPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read);
+
+        Exception failure = Assert.ThrowsAny<Exception>(() =>
+            AssetFileRepairWorkflow.SaveImagesToFolders(
+                replacement,
+                "GC12345678.asset",
+                new[] { firstFolder, secondFolder },
+                new[] { AssetType.Boxart },
+                _ => true));
+
+        Assert.True(failure is IOException or UnauthorizedAccessException,
+            $"Expected a filesystem promotion failure, got {failure.GetType().Name}.");
+        Assert.False(File.Exists(firstPath));
+        Assert.Equal(secondOriginal, File.ReadAllBytes(secondPath));
+        Assert.Empty(Directory.GetFiles(firstFolder, "*.stage"));
+        Assert.Empty(Directory.GetFiles(firstFolder, "*.rollback"));
+        Assert.Empty(Directory.GetFiles(secondFolder, "*.stage"));
+        Assert.Empty(Directory.GetFiles(secondFolder, "*.rollback"));
+    }
+
     [Fact]
     public void SaveImagesToFolders_WhenRollbackAlsoFails_RetainsOriginalRecoverySnapshotAndReportsItsPath()
     {
