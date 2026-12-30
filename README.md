@@ -97,9 +97,9 @@ dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 
 The project targets .NET 10 WinForms. GitHub Actions runs the test suite and builds the Windows x64 single-file release executable.
 
-## Online providers and credentials
+## Online artwork providers
 
-See [Artwork Providers](docs/ARTWORK-PROVIDERS.md) for screenshot-source selection, Xbox 360 and Original Xbox coverage, authentication, matching rules, and image-licensing limitations.
+See [Artwork Providers](docs/ARTWORK-PROVIDERS.md) for screenshot-source selection, Xbox 360 and Original Xbox coverage, matching rules, response limits, and image-licensing limitations.
 
 | Provider | Used for | Setup |
 |---|---|---|
