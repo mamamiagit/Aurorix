@@ -114,6 +114,7 @@ public sealed class AppSettings
                 try { File.Delete(tempPath); }
                 catch (IOException) { /* best-effort cleanup; preserve the original save result */ }
                 catch (UnauthorizedAccessException) { /* best-effort cleanup; preserve the original save result */ }
+                catch (SecurityException) { /* best-effort cleanup; preserve the original save result */ }
             }
         }
     }
