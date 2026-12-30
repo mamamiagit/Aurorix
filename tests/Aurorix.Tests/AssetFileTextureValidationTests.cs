@@ -92,6 +92,73 @@ public sealed class AssetFileTextureValidationTests
     }
 
     [Fact]
+    public void GetImage_LegacyUncompressedIdentitySwizzle_RemainsReadable()
+    {
+        const int width = 3;
+        const int height = 2;
+        const int strideTexels = 32;
+        string path = Path.Combine(Path.GetTempPath(), $"aurorix-legacy-rgba-{Guid.NewGuid():N}.asset");
+        Color[,] pixels =
+        {
+            { Color.FromArgb(0x80, 0x11, 0x22, 0x33), Color.FromArgb(0x90, 0x44, 0x55, 0x66), Color.FromArgb(0xA0, 0x77, 0x88, 0x99) },
+            { Color.FromArgb(0xB0, 0x12, 0x34, 0x56), Color.FromArgb(0xC0, 0x65, 0x43, 0x21), Color.FromArgb(0xD0, 0xAB, 0xCD, 0xEF) },
+        };
+
+        try
+        {
+            using var image = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                image.SetPixel(x, y, pixels[y, x]);
+
+            var asset = AssetFile.CreateNew();
+            asset.ReplaceImage(AssetType.Icon, image, useCompression: false);
+            asset.Save(path);
+
+            byte[] bytes = File.ReadAllBytes(path);
+            byte[] legacyPixels = new byte[strideTexels * height * 4];
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    Color color = pixels[y, x];
+                    int offset = (y * strideTexels + x) * 4;
+                    legacyPixels[offset] = color.R;
+                    legacyPixels[offset + 1] = color.G;
+                    legacyPixels[offset + 2] = color.B;
+                    legacyPixels[offset + 3] = color.A;
+                }
+
+                int lastPixelOffset = (y * strideTexels + width - 1) * 4;
+                for (int x = width; x < strideTexels; x++)
+                    Buffer.BlockCopy(legacyPixels, lastPixelOffset, legacyPixels, (y * strideTexels + x) * 4, 4);
+            }
+
+            // Rebuild the texture descriptor and payload as written by older Aurorix builds:
+            // RGBA8, no endian swap, identity swizzle, and 32-texel row pitch.
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8, 4), (uint)legacyPixels.Length);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(0x18, 4), (uint)legacyPixels.Length);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(0x3C, 4), (1u << 22) | 2u);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(0x40, 4), (uint)TextureFormat.Rgba8);
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(0x48, 4), AssetPackEntry.IdentitySwizzle);
+
+            Array.Resize(ref bytes, 2048 + legacyPixels.Length);
+            Buffer.BlockCopy(legacyPixels, 0, bytes, 2048, legacyPixels.Length);
+            File.WriteAllBytes(path, bytes);
+
+            using Bitmap? decoded = AssetFile.Load(path).GetImage(AssetType.Icon);
+            Assert.NotNull(decoded);
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                Assert.Equal(pixels[y, x].ToArgb(), decoded!.GetPixel(x, y).ToArgb());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ReplaceImage_Uncompressed_UsesAlignedRowsAndPaddedSurfaceForLargeCover()
     {
         const int width = 900;
