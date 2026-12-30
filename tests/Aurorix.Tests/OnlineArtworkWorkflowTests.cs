@@ -357,6 +357,60 @@ public sealed class OnlineArtworkWorkflowTests
         Assert.Equal(2, result.PrimaryGalleryCount);
     }
 
+    [Fact]
+    public async Task ScreenshotProviderService_UsesMobCatTitleIdArchiveAndReportsPartialFailures()
+    {
+        byte[] image = new byte[] { 9, 8, 7 };
+        string? requestedTitleId = null;
+        int requestedLimit = 0;
+        var providers = new FakeProviders
+        {
+            OriginalXboxScreenshots = (titleId, limit, _) =>
+            {
+                requestedTitleId = titleId;
+                requestedLimit = limit;
+                return Task.FromResult(new OriginalXboxScreenshotBatch(
+                    new[] { image }, MissingEntries: 2, InvalidImages: 1, FailedRequests: 1));
+            }
+        };
+        var service = new ScreenshotProviderService(providers);
+
+        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
+            "4D5307E6",
+            new ArtworkGameMatch(ArtworkPlatform.OriginalXbox, "Fable", ProviderTitleId: "12345678"),
+            null,
+            null,
+            CancellationToken.None);
+
+        Assert.Equal("12345678", requestedTitleId);
+        Assert.Equal(20, requestedLimit);
+        Assert.Equal("MobCat Original Xbox screenshot archive", result.Source);
+        Assert.Single(result.Images);
+        Assert.Same(image, result.Images[0]);
+        Assert.Equal(2, result.InvalidImages);
+        Assert.Null(result.PrimaryProviderIssue);
+    }
+
+    [Fact]
+    public async Task ScreenshotProviderService_PropagatesCallerCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var providers = new FakeProviders
+        {
+            Xbox360Lookup = (_, token) => Task.FromCanceled<X360DbGameInfo?>(token)
+        };
+        var service = new ScreenshotProviderService(providers);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.DownloadAsync(
+                "4D5307E6",
+                new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
+                null,
+                null,
+                cancellation.Token));
+    }
+
     private static X360DbGameInfo GameInfo(string titleId, string title, IReadOnlyList<string>? gallery = null) =>
         new(titleId, title, null, null, null, null, null, null,
             new X360DbArtwork(null, null, null, null, gallery));
