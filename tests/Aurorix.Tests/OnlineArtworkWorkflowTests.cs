@@ -252,6 +252,63 @@ public sealed class OnlineArtworkWorkflowTests
     }
 
     [Fact]
+    public async Task ArtworkSlotDownloader_UsesXboxUnityFallbackWhenXbox360IconIsMissing()
+    {
+        string root = CreateTemporaryDirectory();
+        try
+        {
+            byte[] fallbackIcon = CreatePng(Color.SteelBlue);
+            var providers = new FakeProviders
+            {
+                Xbox360Artwork = (_, _, _, _) => Task.FromResult<byte[]?>(null),
+                XboxUnityIcon = (_, _) => Task.FromResult(fallbackIcon)
+            };
+            var downloader = new ArtworkSlotDownloader(providers);
+
+            ArtworkSlotResult result = await downloader.DownloadAsync(
+                "4D5307E6",
+                "4D5307E6",
+                ArtworkPlatform.Xbox360,
+                new[] { root },
+                AssetType.Icon,
+                useCompression: false);
+
+            Assert.True(result.Succeeded);
+            Assert.Equal("XboxUnity fallback", result.Source);
+            Assert.True(HasImage(Path.Combine(root, "GL4D5307E6.asset"), AssetType.Icon));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ScreenshotProviderService_UsesIgdbAfterPrimaryProviderFailure()
+    {
+        var providers = new FakeProviders
+        {
+            IgdbHasCredentials = true,
+            Xbox360Lookup = (_, _) => throw new HttpRequestException("x360db unavailable"),
+            IgdbSearch = (_, _, _, _, _) => Task.FromResult(new List<IgdbScreenshot> { new("igdb-fallback") }),
+            IgdbDownload = (_, _) => Task.FromResult(new byte[] { 9 })
+        };
+        var service = new ScreenshotProviderService(providers);
+
+        ScreenshotProviderDownloadResult result = await service.DownloadAsync(
+            "4D5307E6",
+            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
+            null,
+            null,
+            CancellationToken.None);
+
+        Assert.Single(result.Images);
+        Assert.Equal(1, result.IgdbImagesDownloaded);
+        Assert.Contains("primary screenshot provider failed", result.PrimaryProviderIssue);
+        Assert.Contains("IGDB supplemental screenshots", result.Source);
+    }
+
+    [Fact]
     public async Task ScreenshotProviderService_PreservesGalleryOrderAndReportsIndividualFailures()
     {
         var providers = new FakeProviders
