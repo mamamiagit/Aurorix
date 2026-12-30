@@ -83,8 +83,7 @@ public sealed partial class MainForm : Form
             _x360Db,
             _originalXbox,
             _originalXboxArtwork,
-            _xboxUnity,
-            GetIgdbClient);
+            _xboxUnity);
         _artworkGameResolver = new ArtworkGameResolver(onlineArtworkProviders);
         _artworkSlotDownloader = new ArtworkSlotDownloader(onlineArtworkProviders);
         _screenshotProviderService = new ScreenshotProviderService(onlineArtworkProviders);
