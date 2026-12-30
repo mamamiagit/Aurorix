@@ -42,7 +42,6 @@ public sealed partial class MainForm
     private readonly ArtworkGameResolver _artworkGameResolver;
     private readonly ArtworkSlotDownloader _artworkSlotDownloader;
     private readonly ScreenshotProviderService _screenshotProviderService;
-    private IgdbClient? _igdb;
     private List<CoverInfo> _searchResults = new();
     private readonly SemaphoreSlim _sidebarThumbnailThrottle = new(4, 4);
     private string? _searchTitleId;
