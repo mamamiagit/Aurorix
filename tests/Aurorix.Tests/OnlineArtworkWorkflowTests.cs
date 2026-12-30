@@ -203,7 +203,7 @@ public sealed class OnlineArtworkWorkflowTests
             byte[] banner = CreatePng(Color.MediumVioletRed);
             var providers = new FakeProviders
             {
-                OriginalXboxArtwork = (_, _, type, _, _) =>
+                OriginalXboxArtwork = (_, type, _, _, _) =>
                     Task.FromResult<byte[]?>(type == AssetType.Icon ? icon : banner)
             };
             var downloader = new ArtworkSlotDownloader(providers);
