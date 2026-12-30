@@ -77,4 +77,72 @@ public sealed class AssetFileMultiInstallTransactionTests : IDisposable
         Assert.Empty(Directory.GetFiles(secondFolder, "*.stage"));
         Assert.Empty(Directory.GetFiles(secondFolder, "*.rollback"));
     }
+
+    [Fact]
+    public void SaveImagesToFolders_WhenRollbackAlsoFails_RetainsOriginalRecoverySnapshotAndReportsItsPath()
+    {
+        string firstFolder = Path.Combine(_root, "FirstGameData");
+        string secondFolder = Path.Combine(_root, "SecondGameData");
+        Directory.CreateDirectory(firstFolder);
+        Directory.CreateDirectory(secondFolder);
+        string firstPath = Path.Combine(firstFolder, "GC12345678.asset");
+        string secondPath = Path.Combine(secondFolder, "GC12345678.asset");
+
+        static void CreateAsset(string path, Color color)
+        {
+            var asset = AssetFile.CreateNew();
+            using var image = new Bitmap(8, 8);
+            using (Graphics graphics = Graphics.FromImage(image))
+                graphics.Clear(color);
+            asset.ReplaceImage(AssetType.Boxart, image, useCompression: false);
+            asset.Save(path);
+        }
+
+        CreateAsset(firstPath, Color.DarkOrange);
+        CreateAsset(secondPath, Color.MediumPurple);
+        byte[] firstOriginal = File.ReadAllBytes(firstPath);
+        byte[] secondOriginal = File.ReadAllBytes(secondPath);
+
+        var replacement = AssetFile.CreateNew();
+        using (var image = new Bitmap(4, 4))
+        {
+            using Graphics graphics = Graphics.FromImage(image);
+            graphics.Clear(Color.DodgerBlue);
+            replacement.ReplaceImage(AssetType.Boxart, image, useCompression: false);
+        }
+
+        int firstDestinationPromotions = 0;
+        void Promote(string sourcePath, string destinationPath)
+        {
+            if (destinationPath.Equals(firstPath, StringComparison.OrdinalIgnoreCase))
+            {
+                firstDestinationPromotions++;
+                if (firstDestinationPromotions == 2)
+                    throw new IOException("Injected rollback failure.");
+            }
+
+            if (destinationPath.Equals(secondPath, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Injected later-install promotion failure.");
+
+            File.Move(sourcePath, destinationPath, overwrite: true);
+        }
+
+        IOException failure = Assert.Throws<IOException>(() =>
+            AssetFileRepairWorkflow.SaveImagesToFolders(
+                replacement,
+                "GC12345678.asset",
+                new[] { firstFolder, secondFolder },
+                new[] { AssetType.Boxart },
+                _ => true,
+                Promote));
+
+        string recoveryPath = Assert.Single(Directory.GetFiles(firstFolder, "*.rollback"));
+        Assert.Equal(firstOriginal, File.ReadAllBytes(recoveryPath));
+        Assert.Contains(recoveryPath, failure.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.NotEqual(firstOriginal, File.ReadAllBytes(firstPath));
+        Assert.Equal(secondOriginal, File.ReadAllBytes(secondPath));
+        Assert.Empty(Directory.GetFiles(firstFolder, "*.stage"));
+        Assert.Empty(Directory.GetFiles(secondFolder, "*.stage"));
+    }
+
 }
