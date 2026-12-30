@@ -52,6 +52,9 @@ internal static class AssetFileRepairWorkflow
         {
             foreach (var item in prepared)
             {
+                foreach (AssetType type in changedTypes)
+                    item.Asset.CopyImageFrom(source, type);
+
                 string stagedPath = item.Path + "." + Guid.NewGuid().ToString("N") + ".stage";
                 item.Asset.Save(stagedPath);
                 stagedPaths.Add(item.Path, stagedPath);
