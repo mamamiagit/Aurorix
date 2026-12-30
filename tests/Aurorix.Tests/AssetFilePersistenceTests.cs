@@ -130,7 +130,7 @@ public sealed class AssetFilePersistenceTests : IDisposable
         {
             byte[] bytes = File.ReadAllBytes(path);
             const int screenshot2EntryOffset = 0x14 + 6 * 0x40;
-            uint swizzle = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x28, 4));
+            uint swizzle = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x34, 4));
             Assert.Equal(AssetPackEntry.BgraSwizzle, swizzle);
 
             var reopened = AssetFile.Load(path);
