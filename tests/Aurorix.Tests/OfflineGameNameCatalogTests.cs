@@ -40,6 +40,19 @@ public sealed class OfflineGameNameCatalogTests
         Assert.Equal(bundled, usedFallback);
     }
 
+    [Theory]
+    [InlineData(true, "4541000D", true)]
+    [InlineData(false, "4541000D", false)]
+    [InlineData(null, "4541000D", true)]
+    [InlineData(null, "415608D8", false)]
+    [InlineData(null, "FFFFFFFF", null)]
+    public void ResolveIsOriginalXbox_PrefersLocalClassificationAndFallsBackToBundled(
+        bool? preferredClassification, string titleId, bool? expected)
+    {
+        Assert.Equal(expected,
+            OfflineGameNameCatalog.ResolveIsOriginalXbox(preferredClassification, titleId));
+    }
+
     [Fact]
     public void DuplicateTitleRows_ChooseTheMostFrequentName()
     {
