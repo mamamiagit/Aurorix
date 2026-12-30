@@ -91,6 +91,63 @@ public sealed class AssetFileTextureValidationTests
         }
     }
 
+    [Fact]
+    public void ReplaceImage_Uncompressed_UsesAlignedRowsAndPaddedSurfaceForLargeCover()
+    {
+        const int width = 900;
+        const int height = 600;
+        const int rowStrideTexels = 960;
+        const int paddedHeight = 608;
+        string path = Path.Combine(Path.GetTempPath(), $"aurorix-aligned-cover-{Guid.NewGuid():N}.asset");
+        Color firstPixel = Color.FromArgb(0x80, 0x11, 0x22, 0x33);
+        Color rowOnePixel = Color.FromArgb(0xA0, 0x44, 0x55, 0x66);
+        Color bottomRightPixel = Color.FromArgb(0xC0, 0x12, 0x34, 0x56);
+        try
+        {
+            using var image = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using (Graphics graphics = Graphics.FromImage(image))
+                graphics.Clear(Color.Black);
+            image.SetPixel(0, 0, firstPixel);
+            image.SetPixel(0, 1, rowOnePixel);
+            image.SetPixel(width - 1, height - 1, bottomRightPixel);
+
+            var asset = AssetFile.CreateNew();
+            asset.ReplaceImage(AssetType.Icon, image, useCompression: false);
+            asset.Save(path);
+
+            byte[] bytes = File.ReadAllBytes(path);
+            uint Word(int offset) => BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(0x14 + offset, 4));
+            uint imageLength = Word(0x04);
+            Assert.Equal((uint)(rowStrideTexels * paddedHeight * 4), imageLength);
+            Assert.Equal(2048L + imageLength, new FileInfo(path).Length);
+            Assert.Equal(30u, Word(0x28) >> 22); // 960 texels / 32 per pitch unit
+            Assert.Equal(0x86u, Word(0x2C)); // 8_8_8_8, 8-in-32
+            Assert.Equal(0x0C14u, Word(0x34)); // A8R8G8B8 channel swizzle
+
+            int rowOneOffset = 2048 + rowStrideTexels * 4;
+            Assert.Equal(
+                new byte[] { 0xA0, 0x44, 0x55, 0x66 },
+                bytes.AsSpan(rowOneOffset, 4).ToArray());
+            int bottomRightOffset = 2048 + ((height - 1) * rowStrideTexels + width - 1) * 4;
+            Assert.Equal(
+                new byte[] { 0xC0, 0x12, 0x34, 0x56 },
+                bytes.AsSpan(bottomRightOffset, 4).ToArray());
+            Assert.Equal(
+                bytes.AsSpan(bottomRightOffset, 4).ToArray(),
+                bytes.AsSpan(bottomRightOffset + 4, 4).ToArray()); // row padding replicates edge pixel
+
+            using Bitmap? decoded = AssetFile.Load(path).GetImage(AssetType.Icon);
+            Assert.NotNull(decoded);
+            Assert.Equal(firstPixel.ToArgb(), decoded!.GetPixel(0, 0).ToArgb());
+            Assert.Equal(rowOnePixel.ToArgb(), decoded.GetPixel(0, 1).ToArgb());
+            Assert.Equal(bottomRightPixel.ToArgb(), decoded.GetPixel(width - 1, height - 1).ToArgb());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     private static string CreateAssetWithIconAndBanner()
     {
         string path = Path.Combine(Path.GetTempPath(), $"aurorix-texture-validation-{Guid.NewGuid():N}.asset");
