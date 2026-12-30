@@ -59,8 +59,7 @@ public sealed partial class MainForm : Form
         XboxUnityClient? xboxUnityClient = null,
         X360DbClient? x360DbClient = null,
         OriginalXboxMetadataClient? originalXboxMetadataClient = null,
-        OriginalXboxArtworkClient? originalXboxArtworkClient = null,
-        IgdbClient? igdbClient = null)
+        OriginalXboxArtworkClient? originalXboxArtworkClient = null)
     {
         _settings = settings;
         _gameTitleDatabase = new GameTitleDatabase();
@@ -78,7 +77,6 @@ public sealed partial class MainForm : Form
             : new X360DbClient());
         _originalXbox = originalXboxMetadataClient ?? new OriginalXboxMetadataClient();
         _originalXboxArtwork = originalXboxArtworkClient ?? new OriginalXboxArtworkClient();
-        _igdb = igdbClient;
         var onlineArtworkProviders = new OnlineArtworkProviderGateway(
             _x360Db,
             _originalXbox,
@@ -534,9 +532,6 @@ public sealed partial class MainForm : Form
             _settings.Save();
         };
         settingsMenu.DropDownItems.Add(compressionItem);
-        settingsMenu.DropDownItems.Add(new ToolStripSeparator());
-        settingsMenu.DropDownItems.Add(new ToolStripMenuItem(
-            "IGDB API Credentials...", null, (_, _) => ShowIgdbCredentialsDialog()));
         menuStrip.Items.Add(settingsMenu);
 
         var viewMenu = new ToolStripMenuItem("View");
@@ -1194,7 +1189,6 @@ public sealed partial class MainForm : Form
             _originalXboxArtwork.Dispose();
             _gameTitleDatabase.Dispose();
             _tooltips.Dispose();
-            _igdb?.Dispose();
             _dbEditor?.Dispose();
         }
 
