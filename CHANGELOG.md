@@ -3,6 +3,7 @@
 ## Unreleased (1.0.0 candidate)
 
 ### Improved
+- Restore embedded Original Xbox and Xbox 360 game lists as an offline fallback, while preferring imported or downloaded list entries and their platform classifications.
 - Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
 - Cap each provider client's in-flight requests at eight, including when HTTP/2 multiplexing is negotiated.
 - Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
@@ -31,6 +32,7 @@
 - Initialize screenshot source reporting on every provider path so fallback-only results compile and report consistently.
 
 ### Testing
+- Restore embedded catalog parsing and lookup tests, including verification that imported/downloaded names take priority over bundled fallback names.
 - Add coverage for ISO2GOD tab/comma-delimited imports, CSV header detection, cached offline lookup, refresh validation, and preservation of the last good lists.
 - Add x360db diagnostics and metadata redirect tests, including HTTP failures and rejection of untrusted redirect targets.
 - Test bounded HTTP retries, Retry-After, preservation of IGDB POST bodies, cancellation, sanitized network logging, x360db metadata reuse, concurrent cover-list coalescing, archive probe concurrency, first-working-image selection, and per-provider timing summaries.
