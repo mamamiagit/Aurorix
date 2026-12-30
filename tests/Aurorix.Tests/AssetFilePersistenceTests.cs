@@ -113,6 +113,39 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void CopyImageFrom_AndMoveScreenshot_PreserveUncompressedTextureSwizzle()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"aurorix-swizzle-copy-{Guid.NewGuid():N}.asset");
+        using var sourceImage = new Bitmap(3, 2);
+        sourceImage.SetPixel(0, 0, Color.FromArgb(0x80, 0x11, 0x22, 0x33));
+        var source = AssetFile.CreateNew();
+        source.ReplaceImage((AssetType)(1u << 5), sourceImage, useCompression: false);
+
+        var target = AssetFile.CreateNew();
+        target.CopyImageFrom(source, (AssetType)(1u << 5));
+        target.MoveScreenshot(1, 2);
+        target.Save(path);
+
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            const int screenshot2EntryOffset = 0x14 + 6 * 0x40;
+            uint swizzle = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x28, 4));
+            Assert.Equal(AssetPackEntry.BgraSwizzle, swizzle);
+
+            var reopened = AssetFile.Load(path);
+            Assert.False(reopened.HasImage((AssetType)(1u << 5)));
+            using Bitmap? decoded = reopened.GetImage((AssetType)(1u << 6));
+            Assert.NotNull(decoded);
+            Assert.Equal(Color.FromArgb(0x80, 0x11, 0x22, 0x33).ToArgb(), decoded!.GetPixel(0, 0).ToArgb());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CopyImageFrom_ReplacesOnlyRequestedSlot_AndKeepsFollowingImageDataValid()
     {
         using var oldBoxart = new Bitmap(2, 2);
