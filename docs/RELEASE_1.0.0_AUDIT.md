@@ -344,3 +344,9 @@ The PR #261 Build run [52803184513](https://github.com/mamamiagit/Aurorix/action
 ### Audit documentation validation
 
 - CodeQL [52806982124](https://github.com/mamamiagit/Aurorix/actions/runs/52806982124) passed for audit head `d85ed2ca30cdc84b3c5c1518a16e43286b3fa038`. Build [52806981750](https://github.com/mamamiagit/Aurorix/actions/runs/52806981750) passed build, unit tests, dependency audit, publish, UI automation and executable verification; its live-integration job was still running when this update was written.
+
+
+### Consolidated multi-install repair coverage (PR #249 / #247, 2026-12-30)
+
+- Ported PR #247's multiple-damaged-install backup test into PR #249 so it exercises the current transactional implementation. It verifies both original damaged files are backed up byte-for-byte, both replacements reopen without damage, and the expected image data is present.
+- Current PR #249 head: `7087545ea57853fb0018b23ed004bc3b16bb6468`. Compared directly to main `84c193bda3b494e3be05e1c3090e9fe1bada6850`: 14 commits ahead, zero behind, exactly three changed files (transaction workflow, transaction tests, repair workflow tests). Build [52808158634](https://github.com/mamamiagit/Aurorix/actions/runs/52808158634) and CodeQL [52808158642](https://github.com/mamamiagit/Aurorix/actions/runs/52808158642) are running. PR #247's isolated test is now functionally superseded by the port; it remains open pending an explicit close decision.
