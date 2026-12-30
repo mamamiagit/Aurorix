@@ -7,56 +7,28 @@ namespace AuroraAssetTool.Tests;
 public sealed class AppSettingsTests
 {
     [Fact]
-    public void ProtectedSecret_RoundTripsForCurrentUser()
+    public void Load_RemovesObsoleteIgdbCredentialsAndPreservesPreferences()
     {
-        const string secret = "test-igdb-client-secret";
-
-        string protectedValue = AppSettings.ProtectSecret(secret);
-
-        Assert.NotEqual(secret, protectedValue);
-        Assert.Equal(secret, AppSettings.UnprotectSecret(protectedValue));
-    }
-
-    [Fact]
-    public void Deserialize_LegacyPlaintextSecretCanBeMigratedOnNextSave()
-    {
-        const string secret = "legacy-client-secret";
-        var settings = AppSettings.Deserialize(
-            """{"IgdbClientId":"client-id","IgdbClientSecret":"legacy-client-secret","DarkMode":true}""");
-
-        Assert.Equal(secret, settings.IgdbClientSecret);
-
-        string json = settings.SerializeForStorage();
-        using var document = JsonDocument.Parse(json);
-        JsonElement root = document.RootElement;
-
-        Assert.False(root.TryGetProperty(nameof(AppSettings.IgdbClientSecret), out _));
-        Assert.DoesNotContain(secret, json);
-        Assert.Equal(secret, AppSettings.UnprotectSecret(
-            root.GetProperty(nameof(AppSettings.ProtectedIgdbClientSecret)).GetString()!));
-        Assert.True(root.GetProperty(nameof(AppSettings.DarkMode)).GetBoolean());
-    }
-
-    [Fact]
-    public void Load_ImmediatelyMigratesLegacyPlaintextSecret()
-    {
-        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string root = Path.Combine(Path.GetTempPath(), "aurorix-settings-" + Guid.NewGuid().ToString("N"));
         string path = Path.Combine(root, "settings.json");
-        const string secret = "legacy-secret-that-must-not-remain-plaintext";
         try
         {
             Directory.CreateDirectory(root);
             File.WriteAllText(path,
-                """{"IgdbClientId":"client-id","IgdbClientSecret":"legacy-secret-that-must-not-remain-plaintext","DarkMode":true}""");
+                """{"DarkMode":true,"AutoResizeCoverArt":false,"UseCompression":true,"IgdbClientId":"old-id","IgdbClientSecret":"legacy-plaintext-secret","ProtectedIgdbClientSecret":"obsolete-protected-value"}""");
 
             AppSettings settings = AppSettings.LoadFromFile(path);
             string savedJson = File.ReadAllText(path);
-
-            Assert.Equal(secret, settings.IgdbClientSecret);
-            Assert.DoesNotContain(secret, savedJson);
             using var document = JsonDocument.Parse(savedJson);
-            Assert.Equal(secret, AppSettings.UnprotectSecret(
-                document.RootElement.GetProperty(nameof(AppSettings.ProtectedIgdbClientSecret)).GetString()!));
+            JsonElement saved = document.RootElement;
+
+            Assert.True(settings.DarkMode);
+            Assert.False(settings.AutoResizeCoverArt);
+            Assert.True(settings.UseCompression);
+            Assert.False(saved.TryGetProperty("IgdbClientId", out _));
+            Assert.False(saved.TryGetProperty("IgdbClientSecret", out _));
+            Assert.False(saved.TryGetProperty("ProtectedIgdbClientSecret", out _));
+            Assert.DoesNotContain("legacy-plaintext-secret", savedJson, StringComparison.Ordinal);
         }
         finally
         {
@@ -65,15 +37,17 @@ public sealed class AppSettingsTests
         }
     }
 
-    [Theory]
-    [InlineData("""{"ProtectedIgdbClientSecret":"not-base64"}""")]
-    [InlineData("""{"ProtectedIgdbClientSecret":"AQIDBA=="}""")]
-    [InlineData("""{"ProtectedIgdbClientSecret":null}""")]
-    [InlineData("""{}""")]
-    public void Deserialize_MissingOrCorruptProtectedSecretDoesNotThrow(string json)
+    [Fact]
+    public void JsonSerialization_PreservesSupportedPreferencesOnly()
     {
-        var settings = AppSettings.Deserialize(json);
+        var settings = new AppSettings { DarkMode = true, AutoResizeCoverArt = false, UseCompression = false };
+        string json = JsonSerializer.Serialize(settings);
+        using var document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
 
-        Assert.Equal("", settings.IgdbClientSecret);
+        Assert.True(root.GetProperty(nameof(AppSettings.DarkMode)).GetBoolean());
+        Assert.False(root.GetProperty(nameof(AppSettings.AutoResizeCoverArt)).GetBoolean());
+        Assert.False(root.GetProperty(nameof(AppSettings.UseCompression)).GetBoolean());
+        Assert.Equal(3, root.EnumerateObject().Count());
     }
 }
