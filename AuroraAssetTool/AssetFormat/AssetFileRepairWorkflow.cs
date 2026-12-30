@@ -132,9 +132,11 @@ internal static class AssetFileRepairWorkflow
                 catch (Exception rollbackException)
                 {
                     rollbackFailed = true;
-                    rollbackErrors.Add(new IOException(
-                        $"Could not restore '{path}'. The original file may still be available at '{rollbackPaths.GetValueOrDefault(path)}'.",
-                        rollbackException));
+                    string? recoveryPath = rollbackPaths.GetValueOrDefault(path);
+                    string recoveryMessage = recoveryPath is null
+                        ? $"Could not remove newly created destination '{path}' during rollback. It may need manual cleanup."
+                        : $"Could not restore '{path}'. The original file remains available at '{recoveryPath}'.";
+                    rollbackErrors.Add(new IOException(recoveryMessage, rollbackException));
                 }
             }
 
