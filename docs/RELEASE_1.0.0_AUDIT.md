@@ -328,3 +328,19 @@ The PR #261 Build run [52803184513](https://github.com/mamamiagit/Aurorix/action
 - User-approved implementation is PR #256, head `051aae05caa3bea2706957adca52ba9b945caf86`, which bundles only the newly sourced x360db Xbox 360 list and MobCat Original Xbox list, keeps imported/downloaded data authoritative, and restores `OfflineGameNameCatalog` as fallback. The older ISO2GOD lists are excluded.
 - Build/live integration [52800152579](https://github.com/mamamiagit/Aurorix/actions/runs/52800152579) and CodeQL [52800152624](https://github.com/mamamiagit/Aurorix/actions/runs/52800152624) passed (299 unit tests, 35 Windows UI tests, dependency audit, single-file publish/executable verification, and live provider checks). PR #256 remains open and unmerged.
 - The source repositories did not expose license files when checked. Attribution and provenance are documented, but redistribution permission has not been established. Treat this as a legal/permission review item; do not describe the datasets as permissively licensed.
+
+
+### Rollback-failure recovery test completed: PR #249 / issue #248 (2026-12-30)
+
+- The previously identified test gap is now covered on PR head `7b2e52b5e71c4e0b51f7886e6e860ed1804c219a`. The deterministic promotion delegate makes the second install fail and then makes restoration of the first install fail. The test asserts the original bytes remain in the retained `.rollback` snapshot, the damaged destination differs from the original, the error reports the exact recovery path, and stage files are cleaned.
+- Compared directly against production main `84c193bda3b494e3be05e1c3090e9fe1bada6850`: 13 commits ahead, zero behind, and exactly two changed files (`AssetFileRepairWorkflow.cs` plus `AssetFileMultiInstallTransactionTests.cs`). The earlier catalog-removal entries are historical branch commits and are not in the current-main diff; the newly approved bundled CSV resources are not changed by this PR.
+- CodeQL [52807240277](https://github.com/mamamiagit/Aurorix/actions/runs/52807240277) passed. Build [52807240297](https://github.com/mamamiagit/Aurorix/actions/runs/52807240297) has passed restore, build, unit tests, dependency audit, single-file publish/staging and is running Windows UI automation. Do not call the Build workflow fully passed until it completes.
+
+### Legacy uncompressed compatibility test completed: PR #257 / issue #234 (2026-12-30)
+
+- The new legacy RGBA8 identity-swizzle/no-endian-conversion compatibility test passed in Build/live integration [52806826646](https://github.com/mamamiagit/Aurorix/actions/runs/52806826646); CodeQL [52806826669](https://github.com/mamamiagit/Aurorix/actions/runs/52806826669) also passed.
+- This validates automated decode compatibility only. The required physical Xbox 360/Aurora display test remains mandatory, so PR #257 remains draft and must not be merged before the console result is recorded.
+
+### Audit documentation validation
+
+- CodeQL [52806982124](https://github.com/mamamiagit/Aurorix/actions/runs/52806982124) passed for audit head `d85ed2ca30cdc84b3c5c1518a16e43286b3fa038`. Build [52806981750](https://github.com/mamamiagit/Aurorix/actions/runs/52806981750) passed build, unit tests, dependency audit, publish, UI automation and executable verification; its live-integration job was still running when this update was written.
