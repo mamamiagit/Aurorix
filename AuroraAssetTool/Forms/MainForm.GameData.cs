@@ -1112,22 +1112,19 @@ public sealed partial class MainForm
                 var entries = await Task.Run(() => GetGameTitleIds(gameData)
                     .Select(titleId =>
                     {
-                        bool hasOfflineName = OfflineGameNameCatalog.TryGet(titleId, out OfflineGameTitle? offlineTitle);
                         string? cachedName = _gameTitleDatabase.LookupTitleName(titleId);
                         string displayName = uiTestNames.TryGetValue(titleId, out string? configuredName)
                             ? configuredName
-                            : hasOfflineName ? offlineTitle!.Name
                             : !string.IsNullOrWhiteSpace(cachedName) ? cachedName
                             : "Unknown Title";
 
-                        // The bundled list provides the primary platform classification. Imported
-                        // or refreshed cached lists fill IDs that are newer than the bundle.
+                        // Imported or downloaded game lists provide the platform classification.
                         bool? cachedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(titleId);
                         ArtworkPlatform platform = AppSettings.IsUiTestMode
                             ? uiTestOriginalXboxIds.Contains(titleId)
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360
-                            : (hasOfflineName && offlineTitle!.IsOriginalXbox) || cachedIsOriginalXbox == true
+                            : cachedIsOriginalXbox == true
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360;
 
