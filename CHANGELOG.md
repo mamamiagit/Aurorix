@@ -18,8 +18,8 @@
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
 - Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
 - Restore the previous Fluent-inspired desktop icon style using original vector-style WinForms drawings, without adding an icon-font or icon-package dependency.
-- Continue a screenshot lookup with the configured IGDB fallback when the primary archive fails, while retaining valid primary images if IGDB is unavailable or returns malformed data.
-- Report primary-provider and IGDB failure details when no verified screenshots can be saved.
+- Retrieve screenshots only from the selected console's Title ID archive: x360db / Xbox Marketplace for Xbox 360 and MobCat for Original Xbox.
+- Report archive-provider failures clearly when no verified screenshots can be saved.
 - Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
 
 ### Fixed
@@ -33,9 +33,9 @@
 ### Testing
 - Add coverage for ISO2GOD tab/comma-delimited imports, CSV header detection, cached offline lookup, refresh validation, and preservation of the last good lists.
 - Add x360db diagnostics and metadata redirect tests, including HTTP failures and rejection of untrusted redirect targets.
-- Test bounded HTTP retries, Retry-After, preservation of IGDB POST bodies, cancellation, sanitized network logging, x360db metadata reuse, concurrent cover-list coalescing, archive probe concurrency, first-working-image selection, and per-provider timing summaries.
+- Test bounded HTTP retries, Retry-After, cancellation, sanitized network logging, x360db metadata reuse, concurrent cover-list coalescing, archive probe concurrency, first-working-image selection, and per-provider timing summaries.
 - Add regression coverage for duplicate screenshot merging and existing-slot preservation.
-- Exercise screenshot-provider orchestration with deterministic fixtures, including primary archive failure followed by IGDB fallback, malformed IGDB responses, duplicate images across providers and existing slots, partial download failures, and caller cancellation.
+- Exercise screenshot-provider orchestration with deterministic fixtures, including archive failures, duplicate images across provider results and existing slots, partial download failures, provider-local timeouts, and caller cancellation.
 - Exercise the published executable's metadata preview and selected-field batch update workflow with local provider fixtures.
 - Exercise database navigation with cancel, discard, and save decisions, plus recovery when a previously selected GameData path becomes unavailable.
 - Add write-recovery tests for missing and malformed database sources, temporary-file cleanup, interrupted asset promotion, and SQLite batch-write rollback with a verified restorable backup.
