@@ -301,3 +301,8 @@ This section supersedes earlier status statements in this historical report wher
 ### Current audit conclusion
 
 The 0.9.5 main baseline has broad automated coverage and green hosted CI, but the full acceptance criteria for #224 are **not yet complete**. The two concrete remaining integration items are the GameData UI coverage on #246 and settings failure handling on #261. Re-run the full Build, UI, live-integration and CodeQL checks against the resulting main commit after those changes are reviewed and merged. The exact standalone executable still requires owner Windows 10/11 verification under #214. Physical Xbox verification and actual `content.db` testing have already been completed. No merge, version bump, tag, or release is authorized by this audit update.
+
+
+### CI status correction (2026-12-30 12:39 ET)
+
+The PR #261 Build run [52803184513](https://github.com/mamamiagit/Aurorix/actions/runs/52803184513) has now completed successfully. Both the build and live-integration jobs passed, including the unit-test step, Windows UI automation, NuGet audit, single-file publish/staging, executable verification, XboxUnity, Internet Archive fallback, Original Xbox metadata, and Xbox 360 / Original Xbox artwork smoke tests. CodeQL [52803184559](https://github.com/mamamiagit/Aurorix/actions/runs/52803184559) also passed. PR #261 remains a draft and is not merged, so its results remain PR-only and do not alter the main baseline. The new PR #243 documentation refresh itself has Build [52804301321](https://github.com/mamamiagit/Aurorix/actions/runs/52804301321) and CodeQL [52804301593](https://github.com/mamamiagit/Aurorix/actions/runs/52804301593) running; no final result is claimed yet.
