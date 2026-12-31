@@ -52,8 +52,10 @@ For each candidate, retain the exact source commit, workflow run links, unit/UI 
 
 ## Latest automated candidate evidence
 
-- Candidate head: 3363cc8295572c0ab30d9e8e0ad0dd8e5cfa5b8c.
-- Build workflows: 53006263951 (push) and 53006271149 (PR); 316 unit tests, 33 general Windows UI tests, and 1 dedicated packaged-offline/replacement test passed.
-- Packaged offline startup, isolated settings-profile retention, and executable replacement smoke test passed.
-- SHA-256: 08b3ab81e983b7cee739ecc4ebc1cbbe0f037152bab0fc996b4083b51760e2b1.
-- CodeQL workflows: 53006264116 (push) and 53006271141 (PR); SARIF contains 0 findings and the repository alert export reports 0 open alerts. The PR live-integration job also passed.
+- Candidate head: c2535163f17139dfcf4c7dbb1716e80f1d11f23e on `integration/pr-246-256-261`.
+- PR Build workflow: 53006186238 passed; push Build workflow: 53006177743 passed.
+- 316 unit tests passed; 33 Windows UI automation tests passed; the separate published-executable offline startup/replacement test passed.
+- NuGet audit: zero moderate/low and zero high/critical advisory entries across the four project groups.
+- CodeQL workflow 53005254221 passed on the immediately preceding integration candidate with zero open alerts. The only later application-branch change was a test-only executable-replacement retry; no production source changed. The CodeQL rerun 53006186277 was cancelled during its build step and is not counted as a pass.
+- Live provider integration workflow 52988363524 passed against the integration base; no provider implementation changed in this hardening work.
+- Executable SHA-256: be4c59d13ae60bd5ea86476aab1cfa716c0ac0f3aba9d1ad9ad2904ee8e4961b.
