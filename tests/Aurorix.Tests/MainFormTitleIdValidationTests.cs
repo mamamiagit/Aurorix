@@ -86,7 +86,7 @@ public sealed class MainFormTitleIdValidationTests
                 typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .Invoke(form, null);
                 Assert.Equal(AurorixThemeColors.AccentColor, downloadAllArtworkButton.FlatAppearance.BorderColor);
-                Assert.Equal(Color.FromArgb(226, 240, 211), downloadAllArtworkButton.BackColor);
+                Assert.Equal(SystemColors.Control, downloadAllArtworkButton.BackColor);
 
                 successState.SetValue(form, false);
                 typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
