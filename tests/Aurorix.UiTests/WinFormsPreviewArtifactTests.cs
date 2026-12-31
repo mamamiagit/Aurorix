@@ -149,7 +149,6 @@ public sealed class WinFormsPreviewArtifactTests
                 ?? throw new InvalidOperationException("The theme mode selector was not found.");
             themeMode.Click();
             Keyboard.Press(VirtualKeyShort.DOWN);
-            Keyboard.Press(VirtualKeyShort.ENTER);
             var settingsOk = settingsDialog.FindFirstDescendant(cf =>
                 cf.ByName("OK").And(cf.ByControlType(ControlType.Button)))
                 ?? throw new InvalidOperationException("The Settings confirmation button was not found.");
