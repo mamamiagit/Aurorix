@@ -244,6 +244,7 @@ public sealed class AssetFile
         ImageDataLength = source.ImageDataLength,
         Endian = source.Endian,
         Format = source.Format,
+        Swizzle = source.Swizzle,
         Width = source.Width,
         Height = source.Height,
         Pitch = source.Pitch,
@@ -306,6 +307,11 @@ public sealed class AssetFile
             ? Bc3Codec.Decode(undone, entry.Width, entry.Height, strideTexels)
             : UnpadRowsFromStride(undone, entry.Width, entry.Height, strideTexels);
 
+        // A8R8G8B8 data is BGRA once unswapped. Older Aurorix files use the identity swizzle
+        // and are already RGBA.
+        if (entry.Format == TextureFormat.Rgba8 && entry.Swizzle == AssetPackEntry.BgraSwizzle)
+            SwapRedAndBlue(rgba);
+
         return Rgba8ToBitmap(rgba, entry.Width, entry.Height);
     }
 
@@ -332,6 +338,7 @@ public sealed class AssetFile
         byte[] encoded;
         TextureFormat format;
         TextureEndian endian;
+        uint swizzle = AssetPackEntry.IdentitySwizzle;
 
         if (useCompression)
         {
@@ -343,9 +350,17 @@ public sealed class AssetFile
         {
             // Pad each row out to the declared pitch, same as the BC3 path - the GPU's row
             // stride requirement applies to RGBA8 textures too, not just compressed ones.
-            encoded = PadRowsToStride(rgba, image.Width, image.Height, strideTexels);
+            // Stored as A8R8G8B8: BGRA here, reversed to A,R,G,B by the 8-in-32 swap below.
+            // Linear surfaces need 256-byte rows (64 texels) and a multiple of 32 rows.
+            pitch = (image.Width + 63) / 64 * 2;
+            strideTexels = pitch * 32;
+            SwapRedAndBlue(rgba);
+            byte[] rows = PadRowsToStride(rgba, image.Width, image.Height, strideTexels);
+            encoded = new byte[strideTexels * ((image.Height + 31) / 32 * 32) * 4];
+            Buffer.BlockCopy(rows, 0, encoded, 0, rows.Length);
             format = TextureFormat.Rgba8;
-            endian = TextureEndian.None;
+            endian = TextureEndian.Endian8In32;
+            swizzle = AssetPackEntry.BgraSwizzle;
         }
 
         byte[] swapped = ApplyEndianSwap(encoded, endian);
@@ -359,6 +374,7 @@ public sealed class AssetFile
             Height = image.Height,
             Format = format,
             Endian = endian,
+            Swizzle = swizzle,
             Pitch = (uint)pitch,
         };
 
@@ -733,6 +749,12 @@ public sealed class AssetFile
             (result[i + 1], result[i + 3]) = (result[i + 3], result[i + 1]);
         }
         return result;
+    }
+
+    private static void SwapRedAndBlue(byte[] pixels)
+    {
+        for (int i = 0; i + 4 <= pixels.Length; i += 4)
+            (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
     }
 
     // --- row-stride helpers for the uncompressed RGBA8 path (BC3 handles its own padding

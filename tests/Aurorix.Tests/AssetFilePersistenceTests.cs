@@ -113,6 +113,49 @@ public sealed class AssetFilePersistenceTests : IDisposable
     }
 
     [Fact]
+    public void CopyImageFrom_AndMoveScreenshot_PreserveUncompressedTextureSwizzle()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"aurorix-swizzle-copy-{Guid.NewGuid():N}.asset");
+        using var sourceImage = new Bitmap(3, 2);
+        sourceImage.SetPixel(0, 0, Color.FromArgb(0x80, 0x11, 0x22, 0x33));
+        var source = AssetFile.CreateNew();
+        source.ReplaceImage((AssetType)(1u << 5), sourceImage, useCompression: false);
+
+        var target = AssetFile.CreateNew();
+        target.CopyImageFrom(source, (AssetType)(1u << 5));
+        target.MoveScreenshot(1, 2);
+        target.Save(path);
+
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            const int screenshot2EntryOffset = 0x14 + 6 * 0x40;
+            uint textureFetchConstant = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x28, 4));
+            uint textureFormatAndEndian = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x2C, 4));
+            uint textureDimensions = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x30, 4));
+            uint swizzle = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x34, 4));
+
+            Assert.Equal((2u << 22) | 2u, textureFetchConstant); // 64-texel pitch, texture fetch constant type 2.
+            Assert.Equal(((uint)TextureEndian.Endian8In32 << 6) | (uint)TextureFormat.Rgba8, textureFormatAndEndian);
+            Assert.Equal((1u << 13) | 2u, textureDimensions); // 3x2 texture, stored as value minus one.
+            Assert.Equal(AssetPackEntry.BgraSwizzle, swizzle);
+
+            uint imageDataIndex = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset, 4));
+            Assert.Equal(new byte[] { 0x80, 0x11, 0x22, 0x33 }, bytes.AsSpan(2048 + (int)imageDataIndex, 4).ToArray());
+
+            var reopened = AssetFile.Load(path);
+            Assert.False(reopened.HasImage((AssetType)(1u << 5)));
+            using Bitmap? decoded = reopened.GetImage((AssetType)(1u << 6));
+            Assert.NotNull(decoded);
+            Assert.Equal(Color.FromArgb(0x80, 0x11, 0x22, 0x33).ToArgb(), decoded!.GetPixel(0, 0).ToArgb());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CopyImageFrom_ReplacesOnlyRequestedSlot_AndKeepsFollowingImageDataValid()
     {
         using var oldBoxart = new Bitmap(2, 2);
@@ -425,7 +468,9 @@ public sealed class AssetFilePersistenceTests : IDisposable
         Assert.Equal(
             original.AsSpan(reservedHeaderOffset, 2048 - reservedHeaderOffset).ToArray(),
             saved.AsSpan(reservedHeaderOffset, 2048 - reservedHeaderOffset).ToArray());
-        Assert.Equal(128u, BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(bannerEntryOffset, 4)));
+        uint relocatedBannerOffset = BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(bannerEntryOffset, 4));
+        Assert.Equal(8192u, relocatedBannerOffset);
+        Assert.Equal(original[2048 + 1], saved[2048 + (int)relocatedBannerOffset]);
     }
 
     private static byte[] CreateOpaqueAssetFixture(int populatedSlots)

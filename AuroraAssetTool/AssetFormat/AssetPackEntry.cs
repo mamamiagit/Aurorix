@@ -23,6 +23,14 @@ public sealed class AssetPackEntry
     public TextureEndian Endian { get; set; } = TextureEndian.Endian8In16;
     public TextureFormat Format { get; set; } = TextureFormat.Bc3;
 
+    /// <summary>Fetch constant dword 3 swizzle bits selecting X, Y, Z, W in that order.</summary>
+    public const uint IdentitySwizzle = 0x0D10;
+
+    /// <summary>Red and blue swapped: the swizzle of an A8R8G8B8 texture.</summary>
+    public const uint BgraSwizzle = 0x0C14;
+
+    public uint Swizzle { get; set; } = IdentitySwizzle;
+
     public int Width { get; set; }
     public int Height { get; set; }
 
@@ -64,7 +72,7 @@ public sealed class AssetPackEntry
         uint constant0 = entryReader.ReadUInt32BE();
         uint constant1 = entryReader.ReadUInt32BE();
         uint constant2 = entryReader.ReadUInt32BE();
-        entryReader.ReadUInt32BE(); // constant3 (filtering/swizzle)
+        uint constant3 = entryReader.ReadUInt32BE(); // filtering/swizzle
         entryReader.ReadUInt32BE(); // constant4
         entryReader.ReadUInt32BE(); // constant5
 
@@ -89,6 +97,7 @@ public sealed class AssetPackEntry
             ImageDataLength = imageDataLength,
             Endian = endian,
             Format = format,
+            Swizzle = constant3 & 0x1FFE,
             Width = width,
             Height = height,
             Pitch = pitch,
@@ -163,10 +172,8 @@ public sealed class AssetPackEntry
         uint constant2 = (heightField << 13) | widthField;
         writer.WriteUInt32BE(constant2);
 
-        // constant3: filtering = 0, identity swizzle (X=0,Y=1,Z=2,W=3) per spec defaults
-        uint swizzleX = 0, swizzleY = 1, swizzleZ = 2, swizzleW = 3;
-        uint constant3 = (swizzleW << 10) | (swizzleZ << 7) | (swizzleY << 4) | (swizzleX << 1);
-        writer.WriteUInt32BE(constant3);
+        // constant3: filtering = 0, plus the channel swizzle
+        writer.WriteUInt32BE(Swizzle);
 
         writer.WriteUInt32BE(0u); // constant4
         // constant5: dimension=1 (2D), packedMips=1 per spec defaults
