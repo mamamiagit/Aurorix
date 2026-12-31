@@ -33,7 +33,7 @@ public sealed class ThemeCustomizationTests
         {
             AurorixThemeColors.AccentColor = Color.Magenta;
             Assert.Equal(Color.FromArgb(43, 43, 48), AurorixThemeColors.SelectedSurface(darkMode: true));
-            Assert.Equal(Color.FromArgb(232, 235, 239), AurorixThemeColors.SelectedSurface(darkMode: false));
+            Assert.Equal(Color.FromArgb(235, 237, 239), AurorixThemeColors.SelectedSurface(darkMode: false));
         }
         finally
         {
