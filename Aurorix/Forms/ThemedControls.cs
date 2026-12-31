@@ -103,14 +103,14 @@ internal class ThemedComboBox : ComboBox
         int width = GetArrowWidth();
         var bounds = new Rectangle(Width - width, 1, width - 1, Math.Max(1, Height - 2));
         Color fill = _arrowPressed
-            ? Color.FromArgb(43, 68, 32)
-            : _arrowHovered ? Color.FromArgb(32, 52, 25) : BackColor;
+            ? Color.FromArgb(43, 43, 48)
+            : _arrowHovered ? Color.FromArgb(32, 32, 36) : BackColor;
         Color arrow = Enabled ? ForeColor : Color.FromArgb(105, 105, 110);
 
         using Graphics graphics = Graphics.FromHwnd(Handle);
         using (var brush = new SolidBrush(fill))
             graphics.FillRectangle(brush, bounds);
-        using (var border = new Pen(Color.FromArgb(58, 58, 64)))
+        using (var border = new Pen(AurorixThemeColors.AccentColor))
             graphics.DrawLine(border, bounds.Left, bounds.Top, bounds.Left, bounds.Bottom);
 
         int centerX = bounds.Left + bounds.Width / 2;
