@@ -50,7 +50,6 @@ public sealed partial class MainForm : Form
     private readonly HashSet<Button> _buttonsWithFocusHandlers = new();
     private readonly HashSet<Button> _buttonsWithFocus = new();
     private ToolStrip? _mainToolbar;
-    private ToolStripButton? _themeToggleButton;
     private ToolStripMenuItem? _darkModeMenuItem;
     private Bitmap? _themeToggleBitmap;
 
@@ -64,6 +63,7 @@ public sealed partial class MainForm : Form
         string? settingsLoadWarning = null)
     {
         _settings = settings;
+        AurorixThemeColors.AccentColor = AppSettings.ParseAccentColor(settings.ThemeAccentColor);
         if (!string.IsNullOrWhiteSpace(settingsLoadWarning))
         {
             Shown += (_, _) => MessageBox.Show(
@@ -285,22 +285,8 @@ public sealed partial class MainForm : Form
             (_, _) => OpenExternalUrl("https://github.com/mamamiagit/Aurorix/issues/new/choose"),
             ToolStripItemAlignment.Right, "https://github.com/mamamiagit/Aurorix/issues/new/choose");
 
-        _themeToggleButton = new ToolStripButton
-        {
-            Name = "ToolbarThemeToggle",
-            Alignment = ToolStripItemAlignment.Right,
-            DisplayStyle = ToolStripItemDisplayStyle.Image,
-            ImageScaling = ToolStripItemImageScaling.None,
-            ImageAlign = ContentAlignment.MiddleCenter,
-            AutoSize = false,
-            Size = new Size(34, 32),
-            Margin = new Padding(2, 1, 2, 1),
-            Padding = new Padding(7, 6, 7, 6),
-            AccessibleDescription = "Switch between Aurorix Light and Dark themes.",
-        };
-        _themeToggleButton.Click += (_, _) => SetDarkMode(!_darkMode);
-        toolbar.Items.Add(_themeToggleButton);
-        RefreshThemeToggleButton();
+        AddButton("ToolbarSettings", "Open Aurorix settings", AurorixIcon.Settings,
+            (_, _) => ShowSettingsDialog(), ToolStripItemAlignment.Right);
 
         return toolbar;
     }
@@ -524,42 +510,12 @@ public sealed partial class MainForm : Form
         menuStrip.Items.Add(fileMenu);
 
         var settingsMenu = new ToolStripMenuItem("Settings");
-        var resizeItem = new ToolStripMenuItem("Auto-Resize Cover Art (900x600)")
+        settingsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Preferences...", null, (_, _) => ShowSettingsDialog())
         {
-            CheckOnClick = true,
-            Checked = _autoResizeCoverArt
-        };
-        resizeItem.CheckedChanged += (_, _) =>
-        {
-            _autoResizeCoverArt = resizeItem.Checked;
-            _settings.AutoResizeCoverArt = _autoResizeCoverArt;
-            SaveSettings();
-        };
-        settingsMenu.DropDownItems.Add(resizeItem);
-
-        var compressionItem = new ToolStripMenuItem("Use BC3 Compression")
-        {
-            CheckOnClick = true,
-            Checked = _useCompression
-        };
-        compressionItem.CheckedChanged += (_, _) =>
-        {
-            _useCompression = compressionItem.Checked;
-            _settings.UseCompression = _useCompression;
-            SaveSettings();
-        };
-        settingsMenu.DropDownItems.Add(compressionItem);
+            ShortcutKeys = Keys.Control | Keys.Comma,
+        });
         menuStrip.Items.Add(settingsMenu);
-
-        var viewMenu = new ToolStripMenuItem("View");
-        _darkModeMenuItem = new ToolStripMenuItem("Dark Mode")
-        {
-            CheckOnClick = true,
-            Checked = _darkMode
-        };
-        _darkModeMenuItem.CheckedChanged += (_, _) => SetDarkMode(_darkModeMenuItem.Checked);
-        viewMenu.DropDownItems.Add(_darkModeMenuItem);
-        menuStrip.Items.Add(viewMenu);
 
         return menuStrip;
     }
@@ -621,71 +577,24 @@ public sealed partial class MainForm : Form
         foreach ((ToolStripItem item, AurorixIcon icon) in _toolbarIconKinds)
             RefreshToolbarIcon(item, _hoveredToolbarItems.Contains(item) || item.Selected);
 
-        RefreshThemeToggleButton();
     }
 
     private void RefreshThemeToggleButton()
     {
-        if (_themeToggleButton is null)
+
+
+    private void ShowSettingsDialog()
+    {
+        using var dialog = new SettingsForm(_settings);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
-        Bitmap next = CreateThemeToggleBitmap();
-        Bitmap? previous = _themeToggleBitmap;
-        _themeToggleBitmap = next;
-        _themeToggleButton.Image = next;
-        previous?.Dispose();
-
-        string action = _darkMode ? "Switch to Light Mode" : "Switch to Dark Mode";
-        _themeToggleButton.AccessibleName = action;
-        _themeToggleButton.ToolTipText = action;
-    }
-
-    private Bitmap CreateThemeToggleBitmap()
-    {
-        const int size = 20;
-        var bitmap = new Bitmap(size, size);
-        using Graphics graphics = Graphics.FromImage(bitmap);
-        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-
-        Color foreground = GetIconForeground();
-        using var iconBrush = new SolidBrush(foreground);
-        using var iconPen = new Pen(foreground, 1.6f)
-        {
-            StartCap = System.Drawing.Drawing2D.LineCap.Round,
-            EndCap = System.Drawing.Drawing2D.LineCap.Round,
-        };
-
-        if (_darkMode)
-        {
-            // Show a sun as the action that switches the current dark theme to light.
-            const float center = 10f;
-            for (int ray = 0; ray < 8; ray++)
-            {
-                double angle = Math.PI * ray / 4d;
-                float x1 = center + (float)Math.Cos(angle) * 6f;
-                float y1 = center + (float)Math.Sin(angle) * 6f;
-                float x2 = center + (float)Math.Cos(angle) * 8.2f;
-                float y2 = center + (float)Math.Sin(angle) * 8.2f;
-                graphics.DrawLine(iconPen, x1, y1, x2, y2);
-            }
-            graphics.FillEllipse(iconBrush, 7f, 7f, 6f, 6f);
-        }
-        else
-        {
-            // Subtract a second round shape from the first to form a clean crescent.
-            // Region exclusion keeps the cutout transparent instead of painting over the
-            // toolbar surface, so it remains correct in both light and dark themes.
-            using var outerMoon = new System.Drawing.Drawing2D.GraphicsPath();
-            outerMoon.AddEllipse(2f, 1.5f, 16.5f, 17f);
-            using var moonCutout = new System.Drawing.Drawing2D.GraphicsPath();
-            moonCutout.AddEllipse(6.5f, -1f, 16.5f, 17f);
-            using var moonRegion = new System.Drawing.Region(outerMoon);
-            moonRegion.Exclude(moonCutout);
-            graphics.FillRegion(iconBrush, moonRegion);
-        }
-
-        return bitmap;
+        _darkMode = _settings.DarkMode;
+        _autoResizeCoverArt = _settings.AutoResizeCoverArt;
+        _useCompression = _settings.UseCompression;
+        AurorixThemeColors.AccentColor = AppSettings.ParseAccentColor(_settings.ThemeAccentColor);
+        ApplyTheme();
+        SaveSettings();
     }
 
     private void SaveSettings()
@@ -719,9 +628,6 @@ public sealed partial class MainForm : Form
         _darkMode = enabled;
         _settings.DarkMode = enabled;
         SaveSettings();
-
-        if (_darkModeMenuItem is not null && _darkModeMenuItem.Checked != enabled)
-            _darkModeMenuItem.Checked = enabled;
 
         ApplyTheme();
     }
@@ -1247,10 +1153,6 @@ public sealed partial class MainForm : Form
             _tabSizingImage?.Dispose();
             _buttonImages.Dispose();
             _compactButtonImages.Dispose();
-            if (_themeToggleButton is not null)
-                _themeToggleButton.Image = null;
-            _themeToggleBitmap?.Dispose();
-            _themeToggleBitmap = null;
             foreach (Bitmap image in _imageListBitmaps)
                 image.Dispose();
             _imageListBitmaps.Clear();
