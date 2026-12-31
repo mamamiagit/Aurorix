@@ -191,4 +191,4 @@ The integration smoke-test project also builds in GitHub Actions. You can run it
 
 ## Contributing
 
-Bug reports and feature requests can be submitted through [GitHub Issues](https://github.com/mamamiagit/Aurorix/issues). Include your Windows version, the app version, relevant Title IDs, and the steps needed to reproduce the issue. Do not upload personal credentials or an unredacted database containing private information.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branch, pull-request, issue-claiming, testing, and release-approval rules. Bug reports and feature requests can be submitted through [GitHub Issues](https://github.com/mamamiagit/Aurorix/issues). Include your Windows version, the app version, relevant Title IDs, and the steps needed to reproduce the issue. Do not upload personal credentials or an unredacted database containing private information.
