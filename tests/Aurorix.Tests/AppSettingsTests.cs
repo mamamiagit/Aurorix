@@ -85,7 +85,8 @@ public sealed class AppSettingsTests
         Assert.True(root.GetProperty(nameof(AppSettings.DarkMode)).GetBoolean());
         Assert.False(root.GetProperty(nameof(AppSettings.AutoResizeCoverArt)).GetBoolean());
         Assert.False(root.GetProperty(nameof(AppSettings.UseCompression)).GetBoolean());
-        Assert.Equal(3, root.EnumerateObject().Count());
+        Assert.Equal(4, root.EnumerateObject().Count());
+        Assert.Equal("#8DC63F", root.GetProperty(nameof(AppSettings.ThemeAccentColor)).GetString());
     }
 
     [Fact]
