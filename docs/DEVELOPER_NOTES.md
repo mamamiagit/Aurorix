@@ -115,23 +115,28 @@ descriptor's first constant (big-endian) and compare.
 If you're updating from a much older build, cover art written by the old code may need to be
 re-saved to pick up the fixes.
 
-## Settings menu: resize + compression toggles
+## Preferences window and themes
 
-**Settings → Auto-Resize Cover Art** and **Settings → Use BC3 Compression** are both checkable
-and on by default:
+The main toolbar's Settings gear and **Settings → Preferences...** open the same dedicated
+Preferences dialog. Its sections are General, Appearance, Theme, Artwork, GameData & Database,
+Online Services, and Advanced.
 
-- Turning off auto-resize keeps a manually-picked cover at its original dimensions instead of
-  fitting it to 900x600.
-- Turning off compression stores images as uncompressed RGBA8 instead of BC3 - larger files, but
-  skips the lossy block-compression step. Applies to every tab's Replace/drag-drop, not just
-  covers.
+- Appearance selects Light or Dark mode. Theme selects a preset or custom accent color; the
+  accent is limited to control edges, outlines, and icons, and does not replace neutral selection
+  surfaces.
+- Artwork controls automatic 900 × 600 cover resizing and BC3/DXT5 compression.
+- General includes JSON settings import/export and restore-defaults behavior. Imported settings
+  remain staged in the dialog until the user selects OK; Cancel discards them.
+- Window geometry and the last selected main tab are persisted only when the user enables the
+  remember-window-state option.
+- GameData & Database provides backup listing, on-demand backup creation, restore, and retention
+  controls. Restore creates a safety backup first; automatic pre-write backups cannot be disabled.
+- Advanced provides access to settings/log folders and diagnostics ZIP export.
 
-## View menu: Dark Mode
-
-**View → Dark Mode** re-colors the whole window: backgrounds, text, buttons, inputs and the
-database grid. The `TabControl` is custom owner-drawn (`UserPaint = true`, and `OnPaint` repaints
-every tab at once), which is what makes the tab strip follow the theme. Keep that in mind when
-adding controls: a plain `TabControl` brings back white tab headers.
+Settings are stored per Windows user at
+`%AppData%\\Aurorix\\settings.json`. Save failures are reported to the user while keeping
+the active in-memory preference for the current session. Do not silently revert a setting when
+the settings directory is unavailable.
 
 ## Auto-detect GameData folder (USB)
 
