@@ -97,6 +97,58 @@ public sealed class OfflineGameNameCatalogTests
         Assert.False(OfflineGameNameCatalog.TryGet("FFFFFFFF", out _));
     }
 
+
+    [Theory]
+    [InlineData("title_id\\twrong_column\\ttitle_name\\n", true)]
+    [InlineData("title_id\\tmedia_id\\twrong_name\\n", false)]
+    [InlineData("title_id\\txbe_md5\\ttitle_name\\textra\\n", true)]
+    public void LoadFromStreams_RejectsUnexpectedHeaders(
+        string originalXboxHeader,
+        bool invalidOriginalXboxHeader)
+    {
+        using var originalXbox = CreateStream(
+            invalidOriginalXboxHeader
+                ? originalXboxHeader
+                : "title_id\\txbe_md5\\ttitle_name\\n");
+        using var xbox360 = CreateStream(
+            invalidOriginalXboxHeader
+                ? "title_id\\tmedia_id\\ttitle_name\\n"
+                : originalXboxHeader);
+
+        Assert.Throws<InvalidDataException>(() =>
+            OfflineGameNameCatalog.LoadFromStreams(originalXbox, xbox360));
+    }
+
+    [Fact]
+    public void LoadFromStreams_SkipsMalformedRowsAndKeepsValidTitles()
+    {
+        using var originalXbox = CreateStream(
+            "title_id\\txbe_md5\\ttitle_name\\n" +
+            "12345678\\t\\tValid Original Xbox Title\\n" +
+            "not-an-id\\t\\tInvalid ID\\n" +
+            "87654321\\t\\t   \\n" +
+            "ABCDEF0\\t\\tShort ID\\n" +
+            "ABCDEF12\\t\\tValid Second Title\\n" +
+            "1234567\\t\\tMissing final column\\n");
+        using var xbox360 = CreateStream(
+            "title_id\\tmedia_id\\ttitle_name\\n" +
+            "87654321\\t\\tValid Xbox 360 Title\\n" +
+            "malformed row\\n" +
+            "ABCDEF34\\t\\tAnother Valid Title\\n");
+
+        IReadOnlyDictionary<string, OfflineGameTitle> catalog =
+            OfflineGameNameCatalog.LoadFromStreams(originalXbox, xbox360);
+
+        Assert.Equal(3, catalog.Count);
+        Assert.Equal("Valid Original Xbox Title", catalog["12345678"].Name);
+        Assert.True(catalog["12345678"].IsOriginalXbox);
+        Assert.Equal("Valid Second Title", catalog["ABCDEF12"].Name);
+        Assert.Equal("Valid Xbox 360 Title", catalog["87654321"].Name);
+        Assert.False(catalog["87654321"].IsOriginalXbox);
+        Assert.Equal("Another Valid Title", catalog["ABCDEF34"].Name);
+        Assert.False(catalog["ABCDEF34"].IsOriginalXbox);
+    }
+
     private static MemoryStream CreateStream(string content) =>
         new(Encoding.UTF8.GetBytes(content));
 }
