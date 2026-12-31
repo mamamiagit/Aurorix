@@ -20,7 +20,7 @@
 - Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
 - Resolve GameData dropdown names from imported or downloaded ISO2GOD caches first, then use the bundled x360db and MobCat catalogs only as offline fallbacks before attempting online providers.
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
-- Keep normal startup local and immediate; defer network-backed provider requests until the user starts an online artwork or metadata workflow.
+- Keep normal startup immediate; refresh offline game-list CSVs silently in the background while using cached lists immediately, and defer artwork/metadata provider requests until the user starts those workflows.
 - Restore the Fluent-inspired desktop icon set using the existing pinned FluentIcons.WinForms package, with icons rasterized at the sizes required by WinForms controls.
 - Retrieve screenshots only from the selected console's Title ID archive: x360db / Xbox Marketplace for Xbox 360 and MobCat for Original Xbox.
 - Report archive-provider failures clearly when no verified screenshots can be saved.
