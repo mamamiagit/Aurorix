@@ -454,7 +454,7 @@ internal sealed class SettingsForm : Form
         try
         {
             string folder = Path.GetDirectoryName(Path.GetFullPath(_databasePath))!;
-            Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\\\"{folder}\\\"") { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -476,7 +476,7 @@ internal sealed class SettingsForm : Form
             try
             {
                 Directory.CreateDirectory(folder);
-                Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\\\"{folder}\\\"") { UseShellExecute = true });
             }
             catch (Exception ex)
             {
@@ -528,7 +528,7 @@ internal sealed class SettingsForm : Form
         try
         {
             Directory.CreateDirectory(folder);
-            Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\\\"{folder}\\\"") { UseShellExecute = true });
         }
         catch (Exception ex)
         {
