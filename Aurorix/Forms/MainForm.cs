@@ -24,7 +24,7 @@ public sealed partial class MainForm : Form
     private readonly Label _metadataStatusLabel = new();
     private readonly Button _batchMetadataButton = new();
 
-    // Settings toggles (Settings menu) - persisted via AppSettings, loaded from Program.cs
+    // User preferences persisted via AppSettings, loaded from Program.cs
     private readonly AppSettings _settings;
     private readonly GameTitleDatabase _gameTitleDatabase;
     private bool _darkMode;
@@ -614,18 +614,6 @@ public sealed partial class MainForm : Form
             MessageBoxIcon.Warning);
     }
 
-    private void SetDarkMode(bool enabled)
-    {
-        if (_darkMode == enabled)
-            return;
-
-        _darkMode = enabled;
-        _settings.DarkMode = enabled;
-        SaveSettings();
-
-        ApplyTheme();
-    }
-
     private void RegisterButtonFocusStyling(Button button)
     {
         if (!_buttonsWithFocusHandlers.Add(button))
@@ -776,7 +764,7 @@ public sealed partial class MainForm : Form
         _dbGrid.RowHeadersDefaultCellStyle.BackColor = headerBack;
         _dbGrid.RowHeadersDefaultCellStyle.ForeColor = fore;
 
-        // MenuStrip/ToolStrip dropdowns (File/Settings/View when opened) render through a
+        // MenuStrip/ToolStrip dropdowns (File/Settings when opened) render through a
         // renderer, not plain BackColor - swap the renderer itself for a dark one, and recolor
         // the actual menu items (they're ToolStripItems, not Controls, so the recursive walk
         // above never reaches them).
