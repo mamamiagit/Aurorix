@@ -119,7 +119,8 @@ public sealed class OfflinePackagedStartupTests
                 UseShellExecute = false,
                 WorkingDirectory = Path.GetDirectoryName(executable)!,
             };
-            upgradedStartInfo.Environment["APPDATA"] = profile;
+            upgradedStartInfo.ArgumentList.Add("--ui-test");
+            upgradedStartInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = profile;
 
             using var upgradedProcess = Process.Start(upgradedStartInfo)
                 ?? throw new InvalidOperationException("Failed to start Aurorix after replacing the executable.");
