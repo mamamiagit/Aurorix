@@ -643,8 +643,6 @@ public sealed partial class MainForm : Form
 
         Color back = darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
         Color fore = darkMode ? Color.Gainsboro : SystemColors.ControlText;
-        Color selectedBack = AurorixThemeColors.SelectedSurface(darkMode);
-        Color selectedFore = darkMode ? Color.Gainsboro : SystemColors.ControlText;
         Color neutralBorder = darkMode
             ? Color.FromArgb(58, 58, 64)
             : Color.FromArgb(194, 199, 205);
