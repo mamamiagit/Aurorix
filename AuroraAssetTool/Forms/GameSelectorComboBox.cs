@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace AuroraAssetTool.Forms;
@@ -21,9 +22,12 @@ internal sealed record GameSelectorGroupHeader(string DisplayName)
 /// </summary>
 internal sealed class GameSelectorComboBox : ThemedComboBox
 {
+    private const int WmKeyDown = 0x0100;
+    private const int WmSysKeyDown = 0x0104;
     private const int GameItemHeight = 28;
     private const int GroupHeaderHeight = 26;
     private readonly Dictionary<string, Bitmap> _images = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DropdownListWindow _dropdownListWindow;
     private int _lastSelectableIndex = -1;
     private bool _normalizingSelection;
 
@@ -37,7 +41,9 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         DropDownHeight = 460;
         DropDownWidth = 640;
         IntegralHeight = false;
+        _dropdownListWindow = new DropdownListWindow(this);
         DrawItem += DrawGameItem;
+        DropDownClosed += (_, _) => _dropdownListWindow.Release();
         MeasureItem += (_, e) =>
         {
             if (e.Index < 0 || e.Index >= Items.Count)
@@ -82,6 +88,101 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         base.OnSelectedIndexChanged(e);
     }
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        // A dropped native ComboBox handles arrow keys in its popup window and may not
+        // raise OnKeyDown on the managed control. ProcessCmdKey runs earlier in the
+        // WinForms message pipeline, before the native list can highlight a group header.
+        if ((keyData & Keys.Modifiers) == Keys.None)
+        {
+            Keys keyCode = keyData & Keys.KeyCode;
+            if (keyCode == Keys.Down && TrySkipGroupHeader(1) ||
+                keyCode == Keys.Up && TrySkipGroupHeader(-1))
+                return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.Down or Keys.Up && TrySkipGroupHeader(e.KeyCode == Keys.Down ? 1 : -1))
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
+        }
+
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnDropDown(EventArgs e)
+    {
+        base.OnDropDown(e);
+
+        // CBN_DROPDOWN can be raised before the native popup is fully shown. Defer
+        // GetComboBoxInfo until the current window-message dispatch completes so the
+        // list HWND is attached before it receives keyboard input.
+        if (IsHandleCreated && !IsDisposed)
+        {
+            try
+            {
+                BeginInvoke((Action)AttachDropdownListWindow);
+            }
+            catch (InvalidOperationException)
+            {
+                // The control may be disposed while the dropdown is being opened.
+            }
+        }
+    }
+
+    private void AttachDropdownListWindow()
+    {
+        if (!IsHandleCreated)
+            return;
+
+        var info = new ComboBoxInfo { Size = Marshal.SizeOf<ComboBoxInfo>() };
+        if (GetComboBoxInfo(Handle, ref info) && info.ListHandle != IntPtr.Zero)
+            _dropdownListWindow.Assign(info.ListHandle);
+    }
+
+    private bool TrySkipGroupHeader(int direction)
+    {
+        if (!DroppedDown || SelectedIndex < 0)
+            return false;
+
+        int nextIndex = SelectedIndex + direction;
+        if (nextIndex < 0 || nextIndex >= Items.Count ||
+            Items[nextIndex] is not GameSelectorGroupHeader)
+            return false;
+
+        int selectableIndex = FindSelectableIndex(nextIndex, direction);
+        if (selectableIndex < 0)
+            return false;
+
+        SelectedIndex = selectableIndex;
+        return true;
+    }
+
+    protected override void OnSelectionChangeCommitted(EventArgs e)
+    {
+        // Native ComboBox keyboard and mouse selection can commit a group heading after
+        // SelectedIndexChanged has already run. Normalize again at commit time so headings
+        // can never become the selected item through user interaction.
+        if (SelectedIndex >= 0 && Items[SelectedIndex] is GameSelectorGroupHeader)
+        {
+            int direction = _lastSelectableIndex < 0 || SelectedIndex >= _lastSelectableIndex ? 1 : -1;
+            int next = FindSelectableIndex(SelectedIndex, direction);
+            if (next < 0)
+                next = FindSelectableIndex(SelectedIndex, -direction);
+
+            if (next >= 0)
+                SelectedIndex = next;
+        }
+
+        base.OnSelectionChangeCommitted(e);
+    }
+
     private int FindSelectableIndex(int startIndex, int direction)
     {
         for (int index = startIndex + direction; index >= 0 && index < Items.Count; index += direction)
@@ -110,6 +211,69 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         _images.Clear();
         Invalidate();
     }
+
+
+    private sealed class DropdownListWindow : NativeWindow
+    {
+        private readonly GameSelectorComboBox _owner;
+
+        public DropdownListWindow(GameSelectorComboBox owner) => _owner = owner;
+
+        public void Assign(IntPtr handle)
+        {
+            if (Handle == handle)
+                return;
+
+            ReleaseHandle();
+            AssignHandle(handle);
+        }
+
+        public void Release()
+        {
+            if (Handle != IntPtr.Zero)
+                ReleaseHandle();
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            // The popup list has its own native window and receives arrow keys directly;
+            // neither ProcessCmdKey nor a thread message filter reliably sees these messages.
+            if (message.Msg is WmKeyDown or WmSysKeyDown)
+            {
+                int key = message.WParam.ToInt32();
+                if (key == (int)Keys.Down && _owner.TrySkipGroupHeader(1) ||
+                    key == (int)Keys.Up && _owner.TrySkipGroupHeader(-1))
+                    return;
+            }
+
+            base.WndProc(ref message);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ComboBoxInfo
+    {
+        public int Size;
+        public NativeRect ItemRect;
+        public NativeRect ButtonRect;
+        public int ButtonState;
+        public IntPtr ComboHandle;
+        public IntPtr EditHandle;
+        public IntPtr ListHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetComboBoxInfo(IntPtr comboHandle, ref ComboBoxInfo info);
 
     private void DrawGameItem(object? sender, DrawItemEventArgs e)
     {
@@ -267,7 +431,10 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
+            _dropdownListWindow.Release();
             ClearGameImages();
+        }
         base.Dispose(disposing);
     }
 }

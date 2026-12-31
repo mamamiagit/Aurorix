@@ -1070,11 +1070,8 @@ public sealed partial class MainForm
 
                         // Imported or downloaded game lists provide the platform classification.
                         bool? cachedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(titleId);
-                        ArtworkPlatform platform = AppSettings.IsUiTestMode
-                            ? uiTestOriginalXboxIds.Contains(titleId)
-                                ? ArtworkPlatform.OriginalXbox
-                                : ArtworkPlatform.Xbox360
-                            : cachedIsOriginalXbox == true
+                        ArtworkPlatform platform = uiTestOriginalXboxIds.Contains(titleId) ||
+                            cachedIsOriginalXbox == true
                                 ? ArtworkPlatform.OriginalXbox
                                 : ArtworkPlatform.Xbox360;
 

@@ -73,7 +73,13 @@ public sealed partial class MainForm : Form
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
-        _gameTitleDatabase = new GameTitleDatabase();
+
+        string? uiTestGameListDirectory = AppSettings.IsUiTestMode
+            ? Environment.GetEnvironmentVariable("AURORIX_UI_TEST_GAME_LIST_DIRECTORY")
+            : null;
+
+        _gameTitleDatabase = new GameTitleDatabase(
+            string.IsNullOrWhiteSpace(uiTestGameListDirectory) ? null : uiTestGameListDirectory);
         _titleIdBox.TextChanged += (_, _) => CancelArtworkDownloadForTitleChange();
 
         Uri? uiTestXboxUnityBase = GetUiTestLoopbackUri("AURORIX_UI_TEST_XBOXUNITY_BASE_URL");
