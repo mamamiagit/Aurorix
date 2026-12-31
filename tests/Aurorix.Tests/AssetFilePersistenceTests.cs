@@ -141,7 +141,7 @@ public sealed class AssetFilePersistenceTests : IDisposable
             Assert.Equal(AssetPackEntry.BgraSwizzle, swizzle);
 
             uint imageDataIndex = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset, 4));
-            Assert.Equal(new byte[] { 0x80, 0x11, 0x22, 0x33 }, bytes.AsSpan((int)imageDataIndex, 4).ToArray());
+            Assert.Equal(new byte[] { 0x80, 0x11, 0x22, 0x33 }, bytes.AsSpan(2048 + (int)imageDataIndex, 4).ToArray());
 
             var reopened = AssetFile.Load(path);
             Assert.False(reopened.HasImage((AssetType)(1u << 5)));
