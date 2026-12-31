@@ -113,6 +113,7 @@ public sealed class OfflinePackagedStartupTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = profile;
+        startInfo.Environment["LOCALAPPDATA"] = profile;
         startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = profile;
 
         using var process = Process.Start(startInfo)
