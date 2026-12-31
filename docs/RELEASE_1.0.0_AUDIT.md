@@ -286,3 +286,12 @@ This section records the current integration candidate separately from the produ
 - **Windows owner smoke test (#214):** still requires running the exact release executable on the user's Windows 10 and Windows 11 PCs, recording OS build, artifact, SHA-256, and results. The hosted Windows CI runner is not a substitute.
 - **Documentation/package review (#228):** README compatibility caveats, self-contained single-file instructions, provider limitations, data safety notes, third-party notices, and release draft are present. The changelog's stale statement that no game list is bundled was corrected to describe the imported/downloaded-first, bundled-fallback precedence. Final checksum and artifact metadata must be generated from the final approved artifact; no final 1.0.0 artifact exists yet.
 - No change to `main`, application version, release tag, or published release was made.
+
+
+### Latest verification update (2026-12-31)
+
+- The first fresh candidate run [52877363787](https://github.com/mamamiagit/Aurorix/actions/runs/52877363787) built successfully, passed **303 unit tests** and **30 Windows UI tests**, passed NuGet audit, published/staged the single-file Windows executable, and passed executable verification. Its live-integration job was cancelled when the validation branch was updated; do not count that run as live-provider verification.
+- That run surfaced xUnit analyzer warning **xUnit2031** in the new regression test. The test was corrected to use the predicate overload of `Assert.Single`, and the fix was committed to both the integration branch and the validation branch. No application behavior changed in that warning-only correction.
+- The follow-up Build runs for the corrected assertion have passed compilation, unit tests, NuGet audit, and single-file publish/staging so far. Windows UI automation and CodeQL are still running; do not mark the corrected head fully validated until those jobs finish.
+- The earlier CodeQL run [52877363778](https://github.com/mamamiagit/Aurorix/actions/runs/52877363778) passed on the pre-warning-fix candidate. The follow-up CodeQL run is [52877974127](https://github.com/mamamiagit/Aurorix/actions/runs/52877974127).
+- The current source branch includes the expanded upstream catalog terms review in `AuroraAssetTool/Resources/SOURCES.md` and an explicit separation of BC3 versus uncompressed hardware verification in `docs/HARDWARE_VALIDATION_BC3.md`.
