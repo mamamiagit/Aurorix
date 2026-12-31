@@ -52,6 +52,7 @@ public sealed class OfflinePackagedStartupTests
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the published Aurorix executable.");
+        int processId = process.Id;
 
         try
         {
@@ -74,10 +75,18 @@ public sealed class OfflinePackagedStartupTests
         }
         finally
         {
-            if (!process.HasExited)
+            try
             {
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit(10000);
+                using var cleanupProcess = Process.GetProcessById(processId);
+                if (!cleanupProcess.HasExited)
+                {
+                    cleanupProcess.Kill(entireProcessTree: true);
+                    cleanupProcess.WaitForExit(10000);
+                }
+            }
+            catch (ArgumentException)
+            {
+                // The application already exited.
             }
 
             try { Directory.Delete(profile, recursive: true); }
