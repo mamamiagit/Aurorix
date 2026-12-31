@@ -264,3 +264,25 @@ The source-level audit is for the release candidate branch and does not close #2
 ## Current conclusion
 
 The last fully validated candidate commit is `17271e2dbb84de38bcefeabc9864e72a11b1b740`. Build and live integration run [52229181046](https://github.com/mamamiagit/Aurorix/actions/runs/52229181046) passed 295 unit tests, 35 Windows UI tests, NuGet audit, standalone executable publish and staged-path verification, and all live provider smoke tests. CodeQL run [52229181043](https://github.com/mamamiagit/Aurorix/actions/runs/52229181043) passed with 0 open repository alerts. PR #222 is merged. PR #229 remains open and in draft pending fresh validation against its synchronized main-based head. Issues #225, #226, #227, #230, #231, #232, #233, and #235 are closed. #214, #215, #223, #224, #228, and #234 remain open for owner, hardware, or merged-main gates. No version bump, merge to `main`, tag, or release publication was performed.
+
+
+## Integrated branch follow-up (2026-12-30)
+
+This section records the current integration candidate separately from the production `main` baseline. It does not replace the required final audit against the merged, named `main` commit.
+
+- Integration branch: `integration/pr-246-256-261`.
+- The last fully verified CI commit before this follow-up was `91fdecaa768f7f34eed287e96deb79488519232f`. Build run [52875700466](https://github.com/mamamiagit/Aurorix/actions/runs/52875700466) passed 297 unit tests, 35 Windows UI tests, NuGet audit, single-file Windows x64 publish and staging, and the configured live integration steps. The release job was skipped.
+- After that run, the grouped-selector rebuild path was extracted into `MainForm.UpdateGameEntriesFromOfflineLists` and `GameSelectorOfflineUpdateTests` was added. The regression test verifies that newly imported names can change platform classification, the selector is rebuilt into the correct Xbox 360 / Original Xbox groups, unresolved entries retain their existing name/platform, and the selected title remains recoverable by Title ID. A second test verifies unchanged imports do not report an update.
+- **Validation limitation:** these latest selector-test commits have not yet been run through Windows CI. Do not describe the new tests or latest branch head as CI-verified until a fresh Build and CodeQL run completes.
+- The screenshot gallery cancellation fix excludes caller-cancelled requests from completed progress, with a mid-flight cancellation regression test.
+- Settings migration persistence is injectable for deterministic failure testing; the new test confirms supported preferences survive a failed cleanup write and the warning reports the failure without changing the source file.
+- The integrated selector update retains the grouped display by calling `BuildGameSelectorItems`; the earlier one-line flattening regression is covered by the new pure update/grouping test.
+
+### Updated release and manual gates
+
+- **GameData automated regression:** implemented on the integration branch; fresh CI verification is still required.
+- **Catalog redistribution (#262):** the current source review found no explicit license or redistribution grant for either bundled list. x360db's README says content remains the property of its respective owners and is for identification/archival purposes. MobCat's README says the data is intended to be downloadable and used in Xbox projects, but does not specify terms for repackaging the dataset inside another desktop application. The MobCat database page also says some fields are compiled from third-party sources. No redistribution permission can be inferred from these statements. Keep this as a release/legal blocker until written permission is obtained or the bundled datasets are replaced with appropriately licensed sources. See [x360db](https://github.com/xenia-manager/x360db), [MobCat source](https://github.com/MobCat/MobCats-original-xbox-game-list), and [MobCat database](https://www.mobcat.zip/XboxIDs/).
+- **Uncompressed artwork hardware test (#234 / PR #257):** still requires the actual Xbox 360 test with BC3 disabled, using a test image with distinct red/blue regions and transparency. Automated byte/header tests do not replace the console display check.
+- **Windows owner smoke test (#214):** still requires running the exact release executable on the user's Windows 10 and Windows 11 PCs, recording OS build, artifact, SHA-256, and results. The hosted Windows CI runner is not a substitute.
+- **Documentation/package review (#228):** README compatibility caveats, self-contained single-file instructions, provider limitations, data safety notes, third-party notices, and release draft are present. The changelog's stale statement that no game list is bundled was corrected to describe the imported/downloaded-first, bundled-fallback precedence. Final checksum and artifact metadata must be generated from the final approved artifact; no final 1.0.0 artifact exists yet.
+- No change to `main`, application version, release tag, or published release was made.
