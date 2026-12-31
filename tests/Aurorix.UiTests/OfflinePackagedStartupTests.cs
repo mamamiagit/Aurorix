@@ -62,10 +62,13 @@ public sealed class OfflinePackagedStartupTests
             Assert.NotNull(window);
             Assert.Equal("Aurorix", window!.Name);
 
-            Assert.True(process.CloseMainWindow(), "Aurorix did not expose a closeable main window.");
-            Assert.True(process.WaitForExit(15000),
-                "Aurorix did not shut down cleanly after the offline startup check.");
-            Assert.Equal(0, process.ExitCode);
+            using (var closeProcess = Process.GetProcessById(processId))
+            {
+                Assert.True(closeProcess.CloseMainWindow(), "Aurorix did not expose a closeable main window.");
+                Assert.True(closeProcess.WaitForExit(15000),
+                    "Aurorix did not shut down cleanly after the offline startup check.");
+                Assert.Equal(0, closeProcess.ExitCode);
+            }
 
             string settingsPath = Path.Combine(profile, "Aurorix", "settings.json");
             Assert.True(File.Exists(settingsPath),
