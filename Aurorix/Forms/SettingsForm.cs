@@ -9,7 +9,7 @@ internal sealed class SettingsForm : Form
 {
     private readonly AppSettings _working;
     private readonly AppSettings _target;
-    private readonly TabControl _sections = new() { Dock = DockStyle.Fill };
+    private readonly TabControl _sections = new() { Dock = DockStyle.Fill, Multiline = true };
     private readonly ComboBox _themeMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
     private readonly ComboBox _accentPreset = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
     private readonly Button _customAccent = new() { Text = "Choose custom color...", AutoSize = true };
