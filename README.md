@@ -62,6 +62,17 @@ Open Aurora's `content.db`, browse its tables, and edit individual cells. The ed
 
 **Rating fields:** x360db's average user rating can populate Aurora's `LiveRating` field. The current provider does not supply a rating count, so `LiveRaters` is preserved. The tool does not write to `GenreFlag`, whose Aurora bit encoding has not been verified.
 
+## Settings, themes, and diagnostics
+
+The **Settings → Preferences...** window groups preferences into General, Appearance, Theme, Artwork, GameData & Database, Online Services, and Advanced sections.
+
+- Choose Light or Dark appearance independently from the accent color. Select a preset accent or choose a custom color; the accent is used for control edges, outlines, and icons rather than changing selection-surface colors.
+- Configure automatic 900 × 600 cover resizing and BC3/DXT5 compression for saved artwork.
+- Import or export preferences as JSON, restore defaults, and optionally remember the main window size, position, and last selected tab.
+- Review existing `content.db` backups, create a backup on demand, restore a selected backup, and apply a retention limit. Restoring creates a safety backup first; automatic pre-write backups remain enabled.
+- Open the settings and diagnostics log folders, or export a diagnostics ZIP containing available logs and basic app/runtime information.
+
+Preferences are stored per Windows user in `%AppData%\\Aurorix\\settings.json`. Settings import is previewed in the dialog; changes are applied only when you select **OK**. Select **Cancel** to discard dialog changes.
 ## Supported Windows versions
 
 Aurorix is a 64-bit Windows desktop application targeting .NET 10. The application is intended for Windows 11 x64. The exact 1.0.0 executable still requires owner smoke testing before the project can claim a verified Windows baseline.
