@@ -162,4 +162,28 @@ public sealed class SettingsManagementServiceTests
         }
     }
 
+
+    [Fact]
+    public void ExportDiagnostics_WhenDestinationIsInsideLogsDirectory_DoesNotIncludeArchiveOrTemporaryFile()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string logs = Path.Combine(root, "logs");
+        string destination = Path.Combine(logs, "diagnostics.zip");
+        Directory.CreateDirectory(logs);
+        File.WriteAllText(Path.Combine(logs, "app.log"), "main log entry");
+        try
+        {
+            SettingsManagementService.ExportDiagnostics(destination, logs);
+
+            using var archive = System.IO.Compression.ZipFile.OpenRead(destination);
+            Assert.Contains(archive.Entries, entry => entry.FullName == "Logs/app.log");
+            Assert.Contains(archive.Entries, entry => entry.FullName == "diagnostics.txt");
+            Assert.DoesNotContain(archive.Entries, entry => entry.FullName.Contains("diagnostics.zip", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
 }
