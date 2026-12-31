@@ -13,6 +13,13 @@ public sealed class AppSettings
     public bool AutoResizeCoverArt { get; set; } = true;
     public bool UseCompression { get; set; } = true;
     public string ThemeAccentColor { get; set; } = "#107C10";
+    public bool RememberWindowState { get; set; } = true;
+    public int WindowLeft { get; set; } = -1;
+    public int WindowTop { get; set; } = -1;
+    public int WindowWidth { get; set; } = 920;
+    public int WindowHeight { get; set; } = 700;
+    public int LastSelectedTabIndex { get; set; }
+    public int BackupRetentionCount { get; set; } = 10;
 
     public static Color ParseAccentColor(string? value)
     {
@@ -157,6 +164,10 @@ public sealed class AppSettings
     internal static AppSettings Deserialize(string json)
     {
         var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        settings.WindowWidth = Math.Clamp(settings.WindowWidth, 820, 10000);
+        settings.WindowHeight = Math.Clamp(settings.WindowHeight, 580, 10000);
+        settings.BackupRetentionCount = Math.Clamp(settings.BackupRetentionCount, 1, 100);
+        settings.LastSelectedTabIndex = Math.Max(0, settings.LastSelectedTabIndex);
         return settings;
     }
 
