@@ -1,5 +1,37 @@
 # Aurorix 1.0.0 Release Audit
 
+## Current integration candidate status (2026-12-31)
+
+**Candidate branch:** `integration/pr-246-256-261`  
+**Candidate commit before this documentation refresh:** `0fde46a754459e95e52462db272d03899c813599`  
+**Production baseline:** `main` at `84c193bda3b494e3be05e1c3090e9fe1bada6850`  
+**Branch comparison:** 142 commits ahead, 0 behind; 110 changed paths.
+
+### Candidate validation
+
+- Build and live-integration run [52899131929](https://github.com/mamamiagit/Aurorix/actions/runs/52899131929) passed: **312 unit tests**, **32 Windows UI tests**, NuGet dependency audit, self-contained Windows x64 publish, staging in a path containing spaces, and executable verification. Build reported 0 warnings and 0 errors.
+- Live provider integration passed for XboxUnity cover retrieval, Internet Archive fallback, Original Xbox metadata, Xbox 360 screenshot gallery, and Original Xbox artwork providers.
+- Validation artifact: `Aurorix-win-x64.exe`, 62,095,426 bytes; SHA-256 `e2c623a7090ab5738ba13dd8dec99a28d571d0f48d56c1d5686f9f73b6356c63`. This is a CI validation artifact, not a published release.
+- CodeQL run [52899131844](https://github.com/mamamiagit/Aurorix/actions/runs/52899131844) completed successfully with security-extended queries and SARIF upload. The alert export reported 0 open alerts (0 high/critical, 0 moderate). Its analysis log reports 41 of 92 C# files scanned; the zero-alert result must not be interpreted as complete source coverage.
+
+### Completed candidate work
+
+- PR #261's IGDB removal and settings-persistence changes are present in this branch. The active IGDB client/provider and credential UI are removed. Existing settings files are checked for obsolete IGDB keys and rewritten without those keys while preserving supported preferences. If migration cannot be written, the preferences remain active for the session and a warning is shown.
+- Settings load/save failure handling is covered by deterministic unit tests and Windows UI automation. The latest candidate suite passed.
+- The GameData discovery tests, offline bundled catalog fallback, multi-install artwork rollback safety, theme icon fix, immutable GitHub Action pin, Dependabot cleanup, and integration-branch CodeQL trigger are included.
+- PR #246, #256, and #261 heads are ancestors of this candidate. PR #249's transaction-safety implementation was ported into the candidate as a separate integration commit; its original head is not an ancestor because it was cherry-picked/translated during integration.
+- PR #257 is intentionally excluded. Its uncompressed A8R8G8B8 change still requires the physical Xbox 360 verification recorded in #234.
+
+### Audit and release gate status
+
+- The source-level end-to-end review and workflow-to-test coverage map in this report have been refreshed for the integration candidate. This does **not** satisfy #224's explicit requirement to audit a named, merged `main` commit. That final audit cannot be completed without merging the candidate to `main`; no such merge has been performed or is authorized by this work.
+- #228's documentation has been refreshed against the candidate. Final release metadata, supported-Windows claims, and the published checksum must be generated from the exact owner-approved release artifact; the current CI executable is only a validation artifact.
+- Owner-controlled checks remain: #214 exact executable smoke testing on Windows 10 and Windows 11; #234 uncompressed artwork color/alpha verification on a physical Xbox 360. Previously completed BC3 hardware validation and actual `content.db` testing remain complete.
+- FluentIcons.WinForms remains pinned to the existing prerelease package pending an explicit owner decision. Do not change it without approval.
+- Bundled x360db and MobCat catalog attribution/provenance remains documented in #262. No formal upstream license was found in the inspected source files; attribution is not treated as redistribution permission.
+- Release recommendation remains **HOLD**. No merge to `main`, version bump, tag, or release publication was performed.
+
+---
 ## Current status after PR #222 merge (2026-12-28)
 
 - PR #222, "Refine WinForms navigation, artwork previews, and selection workflow", was merged into `main` at `e67b1dbd273385a85d9093e4e3aa23c772d72298`. The merged tree is identical to the reviewed UI branch tree.

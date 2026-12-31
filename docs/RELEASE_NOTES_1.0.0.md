@@ -28,7 +28,7 @@ Aurorix reads and writes files under the selected Aurora `GameData` folder and c
 
 ## Online providers and limitations
 
-Online artwork and metadata lookups require internet access. Screenshot coverage varies by title and depends on the selected console's archive; provider services can be unavailable. Missing or invalid provider data is reported rather than treated as a successful download. Image rights remain with their respective rights holders. See [Artwork Providers](ARTWORK-PROVIDERS.md) for source selection, response limits, and known coverage gaps.
+Online artwork and metadata lookups require internet access. Screenshot coverage varies by title and depends on the selected console's archive; provider services can be unavailable. Missing or invalid provider data is reported rather than treated as a successful download. IGDB and its Twitch credential requirement are not part of the current 1.0.0 candidate. When an older settings file contains IGDB credential fields, Aurorix removes those obsolete keys while preserving supported preferences. Image rights remain with their respective rights holders. See [Artwork Providers](ARTWORK-PROVIDERS.md) for source selection, response limits, and known coverage gaps.
 
 ## Verification and release files
 
