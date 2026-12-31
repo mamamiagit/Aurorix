@@ -350,3 +350,16 @@ Aurora 0.7b.2 r1655 assets developer documentation (community-maintained, GitHub
 ## Version history
 
 See [`CHANGELOG.md`](../CHANGELOG.md). The project is in beta: versions read 0.Y.Z until 1.0.0.
+
+
+## `content.db` fields that are intentionally not inferred
+
+Aurorix updates only the metadata fields for which it has a verified provider value. It does not create missing game rows, and it does not write guessed values into undocumented Aurora fields.
+
+- **`LiveRating`:** The application model treats this as a 0–5 average rating (`REAL`). It is only updated when a provider supplies a rating. The current x360db integration can supply an average; do not reinterpret this as a percentage or a vote count.
+- **`LiveRaters`:** This is a count (`INTEGER`) when a trustworthy provider supplies one. The current provider workflow does not provide a verified count, so existing values are preserved and no new count is inferred from `LiveRating`.
+- **`GenreFlag`:** The field exists in observed schemas, but its bit encoding and meaning have not been confirmed against authoritative Aurora source or physical-console data. Aurorix deliberately never writes it.
+
+These are safety rules, not missing-value defaults. A provider returning no value must not clear an existing database value. If future work proposes writing another field, first document its source, type, scale/encoding, and validation evidence, then add fixture tests proving unrelated fields remain byte/value-equivalent.
+
+Regression coverage: `ContentDbBatchTests.ApplyBatch_UpdatesBothTables_AndNeverTouchesOtherColumnsOrGames` verifies existing `GenreFlag`, `LiveRating`, and `LiveRaters` values remain unchanged when no rating data is supplied. The rating-specific tests verify that supplied values are previewed and applied only when explicitly present.
