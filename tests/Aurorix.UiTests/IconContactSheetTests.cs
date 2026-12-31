@@ -26,7 +26,7 @@ public sealed class IconContactSheetTests
     }
 
     [Fact]
-    public void Theme_palette_uses_white_black_and_xbox_360_green()
+    public void Theme_palette_uses_white_black_and_configurable_accent()
     {
         Assert.Equal(Color.White, AurorixThemeColors.DefaultIcon(darkMode: true));
         Assert.Equal(Color.Black, AurorixThemeColors.DefaultIcon(darkMode: false));
@@ -106,8 +106,8 @@ public sealed class IconContactSheetTests
             {
                 using Bitmap bitmap = AurorixIcons.CreateBitmap(
                     icon, 16, AurorixThemeColors.SelectedIcon, filled: true);
-                Assert.True(HasForegroundColor(bitmap, AurorixThemeColors.Xbox360Green),
-                    $"The selected {icon} icon was not Xbox 360 green.");
+                Assert.True(HasForegroundColor(bitmap, AurorixThemeColors.AccentColor),
+                    $"The selected {icon} icon did not use the configured accent color.");
                 AssertTransparentBackground(bitmap);
             }
         });
