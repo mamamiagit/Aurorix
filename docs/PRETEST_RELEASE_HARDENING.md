@@ -52,10 +52,23 @@ For each candidate, retain the exact source commit, workflow run links, unit/UI 
 
 ## Latest automated candidate evidence
 
-- Candidate head: c2535163f17139dfcf4c7dbb1716e80f1d11f23e on `integration/pr-246-256-261`.
-- PR Build workflow: 53006186238 passed; push Build workflow: 53006177743 passed.
-- 316 unit tests passed; 33 Windows UI automation tests passed; the separate published-executable offline startup/replacement test passed.
-- NuGet audit: zero moderate/low and zero high/critical advisory entries across the four project groups.
-- CodeQL workflow 53005254221 passed on the immediately preceding integration candidate with zero open alerts. The only later application-branch change was a test-only executable-replacement retry; no production source changed. The CodeQL rerun 53006186277 was cancelled during its build step and is not counted as a pass.
-- Live provider integration workflow 52988363524 passed against the integration base; no provider implementation changed in this hardening work.
-- Executable SHA-256: be4c59d13ae60bd5ea86476aab1cfa716c0ac0f3aba9d1ad9ad2904ee8e4961b.
+- Production baseline: `main` at `84c193bda3b494e3be05e1c3090e9fe1bada6850`; release candidate branch: `integration/pr-246-256-261`.
+- Last fully CI-verified application/test candidate: `5dbfdcd67ece9a24110cee0863084c6218a1c0d6`.
+- PR Build run [53007490710](https://github.com/mamamiagit/Aurorix/actions/runs/53007490710) passed. Build completed with 0 warnings and 0 errors; 316/316 unit tests passed; 33/33 regular Windows UI tests passed; the separate published-executable offline startup/settings-retention/replacement test passed 1/1.
+- The offline test installed and verified an outbound Windows Firewall block scoped to the published Aurorix executable. It did not disable every network adapter or prove all local workflows under OS-wide disconnection.
+- NuGet audit: zero moderate/low and zero high/critical advisory entries across the application, unit-test, UI-test, and integration-test project groups.
+- CodeQL run [53007490724](https://github.com/mamamiagit/Aurorix/actions/runs/53007490724) passed using the security-extended C# query suite; SARIF uploaded successfully and the repository alert export reported 0 open alerts (0 high/critical, 0 moderate).
+- Live provider checks in Build run 53007490710 passed: XboxUnity returned 3 cover images; Internet Archive fallback passed; Original Xbox metadata preview/write/read-back passed; Xbox 360 and Original Xbox screenshot/artwork checks passed. Modern Warfare 2's 20 screenshots were saved and reopened; Halo, Fable, and Project Gotham each returned 4 valid screenshots. GTA's checked archive currently lists no in-game screenshot files.
+- Exact CI executable: `Aurorix-win-x64.exe`, 62,103,221 bytes, SHA-256 `504bf2923a8173ba6f3823da318eba5010426b92b7e2bf3868e8afb3afc8e44b`. The downloaded artifact's checksum sidecar matches the independently calculated hash. This is a CI candidate artifact, not a published release.
+- The executable artifact contains the MIT license, third-party notices, and individual runtime license/notice files. Its PE format is Windows x64.
+- Follow-up test-only commit `98143193d4fb9949ff800b65c6c69ba5e8e5ab79` adds 15 image-format/extension/resize test cases covering PNG, JPEG, BMP, GIF, WebP, supported extensions, unsupported extensions, and transparent aspect-ratio-preserving cover resizing. **These new tests have not yet been run by CI and are not counted in the 316 passing unit tests.** The executable code is unchanged by this test-only commit.
+- The current candidate remains on the integration branch. No merge to `main`, version bump, tag, or release publication was made.
+
+## Remaining owner and external gates
+
+- Run the exact CI executable on the supported Windows 10 edition and Windows 11, as a standard non-administrator user, from a path containing spaces, using disposable GameData and content.db copies. The Windows 10 Home/Pro 22H2 support caveat remains.
+- Complete the full OS-level offline acceptance run described above.
+- Complete physical Xbox 360 verification of uncompressed A8R8G8B8 artwork. The existing BC3 physical pass does not validate the uncompressed channel order, endian mode, or swizzle.
+- Complete the final audit against the actual merged `main` commit after owner-approved integration.
+- Accept or replace the prerelease FluentIcons.WinForms dependency and confirm the catalog redistribution position with maintainers.
+- Owner approval is still required for the final supported-Windows statement, version bump, tag, and release.
