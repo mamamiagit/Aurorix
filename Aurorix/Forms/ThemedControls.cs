@@ -17,7 +17,7 @@ public static class AurorixThemeColors
     // Selection fills stay neutral; the accent is reserved for outlines and icons.
     public static Color SelectedSurface(bool darkMode) => darkMode
         ? Color.FromArgb(43, 43, 48)
-        : Color.FromArgb(232, 235, 239);
+        : Color.FromArgb(235, 237, 239);
     public static Color SelectedSurfaceForeground(bool darkMode) => darkMode
         ? Color.White
         : Color.FromArgb(28, 32, 26);
