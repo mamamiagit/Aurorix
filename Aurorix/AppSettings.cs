@@ -21,7 +21,7 @@ public sealed class AppSettings
         try
         {
             Color parsed = ColorTranslator.FromHtml(value);
-            return parsed.IsEmpty ? Color.FromArgb(141, 198, 63) : parsed;
+            return parsed.IsEmpty || parsed.A == 0 ? Color.FromArgb(141, 198, 63) : parsed;
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {
