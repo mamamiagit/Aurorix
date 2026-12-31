@@ -108,15 +108,16 @@ internal static class OfflineGameNameCatalog
                 continue;
 
             string[] columns = line.Split('\t', 3);
+            // A damaged or incomplete data row should not discard every valid title in
+            // an otherwise usable catalog. Header errors remain fatal so the wrong file
+            // format cannot be silently interpreted as game data.
             if (columns.Length != 3)
-                throw new InvalidDataException($"Game list row {rowNumber} does not have three tab-delimited columns.");
+                continue;
 
             string titleId = columns[0].Trim().ToUpperInvariant();
             string titleName = columns[2].Trim();
-            if (!IsHex8(titleId))
-                throw new InvalidDataException($"Game list row {rowNumber} contains invalid Title ID '{columns[0]}'.");
-            if (string.IsNullOrWhiteSpace(titleName))
-                throw new InvalidDataException($"Game list row {rowNumber} has no title name for {titleId}.");
+            if (!IsHex8(titleId) || string.IsNullOrWhiteSpace(titleName))
+                continue;
 
             if (!candidatesByTitleId.TryGetValue(titleId, out Dictionary<string, NameCandidate>? candidates))
             {
