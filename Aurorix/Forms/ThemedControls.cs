@@ -12,7 +12,6 @@ public static class AurorixThemeColors
         set => _accentColor = value;
     }
 
-    public static Color Xbox360Green => AccentColor;
     public static Color DefaultIcon(bool darkMode) => darkMode ? Color.White : Color.Black;
     public static Color SelectedIcon => AccentColor;
     // Selection fills stay neutral; the accent is reserved for outlines and icons.
@@ -170,7 +169,7 @@ internal sealed class ThemedPreviewBox : PictureBox
         }
 
         Color border = IsSelected
-            ? AurorixThemeColors.Xbox360Green
+            ? AurorixThemeColors.AccentColor
             : (DarkMode ? Color.FromArgb(58, 58, 64) : SystemColors.ControlDark);
         using var pen = new Pen(border, IsSelected ? 2f : 1f);
         Rectangle bounds = ClientRectangle;
