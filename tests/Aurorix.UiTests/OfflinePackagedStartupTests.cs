@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using FlaUI.Core;
+using Application = FlaUI.Core.Application;
 using FlaUI.UIA3;
 using Xunit;
 
