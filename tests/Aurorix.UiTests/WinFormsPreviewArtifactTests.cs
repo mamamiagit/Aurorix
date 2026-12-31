@@ -401,7 +401,7 @@ public sealed class WinFormsPreviewArtifactTests
             Assert.True(missingScanTimer.Elapsed < TimeSpan.FromSeconds(2),
                 $"Starting the missing-art scan blocked the UI thread for {missingScanTimer.Elapsed}.");
 
-            var desktop = automation.GetDesktop();
+
             bool reportFound = WaitUntil(() =>
                 desktop.FindFirstDescendant(cf => cf.ByName("Missing Artwork Report").And(cf.ByControlType(ControlType.Window))) is not null,
                 TimeSpan.FromSeconds(30));
