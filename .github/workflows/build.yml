@@ -184,7 +184,7 @@ jobs:
               throw "The outbound block rule was not installed as requested."
             }
 
-            dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --no-build --filter "FullyQualifiedName~OfflinePackagedStartupTests" --logger "console;verbosity=normal"
+            dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --filter "FullyQualifiedName~OfflinePackagedStartupTests" --logger "console;verbosity=normal"
             if ($LASTEXITCODE -ne 0) {
               throw "The published executable failed its offline startup/profile persistence test (exit code $LASTEXITCODE)."
             }
