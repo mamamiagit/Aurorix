@@ -4,12 +4,12 @@ This checklist separates automated evidence from checks that require an owner-co
 
 ## Automated gates
 
-- [ ] Build the self-contained Windows x64 single-file executable.
-- [ ] Run unit tests and Windows UI automation against the published executable.
-- [ ] Run the published executable with outbound network access blocked for the application process.
-- [ ] Verify first-run startup, clean shutdown, and settings persistence using an isolated profile whose path contains spaces and non-ASCII characters.
-- [ ] Verify the staged executable matches the published executable and publish a SHA-256 sidecar.
-- [ ] Run NuGet vulnerability and dependency inventory checks for application, unit-test, UI-test, and integration-test projects.
+- [x] Build the self-contained Windows x64 single-file executable (Windows CI, commit 7bfa038).
+- [x] Run unit tests and Windows UI automation against the published executable (316 unit tests and 34 UI tests passed).
+- [x] Run the published executable with outbound network access blocked for the application process (Windows Firewall process-scoped block test passed).
+- [x] Verify packaged startup, clean shutdown, and settings retention after executable replacement using an isolated profile whose path contains spaces and non-ASCII characters.
+- [x] Verify the staged executable matches the published executable and publish a SHA-256 sidecar.
+- [x] Run NuGet vulnerability and dependency inventory checks for application, unit-test, UI-test, and integration-test projects (zero advisory entries).
 - [ ] Run CodeQL and inspect the SARIF result.
 - [ ] Run provider integration checks separately from deterministic offline tests; transient provider outages must not mask application test failures.
 
@@ -48,3 +48,12 @@ The application targets .NET 10 Windows. Windows 10 support is limited to Micros
 ## Artifact provenance
 
 For each candidate, retain the exact source commit, workflow run links, unit/UI test counts, dependency audit, CodeQL result, executable SHA-256, and checksum sidecar. Do not describe a CI artifact as a published release until an owner-approved tag and release exist.
+
+
+## Latest automated candidate evidence
+
+- Candidate head: 7bfa0383dbc8604eeee815cdd71b9d7034b36b3c.
+- Build workflow: 53003485568; 316 unit tests and 34 Windows UI tests passed.
+- Packaged offline startup, isolated settings-profile retention, and executable replacement smoke test passed.
+- SHA-256: 4657863e995389efec113d3aadd83e2cd072ce390af811e6f6457b3cfa700c50.
+- CodeQL for this exact head and the consolidated integration/live-provider workflow still need to complete before this checklist can be considered fully green.
