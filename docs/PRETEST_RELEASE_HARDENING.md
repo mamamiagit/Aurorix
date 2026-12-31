@@ -10,8 +10,8 @@ This checklist separates automated evidence from checks that require an owner-co
 - [x] Verify packaged startup, clean shutdown, and settings retention after executable replacement using an isolated profile whose path contains spaces and non-ASCII characters.
 - [x] Verify the staged executable matches the published executable and publish a SHA-256 sidecar.
 - [x] Run NuGet vulnerability and dependency inventory checks for application, unit-test, UI-test, and integration-test projects (zero advisory entries).
-- [ ] Run CodeQL and inspect the SARIF result.
-- [ ] Run provider integration checks separately from deterministic offline tests; transient provider outages must not mask application test failures.
+- [x] Run CodeQL and inspect the SARIF result (0 SARIF findings and 0 open repository alerts).
+- [x] Run provider integration checks separately from deterministic offline tests; XboxUnity, Internet Archive fallback, Original Xbox metadata, and artwork-provider smoke tests passed.
 
 ## Data integrity and recovery
 
@@ -52,8 +52,8 @@ For each candidate, retain the exact source commit, workflow run links, unit/UI 
 
 ## Latest automated candidate evidence
 
-- Candidate head: 7bfa0383dbc8604eeee815cdd71b9d7034b36b3c.
-- Build workflow: 53003485568; 316 unit tests and 34 Windows UI tests passed.
+- Candidate head: 3363cc8295572c0ab30d9e8e0ad0dd8e5cfa5b8c.
+- Build workflows: 53006263951 (push) and 53006271149 (PR); 316 unit tests, 33 general Windows UI tests, and 1 dedicated packaged-offline/replacement test passed.
 - Packaged offline startup, isolated settings-profile retention, and executable replacement smoke test passed.
-- SHA-256: 4657863e995389efec113d3aadd83e2cd072ce390af811e6f6457b3cfa700c50.
-- CodeQL for this exact head and the consolidated integration/live-provider workflow still need to complete before this checklist can be considered fully green.
+- SHA-256: 08b3ab81e983b7cee739ecc4ebc1cbbe0f037152bab0fc996b4083b51760e2b1.
+- CodeQL workflows: 53006264116 (push) and 53006271141 (PR); SARIF contains 0 findings and the repository alert export reports 0 open alerts. The PR live-integration job also passed.
