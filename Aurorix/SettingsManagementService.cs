@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text;
 using Aurorix.AssetFormat;
 
 namespace Aurorix;
@@ -12,7 +13,18 @@ internal static class SettingsManagementService
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        File.WriteAllText(path, settings.SerializeForStorage());
+
+        string fullPath = Path.GetFullPath(path);
+        string temporaryPath = CreateTemporaryPath(fullPath);
+        try
+        {
+            File.WriteAllText(temporaryPath, settings.SerializeForStorage(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporaryPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            TryDeleteTemporaryFile(temporaryPath);
+        }
     }
 
     public static AppSettings ImportSettings(string path)
@@ -51,33 +63,67 @@ internal static class SettingsManagementService
         return removed;
     }
 
-    public static void ExportDiagnostics(string destinationPath)
+    public static void ExportDiagnostics(string destinationPath) =>
+        ExportDiagnostics(destinationPath, LogsDirectory);
+
+    internal static void ExportDiagnostics(string destinationPath, string logsDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
-        string? destinationDirectory = Path.GetDirectoryName(Path.GetFullPath(destinationPath));
-        if (!string.IsNullOrWhiteSpace(destinationDirectory))
-            Directory.CreateDirectory(destinationDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(logsDirectory);
 
-        if (File.Exists(destinationPath))
-            File.Delete(destinationPath);
-
-        using var archive = ZipFile.Open(destinationPath, ZipArchiveMode.Create);
-        string logs = LogsDirectory;
-        if (Directory.Exists(logs))
+        string fullPath = Path.GetFullPath(destinationPath);
+        string temporaryPath = CreateTemporaryPath(fullPath);
+        try
         {
-            foreach (string file in Directory.GetFiles(logs, "*", SearchOption.AllDirectories))
+            using (var archive = ZipFile.Open(temporaryPath, ZipArchiveMode.Create))
             {
-                string relative = Path.GetRelativePath(logs, file);
-                archive.CreateEntryFromFile(file, Path.Combine("Logs", relative).Replace('\\', '/'));
-            }
-        }
+                if (Directory.Exists(logsDirectory))
+                {
+                    foreach (string file in Directory.GetFiles(logsDirectory, "*", SearchOption.AllDirectories))
+                    {
+                        string relative = Path.GetRelativePath(logsDirectory, file);
+                        archive.CreateEntryFromFile(file, Path.Combine("Logs", relative).Replace('\\', '/'));
+                    }
+                }
 
-        string version = typeof(SettingsManagementService).Assembly.GetName().Version?.ToString() ?? "unknown";
-        string report = $"Aurorix version: {version}{Environment.NewLine}" +
-            $"OS: {Environment.OSVersion}{Environment.NewLine}" +
-            $".NET: {Environment.Version}{Environment.NewLine}" +
-            $"Log directory present: {Directory.Exists(logs)}{Environment.NewLine}";
-        using var writer = new StreamWriter(archive.CreateEntry("diagnostics.txt").Open());
-        writer.Write(report);
+                string version = typeof(SettingsManagementService).Assembly.GetName().Version?.ToString() ?? "unknown";
+                string report = $"Aurorix version: {version}{Environment.NewLine}" +
+                    $"OS: {Environment.OSVersion}{Environment.NewLine}" +
+                    $".NET: {Environment.Version}{Environment.NewLine}" +
+                    $"Log directory present: {Directory.Exists(logsDirectory)}{Environment.NewLine}";
+                using var writer = new StreamWriter(archive.CreateEntry("diagnostics.txt").Open());
+                writer.Write(report);
+            }
+
+            File.Move(temporaryPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            TryDeleteTemporaryFile(temporaryPath);
+        }
+    }
+
+    private static string CreateTemporaryPath(string fullPath)
+    {
+        string directory = Path.GetDirectoryName(fullPath)!;
+        Directory.CreateDirectory(directory);
+        return Path.Combine(directory, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+    }
+
+    private static void TryDeleteTemporaryFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException)
+        {
+            // Cleanup is best-effort and must not replace the original export error.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Cleanup is best-effort and must not replace the original export error.
+        }
     }
 }
