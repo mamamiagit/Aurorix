@@ -232,7 +232,12 @@ public sealed class AppSettingsTests
             Assert.Equal(800, settings.WindowHeight);
             Assert.Equal(7, settings.BackupRetentionCount);
             Assert.True(File.Exists(currentPath));
-            Assert.Equal(legacyJson, File.ReadAllText(legacyPath));
+            string sanitizedLegacyJson = File.ReadAllText(legacyPath);
+            Assert.DoesNotContain("IgdbClientId", sanitizedLegacyJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("IgdbClientSecret", sanitizedLegacyJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("ProtectedIgdbClientSecret", sanitizedLegacyJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("legacy-plaintext-secret", sanitizedLegacyJson, StringComparison.Ordinal);
+            Assert.Contains("DarkMode", sanitizedLegacyJson, StringComparison.Ordinal);
 
             string migratedJson = File.ReadAllText(currentPath);
             Assert.DoesNotContain("IgdbClientId", migratedJson, StringComparison.Ordinal);
@@ -306,6 +311,54 @@ public sealed class AppSettingsTests
             Assert.False(settings.DarkMode);
             Assert.True(settings.AutoResizeCoverArt);
             Assert.True(settings.UseCompression);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+
+    [Fact]
+    public void LoadFromFile_LegacyCredentialScrubFailureKeepsMigratedSettingsAndReportsWarning()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string currentPath = Path.Combine(root, "Aurorix", "settings.json");
+        string legacyPath = Path.Combine(root, "AuroraAssetTool", "settings.json");
+        const string legacyJson =
+            """{"DarkMode":true,"AutoResizeCoverArt":false,"UseCompression":false,"IgdbClientId":"old-id","IgdbClientSecret":"legacy-secret"}""";
+        Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
+        File.WriteAllText(legacyPath, legacyJson);
+
+        try
+        {
+            int saveAttempts = 0;
+            AppSettings settings = AppSettings.LoadFromFile(
+                currentPath,
+                legacyPath,
+                out string? warning,
+                (candidate, targetPath) =>
+                {
+                    saveAttempts++;
+                    if (targetPath == currentPath)
+                    {
+                        bool saved = candidate.SaveToFile(targetPath, out string? error);
+                        return (Saved: saved, Error: error);
+                    }
+
+                    return (Saved: false, Error: "simulated legacy cleanup failure");
+                });
+
+            Assert.Equal(2, saveAttempts);
+            Assert.True(settings.DarkMode);
+            Assert.False(settings.AutoResizeCoverArt);
+            Assert.False(settings.UseCompression);
+            Assert.True(File.Exists(currentPath));
+            Assert.Equal(legacyJson, File.ReadAllText(legacyPath));
+            Assert.NotNull(warning);
+            Assert.Contains("could not remove obsolete IGDB credential fields", warning, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("simulated legacy cleanup failure", warning, StringComparison.Ordinal);
+            Assert.DoesNotContain("IgdbClientSecret", File.ReadAllText(currentPath), StringComparison.Ordinal);
         }
         finally
         {
