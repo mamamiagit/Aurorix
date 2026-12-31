@@ -5,7 +5,8 @@
 ### Improved
 - Add a dedicated Preferences window with organized General, Appearance, Theme, Artwork, GameData & Database, Online Services, and Advanced sections.
 - Support independent Light/Dark appearance and configurable preset/custom accent colors, plus JSON settings import/export and restore-defaults behavior.
-- Add optional window size/position/last-tab persistence, database backup browsing/creation/restore/retention, and diagnostics log-folder/ZIP export.- Bundle tab-delimited Original Xbox and Xbox 360 title catalogs as embedded offline fallbacks. Imported and downloaded game lists take precedence over bundled names and platform classifications.
+- Add optional window size/position/last-tab persistence, database backup browsing/creation/restore/retention, and diagnostics log-folder/ZIP export.
+- Bundle tab-delimited Original Xbox and Xbox 360 title catalogs as embedded offline fallbacks. Imported and downloaded game lists take precedence over bundled names and platform classifications.
 - Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
 - Cap each provider client's in-flight requests at eight, including when HTTP/2 multiplexing is negotiated.
 - Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
@@ -19,7 +20,7 @@
 - Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
 - Resolve GameData dropdown names from imported or downloaded ISO2GOD caches first, then use the bundled x360db and MobCat catalogs only as offline fallbacks before attempting online providers.
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
-- Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
+- Keep normal startup local and immediate; defer network-backed provider requests until the user starts an online artwork or metadata workflow.
 - Restore the Fluent-inspired desktop icon set using the existing pinned FluentIcons.WinForms package, with icons rasterized at the sizes required by WinForms controls.
 - Retrieve screenshots only from the selected console's Title ID archive: x360db / Xbox Marketplace for Xbox 360 and MobCat for Original Xbox.
 - Report archive-provider failures clearly when no verified screenshots can be saved.
