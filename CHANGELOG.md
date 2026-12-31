@@ -27,6 +27,10 @@
 - Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
 
 ### Fixed
+- Migrate supported preferences from the previous `AuroraAssetTool` AppData folder on first launch, preserve the old file if migration fails, and remove obsolete IGDB credential fields after a successful migration.
+- Migrate the cached Original Xbox Title ID database and synopsis workbook from the previous `AuroraAssetTool` LocalAppData folder so existing offline metadata remains available after the app rename.
+- Write settings and diagnostics exports through same-directory temporary files and promote them atomically; preserve existing exports when the destination is locked and avoid including a diagnostics archive in its own log bundle.
+- Quote Explorer folder arguments when opening settings, cache, and backup directories whose paths contain spaces.
 - Report unreadable settings files and failed preference saves with actionable warnings instead of silently swallowing them; retain the active in-memory preference for the current session.
 - Remove the IGDB screenshot provider, Twitch credential UI, and active IGDB client. Older settings files are migrated to remove obsolete IGDB credential keys while preserving supported preferences; failed migration writes are reported without discarding the loaded preferences.
 - Guard button icon refreshes against disposed buttons and empty ImageLists, and dispose child controls before their ImageLists to prevent a LostFocus `ArgumentOutOfRangeException` during shutdown.
@@ -37,6 +41,8 @@
 - Initialize screenshot source reporting on every provider path so fallback-only results compile and report consistently.
 
 ### Testing
+- Add migration tests for legacy settings and Original Xbox metadata caches, including the packaged offline startup/replacement check.
+- Add atomic export tests for settings and diagnostics, locked destinations, and diagnostics archives saved inside the log directory.
 - Add Windows UI automation for settings navigation, theme changes, settings persistence failure feedback, and the dedicated Preferences dialog.
 - Add coverage for ISO2GOD tab/comma-delimited imports, CSV header detection, cached offline lookup, refresh validation, and preservation of the last good lists.
 - Add x360db diagnostics and metadata redirect tests, including HTTP failures and rejection of untrusted redirect targets.
