@@ -5,16 +5,26 @@ namespace Aurorix.Forms;
 
 public static class AurorixThemeColors
 {
-    public static readonly Color Xbox360Green = Color.FromArgb(141, 198, 63);
+    private static Color _accentColor = Color.FromArgb(141, 198, 63);
+    public static Color AccentColor
+    {
+        get => _accentColor;
+        set => _accentColor = value;
+    }
 
+    public static Color Xbox360Green => AccentColor;
     public static Color DefaultIcon(bool darkMode) => darkMode ? Color.White : Color.Black;
-    public static Color SelectedIcon => Xbox360Green;
-    public static Color SelectedSurface(bool darkMode) => darkMode
-        ? Color.FromArgb(43, 68, 32)
-        : Color.FromArgb(226, 240, 211);
+    public static Color SelectedIcon => AccentColor;
+    public static Color SelectedSurface(bool darkMode)
+    {
+        Color accent = AccentColor;
+        return darkMode
+            ? Color.FromArgb((accent.R + 3 * 43) / 4, (accent.G + 3 * 68) / 4, (accent.B + 3 * 32) / 4)
+            : Color.FromArgb((accent.R + 3 * 255) / 4, (accent.G + 3 * 255) / 4, (accent.B + 3 * 255) / 4);
+    }
     public static Color SelectedSurfaceForeground(bool darkMode) => darkMode
         ? Color.White
-        : Color.FromArgb(22, 38, 14);
+        : Color.FromArgb(28, 32, 26);
 }
 
 public static class ArtworkPreviewLayout
