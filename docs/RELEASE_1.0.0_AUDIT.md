@@ -3,22 +3,22 @@
 ## Current integration candidate status (2026-12-31)
 
 **Candidate branch:** `integration/pr-246-256-261`  
-**Validated application/workflow head:** `2c8d179377888bd1117460e701d98207735bb42d`  
+**Validated application/workflow head:** `fd5f828a7c44863cc7fc307ae6f315fcb6c11aac`  
 **Production baseline:** `main` at `84c193bda3b494e3be05e1c3090e9fe1bada6850`  
-**Branch comparison before this audit-only refresh:** 144 commits ahead, 0 behind; 110 changed paths.
+**Branch comparison at the validated head:** 157 commits ahead of `main`, 0 behind; 114 changed paths.
 
 ### Candidate validation
 
-- Build and live-integration run [52910808183](https://github.com/mamamiagit/Aurorix/actions/runs/52910808183) passed on the validated application/workflow head: **316 unit tests**, **33 Windows UI tests**, NuGet dependency audit with 0 moderate/low and 0 high/critical advisories, self-contained Windows x64 publish, staging in a path containing spaces, and executable verification. Build reported 0 warnings and 0 errors.
+- Build and live-integration run [52921615430](https://github.com/mamamiagit/Aurorix/actions/runs/52921615430) passed on the validated application/workflow head: **316 unit tests**, **33 Windows UI tests**, NuGet dependency audit with 0 moderate/low and 0 high/critical advisories, self-contained Windows x64 publish, staging in a path containing spaces, and executable verification. Build reported 0 warnings and 0 errors.
 - Live provider integration passed: XboxUnity returned and decoded three cover images; the forced Internet Archive fallback passed; Original Xbox metadata preview/write/read-back passed; Xbox 360 screenshot gallery and Original Xbox artwork provider checks passed. Artwork network diagnostics were collected.
-- Validation artifact: `Aurorix-win-x64.exe`, 62,103,218 bytes; SHA-256 `0d0de26763905311887258663271d6129ad6feee1f2605698057e08f6d4bc2ff`. The downloaded executable was independently hashed against the packaged `.sha256` sidecar. This remains a CI validation artifact, not a published release. This is a CI validation artifact, not a published release.
-- CodeQL run [52910808175](https://github.com/mamamiagit/Aurorix/actions/runs/52910808175) (PR) passed with security-extended queries, SARIF upload, and 0 open alerts (0 high/critical, 0 moderate). CodeQL now uses manual build tracing and explicitly builds all four C# projects (application, unit tests, UI tests, and integration tests) before analysis. This replaces the earlier autobuild selection that reported 41/92 C# files; the new run does not publish a separate exact extracted-file count.
+- Validation artifact: `Aurorix-win-x64.exe`, 62,103,221 bytes; SHA-256 `0e8771db8e3eb2b724dfd85319e34e1ada4264278504406f702777d3aa133488`. The downloaded executable was independently hashed against the packaged `.sha256` sidecar. This is a CI validation artifact, not a published release.
+- CodeQL run [52921615351](https://github.com/mamamiagit/Aurorix/actions/runs/52921615351) (PR) passed with security-extended queries, SARIF upload, and 0 open alerts (0 high/critical, 0 moderate). CodeQL now uses manual build tracing and explicitly builds all four C# projects (application, unit tests, UI tests, and integration tests) before analysis. This replaces the earlier autobuild selection that reported 41/92 C# files; the new run does not publish a separate exact extracted-file count.
 
 ### Latest settings/theme validation (2026-12-31)
 
 - The candidate adds a dedicated Settings window with Appearance, Artwork, and other preference sections; configurable accent colors; settings import/export; database backup listing/creation/restore/retention; diagnostics ZIP export; and persisted window layout/last-tab preferences.
 - Settings persistence failure reporting and theme customization have dedicated unit/UI coverage. The latest Build run passed **316/316 unit tests** and **33/33 Windows UI tests**.
-- The standalone executable was downloaded from Build run 52910808183 and its SHA-256 was independently checked against the packaged sidecar. This is still a candidate validation artifact and not a release.
+- The standalone executable was downloaded from Build run 52921615430 and its SHA-256 was independently checked against the packaged sidecar. This is still a candidate validation artifact and not a release.
 - Build and CodeQL passed on the same validated head. NuGet audit reported zero advisory entries across application, unit-test, UI-test, and integration-test projects.
 ### Completed candidate work
 
@@ -26,11 +26,19 @@
 - Settings load/save failure handling is covered by deterministic unit tests and Windows UI automation. The latest candidate suite passed.
 - The GameData discovery tests, offline bundled catalog fallback, multi-install artwork rollback safety, theme icon fix, immutable GitHub Action pin, Dependabot cleanup, and integration-branch CodeQL trigger are included.
 - PR #246, #256, and #261 heads are ancestors of this candidate. PR #249's transaction-safety implementation was ported into the candidate as a separate integration commit; its original head is not an ancestor because it was cherry-picked/translated during integration.
-- Consolidated draft PR [#264](https://github.com/mamamiagit/Aurorix/pull/264) now targets `main`. Constituent PRs #246, #249, #256, and #261 were closed as integrated into this candidate. PR #257 is intentionally excluded. Its uncompressed A8R8G8B8 change still requires the physical Xbox 360 verification recorded in #234.
+- Consolidated draft PR [#264](https://github.com/mamamiagit/Aurorix/pull/264) now targets `main`. Constituent PRs #246, #249, #256, and #261 were closed as integrated into this candidate. PR #257 is intentionally excluded. Its uncompressed A8R8G8B8 change still requires the physical Xbox 360 verification recorded in #234; the PR is based on the former `AuroraAssetTool/AssetFormat` path and must be ported to `Aurorix/AssetFormat` after that check rather than merged directly.
+
+### Focused follow-up PRs (not yet merged)
+
+- [#272](https://github.com/mamamiagit/Aurorix/pull/272) adds the contributor/parallel-agent workflow. Build and live integration [52919436995](https://github.com/mamamiagit/Aurorix/actions/runs/52919436995) and CodeQL [52919436999](https://github.com/mamamiagit/Aurorix/actions/runs/52919436999) passed.
+- [#273](https://github.com/mamamiagit/Aurorix/pull/273) documents protected `content.db` fields and the `LiveRating`/`LiveRaters`/`GenreFlag` rules. Build and live integration [52919484562](https://github.com/mamamiagit/Aurorix/actions/runs/52919484562) and CodeQL [52919484549](https://github.com/mamamiagit/Aurorix/actions/runs/52919484549) passed.
+- [#274](https://github.com/mamamiagit/Aurorix/pull/274) adds independent weekly/manual provider health checks. Build and live integration [52919554557](https://github.com/mamamiagit/Aurorix/actions/runs/52919554557) and CodeQL [52919554581](https://github.com/mamamiagit/Aurorix/actions/runs/52919554581) passed. The schedule becomes active only after the workflow reaches the default branch.
+- [#275](https://github.com/mamamiagit/Aurorix/pull/275) adds the offline feature audit, including the background game-list refresh behavior and the remaining system-wide offline-test gap. Build and live integration [52921621547](https://github.com/mamamiagit/Aurorix/actions/runs/52921621547) and CodeQL [52921621633](https://github.com/mamamiagit/Aurorix/actions/runs/52921621633) passed.
+- All four PRs target the integration candidate branch, are ready for review, and remain unmerged. They are separate from PR #264's existing consolidated candidate; no changes were merged into `main`.
 
 ### Audit and release gate status
 
-- The source-level end-to-end review and workflow-to-test coverage map in this report have been refreshed for the integration candidate. This does **not** satisfy #224's explicit requirement to audit a named, merged `main` commit. That final audit cannot be completed without merging the candidate to `main`; no such merge has been performed or is authorized by this work.
+- The source-level end-to-end review and workflow-to-test coverage map in this report have been refreshed for the integration candidate. The separate offline feature audit in PR #275 documents local-feature coverage and explicitly keeps the OS-level network-disabled end-to-end check open. This does **not** satisfy #224's explicit requirement to audit a named, merged `main` commit. That final audit cannot be completed without merging the candidate to `main`; no such merge has been performed or is authorized by this work.
 - #228's documentation has been refreshed against the candidate. Final release metadata, supported-Windows claims, and the published checksum must be generated from the exact owner-approved release artifact; the current CI executable is only a validation artifact.
 - Owner-controlled checks remain: #214 exact executable smoke testing on Windows 10 and Windows 11; #234 uncompressed artwork color/alpha verification on a physical Xbox 360. Previously completed BC3 hardware validation and actual `content.db` testing remain complete.
 - FluentIcons.WinForms remains pinned to the existing prerelease package pending an explicit owner decision. Do not change it without approval.
