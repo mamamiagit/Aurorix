@@ -27,6 +27,7 @@
 - Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
 
 ### Fixed
+- Report unreadable settings files and failed preference saves with actionable warnings instead of silently swallowing them; retain the active in-memory preference for the current session.
 - Remove the IGDB screenshot provider, Twitch credential UI, and active IGDB client. Older settings files are migrated to remove obsolete IGDB credential keys while preserving supported preferences; failed migration writes are reported without discarding the loaded preferences.
 - Guard button icon refreshes against disposed buttons and empty ImageLists, and dispose child controls before their ImageLists to prevent a LostFocus `ArgumentOutOfRangeException` during shutdown.
 - Preserve per-host x360db HTTP, transport, timeout, and metadata-parse failures instead of silently returning an unresolved Title ID. Follow metadata redirects only on approved provider hosts.
