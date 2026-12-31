@@ -97,14 +97,14 @@ dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 
 The project targets .NET 10 WinForms. GitHub Actions runs the test suite and builds the Windows x64 single-file release executable.
 
-## Online artwork providers
+## Online Providers and Credentials
 
 See [Artwork Providers](docs/ARTWORK-PROVIDERS.md) for screenshot-source selection, Xbox 360 and Original Xbox coverage, matching rules, response limits, and image-licensing limitations.
 
-| Provider | Used for | Setup |
+| Provider | Used for | Credentials |
 |---|---|---|
-| [XboxUnity](https://phoenix.xboxunity.net/) | Cover art, icons, and title lookups | No account required |
-| [x360db](https://xenia-manager.github.io/x360db/) | Backgrounds, banners, icons, and supplemental metadata | No account required |
+| [XboxUnity](https://phoenix.xboxunity.net/) | Cover art, icons, and title lookups | None required |
+| [x360db](https://xenia-manager.github.io/x360db/) | Backgrounds, banners, icons, and supplemental metadata | None required |
 | [MobCat Original Xbox archive](https://github.com/MobCat/MobCats-original-xbox-game-list) | Original Xbox icons, backgrounds, screenshots, and game-name metadata | No account required |
 > [!NOTE]
 > XboxUnity can experience intermittent downtime. If a lookup fails, try again later. A failed online request does not necessarily mean the local asset or database is damaged.
