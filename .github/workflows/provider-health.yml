@@ -1,0 +1,77 @@
+name: Provider health
+
+on:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays at 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurorix-provider-health-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  provider-health:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore integration smoke-test project
+        run: dotnet restore Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj
+
+      - name: Build integration smoke-test project
+        run: dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-restore
+
+      - name: XboxUnity cover search and image download
+        id: xboxunity
+        continue-on-error: true
+        run: dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore -- --xboxunity-cover-smoke
+
+      - name: Internet Archive fallback
+        id: archive
+        continue-on-error: true
+        run: dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore -- --xboxunity-archive-smoke
+
+      - name: Original Xbox metadata and content.db integration
+        id: metadata
+        continue-on-error: true
+        run: dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore
+
+      - name: Xbox 360 and Original Xbox artwork providers
+        id: artwork
+        continue-on-error: true
+        run: dotnet run --project Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release --no-build --no-restore -- --artwork-provider-smoke
+
+      - name: Summarize provider health
+        if: always()
+        shell: pwsh
+        env:
+          XBOXUNITY: ${{ steps.xboxunity.outcome }}
+          ARCHIVE: ${{ steps.archive.outcome }}
+          METADATA: ${{ steps.metadata.outcome }}
+          ARTWORK: ${{ steps.artwork.outcome }}
+        run: |
+          $checks = @(
+            @{ Name = "XboxUnity cover search/download"; Outcome = $env:XBOXUNITY },
+            @{ Name = "Internet Archive fallback"; Outcome = $env:ARCHIVE },
+            @{ Name = "Original Xbox metadata/content.db integration"; Outcome = $env:METADATA },
+            @{ Name = "Xbox 360 and Original Xbox artwork"; Outcome = $env:ARTWORK }
+          )
+          "## Aurorix provider health" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          foreach ($check in $checks) {
+            $status = if ($check.Outcome -eq "success") { "PASS" } else { "FAIL ($($check.Outcome))" }
+            "- **$($check.Name):** $status" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            Write-Host "$($check.Name): $status"
+          }
+          $failed = @($checks | Where-Object { $_.Outcome -ne "success" })
+          if ($failed.Count -gt 0) {
+            throw "$($failed.Count) provider health check(s) failed. See the named step output and summary; provider availability is separate from the application build."
+          }
