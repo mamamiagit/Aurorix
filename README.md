@@ -72,7 +72,7 @@ The **Settings → Preferences...** window groups preferences into General, Appe
 - Review existing `content.db` backups, create a backup on demand, restore a selected backup, and apply a retention limit. Restoring creates a safety backup first; automatic pre-write backups remain enabled.
 - Open the settings and diagnostics log folders, or export a diagnostics ZIP containing available logs and basic app/runtime information.
 
-Preferences are stored per Windows user in `%AppData%\\Aurorix\\settings.json`. Settings import is previewed in the dialog; changes are applied only when you select **OK**. Select **Cancel** to discard dialog changes.
+Preferences are stored per Windows user in `%AppData%\Aurorix\settings.json`. Settings import is previewed in the dialog; changes are applied only when you select **OK**. Select **Cancel** to discard dialog changes.
 ## Supported Windows versions
 
 Aurorix is a 64-bit Windows desktop application targeting .NET 10. The application is intended for Windows 11 x64. The exact 1.0.0 executable still requires owner smoke testing before the project can claim a verified Windows baseline.
