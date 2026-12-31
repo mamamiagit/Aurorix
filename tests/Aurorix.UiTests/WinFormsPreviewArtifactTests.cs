@@ -496,7 +496,7 @@ public sealed class WinFormsPreviewArtifactTests
 
             Assert.Equal("Aurorix", window.Name);
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("MainToolbar")));
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("ToolbarSettings")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings")));
             Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("SplashStatus")));
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value),
                 Path.Combine(output, "14-direct-startup.png"));
