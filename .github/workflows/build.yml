@@ -14,7 +14,7 @@ on:
 
 # Keep only the latest build for a given branch or pull request.
 concurrency:
-  group: aurorix-build-${{ github.workflow }}-${{ github.ref }}
+  group: aurorix-build-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Build and pull-request jobs must never receive repository write access.
