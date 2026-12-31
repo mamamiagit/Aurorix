@@ -19,12 +19,12 @@ internal sealed class SettingsForm : Form
     private Color _accent;
     private static readonly (string Name, Color Color)[] AccentPresets =
     {
-        ("Xbox Green", Color.FromArgb(141, 198, 63)),
-        ("Blue", Color.FromArgb(45, 125, 210)),
-        ("Purple", Color.FromArgb(142, 88, 190)),
-        ("Orange", Color.FromArgb(225, 125, 45)),
-        ("Red", Color.FromArgb(205, 75, 75)),
-        ("Teal", Color.FromArgb(35, 155, 145)),
+        ("Xbox Velocity Green", Color.FromArgb(16, 124, 16)),
+        ("Aurorix Cobalt Circuit", Color.FromArgb(45, 125, 210)),
+        ("Nebula Amethyst", Color.FromArgb(142, 88, 190)),
+        ("Molten Copper", Color.FromArgb(225, 125, 45)),
+        ("Crimson Signal", Color.FromArgb(205, 75, 75)),
+        ("Arctic Teal", Color.FromArgb(35, 155, 145)),
     };
 
     public SettingsForm(AppSettings settings)
@@ -160,7 +160,7 @@ internal sealed class SettingsForm : Form
         previewRow.Controls.Add(_accentPreview);
         previewRow.Controls.Add(new Label
         {
-            Text = "Selected tabs, highlights, and action accents",
+            Text = "Accent is limited to outlines, control edges, and icons. Light/Dark mode remains independent.",
             AutoSize = true,
             Margin = new Padding(8, 6, 0, 0),
         });
@@ -235,7 +235,7 @@ internal sealed class SettingsForm : Form
         _working.DarkMode = false;
         _working.AutoResizeCoverArt = true;
         _working.UseCompression = true;
-        _working.ThemeAccentColor = "#8DC63F";
+        _working.ThemeAccentColor = "#107C10";
         _themeMode.SelectedIndex = 0;
         _bc3Compression.Checked = true;
         _resizeCover.Checked = true;
@@ -291,8 +291,11 @@ internal sealed class SettingsForm : Form
     {
         _accent = color;
         _accentPreview.BackColor = color;
-        _customAccent.BackColor = color;
-        _customAccent.ForeColor = color.GetBrightness() < 0.55f ? Color.White : Color.Black;
+        _customAccent.BackColor = _working.DarkMode ? Color.FromArgb(38, 38, 42) : SystemColors.Control;
+        _customAccent.ForeColor = _working.DarkMode ? Color.Gainsboro : SystemColors.ControlText;
+        _customAccent.FlatStyle = FlatStyle.Flat;
+        _customAccent.FlatAppearance.BorderSize = 2;
+        _customAccent.FlatAppearance.BorderColor = color;
     }
 
     private void ApplyDialogTheme()
