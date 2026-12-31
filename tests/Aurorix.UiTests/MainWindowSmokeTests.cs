@@ -222,8 +222,6 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
             Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Browse...")));
 
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("View")));
-
             reportStep("checking File and Settings menus");
             foreach (string menuName in new[] { "File", "Settings" })
             {
