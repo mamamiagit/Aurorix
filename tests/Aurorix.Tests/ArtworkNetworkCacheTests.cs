@@ -113,13 +113,13 @@ public sealed class ArtworkNetworkCacheTests
     public async Task XboxUnityIconDownload_HonorsCallerCancellation()
     {
         int requests = 0;
-        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requestStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var client = new XboxUnityClient(
             new Uri("https://fixture.test/"),
             new CancellationDelegateHandler(async cancellationToken =>
             {
                 Interlocked.Increment(ref requests);
-                requestStarted.TrySetResult();
+                requestStarted.TrySetResult(true);
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
                 return ImageResponse(CreatePng());
             }));
