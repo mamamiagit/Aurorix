@@ -511,7 +511,7 @@ public sealed partial class MainForm : Form
         settingsMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Preferences...", null, (_, _) => ShowSettingsDialog())
         {
-            ShortcutKeys = Keys.Control | Keys.Comma,
+            ShortcutKeys = Keys.Control | Keys.Oemcomma,
         });
         menuStrip.Items.Add(settingsMenu);
 
