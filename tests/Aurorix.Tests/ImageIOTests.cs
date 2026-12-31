@@ -123,4 +123,88 @@ public sealed class ImageIOTests
         bitmap.Save(stream, ImageFormat.Png);
         return stream.ToArray();
     }
+
+    [Theory]
+    [InlineData("png")]
+    [InlineData("jpg")]
+    [InlineData("bmp")]
+    [InlineData("gif")]
+    [InlineData("webp")]
+    public void LoadBitmapFromBytes_DecodesEveryAdvertisedImageFormat(string extension)
+    {
+        byte[] imageBytes = CreateImageBytes(extension);
+
+        using var decoded = ImageIO.LoadBitmap(imageBytes);
+
+        Assert.Equal(12, decoded.Width);
+        Assert.Equal(8, decoded.Height);
+    }
+
+    [Theory]
+    [InlineData(".png")]
+    [InlineData(".JPG")]
+    [InlineData(".jpeg")]
+    [InlineData(".bmp")]
+    [InlineData(".webp")]
+    [InlineData(".gif")]
+    public void IsSupportedImageFile_AcceptsEveryAdvertisedExtension(string extension)
+    {
+        Assert.True(ImageIO.IsSupportedImageFile("cover" + extension));
+    }
+
+    [Theory]
+    [InlineData(".tif")]
+    [InlineData(".svg")]
+    [InlineData(".exe")]
+    public void IsSupportedImageFile_RejectsUnsupportedExtensions(string extension)
+    {
+        Assert.False(ImageIO.IsSupportedImageFile("cover" + extension));
+    }
+
+    [Fact]
+    public void ResizeToFit_PreservesAspectRatioAndCentersOnTransparentCanvas()
+    {
+        using var source = new Bitmap(4, 2, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(source))
+            graphics.Clear(Color.Crimson);
+
+        using var resized = ImageIO.ResizeToFit(source, 6, 6);
+
+        Assert.Equal(6, resized.Width);
+        Assert.Equal(6, resized.Height);
+        Assert.Equal(Color.Transparent.ToArgb(), resized.GetPixel(0, 0).ToArgb());
+        Assert.Equal(Color.Transparent.ToArgb(), resized.GetPixel(5, 5).ToArgb());
+        Assert.Equal(Color.Crimson.ToArgb(), resized.GetPixel(3, 2).ToArgb());
+    }
+
+    private static byte[] CreateImageBytes(string extension)
+    {
+        using var stream = new MemoryStream();
+        if (extension == "webp")
+        {
+            using var skBitmap = new SKBitmap(new SKImageInfo(
+                12, 8, SKColorType.Bgra8888, SKAlphaType.Unpremul));
+            skBitmap.Erase(new SKColor(40, 120, 200, 255));
+            using var image = SKImage.FromBitmap(skBitmap);
+            using var data = image.Encode(SKEncodedImageFormat.Webp, 100);
+            Assert.NotNull(data);
+            return data!.ToArray();
+        }
+
+        using var bitmap = new Bitmap(12, 8, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+            graphics.Clear(Color.FromArgb(255, 40, 120, 200));
+
+        ImageFormat format = extension switch
+        {
+            "png" => ImageFormat.Png,
+            "jpg" => ImageFormat.Jpeg,
+            "bmp" => ImageFormat.Bmp,
+            "gif" => ImageFormat.Gif,
+            _ => throw new ArgumentOutOfRangeException(nameof(extension)),
+        };
+        bitmap.Save(stream, format);
+        return stream.ToArray();
+    }
+
 }
