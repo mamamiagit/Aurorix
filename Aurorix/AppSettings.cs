@@ -37,7 +37,7 @@ public sealed class AppSettings
     }
     internal static bool IsUiTestMode { get; set; }
 
-    private static string FilePath
+    private static string SettingsRoot
     {
         get
         {
@@ -45,16 +45,71 @@ public sealed class AppSettings
             string? testDirectory = IsUiTestMode
                 ? Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SETTINGS_DIRECTORY")
                 : null;
-            string root = string.IsNullOrWhiteSpace(testDirectory)
+            return string.IsNullOrWhiteSpace(testDirectory)
                 ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
                 : testDirectory;
-            return Path.Combine(root, "Aurorix", "settings.json");
         }
     }
 
+    private static string FilePath => Path.Combine(SettingsRoot, "Aurorix", "settings.json");
+    private static string LegacyFilePath => Path.Combine(SettingsRoot, "AuroraAssetTool", "settings.json");
+
     public static AppSettings Load() => Load(out _);
 
-    public static AppSettings Load(out string? warning) => LoadFromFile(FilePath, out warning);
+    public static AppSettings Load(out string? warning) =>
+        LoadFromFile(FilePath, LegacyFilePath, out warning);
+
+    internal static AppSettings LoadFromFile(string path, string legacyPath, out string? warning) =>
+        LoadFromFile(path, legacyPath, out warning, static (settings, targetPath) =>
+        {
+            bool saved = settings.SaveToFile(targetPath, out string? error);
+            return (Saved: saved, Error: error);
+        });
+
+    internal static AppSettings LoadFromFile(
+        string path,
+        string legacyPath,
+        out string? warning,
+        Func<AppSettings, string, (bool Saved, string? Error)> saveSettings)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(legacyPath);
+        ArgumentNullException.ThrowIfNull(saveSettings);
+
+        if (File.Exists(path) || !File.Exists(legacyPath))
+            return LoadFromFile(path, out warning, saveSettings);
+
+        warning = null;
+        string legacyJson;
+        try
+        {
+            legacyJson = File.ReadAllText(legacyPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            warning = $"Aurorix could not read previous AuroraAssetTool settings. Default preferences are active for this session. Details: {ex.Message}";
+            return new AppSettings();
+        }
+
+        AppSettings legacySettings;
+        try
+        {
+            legacySettings = Deserialize(legacyJson);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException)
+        {
+            warning = $"Aurorix found damaged or unsupported settings from the previous AuroraAssetTool application. Default preferences are active for this session. Details: {ex.Message}";
+            return new AppSettings();
+        }
+
+        (bool saved, string? error) = saveSettings(legacySettings, path);
+        if (!saved)
+        {
+            warning = $"Aurorix loaded previous AuroraAssetTool preferences but could not migrate them to the new settings folder. The original settings file was left untouched. Details: {error}";
+        }
+
+        return legacySettings;
+    }
 
     internal static AppSettings LoadFromFile(string path) => LoadFromFile(path, out _);
 
