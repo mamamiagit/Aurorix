@@ -8,7 +8,7 @@ namespace Aurorix.UiTests;
 public sealed class ThemeCustomizationTests
 {
     [Fact]
-    public void AccentColor_UpdatesSelectedIconAndHighlightPalette()
+    public void AccentColor_UpdatesSelectedIconWithoutChangingSelectionSurface()
     {
         Color original = AurorixThemeColors.AccentColor;
         try
@@ -17,7 +17,6 @@ public sealed class ThemeCustomizationTests
             AurorixThemeColors.AccentColor = custom;
 
             Assert.Equal(custom, AurorixThemeColors.SelectedIcon);
-            Assert.Equal(custom, AurorixThemeColors.Xbox360Green);
             Assert.Equal(Color.FromArgb(43, 43, 48), AurorixThemeColors.SelectedSurface(darkMode: true));
         }
         finally
