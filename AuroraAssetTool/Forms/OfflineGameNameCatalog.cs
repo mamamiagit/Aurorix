@@ -99,11 +99,8 @@ internal static class OfflineGameNameCatalog
 
         var candidatesByTitleId =
             new Dictionary<string, Dictionary<string, NameCandidate>>(StringComparer.OrdinalIgnoreCase);
-        int rowNumber = 1;
-
         while (reader.ReadLine() is { } line)
         {
-            rowNumber++;
             if (string.IsNullOrWhiteSpace(line))
                 continue;
 
