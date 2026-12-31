@@ -12,20 +12,20 @@ public sealed class AppSettings
     public bool DarkMode { get; set; }
     public bool AutoResizeCoverArt { get; set; } = true;
     public bool UseCompression { get; set; } = true;
-    public string ThemeAccentColor { get; set; } = "#8DC63F";
+    public string ThemeAccentColor { get; set; } = "#107C10";
 
     public static Color ParseAccentColor(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
-            return Color.FromArgb(141, 198, 63);
+            return Color.FromArgb(16, 124, 16);
         try
         {
             Color parsed = ColorTranslator.FromHtml(value);
-            return parsed.IsEmpty || parsed.A == 0 ? Color.FromArgb(141, 198, 63) : parsed;
+            return parsed.IsEmpty || parsed.A == 0 ? Color.FromArgb(16, 124, 16) : parsed;
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {
-            return Color.FromArgb(141, 198, 63);
+            return Color.FromArgb(16, 124, 16);
         }
     }
     internal static bool IsUiTestMode { get; set; }
