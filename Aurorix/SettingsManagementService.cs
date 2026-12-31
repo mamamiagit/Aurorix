@@ -81,6 +81,13 @@ internal static class SettingsManagementService
                 {
                     foreach (string file in Directory.GetFiles(logsDirectory, "*", SearchOption.AllDirectories))
                     {
+                        string fullFilePath = Path.GetFullPath(file);
+                        if (string.Equals(fullFilePath, fullPath, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(fullFilePath, temporaryPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
                         string relative = Path.GetRelativePath(logsDirectory, file);
                         archive.CreateEntryFromFile(file, Path.Combine("Logs", relative).Replace('\\', '/'));
                     }
