@@ -649,7 +649,6 @@ public sealed partial class MainForm : Form
         graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
 
         Color foreground = GetIconForeground();
-        Color surface = _darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
         using var iconBrush = new SolidBrush(foreground);
         using var iconPen = new Pen(foreground, 1.6f)
         {
@@ -674,10 +673,16 @@ public sealed partial class MainForm : Form
         }
         else
         {
-            // Show a crescent as the action that switches the current light theme to dark.
-            using var mask = new SolidBrush(surface);
-            graphics.FillEllipse(iconBrush, 5f, 3f, 10f, 14f);
-            graphics.FillEllipse(mask, 10f, 1f, 10f, 13f);
+            // Subtract a second round shape from the first to form a clean crescent.
+            // Region exclusion keeps the cutout transparent instead of painting over the
+            // toolbar surface, so it remains correct in both light and dark themes.
+            using var outerMoon = new System.Drawing.Drawing2D.GraphicsPath();
+            outerMoon.AddEllipse(2f, 1.5f, 16.5f, 17f);
+            using var moonCutout = new System.Drawing.Drawing2D.GraphicsPath();
+            moonCutout.AddEllipse(6.5f, -1f, 16.5f, 17f);
+            using var moonRegion = new System.Drawing.Region(outerMoon);
+            moonRegion.Exclude(moonCutout);
+            graphics.FillRegion(iconBrush, moonRegion);
         }
 
         return bitmap;
