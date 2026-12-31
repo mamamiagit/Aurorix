@@ -99,9 +99,9 @@ public sealed class OfflineGameNameCatalogTests
 
 
     [Theory]
-    [InlineData("title_id\\twrong_column\\ttitle_name\\n", true)]
-    [InlineData("title_id\\tmedia_id\\twrong_name\\n", false)]
-    [InlineData("title_id\\txbe_md5\\ttitle_name\\textra\\n", true)]
+    [InlineData("title_id\twrong_column\ttitle_name\n", true)]
+    [InlineData("title_id\tmedia_id\twrong_name\n", false)]
+    [InlineData("title_id\txbe_md5\ttitle_name\textra\n", true)]
     public void LoadFromStreams_RejectsUnexpectedHeaders(
         string originalXboxHeader,
         bool invalidOriginalXboxHeader)
@@ -109,10 +109,10 @@ public sealed class OfflineGameNameCatalogTests
         using var originalXbox = CreateStream(
             invalidOriginalXboxHeader
                 ? originalXboxHeader
-                : "title_id\\txbe_md5\\ttitle_name\\n");
+                : "title_id\txbe_md5\ttitle_name\n");
         using var xbox360 = CreateStream(
             invalidOriginalXboxHeader
-                ? "title_id\\tmedia_id\\ttitle_name\\n"
+                ? "title_id\tmedia_id\ttitle_name\n"
                 : originalXboxHeader);
 
         Assert.Throws<InvalidDataException>(() =>
@@ -123,18 +123,18 @@ public sealed class OfflineGameNameCatalogTests
     public void LoadFromStreams_SkipsMalformedRowsAndKeepsValidTitles()
     {
         using var originalXbox = CreateStream(
-            "title_id\\txbe_md5\\ttitle_name\\n" +
-            "12345678\\t\\tValid Original Xbox Title\\n" +
-            "not-an-id\\t\\tInvalid ID\\n" +
-            "87654321\\t\\t   \\n" +
-            "ABCDEF0\\t\\tShort ID\\n" +
-            "ABCDEF12\\t\\tValid Second Title\\n" +
-            "1234567\\t\\tMissing final column\\n");
+            "title_id\txbe_md5\ttitle_name\n" +
+            "12345678\t\tValid Original Xbox Title\n" +
+            "not-an-id\t\tInvalid ID\n" +
+            "87654321\t\t   \n" +
+            "ABCDEF0\t\tShort ID\n" +
+            "ABCDEF12\t\tValid Second Title\n" +
+            "1234567\t\tMissing final column\n");
         using var xbox360 = CreateStream(
-            "title_id\\tmedia_id\\ttitle_name\\n" +
-            "87654321\\t\\tValid Xbox 360 Title\\n" +
-            "malformed row\\n" +
-            "ABCDEF34\\t\\tAnother Valid Title\\n");
+            "title_id\tmedia_id\ttitle_name\n" +
+            "87654321\t\tValid Xbox 360 Title\n" +
+            "malformed row\n" +
+            "ABCDEF34\t\tAnother Valid Title\n");
 
         IReadOnlyDictionary<string, OfflineGameTitle> catalog =
             OfflineGameNameCatalog.LoadFromStreams(originalXbox, xbox360);
