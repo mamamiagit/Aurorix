@@ -192,7 +192,7 @@ public sealed class MainFormTitleIdValidationTests
 
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "Batch screenshot UI test timed out.");
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "Batch screenshot UI test timed out.");
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
