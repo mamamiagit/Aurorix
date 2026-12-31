@@ -34,8 +34,19 @@ public sealed class AppSettings
 
     internal static AppSettings LoadFromFile(string path) => LoadFromFile(path, out _);
 
-    internal static AppSettings LoadFromFile(string path, out string? warning)
+    internal static AppSettings LoadFromFile(string path, out string? warning) =>
+        LoadFromFile(path, out warning, static (settings, targetPath) =>
+        {
+            bool saved = settings.SaveToFile(targetPath, out string? error);
+            return (Saved: saved, Error: error);
+        });
+
+    internal static AppSettings LoadFromFile(
+        string path,
+        out string? warning,
+        Func<AppSettings, string, (bool Saved, string? Error)> saveSettings)
     {
+        ArgumentNullException.ThrowIfNull(saveSettings);
         warning = null;
         string json;
         try
@@ -65,12 +76,15 @@ public sealed class AppSettings
             // Remove obsolete IGDB credentials from older settings files. If migration cannot
             // rewrite the file, keep the supported preferences active and report the failure.
             using var document = JsonDocument.Parse(json);
-            if ((document.RootElement.TryGetProperty("IgdbClientId", out _)
+            if (document.RootElement.TryGetProperty("IgdbClientId", out _)
                 || document.RootElement.TryGetProperty("IgdbClientSecret", out _)
                 || document.RootElement.TryGetProperty("ProtectedIgdbClientSecret", out _))
-                && !settings.SaveToFile(path, out string? migrationError))
             {
-                warning = $"Aurorix loaded your settings but could not remove obsolete credential fields from the settings file. Check the settings folder permissions. Details: {migrationError}";
+                (bool saved, string? migrationError) = saveSettings(settings, path);
+                if (!saved)
+                {
+                    warning = $"Aurorix loaded your settings but could not remove obsolete credential fields from the settings file. Check the settings folder permissions. Details: {migrationError}";
+                }
             }
 
             return settings;
