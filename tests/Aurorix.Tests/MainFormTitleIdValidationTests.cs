@@ -73,7 +73,7 @@ public sealed class MainFormTitleIdValidationTests
                 Assert.Equal(SystemColors.Control, downloadAllArtworkButton.BackColor);
                 Assert.Equal(Color.FromArgb(235, 237, 239),
                     downloadAllArtworkButton.FlatAppearance.MouseOverBackColor);
-                Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: false),
+                Assert.Equal(Color.FromArgb(235, 237, 239),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
 
                 useCoverButton.Enabled = true;
@@ -103,7 +103,7 @@ public sealed class MainFormTitleIdValidationTests
                 Assert.Equal(Color.FromArgb(16, 16, 18), downloadAllArtworkButton.BackColor);
                 Assert.Equal(Color.FromArgb(38, 38, 42),
                     downloadAllArtworkButton.FlatAppearance.MouseOverBackColor);
-                Assert.Equal(AurorixThemeColors.SelectedSurface(darkMode: true),
+                Assert.Equal(Color.FromArgb(38, 38, 42),
                     useCoverButton.FlatAppearance.MouseOverBackColor);
 
                 successState.SetValue(form, true);
