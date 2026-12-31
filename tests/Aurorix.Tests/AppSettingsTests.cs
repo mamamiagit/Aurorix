@@ -177,7 +177,7 @@ public sealed class AppSettingsTests
 
         try
         {
-            var settings = new AppSettings { DarkMode = true, AutoResizeCoverArt = false };
+            var settings = new AppSettings { DarkMode = true, AutoResizeCoverArt = false, ThemeAccentColor = "#2D7DD2" };
 
             Assert.True(settings.SaveToFile(path, out string? error), error);
 
@@ -185,6 +185,7 @@ public sealed class AppSettingsTests
             Assert.Null(warning);
             Assert.True(loaded.DarkMode);
             Assert.False(loaded.AutoResizeCoverArt);
+            Assert.Equal("#2D7DD2", loaded.ThemeAccentColor);
         }
         finally
         {
