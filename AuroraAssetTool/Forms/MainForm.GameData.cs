@@ -748,7 +748,7 @@ public sealed partial class MainForm
     }
 
     /// <summary>Display item for the Games dropdown - shows the resolved name, carries the Title ID.</summary>
-    private sealed record GameEntry(
+    internal sealed record GameEntry(
         string TitleId,
         string DisplayName,
         ArtworkPlatform Platform = ArtworkPlatform.Xbox360) : IGameSelectorEntry
@@ -756,7 +756,41 @@ public sealed partial class MainForm
         public override string ToString() => DisplayName;
     }
 
-    private static object[] BuildGameSelectorItems(IEnumerable<GameEntry> entries)
+    internal static GameEntry[] UpdateGameEntriesFromOfflineLists(
+        IEnumerable<GameEntry> currentEntries,
+        Func<string, string?> lookupTitleName,
+        Func<string, bool?> lookupIsOriginalXbox,
+        out int updatedCount)
+    {
+        ArgumentNullException.ThrowIfNull(currentEntries);
+        ArgumentNullException.ThrowIfNull(lookupTitleName);
+        ArgumentNullException.ThrowIfNull(lookupIsOriginalXbox);
+
+        updatedCount = 0;
+        return currentEntries
+            .Select(entry =>
+            {
+                string? name = lookupTitleName(entry.TitleId);
+                if (string.IsNullOrWhiteSpace(name))
+                    return entry;
+
+                bool? importedIsOriginalXbox = lookupIsOriginalXbox(entry.TitleId);
+                ArtworkPlatform platform = importedIsOriginalXbox.HasValue
+                    ? importedIsOriginalXbox.Value ? ArtworkPlatform.OriginalXbox : ArtworkPlatform.Xbox360
+                    : entry.Platform;
+                string displayName = $"{name.Trim()} ({entry.TitleId})";
+                if (entry.DisplayName.Equals(displayName, StringComparison.OrdinalIgnoreCase) && entry.Platform == platform)
+                    return entry;
+
+                updatedCount++;
+                return new GameEntry(entry.TitleId, displayName, platform);
+            })
+            .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    internal static object[] BuildGameSelectorItems(IEnumerable<GameEntry> entries)
     {
         GameEntry[] xbox360 = entries
             .Where(entry => entry.Platform == ArtworkPlatform.Xbox360)
@@ -1679,31 +1713,12 @@ public sealed partial class MainForm
         if (_gameSelector.Items.Count == 0)
             return 0;
 
-        int updatedCount = 0;
         string? selectedTitleId = _selectedGameTitleId;
-
-        GameEntry[] entries = _gameSelector.Items.Cast<object>()
-            .OfType<GameEntry>()
-            .Select(entry =>
-            {
-                string? name = _gameTitleDatabase.LookupTitleName(entry.TitleId);
-                if (string.IsNullOrWhiteSpace(name))
-                    return entry;
-
-                bool? importedIsOriginalXbox = _gameTitleDatabase.IsOriginalXboxTitle(entry.TitleId);
-                ArtworkPlatform platform = importedIsOriginalXbox.HasValue
-                    ? importedIsOriginalXbox.Value ? ArtworkPlatform.OriginalXbox : ArtworkPlatform.Xbox360
-                    : entry.Platform;
-                string displayName = $"{name.Trim()} ({entry.TitleId})";
-                if (entry.DisplayName.Equals(displayName, StringComparison.OrdinalIgnoreCase) && entry.Platform == platform)
-                    return entry;
-
-                updatedCount++;
-                return new GameEntry(entry.TitleId, displayName, platform);
-            })
-            .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        GameEntry[] entries = UpdateGameEntriesFromOfflineLists(
+            _gameSelector.Items.Cast<object>().OfType<GameEntry>(),
+            _gameTitleDatabase.LookupTitleName,
+            _gameTitleDatabase.IsOriginalXboxTitle,
+            out int updatedCount);
 
         if (updatedCount == 0)
             return 0;
