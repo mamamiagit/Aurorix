@@ -103,8 +103,8 @@ public sealed class OriginalXboxMetadataClient : IDisposable
 
     /// <summary>
     /// Returns distinct English title names indexed by an exact Original Xbox Title ID. MobCat
-    /// may contain regional/demo rows for the same ID, so cleaned regional variants are kept as
-    /// candidate aliases for strict IGDB matching instead of broad fuzzy title searches.
+    /// may contain regional/demo rows for the same ID, so cleaned regional variants are retained
+    /// as exact-title aliases for downstream metadata and artwork matching.
     /// </summary>
     public async Task<IReadOnlyList<string>> GetTitleNamesAsync(
         string titleId,
