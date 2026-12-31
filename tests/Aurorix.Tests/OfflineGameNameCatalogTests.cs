@@ -139,7 +139,7 @@ public sealed class OfflineGameNameCatalogTests
         IReadOnlyDictionary<string, OfflineGameTitle> catalog =
             OfflineGameNameCatalog.LoadFromStreams(originalXbox, xbox360);
 
-        Assert.Equal(3, catalog.Count);
+        Assert.Equal(4, catalog.Count);
         Assert.Equal("Valid Original Xbox Title", catalog["12345678"].Name);
         Assert.True(catalog["12345678"].IsOriginalXbox);
         Assert.Equal("Valid Second Title", catalog["ABCDEF12"].Name);
