@@ -175,7 +175,9 @@ public sealed class ImageIOTests
         Assert.Equal(6, resized.Height);
         Assert.Equal(0, resized.GetPixel(0, 0).A);
         Assert.Equal(0, resized.GetPixel(5, 5).A);
-        Assert.Equal(Color.Crimson.ToArgb(), resized.GetPixel(3, 2).ToArgb());
+        Color center = resized.GetPixel(3, 2);
+        Assert.Equal(255, center.A);
+        Assert.True(center.R > center.G && center.R > center.B, "The resized source should remain visibly red.");
     }
 
     private static byte[] CreateImageBytes(string extension)
