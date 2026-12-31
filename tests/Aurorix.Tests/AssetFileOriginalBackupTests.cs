@@ -1,3 +1,4 @@
+using System.Drawing;
 using Aurorix.AssetFormat;
 using Xunit;
 
@@ -54,7 +55,9 @@ public sealed class AssetFileOriginalBackupTests
         try
         {
             string path = Path.Combine(folder, "GC12345678.asset");
-            var source = AssetFile.LoadOrCreate(path, out _);
+            var source = AssetFile.CreateNew();
+            using (var image = new Bitmap(4, 4))
+                source.ReplaceImage(AssetType.Boxart, image, useCompression: false);
             source.Save(path);
             byte[] original = File.ReadAllBytes(path);
 
