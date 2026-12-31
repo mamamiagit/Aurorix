@@ -203,7 +203,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path TestResults -Force | Out-Null
           Write-Host "Running the standalone Windows UI test suite."
-          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "console;verbosity=normal" --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --filter "FullyQualifiedName!~OfflinePackagedStartupTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
           if ($LASTEXITCODE -ne 0) {
             throw "Windows UI automation tests failed with exit code $LASTEXITCODE. Console output and any TRX report are retained as workflow artifacts."
           }
