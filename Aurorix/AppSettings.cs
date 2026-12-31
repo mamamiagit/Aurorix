@@ -11,6 +11,10 @@ public sealed class AppSettings
     public bool DarkMode { get; set; }
     public bool AutoResizeCoverArt { get; set; } = true;
     public bool UseCompression { get; set; } = true;
+    public string ThemeAccentColor { get; set; } = "#8DC63F";
+
+    public static Color ParseAccentColor(string? value) =>
+        ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(value) ? "#8DC63F" : value);
     internal static bool IsUiTestMode { get; set; }
 
     private static string FilePath
