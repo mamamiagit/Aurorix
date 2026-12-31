@@ -26,10 +26,9 @@ should take over.
   icons, backgrounds, banners, and platform-specific archived screenshots.
 - `AssetFormat/OriginalXboxMetadataClient.cs` — downloads, validates, and caches the MobCat
   Title ID database and XBMC4Gamers synopsis workbook.
-- `Forms/SplashForm.cs` — startup screen: checks internet connectivity against a few
-  high-uptime endpoints (not just one, so a single blocked/slow domain doesn't cause a false
-  "offline" reading) and shows a short welcome before the main window opens. Has a Retry button
-  if the check fails.
+- `Program.cs` — initializes WinForms and opens `MainForm` directly. Normal startup stays local
+  and immediate; network-backed metadata and artwork requests remain lazy until the user starts
+  the related workflow. UI test mode can inject local fixture provider clients.
 - `Forms/MainForm.cs` — the UI, with a shared GameData folder + Title ID header, and tabs for:
   - **Boxart/Cover** — load and replace `GC{TitleId}.asset` from a local image file. Replacing
     saves immediately - there's no separate Save button.
