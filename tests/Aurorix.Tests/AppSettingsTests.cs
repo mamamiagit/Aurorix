@@ -85,8 +85,20 @@ public sealed class AppSettingsTests
         Assert.True(root.GetProperty(nameof(AppSettings.DarkMode)).GetBoolean());
         Assert.False(root.GetProperty(nameof(AppSettings.AutoResizeCoverArt)).GetBoolean());
         Assert.False(root.GetProperty(nameof(AppSettings.UseCompression)).GetBoolean());
-        Assert.Equal(4, root.EnumerateObject().Count());
+        Assert.Equal(11, root.EnumerateObject().Count());
         Assert.Equal("#107C10", root.GetProperty(nameof(AppSettings.ThemeAccentColor)).GetString());
+    }
+
+    [Fact]
+    public void Deserialize_ClampsWindowAndBackupPreferencesToSafeRanges()
+    {
+        AppSettings settings = AppSettings.Deserialize(
+            """{"WindowWidth":100,"WindowHeight":100,"BackupRetentionCount":1000,"LastSelectedTabIndex":-5}""");
+
+        Assert.Equal(820, settings.WindowWidth);
+        Assert.Equal(580, settings.WindowHeight);
+        Assert.Equal(100, settings.BackupRetentionCount);
+        Assert.Equal(0, settings.LastSelectedTabIndex);
     }
 
     [Fact]
