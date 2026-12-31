@@ -45,8 +45,8 @@ public sealed class GameSelectorOfflineUpdateTests
         object[] selectorItems = MainForm.BuildGameSelectorItems(updated);
         Assert.Collection(selectorItems,
             item => Assert.Equal("Xbox 360 Games", Assert.IsType<GameSelectorGroupHeader>(item).DisplayName),
-            item => Assert.Equal("Updated Xbox 360 Name (22222222)", Assert.IsType<MainForm.GameEntry>(item).DisplayName),
             item => Assert.Equal("Unresolved Game (33333333)", Assert.IsType<MainForm.GameEntry>(item).DisplayName),
+            item => Assert.Equal("Updated Xbox 360 Name (22222222)", Assert.IsType<MainForm.GameEntry>(item).DisplayName),
             item => Assert.Equal("Original Xbox Games", Assert.IsType<GameSelectorGroupHeader>(item).DisplayName),
             item => Assert.Equal("Updated Original Xbox Name (11111111)", Assert.IsType<MainForm.GameEntry>(item).DisplayName));
 
