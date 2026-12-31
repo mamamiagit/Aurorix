@@ -306,7 +306,7 @@ internal sealed class SettingsForm : Form
     {
         foreach (Control child in parent.Controls)
         {
-            if (child is Panel or TabPage or TableLayoutPanel or FlowLayoutPanel)
+            if (child is Panel)
                 child.BackColor = back;
             if (child is Label)
                 child.ForeColor = fore;
