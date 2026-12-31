@@ -604,7 +604,7 @@ public sealed partial class MainForm : Form
 
     private void ShowSettingsDialog()
     {
-        using var dialog = new SettingsForm(_settings, _dbEditor?.DatabasePath);
+        using var dialog = new SettingsForm(_settings, _dbEditor, RefreshDatabaseAfterSettingsRestore);
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
@@ -614,6 +614,30 @@ public sealed partial class MainForm : Form
         AurorixThemeColors.AccentColor = AppSettings.ParseAccentColor(_settings.ThemeAccentColor);
         ApplyTheme();
         SaveSettings();
+    }
+
+    private void RefreshDatabaseAfterSettingsRestore()
+    {
+        if (_dbEditor is null || _dbTableSelector.SelectedItem is not string tableName)
+            return;
+
+        try
+        {
+            _dbCurrentTable = _dbEditor.LoadTable(tableName);
+            _dbGrid.DataSource = _dbCurrentTable;
+            if (_dbGrid.Columns["rowid"] is { } rowIdColumn)
+            {
+                rowIdColumn.Visible = false;
+                rowIdColumn.ReadOnly = true;
+            }
+            _dbGrid.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.DisplayedCells);
+            _dbStatusLabel.Text = "Reloaded '" + tableName + "' after restoring a database backup.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "The backup was restored, but the current table view could not be refreshed. " + ex.Message,
+                "Database view refresh failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void SaveSettings()
