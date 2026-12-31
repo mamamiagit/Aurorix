@@ -130,8 +130,18 @@ public sealed class AssetFilePersistenceTests : IDisposable
         {
             byte[] bytes = File.ReadAllBytes(path);
             const int screenshot2EntryOffset = 0x14 + 6 * 0x40;
+            uint textureFetchConstant = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x28, 4));
+            uint textureFormatAndEndian = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x2C, 4));
+            uint textureDimensions = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x30, 4));
             uint swizzle = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset + 0x34, 4));
+
+            Assert.Equal((2u << 22) | 2u, textureFetchConstant); // 64-texel pitch, texture fetch constant type 2.
+            Assert.Equal(((uint)TextureEndian.Endian8In32 << 6) | (uint)TextureFormat.Rgba8, textureFormatAndEndian);
+            Assert.Equal((1u << 13) | 2u, textureDimensions); // 3x2 texture, stored as value minus one.
             Assert.Equal(AssetPackEntry.BgraSwizzle, swizzle);
+
+            uint imageDataIndex = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(screenshot2EntryOffset, 4));
+            Assert.Equal(new byte[] { 0x80, 0x11, 0x22, 0x33 }, bytes.AsSpan((int)imageDataIndex, 4).ToArray());
 
             var reopened = AssetFile.Load(path);
             Assert.False(reopened.HasImage((AssetType)(1u << 5)));
