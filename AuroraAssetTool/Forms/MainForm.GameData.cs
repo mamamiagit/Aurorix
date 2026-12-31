@@ -1713,7 +1713,7 @@ public sealed partial class MainForm
         try
         {
             _gameSelector.Items.Clear();
-            _gameSelector.Items.AddRange(entries);
+            _gameSelector.Items.AddRange(BuildGameSelectorItems(entries));
             _gameSelector.SelectedItem = entries.FirstOrDefault(entry =>
                 entry.TitleId.Equals(selectedTitleId, StringComparison.OrdinalIgnoreCase));
         }
