@@ -110,7 +110,7 @@ public sealed class MainFormTitleIdValidationTests
                 typeof(MainForm).GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .Invoke(form, null);
                 Assert.Equal(AurorixThemeColors.AccentColor, downloadAllArtworkButton.FlatAppearance.BorderColor);
-                Assert.Equal(Color.FromArgb(43, 68, 32), downloadAllArtworkButton.BackColor);
+                Assert.Equal(Color.FromArgb(16, 16, 18), downloadAllArtworkButton.BackColor);
             }
             catch (Exception ex)
             {
