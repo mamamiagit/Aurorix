@@ -3,17 +3,23 @@
 ## Current integration candidate status (2026-12-31)
 
 **Candidate branch:** `integration/pr-246-256-261`  
-**Validated source/workflow head:** `54274010defddef87200505758b14689ff22d92a`  
+**Validated application/workflow head:** `2c8d179377888bd1117460e701d98207735bb42d`  
 **Production baseline:** `main` at `84c193bda3b494e3be05e1c3090e9fe1bada6850`  
 **Branch comparison before this audit-only refresh:** 144 commits ahead, 0 behind; 110 changed paths.
 
 ### Candidate validation
 
-- Build and live-integration run [52901520728](https://github.com/mamamiagit/Aurorix/actions/runs/52901520728) passed on the validated source/workflow head: **312 unit tests**, **32 Windows UI tests**, NuGet dependency audit with 0 moderate/low and 0 high/critical advisories, self-contained Windows x64 publish, staging in a path containing spaces, and executable verification. Build reported 0 warnings and 0 errors.
+- Build and live-integration run [52910808183](https://github.com/mamamiagit/Aurorix/actions/runs/52910808183) passed on the validated application/workflow head: **316 unit tests**, **33 Windows UI tests**, NuGet dependency audit with 0 moderate/low and 0 high/critical advisories, self-contained Windows x64 publish, staging in a path containing spaces, and executable verification. Build reported 0 warnings and 0 errors.
 - Live provider integration passed: XboxUnity returned and decoded three cover images; the forced Internet Archive fallback passed; Original Xbox metadata preview/write/read-back passed; Xbox 360 screenshot gallery and Original Xbox artwork provider checks passed. Artwork network diagnostics were collected.
-- Validation artifact: `Aurorix-win-x64.exe`, 62,095,428 bytes; SHA-256 `ff974eeaa4e7f31bf897ce25265d86463a0d36107593c624b8908bc1a23536a6`. This is a CI validation artifact, not a published release.
-- CodeQL runs [52901525928](https://github.com/mamamiagit/Aurorix/actions/runs/52901525928) (PR) and [52901520734](https://github.com/mamamiagit/Aurorix/actions/runs/52901520734) (push) passed with security-extended queries, SARIF upload, and 0 open alerts (0 high/critical, 0 moderate). CodeQL now uses manual build tracing and explicitly builds all four C# projects (application, unit tests, UI tests, and integration tests) before analysis. This replaces the earlier autobuild selection that reported 41/92 C# files; the new run does not publish a separate exact extracted-file count.
+- Validation artifact: `Aurorix-win-x64.exe`, 62,103,218 bytes; SHA-256 `0d0de26763905311887258663271d6129ad6feee1f2605698057e08f6d4bc2ff`. The downloaded executable was independently hashed against the packaged `.sha256` sidecar. This remains a CI validation artifact, not a published release. This is a CI validation artifact, not a published release.
+- CodeQL run [52910808175](https://github.com/mamamiagit/Aurorix/actions/runs/52910808175) (PR) passed with security-extended queries, SARIF upload, and 0 open alerts (0 high/critical, 0 moderate). CodeQL now uses manual build tracing and explicitly builds all four C# projects (application, unit tests, UI tests, and integration tests) before analysis. This replaces the earlier autobuild selection that reported 41/92 C# files; the new run does not publish a separate exact extracted-file count.
 
+### Latest settings/theme validation (2026-12-31)
+
+- The candidate adds a dedicated Settings window with Appearance, Artwork, and other preference sections; configurable accent colors; settings import/export; database backup listing/creation/restore/retention; diagnostics ZIP export; and persisted window layout/last-tab preferences.
+- Settings persistence failure reporting and theme customization have dedicated unit/UI coverage. The latest Build run passed **316/316 unit tests** and **33/33 Windows UI tests**.
+- The standalone executable was downloaded from Build run 52910808183 and its SHA-256 was independently checked against the packaged sidecar. This is still a candidate validation artifact and not a release.
+- Build and CodeQL passed on the same validated head. NuGet audit reported zero advisory entries across application, unit-test, UI-test, and integration-test projects.
 ### Completed candidate work
 
 - PR #261's IGDB removal and settings-persistence changes are present in this branch. The active IGDB client/provider and credential UI are removed. Existing settings files are checked for obsolete IGDB keys and rewritten without those keys while preserving supported preferences. If migration cannot be written, the preferences remain active for the session and a warning is shown.
