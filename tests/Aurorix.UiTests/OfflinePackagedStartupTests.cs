@@ -41,25 +41,30 @@ public sealed class OfflinePackagedStartupTests
             Path.GetTempPath(),
             "Aurorix Offline Profile - spaces - 漢字",
             Guid.NewGuid().ToString("N"));
-        string settingsDirectory = Path.Combine(profile, "Aurorix");
-        Directory.CreateDirectory(settingsDirectory);
-        string settingsPath = Path.Combine(settingsDirectory, "settings.json");
+        string legacySettingsDirectory = Path.Combine(profile, "AuroraAssetTool");
+        Directory.CreateDirectory(legacySettingsDirectory);
+        string legacySettingsPath = Path.Combine(legacySettingsDirectory, "settings.json");
+        string settingsPath = Path.Combine(profile, "Aurorix", "settings.json");
         const string settingsJson = """
             {
               "DarkMode": true,
-              "AutoResizeCoverArt": true,
-              "UseCompression": true,
+              "AutoResizeCoverArt": false,
+              "UseCompression": false,
               "ThemeAccentColor": "#2D7DD2",
               "RememberWindowState": false,
-              "BackupRetentionCount": 10
+              "BackupRetentionCount": 7,
+              "IgdbClientId": "legacy-id",
+              "IgdbClientSecret": "legacy-plaintext-secret",
+              "ProtectedIgdbClientSecret": "obsolete-protected-value"
             }
             """;
-        File.WriteAllText(settingsPath, settingsJson);
+        File.WriteAllText(legacySettingsPath, settingsJson);
 
         try
         {
             StartAndClose(executable, profile);
             AssertSettingsRetained(settingsPath);
+            AssertLegacySettingsSanitized(legacySettingsPath);
 
             // Simulate replacing the installed executable while it is closed. Preferences
             // remain in the user profile and must still be present after the replacement.
@@ -69,6 +74,7 @@ public sealed class OfflinePackagedStartupTests
 
             StartAndClose(executable, profile);
             AssertSettingsRetained(settingsPath);
+            AssertLegacySettingsSanitized(legacySettingsPath);
         }
         finally
         {
@@ -149,6 +155,21 @@ public sealed class OfflinePackagedStartupTests
         Assert.True(File.Exists(settingsPath), "Aurorix settings disappeared from the isolated Unicode profile.");
         using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath));
         Assert.True(settings.RootElement.GetProperty("DarkMode").GetBoolean());
+        Assert.False(settings.RootElement.GetProperty("AutoResizeCoverArt").GetBoolean());
+        Assert.False(settings.RootElement.GetProperty("UseCompression").GetBoolean());
         Assert.Equal("#2D7DD2", settings.RootElement.GetProperty("ThemeAccentColor").GetString());
+        Assert.Equal(7, settings.RootElement.GetProperty("BackupRetentionCount").GetInt32());
+        Assert.False(settings.RootElement.TryGetProperty("IgdbClientId", out _));
+        Assert.False(settings.RootElement.TryGetProperty("IgdbClientSecret", out _));
+        Assert.False(settings.RootElement.TryGetProperty("ProtectedIgdbClientSecret", out _));
+    }
+
+    private static void AssertLegacySettingsSanitized(string legacySettingsPath)
+    {
+        string json = File.ReadAllText(legacySettingsPath);
+        Assert.DoesNotContain("IgdbClientId", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("IgdbClientSecret", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("ProtectedIgdbClientSecret", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("legacy-plaintext-secret", json, StringComparison.Ordinal);
     }
 }
