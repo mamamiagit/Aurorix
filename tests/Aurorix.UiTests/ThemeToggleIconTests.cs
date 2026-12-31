@@ -18,7 +18,23 @@ public sealed class ThemeCustomizationTests
 
             Assert.Equal(custom, AurorixThemeColors.SelectedIcon);
             Assert.Equal(custom, AurorixThemeColors.Xbox360Green);
-            Assert.NotEqual(Color.FromArgb(43, 68, 32), AurorixThemeColors.SelectedSurface(darkMode: true));
+            Assert.Equal(Color.FromArgb(43, 43, 48), AurorixThemeColors.SelectedSurface(darkMode: true));
+        }
+        finally
+        {
+            AurorixThemeColors.AccentColor = original;
+        }
+    }
+
+    [Fact]
+    public void SelectionSurfaceRemainsNeutralWhenAccentChanges()
+    {
+        Color original = AurorixThemeColors.AccentColor;
+        try
+        {
+            AurorixThemeColors.AccentColor = Color.Magenta;
+            Assert.Equal(Color.FromArgb(43, 43, 48), AurorixThemeColors.SelectedSurface(darkMode: true));
+            Assert.Equal(Color.FromArgb(232, 235, 239), AurorixThemeColors.SelectedSurface(darkMode: false));
         }
         finally
         {
@@ -29,7 +45,7 @@ public sealed class ThemeCustomizationTests
     [Fact]
     public void InvalidSavedAccentFallsBackToDefaultXboxGreen()
     {
-        Assert.Equal(Color.FromArgb(141, 198, 63), AppSettings.ParseAccentColor("not-a-color"));
-        Assert.Equal(Color.FromArgb(141, 198, 63), AppSettings.ParseAccentColor(null));
+        Assert.Equal(Color.FromArgb(16, 124, 16), AppSettings.ParseAccentColor("not-a-color"));
+        Assert.Equal(Color.FromArgb(16, 124, 16), AppSettings.ParseAccentColor(null));
     }
 }
