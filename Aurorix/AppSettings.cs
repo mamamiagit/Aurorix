@@ -51,6 +51,19 @@ public sealed class AppSettings
         }
     }
 
+    internal static string LocalApplicationDataRoot
+    {
+        get
+        {
+            string? testDirectory = IsUiTestMode
+                ? Environment.GetEnvironmentVariable("AURORIX_UI_TEST_LOCAL_APP_DATA_DIRECTORY")
+                : null;
+            return string.IsNullOrWhiteSpace(testDirectory)
+                ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+                : testDirectory;
+        }
+    }
+
     private static string FilePath => Path.Combine(SettingsRoot, "Aurorix", "settings.json");
     private static string LegacyFilePath => Path.Combine(SettingsRoot, "AuroraAssetTool", "settings.json");
 
