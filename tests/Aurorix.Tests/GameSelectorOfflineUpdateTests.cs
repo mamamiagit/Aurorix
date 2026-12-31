@@ -39,8 +39,8 @@ public sealed class GameSelectorOfflineUpdateTests
 
         // The selected title is tracked by Title ID, not by the old ComboBox item instance.
         const string selectedTitleId = "11111111";
-        MainForm.GameEntry restoredSelection = Assert.Single(updated.Where(entry =>
-            entry.TitleId.Equals(selectedTitleId, StringComparison.OrdinalIgnoreCase)));
+        MainForm.GameEntry restoredSelection = Assert.Single(updated, entry =>
+            entry.TitleId.Equals(selectedTitleId, StringComparison.OrdinalIgnoreCase));
 
         object[] selectorItems = MainForm.BuildGameSelectorItems(updated);
         Assert.Collection(selectorItems,
