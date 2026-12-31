@@ -10,8 +10,8 @@ This checklist separates automated evidence from checks that require an owner-co
 - [x] Verify packaged startup, clean shutdown, and settings retention after executable replacement using an isolated profile whose path contains spaces and non-ASCII characters.
 - [x] Verify the staged executable matches the published executable and publish a SHA-256 sidecar.
 - [x] Run NuGet vulnerability and dependency inventory checks for application, unit-test, UI-test, and integration-test projects (zero advisory entries).
-- [ ] Run CodeQL and inspect the SARIF result.
-- [ ] Run provider integration checks separately from deterministic offline tests; transient provider outages must not mask application test failures.
+- [x] Run CodeQL and inspect the SARIF result (workflow run 53004226916; zero open repository alerts, zero high/critical, zero moderate).
+- [x] Run provider integration checks separately from deterministic offline tests (live integration workflow 52988363524 passed against the integration base; this hardening branch changes tests and documentation, not provider implementation).
 
 ## Data integrity and recovery
 
@@ -52,8 +52,10 @@ For each candidate, retain the exact source commit, workflow run links, unit/UI 
 
 ## Latest automated candidate evidence
 
-- Candidate head: 7bfa0383dbc8604eeee815cdd71b9d7034b36b3c.
-- Build workflow: 53003485568; 316 unit tests and 34 Windows UI tests passed.
-- Packaged offline startup, isolated settings-profile retention, and executable replacement smoke test passed.
-- SHA-256: 4657863e995389efec113d3aadd83e2cd072ce390af811e6f6457b3cfa700c50.
-- CodeQL for this exact head and the consolidated integration/live-provider workflow still need to complete before this checklist can be considered fully green.
+- Candidate head: 5963771e9c55352dc9940b3dad77b37194d4a3d0.
+- Build workflow: 53004227011; 316 unit tests and 34 Windows UI tests passed.
+- Packaged offline startup, isolated settings-profile retention, clean shutdown, and executable replacement smoke test passed with outbound traffic blocked for the app process.
+- NuGet audit: zero moderate/low and zero high/critical advisory entries across the four project groups.
+- CodeQL workflow: 53004226916; SARIF uploaded and the repository alert export reported zero open alerts, zero high/critical, and zero moderate.
+- Live provider integration workflow: 52988363524 passed against the integration base commit c466d71d24579fd895d4a27132cd738635ebd763; no provider implementation changed in this hardening branch.
+- Executable SHA-256: a0dd5edb13a3bff20528e7a13564344435289644fa466dac097995a5249b49ec.
