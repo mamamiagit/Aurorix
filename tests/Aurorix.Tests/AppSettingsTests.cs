@@ -38,6 +38,43 @@ public sealed class AppSettingsTests
     }
 
     [Fact]
+    public void LoadFromFile_MigrationWriteFailurePreservesPreferencesAndReportsWarning()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string path = Path.Combine(root, "settings.json");
+        const string legacyJson =
+            """{"DarkMode":true,"AutoResizeCoverArt":false,"UseCompression":true,"IgdbClientId":"old-id","IgdbClientSecret":"legacy-secret"}""";
+        Directory.CreateDirectory(root);
+        File.WriteAllText(path, legacyJson);
+
+        try
+        {
+            int saveAttempts = 0;
+            AppSettings settings = AppSettings.LoadFromFile(
+                path,
+                out string? warning,
+                (_, _) =>
+                {
+                    saveAttempts++;
+                    return (Saved: false, Error: "simulated write failure");
+                });
+
+            Assert.Equal(1, saveAttempts);
+            Assert.True(settings.DarkMode);
+            Assert.False(settings.AutoResizeCoverArt);
+            Assert.True(settings.UseCompression);
+            Assert.NotNull(warning);
+            Assert.Contains("could not remove obsolete credential fields", warning, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("simulated write failure", warning, StringComparison.Ordinal);
+            Assert.Equal(legacyJson, File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void JsonSerialization_PreservesSupportedPreferencesOnly()
     {
         var settings = new AppSettings { DarkMode = true, AutoResizeCoverArt = false, UseCompression = false };
