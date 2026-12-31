@@ -286,3 +286,8 @@ This section records the current integration candidate separately from the produ
 - **Windows owner smoke test (#214):** still requires running the exact release executable on the user's Windows 10 and Windows 11 PCs, recording OS build, artifact, SHA-256, and results. The hosted Windows CI runner is not a substitute.
 - **Documentation/package review (#228):** README compatibility caveats, self-contained single-file instructions, provider limitations, data safety notes, third-party notices, and release draft are present. The changelog's stale statement that no game list is bundled was corrected to describe the imported/downloaded-first, bundled-fallback precedence. Final checksum and artifact metadata must be generated from the final approved artifact; no final 1.0.0 artifact exists yet.
 - No change to `main`, application version, release tag, or published release was made.
+
+
+### Fresh selector regression validation handoff
+
+The imported-title selector update helper and its regression tests were added after Build run 52875700466. That earlier green run does not cover these additions. A fresh Windows Build workflow on the validation branch is required before treating this follow-up as verified. This handoff commit changes documentation only; the application and test source is identical to integration branch head `ca5ad5af4154af95f9bee703f83e7eefdc5c9ec7`.
