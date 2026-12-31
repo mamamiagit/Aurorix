@@ -55,6 +55,7 @@ internal sealed class SettingsForm : Form
         BuildSections();
         Controls.Add(BuildFooter());
         ApplyDialogTheme();
+        SetAccent(_accent);
     }
 
     private void BuildSections()
@@ -110,6 +111,12 @@ internal sealed class SettingsForm : Form
         _themeMode.Items.Add("Light");
         _themeMode.Items.Add("Dark");
         _themeMode.SelectedIndex = _working.DarkMode ? 1 : 0;
+        _themeMode.SelectedIndexChanged += (_, _) =>
+        {
+            _working.DarkMode = _themeMode.SelectedIndex == 1;
+            ApplyDialogTheme();
+            SetAccent(_accent);
+        };
         panel.Controls.Add(_themeMode, 1, 0);
         panel.Controls.Add(new Label
         {
