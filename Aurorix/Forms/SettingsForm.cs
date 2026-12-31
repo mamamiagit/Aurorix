@@ -219,25 +219,28 @@ internal sealed class SettingsForm : Form
             }
         };
         var reset = new Button { Text = "Restore default settings", AutoSize = true };
-        reset.Click += (_, _) =>
-        {
-            if (MessageBox.Show(this,
-                "Restore all preferences to their defaults? This does not delete game data, artwork, or database files.",
-                "Restore defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                return;
-            _working.DarkMode = false;
-            _working.AutoResizeCoverArt = true;
-            _working.UseCompression = true;
-            _working.ThemeAccentColor = "#8DC63F";
-            _themeMode.SelectedIndex = 0;
-            _bc3Compression.Checked = true;
-            _resizeCover.Checked = true;
-            _accentPreset.SelectedIndex = 0;
-            SetAccent(AccentPresets[0].Color);
-        };
+        reset.Click += (_, _) => RestoreDefaults();
         panel.Controls.Add(openFolder);
         panel.Controls.Add(reset);
         return panel;
+    }
+
+    private void RestoreDefaults()
+    {
+        if (MessageBox.Show(this,
+            "Restore all preferences to their defaults? This does not delete game data, artwork, or database files.",
+            "Restore defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        _working.DarkMode = false;
+        _working.AutoResizeCoverArt = true;
+        _working.UseCompression = true;
+        _working.ThemeAccentColor = "#8DC63F";
+        _themeMode.SelectedIndex = 0;
+        _bc3Compression.Checked = true;
+        _resizeCover.Checked = true;
+        _accentPreset.SelectedIndex = 0;
+        SetAccent(AccentPresets[0].Color);
     }
 
     private Control BuildFooter()
@@ -254,7 +257,7 @@ internal sealed class SettingsForm : Form
         ok.Click += (_, _) => CommitChanges();
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = new Size(90, 28) };
         var defaults = new Button { Text = "Restore Defaults", AutoSize = true };
-        defaults.Click += (_, _) => _sections.SelectedTab = _sections.TabPages["Advanced"];
+        defaults.Click += (_, _) => RestoreDefaults();
         footer.Controls.Add(ok);
         footer.Controls.Add(cancel);
         footer.Controls.Add(defaults);
