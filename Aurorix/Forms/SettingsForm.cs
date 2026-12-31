@@ -8,6 +8,7 @@ namespace Aurorix.Forms;
 internal sealed class SettingsForm : Form
 {
     private readonly AppSettings _working;
+    private readonly AppSettings _target;
     private readonly TabControl _sections = new() { Dock = DockStyle.Fill };
     private readonly ComboBox _themeMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
     private readonly ComboBox _accentPreset = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
@@ -29,6 +30,7 @@ internal sealed class SettingsForm : Form
     public SettingsForm(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        _target = settings;
         _working = new AppSettings
         {
             DarkMode = settings.DarkMode,
@@ -69,7 +71,7 @@ internal sealed class SettingsForm : Form
 
     private void AddSection(string title, Control content)
     {
-        var page = new TabPage(title) { Padding = new Padding(16), AutoScroll = true };
+        var page = new TabPage(title) { Name = title, Padding = new Padding(16), AutoScroll = true };
         content.Dock = DockStyle.Top;
         page.Controls.Add(content);
         _sections.TabPages.Add(page);
@@ -127,9 +129,7 @@ internal sealed class SettingsForm : Form
         foreach (var preset in AccentPresets)
             _accentPreset.Items.Add(preset.Name);
         int selected = Array.FindIndex(AccentPresets, item => item.Color.ToArgb() == _accent.ToArgb());
-        _accentPreset.SelectedIndex = selected >= 0 ? selected : 0;
-        if (selected < 0)
-            _accentPreset.SelectedIndex = 0;
+        _accentPreset.SelectedIndex = selected;
         _accentPreset.SelectedIndexChanged += (_, _) =>
         {
             if (_accentPreset.SelectedIndex >= 0)
@@ -263,10 +263,12 @@ internal sealed class SettingsForm : Form
         _working.AutoResizeCoverArt = _resizeCover.Checked;
         _working.ThemeAccentColor = $"#{_accent.R:X2}{_accent.G:X2}{_accent.B:X2}";
         // Copy the working values only after the user confirms.
-        _resultSettings = _working;
+        _target.DarkMode = _working.DarkMode;
+        _target.UseCompression = _working.UseCompression;
+        _target.AutoResizeCoverArt = _working.AutoResizeCoverArt;
+        _target.ThemeAccentColor = _working.ThemeAccentColor;
     }
 
-    private AppSettings? _resultSettings;
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
