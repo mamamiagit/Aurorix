@@ -4,8 +4,8 @@ This checklist separates automated evidence from checks that require an owner-co
 
 ## Automated gates
 
-- [x] Build the self-contained Windows x64 single-file executable (Windows CI, commit 7bfa038).
-- [x] Run unit tests and Windows UI automation against the published executable (316 unit tests and 34 UI tests passed).
+- [x] Build the self-contained Windows x64 single-file executable (PR Build run 53019679337, validated application/test source commit 82f10e8).
+- [x] Run unit tests and Windows UI automation against the published executable (331 unit tests, 33 regular UI tests, and 1 separate packaged offline-startup test passed).
 - [x] Run the published executable with outbound network access blocked for the application process (Windows Firewall process-scoped block test passed).
 - [x] Verify packaged startup, clean shutdown, and settings retention after executable replacement using an isolated profile whose path contains spaces and non-ASCII characters.
 - [x] Verify the staged executable matches the published executable and publish a SHA-256 sidecar.
