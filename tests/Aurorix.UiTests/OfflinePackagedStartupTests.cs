@@ -31,6 +31,20 @@ public sealed class OfflinePackagedStartupTests
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
+    private static T? WaitFor<T>(Func<T?> find, TimeSpan timeout) where T : class
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < timeout)
+        {
+            T? element = find();
+            if (element is not null)
+                return element;
+            Thread.Sleep(50);
+        }
+
+        return find();
+    }
+
     private static void RunOfflineStartup()
     {
         string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
@@ -48,7 +62,9 @@ public sealed class OfflinePackagedStartupTests
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
+        startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = profile;
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = profile;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the published Aurorix executable.");
@@ -61,6 +77,23 @@ public sealed class OfflinePackagedStartupTests
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
             Assert.Equal("Aurorix", window!.Name);
+
+            var desktop = automation.GetDesktop();
+            var settingsMenu = window.FindFirstDescendant(cf => cf.ByName("Settings"));
+            Assert.NotNull(settingsMenu);
+            settingsMenu!.Click();
+            var preferencesOption = WaitFor(
+                () => window.FindFirstDescendant(cf => cf.ByName("Preferences...")),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(preferencesOption);
+            preferencesOption!.Click();
+            var settingsWindow = WaitFor(
+                () => desktop.FindFirstDescendant(cf => cf.ByName("Aurorix Settings")),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(settingsWindow);
+            var settingsOk = settingsWindow!.FindFirstDescendant(cf => cf.ByName("OK"));
+            Assert.NotNull(settingsOk);
+            settingsOk!.Click();
 
             using (var closeProcess = Process.GetProcessById(processId))
             {
