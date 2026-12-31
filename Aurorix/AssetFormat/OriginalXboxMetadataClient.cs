@@ -30,6 +30,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/MobCatsOGXboxTitleIDs.db";
     private const int MaxMetadataRedirects = 5;
     private const string SynopsisUrl = "https://raw.githubusercontent.com/jazzycian/XBMC4Gamers-Synopsis-Information/master/Xbox%20Worldwide%20Game%20Info%20XBMC4Gamers.xlsx";
+    private static readonly string[] LegacyCacheFileNames =
+    {
+        "MobCatsOGXboxTitleIDs-v2.db",
+        "XboxWorldwideGameInfo.xlsx",
+    };
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
     private readonly SemaphoreSlim _cacheGate = new(1, 1);
@@ -63,10 +68,11 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (!_http.DefaultRequestHeaders.UserAgent.Any())
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("Aurorix/1.0");
 
-        _cache = cacheDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Aurorix", "MetadataCache");
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        _cache = cacheDirectory ?? Path.Combine(localAppData, "Aurorix", "MetadataCache");
         Directory.CreateDirectory(_cache);
+        if (cacheDirectory is null)
+            MigrateLegacyCache(Path.Combine(localAppData, "AuroraAssetTool", "MetadataCache"), _cache);
 
         _workbookWatcher = new FileSystemWatcher(_cache, "*.xlsx")
         {
@@ -1116,6 +1122,36 @@ public sealed class OriginalXboxMetadataClient : IDisposable
     }
 
     private sealed record SynopsisFields(string? Description, string? Publisher, string? Developer, string? ReleaseDate, string? Genre);
+
+    internal static void MigrateLegacyCache(string legacyCacheDirectory, string currentCacheDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(legacyCacheDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(currentCacheDirectory);
+        if (!Directory.Exists(legacyCacheDirectory))
+            return;
+
+        Directory.CreateDirectory(currentCacheDirectory);
+        foreach (string fileName in LegacyCacheFileNames)
+        {
+            string source = Path.Combine(legacyCacheDirectory, fileName);
+            string destination = Path.Combine(currentCacheDirectory, fileName);
+            if (!File.Exists(source) || File.Exists(destination))
+                continue;
+
+            try
+            {
+                File.Copy(source, destination);
+            }
+            catch (IOException)
+            {
+                // Cached metadata can be downloaded again; a failed migration must not block startup.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Cached metadata can be downloaded again; a failed migration must not block startup.
+            }
+        }
+    }
 
     private SynopsisFields FindSynopsisCached(string workbookPath, string gameName)
     {
