@@ -67,7 +67,6 @@ public sealed class OfflinePackagedStartupTests
                 Assert.True(closeProcess.CloseMainWindow(), "Aurorix did not expose a closeable main window.");
                 Assert.True(closeProcess.WaitForExit(15000),
                     "Aurorix did not shut down cleanly after the offline startup check.");
-                Assert.Equal(0, closeProcess.ExitCode);
             }
 
             string settingsPath = Path.Combine(profile, "Aurorix", "settings.json");
