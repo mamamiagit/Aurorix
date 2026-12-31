@@ -105,7 +105,8 @@ See [Artwork Providers](docs/ARTWORK-PROVIDERS.md) for screenshot-source selecti
 |---|---|---|
 | [XboxUnity](https://phoenix.xboxunity.net/) | Cover art, icons, and title lookups | None required |
 | [x360db](https://xenia-manager.github.io/x360db/) | Backgrounds, banners, icons, and supplemental metadata | None required |
-| [MobCat Original Xbox archive](https://github.com/MobCat/MobCats-original-xbox-game-list) | Original Xbox icons, backgrounds, screenshots, and game-name metadata | No account required |
+| [MobCat Original Xbox archive](https://github.com/MobCat/MobCats-original-xbox-game-list) | Original Xbox icons, backgrounds, screenshots, and game-name metadata | None required |
+
 > [!NOTE]
 > XboxUnity can experience intermittent downtime. If a lookup fails, try again later. A failed online request does not necessarily mean the local asset or database is damaged.
 
