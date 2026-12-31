@@ -51,10 +51,8 @@ public sealed class OfflinePackagedStartupTests
             ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the published Aurorix.exe.");
         Assert.True(File.Exists(executable), $"Published executable was not found: {executable}");
 
-        string profile = Path.Combine(
-            Path.GetTempPath(),
-            "Aurorix Offline Profile - spaces - 漢字",
-            Guid.NewGuid().ToString("N"));
+        string profileRoot = Path.Combine(Path.GetTempPath(), "Aurorix Offline Profile - spaces - 漢字");
+        string profile = Path.Combine(profileRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(profile);
 
         var startInfo = new ProcessStartInfo(executable)
@@ -62,9 +60,9 @@ public sealed class OfflinePackagedStartupTests
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
-        startInfo.ArgumentList.Add("--ui-test");
+        // Do not pass --ui-test or test-only settings overrides: this must exercise the
+        // exact normal startup path used by end users, with only APPDATA isolated.
         startInfo.Environment["APPDATA"] = profile;
-        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = profile;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the published Aurorix executable.");
@@ -127,6 +125,14 @@ public sealed class OfflinePackagedStartupTests
             try { Directory.Delete(profile, recursive: true); }
             catch (IOException) { /* best-effort cleanup after process shutdown */ }
             catch (UnauthorizedAccessException) { /* best-effort cleanup after process shutdown */ }
+
+            try
+            {
+                if (Directory.Exists(profileRoot) && !Directory.EnumerateFileSystemEntries(profileRoot).Any())
+                    Directory.Delete(profileRoot);
+            }
+            catch (IOException) { /* best-effort cleanup of the temporary profile root */ }
+            catch (UnauthorizedAccessException) { /* best-effort cleanup of the temporary profile root */ }
         }
     }
 }
