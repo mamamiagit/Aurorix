@@ -3,16 +3,16 @@
 ## Current integration candidate status (2026-12-31)
 
 **Candidate branch:** `integration/pr-246-256-261`  
-**Candidate commit before this documentation refresh:** `0fde46a754459e95e52462db272d03899c813599`  
+**Validated source/workflow head:** `54274010defddef87200505758b14689ff22d92a`  
 **Production baseline:** `main` at `84c193bda3b494e3be05e1c3090e9fe1bada6850`  
-**Branch comparison:** 142 commits ahead, 0 behind; 110 changed paths.
+**Branch comparison before this audit-only refresh:** 144 commits ahead, 0 behind; 110 changed paths.
 
 ### Candidate validation
 
-- Build and live-integration run [52899131929](https://github.com/mamamiagit/Aurorix/actions/runs/52899131929) passed: **312 unit tests**, **32 Windows UI tests**, NuGet dependency audit, self-contained Windows x64 publish, staging in a path containing spaces, and executable verification. Build reported 0 warnings and 0 errors.
-- Live provider integration passed for XboxUnity cover retrieval, Internet Archive fallback, Original Xbox metadata, Xbox 360 screenshot gallery, and Original Xbox artwork providers.
-- Validation artifact: `Aurorix-win-x64.exe`, 62,095,426 bytes; SHA-256 `e2c623a7090ab5738ba13dd8dec99a28d571d0f48d56c1d5686f9f73b6356c63`. This is a CI validation artifact, not a published release.
-- CodeQL run [52899131844](https://github.com/mamamiagit/Aurorix/actions/runs/52899131844) completed successfully with security-extended queries and SARIF upload. The alert export reported 0 open alerts (0 high/critical, 0 moderate). Its analysis log reports 41 of 92 C# files scanned; the zero-alert result must not be interpreted as complete source coverage.
+- Build and live-integration run [52901520728](https://github.com/mamamiagit/Aurorix/actions/runs/52901520728) passed on the validated source/workflow head: **312 unit tests**, **32 Windows UI tests**, NuGet dependency audit with 0 moderate/low and 0 high/critical advisories, self-contained Windows x64 publish, staging in a path containing spaces, and executable verification. Build reported 0 warnings and 0 errors.
+- Live provider integration passed: XboxUnity returned and decoded three cover images; the forced Internet Archive fallback passed; Original Xbox metadata preview/write/read-back passed; Xbox 360 screenshot gallery and Original Xbox artwork provider checks passed. Artwork network diagnostics were collected.
+- Validation artifact: `Aurorix-win-x64.exe`, 62,095,428 bytes; SHA-256 `ff974eeaa4e7f31bf897ce25265d86463a0d36107593c624b8908bc1a23536a6`. This is a CI validation artifact, not a published release.
+- CodeQL runs [52901525928](https://github.com/mamamiagit/Aurorix/actions/runs/52901525928) (PR) and [52901520734](https://github.com/mamamiagit/Aurorix/actions/runs/52901520734) (push) passed with security-extended queries, SARIF upload, and 0 open alerts (0 high/critical, 0 moderate). CodeQL now uses manual build tracing and explicitly builds all four C# projects (application, unit tests, UI tests, and integration tests) before analysis. This replaces the earlier autobuild selection that reported 41/92 C# files; the new run does not publish a separate exact extracted-file count.
 
 ### Completed candidate work
 
@@ -20,7 +20,7 @@
 - Settings load/save failure handling is covered by deterministic unit tests and Windows UI automation. The latest candidate suite passed.
 - The GameData discovery tests, offline bundled catalog fallback, multi-install artwork rollback safety, theme icon fix, immutable GitHub Action pin, Dependabot cleanup, and integration-branch CodeQL trigger are included.
 - PR #246, #256, and #261 heads are ancestors of this candidate. PR #249's transaction-safety implementation was ported into the candidate as a separate integration commit; its original head is not an ancestor because it was cherry-picked/translated during integration.
-- PR #257 is intentionally excluded. Its uncompressed A8R8G8B8 change still requires the physical Xbox 360 verification recorded in #234.
+- Consolidated draft PR [#264](https://github.com/mamamiagit/Aurorix/pull/264) now targets `main`. Constituent PRs #246, #249, #256, and #261 were closed as integrated into this candidate. PR #257 is intentionally excluded. Its uncompressed A8R8G8B8 change still requires the physical Xbox 360 verification recorded in #234.
 
 ### Audit and release gate status
 
