@@ -82,11 +82,29 @@ public sealed class SettingsPersistenceWorkflowTests
             Assert.NotNull(settingsMenu);
             settingsMenu!.Click();
 
+            var preferencesOption = WaitFor(
+                () => window.FindFirstDescendant(cf => cf.ByName("Preferences...")),
+                TimeSpan.FromSeconds(5));
+            Assert.NotNull(preferencesOption);
+            preferencesOption!.Click();
+
+            var settingsWindow = WaitFor(
+                () => desktop.FindFirstDescendant(cf =>
+                    cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window))),
+                TimeSpan.FromSeconds(10));
+            Assert.NotNull(settingsWindow);
+            var artworkTab = settingsWindow!.FindFirstDescendant(cf => cf.ByName("Artwork"));
+            Assert.NotNull(artworkTab);
+            artworkTab!.Click();
             var compressionOption = WaitFor(
-                () => window.FindFirstDescendant(cf => cf.ByName("Use BC3 Compression")),
+                () => settingsWindow.FindFirstDescendant(cf => cf.ByName("Use BC3 (DXT5) compression for saved artwork")),
                 TimeSpan.FromSeconds(5));
             Assert.NotNull(compressionOption);
             compressionOption!.Click();
+            var settingsOk = settingsWindow.FindFirstDescendant(cf =>
+                cf.ByName("OK").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(settingsOk);
+            settingsOk!.Click();
 
             var saveWarning = WaitFor(
                 () => desktop.FindFirstDescendant(cf =>
