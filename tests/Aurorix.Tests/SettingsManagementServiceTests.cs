@@ -79,4 +79,87 @@ public sealed class SettingsManagementServiceTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void ExportDiagnostics_WritesLogsAndRuntimeSummaryToZip()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string logs = Path.Combine(root, "logs");
+        string destination = Path.Combine(root, "diagnostics.zip");
+        Directory.CreateDirectory(Path.Combine(logs, "nested"));
+        File.WriteAllText(Path.Combine(logs, "app.log"), "main log entry");
+        File.WriteAllText(Path.Combine(logs, "nested", "provider.log"), "provider log entry");
+        try
+        {
+            SettingsManagementService.ExportDiagnostics(destination, logs);
+
+            using var archive = System.IO.Compression.ZipFile.OpenRead(destination);
+            Assert.Contains(archive.Entries, entry => entry.FullName == "Logs/app.log");
+            Assert.Contains(archive.Entries, entry => entry.FullName == "Logs/nested/provider.log");
+            var logEntry = archive.GetEntry("Logs/nested/provider.log");
+            Assert.NotNull(logEntry);
+            using (var reader = new StreamReader(logEntry!.Open()))
+                Assert.Equal("provider log entry", reader.ReadToEnd());
+            var summary = archive.GetEntry("diagnostics.txt");
+            Assert.NotNull(summary);
+            using var summaryReader = new StreamReader(summary!.Open());
+            string report = summaryReader.ReadToEnd();
+            Assert.Contains("Aurorix version:", report);
+            Assert.Contains("OS:", report);
+            Assert.Contains(".NET:", report);
+            Assert.Contains("Log directory present: True", report);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExportDiagnostics_WhenDestinationIsLocked_PreservesExistingFileAndCleansTemporaryArchive()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string logs = Path.Combine(root, "logs");
+        string destination = Path.Combine(root, "diagnostics.zip");
+        Directory.CreateDirectory(logs);
+        File.WriteAllText(Path.Combine(logs, "app.log"), "new log");
+        File.WriteAllText(destination, "existing export");
+        try
+        {
+            using (new FileStream(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.ThrowsAny<IOException>(() => SettingsManagementService.ExportDiagnostics(destination, logs));
+            }
+
+            Assert.Equal("existing export", File.ReadAllText(destination));
+            Assert.Empty(Directory.GetFiles(root, ".diagnostics.zip.*.tmp"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExportSettings_WhenDestinationIsLocked_PreservesExistingFileAndCleansTemporaryExport()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string destination = Path.Combine(root, "settings.json");
+        File.WriteAllText(destination, "existing export");
+        try
+        {
+            using (new FileStream(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.ThrowsAny<IOException>(() => SettingsManagementService.ExportSettings(new AppSettings(), destination));
+            }
+
+            Assert.Equal("existing export", File.ReadAllText(destination));
+            Assert.Empty(Directory.GetFiles(root, ".settings.json.*.tmp"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
 }
