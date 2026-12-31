@@ -24,7 +24,7 @@ public sealed partial class MainForm : Form
     private readonly Label _metadataStatusLabel = new();
     private readonly Button _batchMetadataButton = new();
 
-    // Settings toggles (Settings menu) - persisted via AppSettings, loaded from Program.cs
+    // User preferences persisted via AppSettings, loaded from Program.cs
     private readonly AppSettings _settings;
     private readonly GameTitleDatabase _gameTitleDatabase;
     private bool _darkMode;
@@ -50,9 +50,6 @@ public sealed partial class MainForm : Form
     private readonly HashSet<Button> _buttonsWithFocusHandlers = new();
     private readonly HashSet<Button> _buttonsWithFocus = new();
     private ToolStrip? _mainToolbar;
-    private ToolStripButton? _themeToggleButton;
-    private ToolStripMenuItem? _darkModeMenuItem;
-    private Bitmap? _themeToggleBitmap;
 
 
     public MainForm(
@@ -64,6 +61,7 @@ public sealed partial class MainForm : Form
         string? settingsLoadWarning = null)
     {
         _settings = settings;
+        AurorixThemeColors.AccentColor = AppSettings.ParseAccentColor(settings.ThemeAccentColor);
         if (!string.IsNullOrWhiteSpace(settingsLoadWarning))
         {
             Shown += (_, _) => MessageBox.Show(
@@ -113,9 +111,21 @@ public sealed partial class MainForm : Form
         Height = 700;
         MinimumSize = new Size(820, 580);
         StartPosition = FormStartPosition.CenterScreen;
+        if (settings.RememberWindowState && settings.WindowLeft >= 0 && settings.WindowTop >= 0)
+        {
+            var savedBounds = new Rectangle(settings.WindowLeft, settings.WindowTop,
+                settings.WindowWidth, settings.WindowHeight);
+            if (Screen.AllScreens.Any(screen => screen.WorkingArea.IntersectsWith(savedBounds)))
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = savedBounds;
+            }
+        }
         Font = new Font("Segoe UI", 9F);
 
         BuildLayout();
+        if (_tabs.TabPages.Count > 0)
+            _tabs.SelectedIndex = Math.Clamp(settings.LastSelectedTabIndex, 0, _tabs.TabPages.Count - 1);
         ApplyDesktopMetrics(Controls);
         ApplyTheme(); // reflect a loaded Dark Mode setting immediately, not just on toggle
 
@@ -189,6 +199,19 @@ public sealed partial class MainForm : Form
 
             _artworkDownloadCts?.Cancel();
             _coverSearchCts?.Cancel();
+
+            if (!AppSettings.IsUiTestMode && _settings.RememberWindowState)
+            {
+                _settings.LastSelectedTabIndex = Math.Max(0, _tabs.SelectedIndex);
+                if (WindowState == FormWindowState.Normal)
+                {
+                    _settings.WindowLeft = Left;
+                    _settings.WindowTop = Top;
+                    _settings.WindowWidth = Width;
+                    _settings.WindowHeight = Height;
+                }
+                SaveSettings();
+            }
         };
         RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
@@ -285,22 +308,8 @@ public sealed partial class MainForm : Form
             (_, _) => OpenExternalUrl("https://github.com/mamamiagit/Aurorix/issues/new/choose"),
             ToolStripItemAlignment.Right, "https://github.com/mamamiagit/Aurorix/issues/new/choose");
 
-        _themeToggleButton = new ToolStripButton
-        {
-            Name = "ToolbarThemeToggle",
-            Alignment = ToolStripItemAlignment.Right,
-            DisplayStyle = ToolStripItemDisplayStyle.Image,
-            ImageScaling = ToolStripItemImageScaling.None,
-            ImageAlign = ContentAlignment.MiddleCenter,
-            AutoSize = false,
-            Size = new Size(34, 32),
-            Margin = new Padding(2, 1, 2, 1),
-            Padding = new Padding(7, 6, 7, 6),
-            AccessibleDescription = "Switch between Aurorix Light and Dark themes.",
-        };
-        _themeToggleButton.Click += (_, _) => SetDarkMode(!_darkMode);
-        toolbar.Items.Add(_themeToggleButton);
-        RefreshThemeToggleButton();
+        AddButton("ToolbarSettings", "Open Aurorix settings", AurorixIcon.Settings,
+            (_, _) => ShowSettingsDialog(), ToolStripItemAlignment.Right);
 
         return toolbar;
     }
@@ -524,42 +533,12 @@ public sealed partial class MainForm : Form
         menuStrip.Items.Add(fileMenu);
 
         var settingsMenu = new ToolStripMenuItem("Settings");
-        var resizeItem = new ToolStripMenuItem("Auto-Resize Cover Art (900x600)")
+        settingsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Preferences...", null, (_, _) => ShowSettingsDialog())
         {
-            CheckOnClick = true,
-            Checked = _autoResizeCoverArt
-        };
-        resizeItem.CheckedChanged += (_, _) =>
-        {
-            _autoResizeCoverArt = resizeItem.Checked;
-            _settings.AutoResizeCoverArt = _autoResizeCoverArt;
-            SaveSettings();
-        };
-        settingsMenu.DropDownItems.Add(resizeItem);
-
-        var compressionItem = new ToolStripMenuItem("Use BC3 Compression")
-        {
-            CheckOnClick = true,
-            Checked = _useCompression
-        };
-        compressionItem.CheckedChanged += (_, _) =>
-        {
-            _useCompression = compressionItem.Checked;
-            _settings.UseCompression = _useCompression;
-            SaveSettings();
-        };
-        settingsMenu.DropDownItems.Add(compressionItem);
+            ShortcutKeys = Keys.Control | Keys.Oemcomma,
+        });
         menuStrip.Items.Add(settingsMenu);
-
-        var viewMenu = new ToolStripMenuItem("View");
-        _darkModeMenuItem = new ToolStripMenuItem("Dark Mode")
-        {
-            CheckOnClick = true,
-            Checked = _darkMode
-        };
-        _darkModeMenuItem.CheckedChanged += (_, _) => SetDarkMode(_darkModeMenuItem.Checked);
-        viewMenu.DropDownItems.Add(_darkModeMenuItem);
-        menuStrip.Items.Add(viewMenu);
 
         return menuStrip;
     }
@@ -621,71 +600,47 @@ public sealed partial class MainForm : Form
         foreach ((ToolStripItem item, AurorixIcon icon) in _toolbarIconKinds)
             RefreshToolbarIcon(item, _hoveredToolbarItems.Contains(item) || item.Selected);
 
-        RefreshThemeToggleButton();
     }
 
-    private void RefreshThemeToggleButton()
+    private void ShowSettingsDialog()
     {
-        if (_themeToggleButton is null)
+        if (!ConfirmDatabaseTableTransition())
             return;
 
-        Bitmap next = CreateThemeToggleBitmap();
-        Bitmap? previous = _themeToggleBitmap;
-        _themeToggleBitmap = next;
-        _themeToggleButton.Image = next;
-        previous?.Dispose();
+        using var dialog = new SettingsForm(_settings, _dbEditor, RefreshDatabaseAfterSettingsRestore);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
 
-        string action = _darkMode ? "Switch to Light Mode" : "Switch to Dark Mode";
-        _themeToggleButton.AccessibleName = action;
-        _themeToggleButton.ToolTipText = action;
+        _darkMode = _settings.DarkMode;
+        _autoResizeCoverArt = _settings.AutoResizeCoverArt;
+        _useCompression = _settings.UseCompression;
+        AurorixThemeColors.AccentColor = AppSettings.ParseAccentColor(_settings.ThemeAccentColor);
+        ApplyTheme();
+        SaveSettings();
     }
 
-    private Bitmap CreateThemeToggleBitmap()
+    private void RefreshDatabaseAfterSettingsRestore()
     {
-        const int size = 20;
-        var bitmap = new Bitmap(size, size);
-        using Graphics graphics = Graphics.FromImage(bitmap);
-        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        if (_dbEditor is null || _dbTableSelector.SelectedItem is not string tableName)
+            return;
 
-        Color foreground = GetIconForeground();
-        using var iconBrush = new SolidBrush(foreground);
-        using var iconPen = new Pen(foreground, 1.6f)
+        try
         {
-            StartCap = System.Drawing.Drawing2D.LineCap.Round,
-            EndCap = System.Drawing.Drawing2D.LineCap.Round,
-        };
-
-        if (_darkMode)
-        {
-            // Show a sun as the action that switches the current dark theme to light.
-            const float center = 10f;
-            for (int ray = 0; ray < 8; ray++)
+            _dbCurrentTable = _dbEditor.LoadTable(tableName);
+            _dbGrid.DataSource = _dbCurrentTable;
+            if (_dbGrid.Columns["rowid"] is { } rowIdColumn)
             {
-                double angle = Math.PI * ray / 4d;
-                float x1 = center + (float)Math.Cos(angle) * 6f;
-                float y1 = center + (float)Math.Sin(angle) * 6f;
-                float x2 = center + (float)Math.Cos(angle) * 8.2f;
-                float y2 = center + (float)Math.Sin(angle) * 8.2f;
-                graphics.DrawLine(iconPen, x1, y1, x2, y2);
+                rowIdColumn.Visible = false;
+                rowIdColumn.ReadOnly = true;
             }
-            graphics.FillEllipse(iconBrush, 7f, 7f, 6f, 6f);
+            _dbGrid.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.DisplayedCells);
+            _dbStatusLabel.Text = "Reloaded '" + tableName + "' after restoring a database backup.";
         }
-        else
+        catch (Exception ex)
         {
-            // Subtract a second round shape from the first to form a clean crescent.
-            // Region exclusion keeps the cutout transparent instead of painting over the
-            // toolbar surface, so it remains correct in both light and dark themes.
-            using var outerMoon = new System.Drawing.Drawing2D.GraphicsPath();
-            outerMoon.AddEllipse(2f, 1.5f, 16.5f, 17f);
-            using var moonCutout = new System.Drawing.Drawing2D.GraphicsPath();
-            moonCutout.AddEllipse(6.5f, -1f, 16.5f, 17f);
-            using var moonRegion = new System.Drawing.Region(outerMoon);
-            moonRegion.Exclude(moonCutout);
-            graphics.FillRegion(iconBrush, moonRegion);
+            MessageBox.Show(this, "The backup was restored, but the current table view could not be refreshed. " + ex.Message,
+                "Database view refresh failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-
-        return bitmap;
     }
 
     private void SaveSettings()
@@ -709,21 +664,6 @@ public sealed partial class MainForm : Form
             "Settings could not be saved",
             MessageBoxButtons.OK,
             MessageBoxIcon.Warning);
-    }
-
-    private void SetDarkMode(bool enabled)
-    {
-        if (_darkMode == enabled)
-            return;
-
-        _darkMode = enabled;
-        _settings.DarkMode = enabled;
-        SaveSettings();
-
-        if (_darkModeMenuItem is not null && _darkModeMenuItem.Checked != enabled)
-            _darkModeMenuItem.Checked = enabled;
-
-        ApplyTheme();
     }
 
     private void RegisterButtonFocusStyling(Button button)
@@ -755,29 +695,21 @@ public sealed partial class MainForm : Form
 
         Color back = darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
         Color fore = darkMode ? Color.Gainsboro : SystemColors.ControlText;
-        Color selectedBack = AurorixThemeColors.SelectedSurface(darkMode);
-        Color selectedFore = AurorixThemeColors.SelectedSurfaceForeground(darkMode);
         Color neutralBorder = darkMode
             ? Color.FromArgb(58, 58, 64)
             : Color.FromArgb(194, 199, 205);
-        Color focusBorder = darkMode
-            ? Color.FromArgb(226, 226, 218)
-            : Color.FromArgb(75, 80, 75);
+        Color focusBorder = AurorixThemeColors.AccentColor;
 
         button.UseVisualStyleBackColor = false;
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = focused || primarySave || artworkDownloadSuccess ? 2 : 1;
         button.FlatAppearance.BorderColor = artworkDownloadSuccess
-            ? AurorixThemeColors.Xbox360Green
+            ? AurorixThemeColors.AccentColor
             : focused
                 ? focusBorder
-                : accentAction ? AurorixThemeColors.Xbox360Green : neutralBorder;
-        button.FlatAppearance.MouseOverBackColor = accentAction
-            ? selectedBack
-            : darkMode ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
-        button.FlatAppearance.MouseDownBackColor = accentAction
-            ? (darkMode ? Color.FromArgb(35, 58, 26) : Color.FromArgb(210, 230, 183))
-            : darkMode ? Color.FromArgb(48, 48, 53) : Color.FromArgb(220, 223, 226);
+                : accentAction ? AurorixThemeColors.AccentColor : neutralBorder;
+        button.FlatAppearance.MouseOverBackColor = darkMode ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
+        button.FlatAppearance.MouseDownBackColor = darkMode ? Color.FromArgb(48, 48, 53) : Color.FromArgb(220, 223, 226);
 
         if (!button.Enabled)
         {
@@ -790,15 +722,13 @@ public sealed partial class MainForm : Form
 
         if (artworkDownloadSuccess)
         {
-            button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
-            button.ForeColor = darkMode ? Color.White : Color.FromArgb(22, 38, 14);
+            button.BackColor = back;
+            button.ForeColor = fore;
             return;
         }
 
-        button.BackColor = primarySave
-            ? (darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211))
-            : useThisCover && focused ? selectedBack : back;
-        button.ForeColor = primarySave || (useThisCover && focused) ? selectedFore : fore;
+        button.BackColor = back;
+        button.ForeColor = fore;
     }
 
     /// <summary>
@@ -853,7 +783,7 @@ public sealed partial class MainForm : Form
         Color previewBack = _darkMode ? Color.FromArgb(10, 10, 11) : Color.WhiteSmoke;
         Color headerBack = _darkMode ? Color.FromArgb(34, 34, 39) : SystemColors.Control;
         Color selectedBack = AurorixThemeColors.SelectedSurface(_darkMode);
-        Color selectedFore = AurorixThemeColors.SelectedSurfaceForeground(_darkMode);
+        Color selectedFore = _darkMode ? Color.Gainsboro : SystemColors.WindowText;
         Color gridLine = _darkMode ? Color.FromArgb(50, 50, 56) : SystemColors.ControlDark;
 
         BackColor = back;
@@ -876,7 +806,7 @@ public sealed partial class MainForm : Form
         _dbGrid.RowHeadersDefaultCellStyle.BackColor = headerBack;
         _dbGrid.RowHeadersDefaultCellStyle.ForeColor = fore;
 
-        // MenuStrip/ToolStrip dropdowns (File/Settings/View when opened) render through a
+        // MenuStrip/ToolStrip dropdowns (File/Settings when opened) render through a
         // renderer, not plain BackColor - swap the renderer itself for a dark one, and recolor
         // the actual menu items (they're ToolStripItems, not Controls, so the recursive walk
         // above never reaches them).
@@ -893,8 +823,6 @@ public sealed partial class MainForm : Form
         _tabs.DarkMode = _darkMode;
         RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
-
-        RefreshThemeToggleButton();
 
         if (_mainToolbar is not null)
         {
@@ -1094,7 +1022,7 @@ public sealed partial class MainForm : Form
 
                 if (selected)
                 {
-                    Color accentColor = AurorixThemeColors.Xbox360Green;
+                    Color accentColor = AurorixThemeColors.AccentColor;
                     using var accent = new Pen(accentColor, 2f);
                     g.DrawLine(accent, tabBounds.Left + 1, tabBounds.Bottom - 2, tabBounds.Right - 2, tabBounds.Bottom - 2);
                 }
@@ -1145,7 +1073,7 @@ public sealed partial class MainForm : Form
         private static readonly Color Back = Color.FromArgb(16, 16, 18);
         private static readonly Color BackLight = Color.FromArgb(28, 28, 32);
         private static readonly Color Border = Color.FromArgb(60, 60, 66);
-        private static readonly Color Selected = AurorixThemeColors.SelectedSurface(darkMode: true);
+        private Color Selected => AurorixThemeColors.SelectedSurface(darkMode: true);
 
         public override Color ToolStripDropDownBackground => Back;
         public override Color ImageMarginGradientBegin => Back;
@@ -1178,8 +1106,8 @@ public sealed partial class MainForm : Form
         private static readonly Color Surface = SystemColors.Control;
         private static readonly Color DropDown = SystemColors.Window;
         private static readonly Color Border = Color.FromArgb(201, 205, 211);
-        private static readonly Color Selected = Color.FromArgb(234, 237, 240);
-        private static readonly Color Pressed = Color.FromArgb(220, 223, 226);
+        private Color Selected => AurorixThemeColors.SelectedSurface(darkMode: false);
+        private Color Pressed => AurorixThemeColors.SelectedSurface(darkMode: false);
 
         public override Color ToolStripDropDownBackground => DropDown;
         public override Color ImageMarginGradientBegin => DropDown;
@@ -1247,10 +1175,6 @@ public sealed partial class MainForm : Form
             _tabSizingImage?.Dispose();
             _buttonImages.Dispose();
             _compactButtonImages.Dispose();
-            if (_themeToggleButton is not null)
-                _themeToggleButton.Image = null;
-            _themeToggleBitmap?.Dispose();
-            _themeToggleBitmap = null;
             foreach (Bitmap image in _imageListBitmaps)
                 image.Dispose();
             _imageListBitmaps.Clear();

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Drawing;
 using System.Security;
 
 namespace Aurorix;
@@ -11,6 +12,29 @@ public sealed class AppSettings
     public bool DarkMode { get; set; }
     public bool AutoResizeCoverArt { get; set; } = true;
     public bool UseCompression { get; set; } = true;
+    public string ThemeAccentColor { get; set; } = "#107C10";
+    public bool RememberWindowState { get; set; } = true;
+    public int WindowLeft { get; set; } = -1;
+    public int WindowTop { get; set; } = -1;
+    public int WindowWidth { get; set; } = 920;
+    public int WindowHeight { get; set; } = 700;
+    public int LastSelectedTabIndex { get; set; }
+    public int BackupRetentionCount { get; set; } = 10;
+
+    public static Color ParseAccentColor(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return Color.FromArgb(16, 124, 16);
+        try
+        {
+            Color parsed = ColorTranslator.FromHtml(value);
+            return parsed.IsEmpty || parsed.A == 0 ? Color.FromArgb(16, 124, 16) : parsed;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            return Color.FromArgb(16, 124, 16);
+        }
+    }
     internal static bool IsUiTestMode { get; set; }
 
     private static string FilePath
@@ -140,6 +164,10 @@ public sealed class AppSettings
     internal static AppSettings Deserialize(string json)
     {
         var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        settings.WindowWidth = Math.Clamp(settings.WindowWidth, 820, 10000);
+        settings.WindowHeight = Math.Clamp(settings.WindowHeight, 580, 10000);
+        settings.BackupRetentionCount = Math.Clamp(settings.BackupRetentionCount, 1, 100);
+        settings.LastSelectedTabIndex = Math.Max(0, settings.LastSelectedTabIndex);
         return settings;
     }
 

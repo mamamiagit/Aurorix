@@ -16,6 +16,68 @@ public sealed class SqliteTableEditor : IDisposable
     private DataTable? _originalSnapshot;
 
     public string? LastBackupPath { get; private set; }
+    public string DatabasePath => _databasePath;
+
+    /// <summary>
+    /// Restores a verified SQLite backup into the currently open database connection.
+    /// A fresh recovery copy is created first and is restored if the selected backup fails validation.
+    /// </summary>
+    public string RestoreFromBackup(string backupPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(backupPath);
+        if (!File.Exists(backupPath))
+            throw new FileNotFoundException("The selected database backup does not exist.", backupPath);
+        if (string.Equals(Path.GetFullPath(backupPath), Path.GetFullPath(_databasePath), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The live database cannot be restored from itself.");
+
+        string recoveryBackup = ContentDbUpdater.BackupDatabase(_databasePath);
+        try
+        {
+            RestoreBackupIntoOpenConnection(backupPath);
+            ValidateOpenDatabase();
+            _originalSnapshot = null;
+            return recoveryBackup;
+        }
+        catch (Exception restoreError)
+        {
+            try
+            {
+                RestoreBackupIntoOpenConnection(recoveryBackup);
+                ValidateOpenDatabase();
+            }
+            catch (Exception recoveryError)
+            {
+                throw new AggregateException(
+                    "The selected backup could not be restored, and automatic recovery from the safety backup also failed. Keep both files and recover manually.",
+                    restoreError, recoveryError);
+            }
+            throw new InvalidDataException(
+                "The selected backup could not be restored. Aurorix restored the safety copy and left the database unchanged.",
+                restoreError);
+        }
+    }
+
+    private void RestoreBackupIntoOpenConnection(string backupPath)
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = backupPath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        };
+        using var source = new SqliteConnection(builder.ToString());
+        source.Open();
+        source.BackupDatabase(_connection);
+    }
+
+    private void ValidateOpenDatabase()
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = "PRAGMA quick_check";
+        object? result = command.ExecuteScalar();
+        if (!string.Equals(Convert.ToString(result), "ok", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The restored database did not pass PRAGMA quick_check.");
+    }
 
     public SqliteTableEditor(string databasePath)
     {

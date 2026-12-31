@@ -5,16 +5,22 @@ namespace Aurorix.Forms;
 
 public static class AurorixThemeColors
 {
-    public static readonly Color Xbox360Green = Color.FromArgb(141, 198, 63);
+    private static Color _accentColor = Color.FromArgb(16, 124, 16);
+    public static Color AccentColor
+    {
+        get => _accentColor;
+        set => _accentColor = value;
+    }
 
     public static Color DefaultIcon(bool darkMode) => darkMode ? Color.White : Color.Black;
-    public static Color SelectedIcon => Xbox360Green;
+    public static Color SelectedIcon => AccentColor;
+    // Selection fills stay neutral; the accent is reserved for outlines and icons.
     public static Color SelectedSurface(bool darkMode) => darkMode
-        ? Color.FromArgb(43, 68, 32)
-        : Color.FromArgb(226, 240, 211);
+        ? Color.FromArgb(43, 43, 48)
+        : Color.FromArgb(235, 237, 239);
     public static Color SelectedSurfaceForeground(bool darkMode) => darkMode
         ? Color.White
-        : Color.FromArgb(22, 38, 14);
+        : Color.FromArgb(28, 32, 26);
 }
 
 public static class ArtworkPreviewLayout
@@ -96,14 +102,14 @@ internal class ThemedComboBox : ComboBox
         int width = GetArrowWidth();
         var bounds = new Rectangle(Width - width, 1, width - 1, Math.Max(1, Height - 2));
         Color fill = _arrowPressed
-            ? Color.FromArgb(43, 68, 32)
-            : _arrowHovered ? Color.FromArgb(32, 52, 25) : BackColor;
+            ? Color.FromArgb(43, 43, 48)
+            : _arrowHovered ? Color.FromArgb(32, 32, 36) : BackColor;
         Color arrow = Enabled ? ForeColor : Color.FromArgb(105, 105, 110);
 
         using Graphics graphics = Graphics.FromHwnd(Handle);
         using (var brush = new SolidBrush(fill))
             graphics.FillRectangle(brush, bounds);
-        using (var border = new Pen(Color.FromArgb(58, 58, 64)))
+        using (var border = new Pen(AurorixThemeColors.AccentColor))
             graphics.DrawLine(border, bounds.Left, bounds.Top, bounds.Left, bounds.Bottom);
 
         int centerX = bounds.Left + bounds.Width / 2;
@@ -163,7 +169,7 @@ internal sealed class ThemedPreviewBox : PictureBox
         }
 
         Color border = IsSelected
-            ? AurorixThemeColors.Xbox360Green
+            ? AurorixThemeColors.AccentColor
             : (DarkMode ? Color.FromArgb(58, 58, 64) : SystemColors.ControlDark);
         using var pen = new Pen(border, IsSelected ? 2f : 1f);
         Rectangle bounds = ClientRectangle;
@@ -191,7 +197,7 @@ internal sealed class ThemedBorderPanel : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var pen = new Pen(DarkMode ? Color.FromArgb(58, 58, 64) : SystemColors.ControlDark);
+        using var pen = new Pen(AurorixThemeColors.AccentColor);
         Rectangle bounds = ClientRectangle;
         bounds.Width = Math.Max(0, bounds.Width - 1);
         bounds.Height = Math.Max(0, bounds.Height - 1);
@@ -219,7 +225,7 @@ internal sealed class ThemedGroupBox : GroupBox
         int textHeight = Font.Height;
         Size textSize = TextRenderer.MeasureText(Text, Font);
         int lineY = Math.Max(7, textHeight / 2);
-        Color border = DarkMode ? Color.FromArgb(58, 58, 64) : SystemColors.ControlDark;
+        Color border = AurorixThemeColors.AccentColor;
         using var pen = new Pen(border);
         e.Graphics.DrawLine(pen, 0, lineY, 7, lineY);
         e.Graphics.DrawLine(pen, 9 + textSize.Width, lineY, Width - 1, lineY);

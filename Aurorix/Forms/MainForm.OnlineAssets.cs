@@ -686,7 +686,7 @@ public sealed partial class MainForm
             bool selected = i == index;
             thumbnail.FlatAppearance.BorderSize = selected ? 2 : 1;
             thumbnail.FlatAppearance.BorderColor = selected
-                ? AurorixThemeColors.Xbox360Green
+                ? AurorixThemeColors.AccentColor
                 : _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
         }
         if (index < _sidebarThumbnails.Count)

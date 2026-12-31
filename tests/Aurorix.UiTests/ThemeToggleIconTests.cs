@@ -1,54 +1,50 @@
 using System.Drawing;
-using System.Reflection;
 using Aurorix;
 using Aurorix.Forms;
 using Xunit;
 
 namespace Aurorix.UiTests;
 
-public sealed class ThemeToggleIconTests
+public sealed class ThemeCustomizationTests
 {
     [Fact]
-    public void LightThemeMoonCutoutRemainsTransparent()
+    public void AccentColor_UpdatesSelectedIconWithoutChangingSelectionSurface()
     {
-        using var form = new MainForm(new AppSettings());
-        SetDarkMode(form, false);
+        Color original = AurorixThemeColors.AccentColor;
+        try
+        {
+            Color custom = Color.FromArgb(38, 112, 198);
+            AurorixThemeColors.AccentColor = custom;
 
-        using Bitmap bitmap = CreateThemeToggleBitmap(form);
-
-        // The overlapping ellipse must reveal the transparent toolbar surface, not paint
-        // a second background-colored shape over the moon.
-        Assert.Equal(0, bitmap.GetPixel(10, 10).A);
-        Assert.True(bitmap.GetPixel(3, 10).A > 0);
+            Assert.Equal(custom, AurorixThemeColors.SelectedIcon);
+            Assert.Equal(Color.FromArgb(43, 43, 48), AurorixThemeColors.SelectedSurface(darkMode: true));
+        }
+        finally
+        {
+            AurorixThemeColors.AccentColor = original;
+        }
     }
 
     [Fact]
-    public void DarkThemeSunRemainsVisible()
+    public void SelectionSurfaceRemainsNeutralWhenAccentChanges()
     {
-        using var form = new MainForm(new AppSettings());
-        SetDarkMode(form, true);
-
-        using Bitmap bitmap = CreateThemeToggleBitmap(form);
-
-        Assert.True(bitmap.GetPixel(10, 10).A > 0);
+        Color original = AurorixThemeColors.AccentColor;
+        try
+        {
+            AurorixThemeColors.AccentColor = Color.Magenta;
+            Assert.Equal(Color.FromArgb(43, 43, 48), AurorixThemeColors.SelectedSurface(darkMode: true));
+            Assert.Equal(Color.FromArgb(235, 237, 239), AurorixThemeColors.SelectedSurface(darkMode: false));
+        }
+        finally
+        {
+            AurorixThemeColors.AccentColor = original;
+        }
     }
 
-    private static void SetDarkMode(MainForm form, bool enabled)
+    [Fact]
+    public void InvalidSavedAccentFallsBackToDefaultXboxGreen()
     {
-        FieldInfo field = typeof(MainForm).GetField(
-            "_darkMode",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("Theme state field was not found.");
-        field.SetValue(form, enabled);
-    }
-
-    private static Bitmap CreateThemeToggleBitmap(MainForm form)
-    {
-        MethodInfo method = typeof(MainForm).GetMethod(
-            "CreateThemeToggleBitmap",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("Theme toggle bitmap factory was not found.");
-        return (Bitmap)(method.Invoke(form, null)
-            ?? throw new InvalidOperationException("Theme toggle bitmap factory returned no image."));
+        Assert.Equal(Color.FromArgb(16, 124, 16), AppSettings.ParseAccentColor("not-a-color"));
+        Assert.Equal(Color.FromArgb(16, 124, 16), AppSettings.ParseAccentColor(null));
     }
 }

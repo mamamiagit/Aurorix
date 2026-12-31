@@ -115,15 +115,27 @@ public sealed class MainWindowSmokeTests
                 "Open Aurorix GitHub repository",
                 "Open Aurorix credits",
                 "Send feedback or report an issue",
+                "Open Aurorix settings",
             })
             {
                 var toolbarButton = window.FindFirstDescendant(cf => cf.ByName(toolbarAction));
                 Assert.True(toolbarButton is not null, $"Missing accessible toolbar action: {toolbarAction}");
             }
 
-            var themeToggleButton = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
-                ?? window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"));
-            Assert.NotNull(themeToggleButton);
+            var settingsMenu = window.FindFirstDescendant(cf => cf.ByName("Settings"));
+            Assert.NotNull(settingsMenu);
+            settingsMenu!.Click();
+            var preferences = window.FindFirstDescendant(cf => cf.ByName("Preferences..."));
+            Assert.NotNull(preferences);
+            preferences!.Click();
+            var settingsDialog = automation.GetDesktop().FindFirstDescendant(cf =>
+                cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)));
+            Assert.NotNull(settingsDialog);
+            Assert.NotNull(settingsDialog!.FindFirstDescendant(cf => cf.ByName("Theme")));
+            var cancelSettings = settingsDialog.FindFirstDescendant(cf =>
+                cf.ByName("Cancel").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(cancelSettings);
+            cancelSettings!.Click();
 
             reportStep("checking the main navigation tabs");
             var tabs = window.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
@@ -209,8 +221,6 @@ public sealed class MainWindowSmokeTests
 
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
             Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Browse...")));
-
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("View")));
 
             reportStep("checking File and Settings menus");
             foreach (string menuName in new[] { "File", "Settings" })
