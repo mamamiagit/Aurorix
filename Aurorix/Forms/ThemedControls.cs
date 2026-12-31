@@ -5,7 +5,7 @@ namespace Aurorix.Forms;
 
 public static class AurorixThemeColors
 {
-    private static Color _accentColor = Color.FromArgb(141, 198, 63);
+    private static Color _accentColor = Color.FromArgb(16, 124, 16);
     public static Color AccentColor
     {
         get => _accentColor;
@@ -15,13 +15,10 @@ public static class AurorixThemeColors
     public static Color Xbox360Green => AccentColor;
     public static Color DefaultIcon(bool darkMode) => darkMode ? Color.White : Color.Black;
     public static Color SelectedIcon => AccentColor;
-    public static Color SelectedSurface(bool darkMode)
-    {
-        Color accent = AccentColor;
-        return darkMode
-            ? Color.FromArgb((accent.R + 3 * 43) / 4, (accent.G + 3 * 68) / 4, (accent.B + 3 * 32) / 4)
-            : Color.FromArgb((accent.R + 3 * 255) / 4, (accent.G + 3 * 255) / 4, (accent.B + 3 * 255) / 4);
-    }
+    // Selection fills stay neutral; the accent is reserved for outlines and icons.
+    public static Color SelectedSurface(bool darkMode) => darkMode
+        ? Color.FromArgb(43, 43, 48)
+        : Color.FromArgb(232, 235, 239);
     public static Color SelectedSurfaceForeground(bool darkMode) => darkMode
         ? Color.White
         : Color.FromArgb(28, 32, 26);
@@ -201,7 +198,7 @@ internal sealed class ThemedBorderPanel : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var pen = new Pen(DarkMode ? Color.FromArgb(58, 58, 64) : SystemColors.ControlDark);
+        using var pen = new Pen(AurorixThemeColors.AccentColor);
         Rectangle bounds = ClientRectangle;
         bounds.Width = Math.Max(0, bounds.Width - 1);
         bounds.Height = Math.Max(0, bounds.Height - 1);
@@ -229,7 +226,7 @@ internal sealed class ThemedGroupBox : GroupBox
         int textHeight = Font.Height;
         Size textSize = TextRenderer.MeasureText(Text, Font);
         int lineY = Math.Max(7, textHeight / 2);
-        Color border = DarkMode ? Color.FromArgb(58, 58, 64) : SystemColors.ControlDark;
+        Color border = AurorixThemeColors.AccentColor;
         using var pen = new Pen(border);
         e.Graphics.DrawLine(pen, 0, lineY, 7, lineY);
         e.Graphics.DrawLine(pen, 9 + textSize.Width, lineY, Width - 1, lineY);
