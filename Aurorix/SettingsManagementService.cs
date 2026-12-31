@@ -7,7 +7,7 @@ namespace Aurorix;
 internal static class SettingsManagementService
 {
     public static string LogsDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Aurorix", "Logs");
+        Path.Combine(AppSettings.LocalApplicationDataRoot, "Aurorix", "Logs");
 
     public static void ExportSettings(AppSettings settings, string path)
     {
