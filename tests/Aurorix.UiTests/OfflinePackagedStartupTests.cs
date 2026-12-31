@@ -65,7 +65,7 @@ public sealed class OfflinePackagedStartupTests
             // remain in the user profile and must still be present after the replacement.
             string updatePayload = Path.Combine(profile, "Aurorix-update.exe");
             File.Copy(executable, updatePayload);
-            File.Copy(updatePayload, executable, overwrite: true);
+            ReplaceExecutableWithRetry(updatePayload, executable);
 
             StartAndClose(executable, profile);
             AssertSettingsRetained(settingsPath);
@@ -76,6 +76,26 @@ public sealed class OfflinePackagedStartupTests
             catch (IOException) { /* best-effort cleanup after process shutdown */ }
             catch (UnauthorizedAccessException) { /* best-effort cleanup after process shutdown */ }
         }
+    }
+
+    private static void ReplaceExecutableWithRetry(string source, string destination)
+    {
+        // Windows security scanners can briefly retain a handle after the app exits.
+        // Retry sharing violations so the test validates replacement behavior, not scan timing.
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                File.Copy(source, destination, overwrite: true);
+                return;
+            }
+            catch (IOException) when (attempt < 19)
+            {
+                Thread.Sleep(250);
+            }
+        }
+
+        throw new IOException("The published executable remained locked after the application exited.");
     }
 
     private static void StartAndClose(string executable, string profile)
