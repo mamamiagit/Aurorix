@@ -44,6 +44,10 @@ public sealed class OfflinePackagedStartupTests
         string legacySettingsDirectory = Path.Combine(profile, "AuroraAssetTool");
         Directory.CreateDirectory(legacySettingsDirectory);
         string legacySettingsPath = Path.Combine(legacySettingsDirectory, "settings.json");
+        string legacyCacheDirectory = Path.Combine(legacySettingsDirectory, "MetadataCache");
+        Directory.CreateDirectory(legacyCacheDirectory);
+        File.WriteAllText(Path.Combine(legacyCacheDirectory, "MobCatsOGXboxTitleIDs-v2.db"), "legacy database cache");
+        File.WriteAllText(Path.Combine(legacyCacheDirectory, "XboxWorldwideGameInfo.xlsx"), "legacy workbook cache");
         string settingsPath = Path.Combine(profile, "Aurorix", "settings.json");
         const string settingsJson = """
             {
@@ -65,6 +69,8 @@ public sealed class OfflinePackagedStartupTests
             StartAndClose(executable, profile);
             AssertSettingsRetained(settingsPath);
             AssertLegacySettingsSanitized(legacySettingsPath);
+            Assert.Equal("legacy database cache", File.ReadAllText(Path.Combine(profile, "Aurorix", "MetadataCache", "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.Equal("legacy workbook cache", File.ReadAllText(Path.Combine(profile, "Aurorix", "MetadataCache", "XboxWorldwideGameInfo.xlsx")));
 
             // Simulate replacing the installed executable while it is closed. Preferences
             // remain in the user profile and must still be present after the replacement.
