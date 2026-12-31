@@ -111,9 +111,21 @@ public sealed partial class MainForm : Form
         Height = 700;
         MinimumSize = new Size(820, 580);
         StartPosition = FormStartPosition.CenterScreen;
+        if (settings.RememberWindowState && settings.WindowLeft >= 0 && settings.WindowTop >= 0)
+        {
+            var savedBounds = new Rectangle(settings.WindowLeft, settings.WindowTop,
+                settings.WindowWidth, settings.WindowHeight);
+            if (Screen.AllScreens.Any(screen => screen.WorkingArea.IntersectsWith(savedBounds)))
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = savedBounds;
+            }
+        }
         Font = new Font("Segoe UI", 9F);
 
         BuildLayout();
+        if (_tabs.TabPages.Count > 0)
+            _tabs.SelectedIndex = Math.Clamp(settings.LastSelectedTabIndex, 0, _tabs.TabPages.Count - 1);
         ApplyDesktopMetrics(Controls);
         ApplyTheme(); // reflect a loaded Dark Mode setting immediately, not just on toggle
 
@@ -187,6 +199,19 @@ public sealed partial class MainForm : Form
 
             _artworkDownloadCts?.Cancel();
             _coverSearchCts?.Cancel();
+
+            if (!AppSettings.IsUiTestMode && _settings.RememberWindowState)
+            {
+                _settings.LastSelectedTabIndex = Math.Max(0, _tabs.SelectedIndex);
+                if (WindowState == FormWindowState.Normal)
+                {
+                    _settings.WindowLeft = Left;
+                    _settings.WindowTop = Top;
+                    _settings.WindowWidth = Width;
+                    _settings.WindowHeight = Height;
+                }
+                SaveSettings();
+            }
         };
         RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
@@ -579,7 +604,7 @@ public sealed partial class MainForm : Form
 
     private void ShowSettingsDialog()
     {
-        using var dialog = new SettingsForm(_settings);
+        using var dialog = new SettingsForm(_settings, _dbEditor?.DatabasePath);
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
