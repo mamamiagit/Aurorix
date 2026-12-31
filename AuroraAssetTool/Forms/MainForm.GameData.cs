@@ -766,8 +766,8 @@ public sealed partial class MainForm
         ArgumentNullException.ThrowIfNull(lookupTitleName);
         ArgumentNullException.ThrowIfNull(lookupIsOriginalXbox);
 
-        updatedCount = 0;
-        return currentEntries
+        int changes = 0;
+        GameEntry[] updated = currentEntries
             .Select(entry =>
             {
                 string? name = lookupTitleName(entry.TitleId);
@@ -782,12 +782,15 @@ public sealed partial class MainForm
                 if (entry.DisplayName.Equals(displayName, StringComparison.OrdinalIgnoreCase) && entry.Platform == platform)
                     return entry;
 
-                updatedCount++;
+                changes++;
                 return new GameEntry(entry.TitleId, displayName, platform);
             })
             .OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+
+        updatedCount = changes;
+        return updated;
     }
 
     internal static object[] BuildGameSelectorItems(IEnumerable<GameEntry> entries)
