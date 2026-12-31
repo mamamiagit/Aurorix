@@ -192,13 +192,34 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(250);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-metadata-dark.png"));
 
-            var lightModeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
-                ?? throw new InvalidOperationException("The Dark-to-Light toolbar toggle was not found.");
-            lightModeToggle.Click();
+            var settingsMenuForLight = window.FindFirstDescendant(cf => cf.ByName("Settings"))
+                ?? throw new InvalidOperationException("The Settings menu was not found while returning to Light Mode.");
+            settingsMenuForLight.Click();
+            var preferencesForLight = window.FindFirstDescendant(cf => cf.ByName("Preferences..."))
+                ?? throw new InvalidOperationException("The Settings preferences command was not found.");
+            preferencesForLight.Click();
+            var lightSettingsDialog = desktop.FindFirstDescendant(cf =>
+                cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)))
+                ?? throw new InvalidOperationException("The Settings dialog was not found.");
+            var lightAppearanceTab = lightSettingsDialog.FindFirstDescendant(cf =>
+                cf.ByName("Appearance").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("The Appearance settings tab was not found.");
+            lightAppearanceTab.Click();
+            var lightThemeMode = lightSettingsDialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.ComboBox))
+                ?? throw new InvalidOperationException("The theme mode selector was not found.");
+            lightThemeMode.Click();
+            var lightOption = desktop.FindFirstDescendant(cf =>
+                cf.ByName("Light").And(cf.ByControlType(ControlType.ListItem)))
+                ?? throw new InvalidOperationException("The Light theme option was not found in the selector.");
+            lightOption.Click();
+            var lightSettingsOk = lightSettingsDialog.FindFirstDescendant(cf =>
+                cf.ByName("OK").And(cf.ByControlType(ControlType.Button)))
+                ?? throw new InvalidOperationException("The Settings confirmation button was not found.");
+            lightSettingsOk.Click();
             Assert.True(WaitUntil(
-                () => window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode")) is not null,
+                () => desktop.FindFirstDescendant(cf => cf.ByName("Aurorix Settings")) is null,
                 TimeSpan.FromSeconds(5)),
-                "The toolbar theme toggle did not return to Light Mode.");
+                "The Settings dialog did not close after applying Light Mode.");
             Thread.Sleep(300);
 
             // Return to the primary artwork tab so both game-selector captures show the
