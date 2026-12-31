@@ -29,6 +29,7 @@ Aurorix works with the `GameData` folder and `content.db`. It can replace local 
 - Browse and replace Boxart/Cover, Background, Icon, Banner, and Screenshot assets.
 - Drag and drop PNG, JPG, BMP, WebP, or GIF images onto the matching preview.
 - Changes are written directly to the relevant `.asset` file. There is no separate Save button.
+- The first time an existing `.asset` file is replaced, the original is kept beside it as `<name>.asset.original.bak`. To restore it, rename it back to `<name>.asset`.
 - Cover art can be resized to 900 × 600 automatically.
 - Imported and downloaded images are checked before full bitmap decoding. Aurorix rejects images over 8,192 pixels on either side, over 32 million total pixels, or over 128 MiB encoded. Online artwork responses are separately limited to 32 MiB.
 - BC3/DXT5 compression can be enabled or disabled. The encoder is implemented in the project and does not require a native codec.

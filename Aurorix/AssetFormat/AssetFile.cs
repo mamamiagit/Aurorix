@@ -565,9 +565,35 @@ public sealed class AssetFile
     /// only once that is completely written does it replace the real file. If the drive is
     /// pulled mid-save, the original file is left as it was instead of half-overwritten.
     /// </summary>
+    /// <remarks>
+    /// The first time an existing file is replaced, its bytes are kept as
+    /// "{name}.original.bak". Later saves never overwrite that copy.
+    /// </remarks>
     public void Save(string path) =>
         Save(path, WriteTo, (temporaryPath, destinationPath) =>
-            File.Move(temporaryPath, destinationPath, overwrite: true));
+        {
+            KeepOriginal(destinationPath);
+            File.Move(temporaryPath, destinationPath, overwrite: true);
+        });
+
+    internal static void KeepOriginal(string path)
+    {
+        string backupPath = path + ".original.bak";
+        if (!File.Exists(path) || File.Exists(backupPath))
+            return;
+
+        // Copy under a temporary name so an interrupted copy is never mistaken for a backup.
+        string partialPath = path + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, partialPath);
+            File.Move(partialPath, backupPath);
+        }
+        finally
+        {
+            File.Delete(partialPath);
+        }
+    }
 
     /// <summary>
     /// Writes through a temporary file and promotes it only after the write callback returns.

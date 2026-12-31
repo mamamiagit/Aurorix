@@ -98,6 +98,10 @@ internal static class AssetFileRepairWorkflow
                 File.Copy(item.Path, rollbackPath, overwrite: false);
             }
 
+            // Keep each install's first original for the user, before anything is replaced.
+            foreach (var item in prepared)
+                AssetFile.KeepOriginal(item.Path);
+
             foreach (var item in prepared)
             {
                 promote(stagedPaths[item.Path], item.Path);
