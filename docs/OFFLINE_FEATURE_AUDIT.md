@@ -14,7 +14,7 @@ This audit checks whether local Aurorix workflows depend on live artwork or meta
 
 ## Boundaries and remaining verification
 
-- `Aurorix/Program.cs` documents and implements local, immediate startup: normal launches create the main form without constructing network clients; network-backed lookups remain lazy and start only when the user invokes an online workflow.
+- `Aurorix/Program.cs` documents and implements local, immediate startup: normal launches create the main form and initialize provider client objects without sending network requests; lookups remain lazy and start only when the user invokes an online workflow.
 - The deterministic unit and UI suites do not require live artwork providers for the local workflows listed above. UI test mode can route online-provider clients to local fixture endpoints. The live integration project is separate and explicitly contacts external services.
 - The repository does not yet have a single end-to-end UI test that blocks all outbound network traffic at the operating-system level and then walks through startup, GameData scan, local asset replacement, database editing, and backup/restore in one run.
 - The UI test environment uses local fixture providers for online workflows; that proves deterministic provider handling, not that every network-dependent UI action behaves identically under a complete system-wide network outage.
