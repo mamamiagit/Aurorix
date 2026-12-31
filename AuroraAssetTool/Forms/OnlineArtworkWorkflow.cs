@@ -643,6 +643,7 @@ internal sealed class ScreenshotProviderService
                 var galleryDownloads = galleryUrls.Select(async imageUrl =>
                 {
                     bool entered = false;
+                    bool requestCompleted = false;
                     try
                     {
                         await downloadThrottle.WaitAsync(cancellationToken);
@@ -651,6 +652,8 @@ internal sealed class ScreenshotProviderService
                         byte[]? bytes = await Task.Run(
                             () => _providers.DownloadXbox360GalleryImageAsync(imageUrl, cancellationToken),
                             cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        requestCompleted = true;
                         return (Bytes: bytes, Failed: false);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -659,22 +662,29 @@ internal sealed class ScreenshotProviderService
                     }
                     catch (Exception)
                     {
+                        requestCompleted = true;
                         return (Bytes: (byte[]?)null, Failed: true);
                     }
                     finally
                     {
                         if (entered)
                             downloadThrottle.Release();
-                        int completed = Interlocked.Increment(ref galleryDownloadsCompleted);
-                        int percent = galleryUrls.Length == 0
-                            ? 53
-                            : 8 + (int)Math.Round(45d * completed / galleryUrls.Length);
-                        Report(
-                            "Downloading screenshots",
-                            percent,
-                            completed,
-                            galleryUrls.Length,
-                            "Downloading screenshots " + completed + "/" + galleryUrls.Length);
+
+                        // Cancellation is a terminal batch state, not a completed gallery request.
+                        // Do not advance the completed count for requests interrupted by the caller.
+                        if (requestCompleted)
+                        {
+                            int completed = Interlocked.Increment(ref galleryDownloadsCompleted);
+                            int percent = galleryUrls.Length == 0
+                                ? 53
+                                : 8 + (int)Math.Round(45d * completed / galleryUrls.Length);
+                            Report(
+                                "Downloading screenshots",
+                                percent,
+                                completed,
+                                galleryUrls.Length,
+                                "Downloading screenshots " + completed + "/" + galleryUrls.Length);
+                        }
                     }
                 }).ToArray();
 
