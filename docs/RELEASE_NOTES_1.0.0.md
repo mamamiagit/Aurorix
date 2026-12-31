@@ -11,6 +11,7 @@ Aurorix is a Windows desktop application for managing artwork and metadata in th
 - Retrieve and validate screenshots from the selected console's Title ID archive, retaining valid images when individual downloads fail.
 - Download artwork for all supported slots in one operation and review metadata changes before applying them.
 - Browse and edit individual `content.db` cells, with backups created before metadata writes.
+- Customize Light/Dark appearance and accent colors; import/export preferences; manage database backups; and export diagnostics logs from the Settings window.
 - Run as a self-contained Windows x64 executable without installing a separate .NET runtime.
 
 ## Requirements and setup
