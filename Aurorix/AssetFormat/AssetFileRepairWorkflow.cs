@@ -13,7 +13,8 @@ internal static class AssetFileRepairWorkflow
         string fileName,
         IReadOnlyList<string> folders,
         IReadOnlyList<AssetType> changedTypes,
-        Func<IReadOnlyList<string>, bool> confirmRepair)
+        Func<IReadOnlyList<string>, bool> confirmRepair,
+        Action<string, string>? promoteFile = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -40,28 +41,135 @@ internal static class AssetFileRepairWorkflow
         if (damagedPaths.Length > 0 && !confirmRepair(damagedPaths))
             return new AssetFileRepairResult(0, 0, Cancelled: true, Array.Empty<string>());
 
-        // Preserve the exact original bytes before replacing any damaged destination.
-        // Create every backup before the first write so a backup failure cannot leave a
-        // partially repaired multi-install GameData set.
+        // Build every replacement before changing any destination. A later write or
+        // promotion failure must not leave only some matching game installs updated.
+        var stagedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var rollbackPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var promotedPaths = new List<string>(prepared.Count);
         var backups = new List<string>(damagedPaths.Length);
-        foreach (string path in damagedPaths)
-        {
-            string backupPath = path + "." + Guid.NewGuid().ToString("N") + ".bak";
-            File.Copy(path, backupPath, overwrite: false);
-            backups.Add(backupPath);
-        }
+        bool rollbackFailed = false;
+        Action<string, string> promote = promoteFile ??
+            ((sourcePath, destinationPath) => File.Move(sourcePath, destinationPath, overwrite: true));
 
-        foreach (var item in prepared)
+        try
         {
-            foreach (AssetType type in changedTypes)
-                item.Asset.CopyImageFrom(source, type);
-            item.Asset.Save(item.Path);
-        }
+            foreach (var item in prepared)
+            {
+                foreach (AssetType type in changedTypes)
+                    item.Asset.CopyImageFrom(source, type);
 
-        return new AssetFileRepairResult(
-            prepared.Count,
-            damagedPaths.Length,
-            Cancelled: false,
-            backups);
+                string stagedPath = item.Path + "." + Guid.NewGuid().ToString("N") + ".stage";
+                // Track the path before writing so a failed/partial Save is still cleaned up.
+                stagedPaths.Add(item.Path, stagedPath);
+                item.Asset.Save(stagedPath);
+            }
+
+            // Keep the existing user-visible .bak files for damaged assets. These are
+            // durable recovery copies, separate from temporary rollback snapshots.
+            foreach (string path in damagedPaths)
+            {
+                string backupPath = path + "." + Guid.NewGuid().ToString("N") + ".bak";
+                try
+                {
+                    File.Copy(path, backupPath, overwrite: false);
+                    backups.Add(backupPath);
+                }
+                catch
+                {
+                    // File.Copy can leave a partial destination when interrupted.
+                    try { File.Delete(backupPath); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    catch (System.Security.SecurityException) { }
+                    throw;
+                }
+            }
+
+            // Snapshot every existing destination, not just damaged ones, so a later
+            // promotion failure can restore all earlier installs byte-for-byte.
+            foreach (var item in prepared)
+            {
+                if (!File.Exists(item.Path))
+                    continue;
+
+                string rollbackPath = item.Path + "." + Guid.NewGuid().ToString("N") + ".rollback";
+                // Track before copying so partial snapshots are removed on failure.
+                rollbackPaths.Add(item.Path, rollbackPath);
+                File.Copy(item.Path, rollbackPath, overwrite: false);
+            }
+
+            foreach (var item in prepared)
+            {
+                promote(stagedPaths[item.Path], item.Path);
+                stagedPaths.Remove(item.Path);
+                promotedPaths.Add(item.Path);
+            }
+
+            return new AssetFileRepairResult(
+                prepared.Count,
+                damagedPaths.Length,
+                Cancelled: false,
+                backups);
+        }
+        catch (Exception saveException)
+        {
+            var rollbackErrors = new List<Exception>();
+            for (int index = promotedPaths.Count - 1; index >= 0; index--)
+            {
+                string path = promotedPaths[index];
+                try
+                {
+                    if (rollbackPaths.TryGetValue(path, out string? rollbackPath))
+                    {
+                        promote(rollbackPath, path);
+                        rollbackPaths.Remove(path);
+                    }
+                    else if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
+                catch (Exception rollbackException)
+                {
+                    rollbackFailed = true;
+                    string? recoveryPath = rollbackPaths.GetValueOrDefault(path);
+                    string recoveryMessage = recoveryPath is null
+                        ? $"Could not remove newly created destination '{path}' during rollback. It may need manual cleanup."
+                        : $"Could not restore '{path}'. The original file remains available at '{recoveryPath}'.";
+                    rollbackErrors.Add(new IOException(recoveryMessage, rollbackException));
+                }
+            }
+
+            if (rollbackErrors.Count > 0)
+            {
+                rollbackErrors.Insert(0, saveException);
+                throw new IOException(
+                    "The multi-install artwork save failed, and one or more destinations could not be rolled back. Review the rollback details and any retained recovery-file paths.",
+                    new AggregateException(rollbackErrors));
+            }
+
+            throw;
+        }
+        finally
+        {
+            foreach (string stagedPath in stagedPaths.Values)
+            {
+                try { File.Delete(stagedPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (System.Security.SecurityException) { }
+            }
+
+            if (!rollbackFailed)
+            {
+                foreach (string rollbackPath in rollbackPaths.Values)
+                {
+                    try { File.Delete(rollbackPath); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    catch (System.Security.SecurityException) { }
+                }
+            }
+        }
     }
 }
