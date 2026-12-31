@@ -168,6 +168,31 @@ jobs:
           Write-Host "Staged standalone executable: $destination"
           Write-Host "SHA-256: $stagedHash"
 
+      - name: Verify the published executable with outbound network blocked
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          AURORIX_UI_TEST_EXE: ${{ runner.temp }}/Aurorix standalone smoke test/Aurorix.exe
+        run: |
+          $ErrorActionPreference = "Stop"
+          $executable = (Resolve-Path -LiteralPath $env:AURORIX_UI_TEST_EXE).Path
+          $ruleName = "Aurorix offline packaged smoke $env:GITHUB_RUN_ID"
+          try {
+            New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Program $executable -Action Block -Profile Any -Enabled True | Out-Null
+            $rule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop
+            if ($rule.Action -ne "Block" -or $rule.Direction -ne "Outbound") {
+              throw "The outbound block rule was not installed as requested."
+            }
+
+            dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --filter "FullyQualifiedName~OfflinePackagedStartupTests" --logger "console;verbosity=normal"
+            if ($LASTEXITCODE -ne 0) {
+              throw "The published executable failed its offline startup/profile persistence test (exit code $LASTEXITCODE)."
+            }
+          }
+          finally {
+            Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+          }
+
       - name: Run Windows UI automation tests
         timeout-minutes: 10
         shell: pwsh
