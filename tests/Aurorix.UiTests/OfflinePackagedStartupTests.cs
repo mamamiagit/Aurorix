@@ -103,8 +103,35 @@ public sealed class OfflinePackagedStartupTests
             string settingsPath = Path.Combine(profile, "Aurorix", "settings.json");
             Assert.True(File.Exists(settingsPath),
                 "Aurorix did not persist first-run settings in the isolated Unicode profile.");
-            using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath));
-            Assert.Equal("#107C10", settings.RootElement.GetProperty("ThemeAccentColor").GetString());
+            using (var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath)))
+                Assert.Equal("#107C10", settings.RootElement.GetProperty("ThemeAccentColor").GetString());
+
+            // Simulate an in-place app update while the application is closed. User settings
+            // must remain in the isolated AppData profile rather than beside the executable.
+            string updatePayload = Path.Combine(profile, "Aurorix-update.exe");
+            File.Copy(executable, updatePayload);
+            File.Copy(updatePayload, executable, overwrite: true);
+
+            var upgradedStartInfo = new ProcessStartInfo(executable)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(executable)!,
+            };
+            upgradedStartInfo.Environment["APPDATA"] = profile;
+
+            using var upgradedProcess = Process.Start(upgradedStartInfo)
+                ?? throw new InvalidOperationException("Failed to start Aurorix after replacing the executable.");
+            using var upgradedApplication = Application.Attach(upgradedProcess);
+            using var upgradedAutomation = new UIA3Automation();
+            var upgradedWindow = upgradedApplication.GetMainWindow(upgradedAutomation, TimeSpan.FromSeconds(30));
+            Assert.NotNull(upgradedWindow);
+            Assert.Equal("Aurorix", upgradedWindow!.Name);
+            Assert.True(upgradedProcess.CloseMainWindow(), "Updated Aurorix did not expose a closeable main window.");
+            Assert.True(upgradedProcess.WaitForExit(15000),
+                "Updated Aurorix did not shut down cleanly.");
+
+            using var retainedSettings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath));
+            Assert.Equal("#107C10", retainedSettings.RootElement.GetProperty("ThemeAccentColor").GetString());
         }
         finally
         {
