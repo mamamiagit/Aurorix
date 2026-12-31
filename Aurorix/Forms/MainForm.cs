@@ -644,13 +644,11 @@ public sealed partial class MainForm : Form
         Color back = darkMode ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
         Color fore = darkMode ? Color.Gainsboro : SystemColors.ControlText;
         Color selectedBack = AurorixThemeColors.SelectedSurface(darkMode);
-        Color selectedFore = AurorixThemeColors.SelectedSurfaceForeground(darkMode);
+        Color selectedFore = darkMode ? Color.Gainsboro : SystemColors.ControlText;
         Color neutralBorder = darkMode
             ? Color.FromArgb(58, 58, 64)
             : Color.FromArgb(194, 199, 205);
-        Color focusBorder = darkMode
-            ? Color.FromArgb(226, 226, 218)
-            : Color.FromArgb(75, 80, 75);
+        Color focusBorder = AurorixThemeColors.AccentColor;
 
         button.UseVisualStyleBackColor = false;
         button.FlatStyle = FlatStyle.Flat;
@@ -660,12 +658,8 @@ public sealed partial class MainForm : Form
             : focused
                 ? focusBorder
                 : accentAction ? AurorixThemeColors.Xbox360Green : neutralBorder;
-        button.FlatAppearance.MouseOverBackColor = accentAction
-            ? selectedBack
-            : darkMode ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
-        button.FlatAppearance.MouseDownBackColor = accentAction
-            ? (darkMode ? Color.FromArgb(35, 58, 26) : Color.FromArgb(210, 230, 183))
-            : darkMode ? Color.FromArgb(48, 48, 53) : Color.FromArgb(220, 223, 226);
+        button.FlatAppearance.MouseOverBackColor = darkMode ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
+        button.FlatAppearance.MouseDownBackColor = darkMode ? Color.FromArgb(48, 48, 53) : Color.FromArgb(220, 223, 226);
 
         if (!button.Enabled)
         {
@@ -678,15 +672,13 @@ public sealed partial class MainForm : Form
 
         if (artworkDownloadSuccess)
         {
-            button.BackColor = darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211);
-            button.ForeColor = darkMode ? Color.White : Color.FromArgb(22, 38, 14);
+            button.BackColor = back;
+            button.ForeColor = fore;
             return;
         }
 
-        button.BackColor = primarySave
-            ? (darkMode ? Color.FromArgb(43, 68, 32) : Color.FromArgb(226, 240, 211))
-            : useThisCover && focused ? selectedBack : back;
-        button.ForeColor = primarySave || (useThisCover && focused) ? selectedFore : fore;
+        button.BackColor = back;
+        button.ForeColor = fore;
     }
 
     /// <summary>
@@ -741,7 +733,7 @@ public sealed partial class MainForm : Form
         Color previewBack = _darkMode ? Color.FromArgb(10, 10, 11) : Color.WhiteSmoke;
         Color headerBack = _darkMode ? Color.FromArgb(34, 34, 39) : SystemColors.Control;
         Color selectedBack = AurorixThemeColors.SelectedSurface(_darkMode);
-        Color selectedFore = AurorixThemeColors.SelectedSurfaceForeground(_darkMode);
+        Color selectedFore = _darkMode ? Color.Gainsboro : SystemColors.WindowText;
         Color gridLine = _darkMode ? Color.FromArgb(50, 50, 56) : SystemColors.ControlDark;
 
         BackColor = back;
