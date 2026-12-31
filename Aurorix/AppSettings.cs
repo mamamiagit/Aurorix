@@ -14,8 +14,20 @@ public sealed class AppSettings
     public bool UseCompression { get; set; } = true;
     public string ThemeAccentColor { get; set; } = "#8DC63F";
 
-    public static Color ParseAccentColor(string? value) =>
-        ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(value) ? "#8DC63F" : value);
+    public static Color ParseAccentColor(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return Color.FromArgb(141, 198, 63);
+        try
+        {
+            Color parsed = ColorTranslator.FromHtml(value);
+            return parsed.IsEmpty ? Color.FromArgb(141, 198, 63) : parsed;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            return Color.FromArgb(141, 198, 63);
+        }
+    }
     internal static bool IsUiTestMode { get; set; }
 
     private static string FilePath
