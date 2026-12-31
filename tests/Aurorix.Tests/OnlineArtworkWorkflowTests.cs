@@ -415,14 +415,14 @@ public sealed class OnlineArtworkWorkflowTests
     public async Task ScreenshotProviderService_DoesNotCountCallerCancelledGalleryRequestsAsCompleted()
     {
         using var cancellation = new CancellationTokenSource();
-        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requestStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var providers = new FakeProviders
         {
             Xbox360Lookup = (_, _) => Task.FromResult<X360DbGameInfo?>(
                 GameInfo("4D5307E6", "Halo 3", new[] { "screenshot-1" })),
             Xbox360GalleryImage = async (_, token) =>
             {
-                requestStarted.TrySetResult();
+                requestStarted.TrySetResult(true);
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
                 return null;
             }
