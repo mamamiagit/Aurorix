@@ -1031,7 +1031,7 @@ public sealed partial class MainForm : Form
         private static readonly Color Back = Color.FromArgb(16, 16, 18);
         private static readonly Color BackLight = Color.FromArgb(28, 28, 32);
         private static readonly Color Border = Color.FromArgb(60, 60, 66);
-        private static readonly Color Selected = AurorixThemeColors.SelectedSurface(darkMode: true);
+        private Color Selected => AurorixThemeColors.SelectedSurface(darkMode: true);
 
         public override Color ToolStripDropDownBackground => Back;
         public override Color ImageMarginGradientBegin => Back;
@@ -1064,8 +1064,8 @@ public sealed partial class MainForm : Form
         private static readonly Color Surface = SystemColors.Control;
         private static readonly Color DropDown = SystemColors.Window;
         private static readonly Color Border = Color.FromArgb(201, 205, 211);
-        private static readonly Color Selected = Color.FromArgb(234, 237, 240);
-        private static readonly Color Pressed = Color.FromArgb(220, 223, 226);
+        private Color Selected => AurorixThemeColors.SelectedSurface(darkMode: false);
+        private Color Pressed => AurorixThemeColors.SelectedSurface(darkMode: false);
 
         public override Color ToolStripDropDownBackground => DropDown;
         public override Color ImageMarginGradientBegin => DropDown;
