@@ -396,7 +396,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         Rectangle bounds = e.Bounds;
         bounds.Width = Math.Max(0, bounds.Width - 2);
         bounds.Height = Math.Max(0, bounds.Height - 2);
-        using var pen = new Pen(AurorixThemeColors.Xbox360Green) { DashStyle = DashStyle.Dot };
+        using var pen = new Pen(AurorixThemeColors.AccentColor) { DashStyle = DashStyle.Dot };
         e.Graphics.DrawRectangle(pen, bounds);
     }
 
