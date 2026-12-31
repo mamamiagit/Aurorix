@@ -50,8 +50,6 @@ public sealed partial class MainForm : Form
     private readonly HashSet<Button> _buttonsWithFocusHandlers = new();
     private readonly HashSet<Button> _buttonsWithFocus = new();
     private ToolStrip? _mainToolbar;
-    private ToolStripMenuItem? _darkModeMenuItem;
-    private Bitmap? _themeToggleBitmap;
 
 
     public MainForm(
@@ -800,7 +798,6 @@ public sealed partial class MainForm : Form
         RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
 
-        RefreshThemeToggleButton();
 
         if (_mainToolbar is not null)
         {
