@@ -43,7 +43,7 @@ public sealed class GameTitleDatabase : IDisposable
     public GameTitleDatabase(string? directory = null, HttpClient? httpClient = null)
     {
         _directory = directory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Aurorix.AppSettings.LocalApplicationDataRoot,
             "Aurorix",
             "GameLists");
 
