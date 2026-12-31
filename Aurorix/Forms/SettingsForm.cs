@@ -20,6 +20,9 @@ internal sealed class SettingsForm : Form
     private readonly NumericUpDown _backupRetention = new() { Minimum = 1, Maximum = 100, Width = 80 };
     private readonly ListBox _backupList = new() { Width = 560, Height = 130 };
     private string? _databasePath;
+    private readonly SqliteTableEditor? _databaseEditor;
+    private readonly Action? _databaseRestored;
+    private IReadOnlyList<FileInfo> _backupFiles = Array.Empty<FileInfo>();
     private Color _accent;
     private static readonly (string Name, Color Color)[] AccentPresets =
     {
@@ -31,11 +34,13 @@ internal sealed class SettingsForm : Form
         ("Arctic Teal", Color.FromArgb(35, 155, 145)),
     };
 
-    public SettingsForm(AppSettings settings, string? databasePath = null)
+    public SettingsForm(AppSettings settings, SqliteTableEditor? databaseEditor = null, Action? databaseRestored = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         _target = settings;
-        _databasePath = databasePath;
+        _databaseEditor = databaseEditor;
+        _databaseRestored = databaseRestored;
+        _databasePath = databaseEditor?.DatabasePath;
         _working = new AppSettings
         {
             DarkMode = settings.DarkMode,
@@ -341,8 +346,11 @@ internal sealed class SettingsForm : Form
         };
         var openFolder = new Button { Text = "Open backup folder", AutoSize = true };
         openFolder.Click += (_, _) => OpenBackupFolder();
+        var restore = new Button { Text = "Restore selected backup", AutoSize = true, Enabled = _databaseEditor is not null };
+        restore.Click += (_, _) => RestoreSelectedBackup();
         actions.Controls.Add(create);
         actions.Controls.Add(openFolder);
+        actions.Controls.Add(restore);
         panel.Controls.Add(actions);
 
         panel.Controls.Add(new Label { Text = "Available backups (newest first):", AutoSize = true });
@@ -381,15 +389,58 @@ internal sealed class SettingsForm : Form
     private void RefreshBackupList()
     {
         _backupList.Items.Clear();
+        _backupFiles = Array.Empty<FileInfo>();
         if (string.IsNullOrWhiteSpace(_databasePath))
         {
             _backupList.Items.Add("Load or select content.db to view backups.");
             return;
         }
-        foreach (FileInfo backup in SettingsManagementService.GetDatabaseBackups(_databasePath))
+        _backupFiles = SettingsManagementService.GetDatabaseBackups(_databasePath);
+        foreach (FileInfo backup in _backupFiles)
             _backupList.Items.Add(backup.Name + "  |  " + backup.Length.ToString("N0") + " bytes  |  " + backup.LastWriteTime.ToString("g"));
         if (_backupList.Items.Count == 0)
             _backupList.Items.Add("No backups found beside the selected database.");
+    }
+
+    private void RestoreSelectedBackup()
+    {
+        if (_databaseEditor is null)
+        {
+            MessageBox.Show(this, "Load the selected content.db in Aurorix's Database tab before restoring a backup.",
+                "Database not loaded", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        int index = _backupList.SelectedIndex;
+        if (index < 0 || index >= _backupFiles.Count)
+        {
+            MessageBox.Show(this, "Select a backup file first.", "No backup selected", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (!string.Equals(Path.GetFullPath(_databaseEditor.DatabasePath), Path.GetFullPath(_databasePath ?? ""),
+            StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "The selected database path differs from the database currently loaded in Aurorix. Load that database in the Database tab before restoring.",
+                "Database mismatch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        FileInfo backup = _backupFiles[index];
+        if (MessageBox.Show(this,
+            "Restore " + backup.Name + " over the currently loaded database? Aurorix first creates a verified safety backup of the current database.",
+            "Restore database backup", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+        try
+        {
+            string safetyBackup = _databaseEditor.RestoreFromBackup(backup.FullName);
+            _databaseRestored?.Invoke();
+            RefreshBackupList();
+            MessageBox.Show(this, "The selected backup was restored. A safety copy of the previous database was saved as " +
+                Path.GetFileName(safetyBackup) + ".", "Database restored", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "The database backup could not be restored. " + ex.Message, "Restore failed",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void OpenBackupFolder()
