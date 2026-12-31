@@ -577,10 +577,6 @@ public sealed partial class MainForm : Form
 
     }
 
-    private void RefreshThemeToggleButton()
-    {
-
-
     private void ShowSettingsDialog()
     {
         using var dialog = new SettingsForm(_settings);
@@ -797,7 +793,6 @@ public sealed partial class MainForm : Form
         _tabs.DarkMode = _darkMode;
         RefreshIconImages();
         _tabs.Invalidate(); // re-paint the tab strip with the new colors
-
 
         if (_mainToolbar is not null)
         {
