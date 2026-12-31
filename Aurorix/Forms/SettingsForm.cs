@@ -16,6 +16,10 @@ internal sealed class SettingsForm : Form
     private readonly Panel _accentPreview = new() { Width = 42, Height = 26, BorderStyle = BorderStyle.FixedSingle };
     private readonly CheckBox _bc3Compression = new() { Text = "Use BC3 (DXT5) compression for saved artwork", AutoSize = true };
     private readonly CheckBox _resizeCover = new() { Text = "Automatically resize cover artwork to 900 × 600", AutoSize = true };
+    private readonly CheckBox _rememberWindowState = new() { Text = "Remember window size, position, and last selected tab", AutoSize = true };
+    private readonly NumericUpDown _backupRetention = new() { Minimum = 1, Maximum = 100, Width = 80 };
+    private readonly ListBox _backupList = new() { Width = 560, Height = 130 };
+    private string? _databasePath;
     private Color _accent;
     private static readonly (string Name, Color Color)[] AccentPresets =
     {
@@ -27,17 +31,26 @@ internal sealed class SettingsForm : Form
         ("Arctic Teal", Color.FromArgb(35, 155, 145)),
     };
 
-    public SettingsForm(AppSettings settings)
+    public SettingsForm(AppSettings settings, string? databasePath = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         _target = settings;
+        _databasePath = databasePath;
         _working = new AppSettings
         {
             DarkMode = settings.DarkMode,
             AutoResizeCoverArt = settings.AutoResizeCoverArt,
             UseCompression = settings.UseCompression,
             ThemeAccentColor = settings.ThemeAccentColor,
+            RememberWindowState = settings.RememberWindowState,
+            WindowLeft = settings.WindowLeft,
+            WindowTop = settings.WindowTop,
+            WindowWidth = settings.WindowWidth,
+            WindowHeight = settings.WindowHeight,
+            LastSelectedTabIndex = settings.LastSelectedTabIndex,
+            BackupRetentionCount = settings.BackupRetentionCount,
         };
+        _backupRetention.Value = Math.Clamp(settings.BackupRetentionCount, 1, 100);
         _accent = AppSettings.ParseAccentColor(_working.ThemeAccentColor);
 
         Text = "Aurorix Settings";
@@ -98,9 +111,98 @@ internal sealed class SettingsForm : Form
         return panel;
     }
 
-    private Control BuildGeneralPage() =>
-        CreateInfoPage("Application preferences",
-            "Aurorix saves supported preferences in your user profile and restores them the next time it starts. Changes in this window are saved when you select OK. Cancel discards the changes.");
+    private Control BuildGeneralPage()
+    {
+        var panel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(8) };
+        panel.Controls.Add(new Label
+        {
+            Text = "Aurorix stores supported preferences in your user profile. Changes are saved when you select OK; Cancel discards them.",
+            AutoSize = true,
+            MaximumSize = new Size(590, 0),
+        });
+        _rememberWindowState.Checked = _working.RememberWindowState;
+        panel.Controls.Add(_rememberWindowState);
+        var export = new Button { Text = "Export settings...", AutoSize = true };
+        export.Click += (_, _) => ExportSettings();
+        var import = new Button { Text = "Import settings...", AutoSize = true };
+        import.Click += (_, _) => ImportSettings();
+        panel.Controls.Add(export);
+        panel.Controls.Add(import);
+        return panel;
+    }
+
+    private void ExportSettings()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "Aurorix settings (*.json)|*.json",
+            DefaultExt = "json",
+            AddExtension = true,
+            FileName = "Aurorix-settings.json",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+        try
+        {
+            SyncWorkingValues();
+            SettingsManagementService.ExportSettings(_working, dialog.FileName);
+            MessageBox.Show(this, "Settings were exported.", "Export settings", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Settings could not be exported. " + ex.Message, "Export failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void ImportSettings()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "Aurorix settings (*.json)|*.json|JSON files (*.json)|*.json|All files (*.*)|*.*",
+            Title = "Import Aurorix settings",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+        try
+        {
+            AppSettings imported = SettingsManagementService.ImportSettings(dialog.FileName);
+            _working.DarkMode = imported.DarkMode;
+            _working.AutoResizeCoverArt = imported.AutoResizeCoverArt;
+            _working.UseCompression = imported.UseCompression;
+            _working.ThemeAccentColor = imported.ThemeAccentColor;
+            _working.RememberWindowState = imported.RememberWindowState;
+            _working.WindowLeft = imported.WindowLeft;
+            _working.WindowTop = imported.WindowTop;
+            _working.WindowWidth = imported.WindowWidth;
+            _working.WindowHeight = imported.WindowHeight;
+            _working.LastSelectedTabIndex = imported.LastSelectedTabIndex;
+            _working.BackupRetentionCount = imported.BackupRetentionCount;
+            _themeMode.SelectedIndex = imported.DarkMode ? 1 : 0;
+            _bc3Compression.Checked = imported.UseCompression;
+            _resizeCover.Checked = imported.AutoResizeCoverArt;
+            _rememberWindowState.Checked = imported.RememberWindowState;
+            _backupRetention.Value = Math.Clamp(imported.BackupRetentionCount, 1, 100);
+            _accent = AppSettings.ParseAccentColor(imported.ThemeAccentColor);
+            _accentPreset.SelectedIndex = Array.FindIndex(AccentPresets, item => item.Color.ToArgb() == _accent.ToArgb());
+            ApplyDialogTheme();
+            SetAccent(_accent);
+            MessageBox.Show(this, "Settings were imported into this dialog. Select OK to apply them.", "Import settings", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "The selected settings file could not be imported. " + ex.Message, "Import failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void SyncWorkingValues()
+    {
+        _working.DarkMode = _themeMode.SelectedIndex == 1;
+        _working.UseCompression = _bc3Compression.Checked;
+        _working.AutoResizeCoverArt = _resizeCover.Checked;
+        _working.RememberWindowState = _rememberWindowState.Checked;
+        _working.BackupRetentionCount = (int)_backupRetention.Value;
+        _working.ThemeAccentColor = "#" + _accent.R.ToString("X2") + _accent.G.ToString("X2") + _accent.B.ToString("X2");
+    }
 
     private Control BuildAppearancePage()
     {
@@ -192,9 +294,121 @@ internal sealed class SettingsForm : Form
         return panel;
     }
 
-    private Control BuildDatabasePage() =>
-        CreateInfoPage("Database and file safety",
-            "Database writes retain their transaction and recovery protections. Automatic backups and safe replacement behavior remain enabled; these safeguards cannot be disabled from Settings.");
+    private Control BuildDatabasePage()
+    {
+        var panel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(8) };
+        panel.Controls.Add(new Label
+        {
+            Text = "Database writes retain their transaction and recovery protections. Automatic backups cannot be disabled.",
+            AutoSize = true,
+            MaximumSize = new Size(590, 0),
+        });
+        var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var pathLabel = new Label { Text = "Database:", AutoSize = true, Margin = new Padding(0, 7, 4, 0) };
+        var pathBox = new TextBox { ReadOnly = true, Width = 390, Text = _databasePath ?? "(no database loaded)" };
+        var browse = new Button { Text = "Browse...", AutoSize = true };
+        browse.Click += (_, _) =>
+        {
+            using var picker = new OpenFileDialog { Filter = "SQLite database (*.db)|*.db|All files (*.*)|*.*", Title = "Select content.db" };
+            if (picker.ShowDialog(this) == DialogResult.OK)
+            {
+                _databasePath = picker.FileName;
+                pathBox.Text = _databasePath;
+                RefreshBackupList();
+            }
+        };
+        pathRow.Controls.Add(pathLabel);
+        pathRow.Controls.Add(pathBox);
+        pathRow.Controls.Add(browse);
+        panel.Controls.Add(pathRow);
+
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var create = new Button { Text = "Create backup now", AutoSize = true };
+        create.Click += (_, _) =>
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(_databasePath) || !File.Exists(_databasePath))
+                    throw new FileNotFoundException("Select an existing content.db file first.");
+                string backup = SettingsManagementService.CreateDatabaseBackup(_databasePath);
+                RefreshBackupList();
+                MessageBox.Show(this, "Backup created: " + Path.GetFileName(backup), "Database backup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "The database backup could not be created. " + ex.Message, "Backup failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        var openFolder = new Button { Text = "Open backup folder", AutoSize = true };
+        openFolder.Click += (_, _) => OpenBackupFolder();
+        actions.Controls.Add(create);
+        actions.Controls.Add(openFolder);
+        panel.Controls.Add(actions);
+
+        panel.Controls.Add(new Label { Text = "Available backups (newest first):", AutoSize = true });
+        panel.Controls.Add(_backupList);
+        var retentionRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        retentionRow.Controls.Add(new Label { Text = "Keep newest backups:", AutoSize = true, Margin = new Padding(0, 7, 4, 0) });
+        retentionRow.Controls.Add(_backupRetention);
+        var cleanup = new Button { Text = "Apply retention", AutoSize = true };
+        cleanup.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(_databasePath))
+            {
+                MessageBox.Show(this, "Select a content.db file first.", "Backup retention", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show(this, "Delete backups older than the newest " + _backupRetention.Value + " files? This cannot be undone.",
+                "Apply backup retention", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+            try
+            {
+                int removed = SettingsManagementService.ApplyBackupRetention(_databasePath, (int)_backupRetention.Value);
+                RefreshBackupList();
+                MessageBox.Show(this, "Removed " + removed + " older backup file(s).", "Backup retention", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Backup retention could not be applied. " + ex.Message, "Backup cleanup failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        retentionRow.Controls.Add(cleanup);
+        panel.Controls.Add(retentionRow);
+        RefreshBackupList();
+        return panel;
+    }
+
+    private void RefreshBackupList()
+    {
+        _backupList.Items.Clear();
+        if (string.IsNullOrWhiteSpace(_databasePath))
+        {
+            _backupList.Items.Add("Load or select content.db to view backups.");
+            return;
+        }
+        foreach (FileInfo backup in SettingsManagementService.GetDatabaseBackups(_databasePath))
+            _backupList.Items.Add(backup.Name + "  |  " + backup.Length.ToString("N0") + " bytes  |  " + backup.LastWriteTime.ToString("g"));
+        if (_backupList.Items.Count == 0)
+            _backupList.Items.Add("No backups found beside the selected database.");
+    }
+
+    private void OpenBackupFolder()
+    {
+        if (string.IsNullOrWhiteSpace(_databasePath))
+        {
+            MessageBox.Show(this, "Select a content.db file first.", "Backup folder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(_databasePath))!;
+            Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Could not open the backup folder. " + ex.Message, "Open folder failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
 
     private Control BuildOnlinePage() =>
         CreateInfoPage("Artwork providers",
@@ -218,11 +432,57 @@ internal sealed class SettingsForm : Form
                     "Open folder failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
+        var openLogs = new Button { Text = "Open logs folder", AutoSize = true };
+        openLogs.Click += (_, _) => OpenFolder(SettingsManagementService.LogsDirectory, "logs");
+        var exportDiagnostics = new Button { Text = "Export diagnostics...", AutoSize = true };
+        exportDiagnostics.Click += (_, _) =>
+        {
+            using var dialog = new SaveFileDialog
+            {
+                Filter = "ZIP archive (*.zip)|*.zip",
+                DefaultExt = "zip",
+                AddExtension = true,
+                FileName = "Aurorix-diagnostics.zip",
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            try
+            {
+                SettingsManagementService.ExportDiagnostics(dialog.FileName);
+                MessageBox.Show(this, "Diagnostics archive created. Review it before sharing; logs may contain local file paths or other operational details.",
+                    "Export diagnostics", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Diagnostics could not be exported. " + ex.Message, "Export failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        panel.Controls.Add(openLogs);
+        panel.Controls.Add(exportDiagnostics);
+        panel.Controls.Add(new Label
+        {
+            Text = "Version: " + (typeof(SettingsForm).Assembly.GetName().Version?.ToString() ?? "unknown"),
+            AutoSize = true,
+        });
         var reset = new Button { Text = "Restore default settings", AutoSize = true };
         reset.Click += (_, _) => RestoreDefaults();
         panel.Controls.Add(openFolder);
         panel.Controls.Add(reset);
         return panel;
+    }
+
+    private void OpenFolder(string folder, string description)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Could not open the " + description + " folder. " + ex.Message,
+                "Open folder failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void RestoreDefaults()
@@ -236,9 +496,13 @@ internal sealed class SettingsForm : Form
         _working.AutoResizeCoverArt = true;
         _working.UseCompression = true;
         _working.ThemeAccentColor = "#107C10";
+        _working.RememberWindowState = true;
+        _working.BackupRetentionCount = 10;
         _themeMode.SelectedIndex = 0;
         _bc3Compression.Checked = true;
         _resizeCover.Checked = true;
+        _rememberWindowState.Checked = true;
+        _backupRetention.Value = 10;
         _accentPreset.SelectedIndex = 0;
         SetAccent(AccentPresets[0].Color);
     }
@@ -268,15 +532,19 @@ internal sealed class SettingsForm : Form
 
     private void CommitChanges()
     {
-        _working.DarkMode = _themeMode.SelectedIndex == 1;
-        _working.UseCompression = _bc3Compression.Checked;
-        _working.AutoResizeCoverArt = _resizeCover.Checked;
-        _working.ThemeAccentColor = $"#{_accent.R:X2}{_accent.G:X2}{_accent.B:X2}";
+        SyncWorkingValues();
         // Copy the working values only after the user confirms.
         _target.DarkMode = _working.DarkMode;
         _target.UseCompression = _working.UseCompression;
         _target.AutoResizeCoverArt = _working.AutoResizeCoverArt;
         _target.ThemeAccentColor = _working.ThemeAccentColor;
+        _target.RememberWindowState = _working.RememberWindowState;
+        _target.WindowLeft = _working.WindowLeft;
+        _target.WindowTop = _working.WindowTop;
+        _target.WindowWidth = _working.WindowWidth;
+        _target.WindowHeight = _working.WindowHeight;
+        _target.LastSelectedTabIndex = _working.LastSelectedTabIndex;
+        _target.BackupRetentionCount = _working.BackupRetentionCount;
     }
 
 
