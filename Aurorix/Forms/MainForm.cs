@@ -652,10 +652,10 @@ public sealed partial class MainForm : Form
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = focused || primarySave || artworkDownloadSuccess ? 2 : 1;
         button.FlatAppearance.BorderColor = artworkDownloadSuccess
-            ? AurorixThemeColors.Xbox360Green
+            ? AurorixThemeColors.AccentColor
             : focused
                 ? focusBorder
-                : accentAction ? AurorixThemeColors.Xbox360Green : neutralBorder;
+                : accentAction ? AurorixThemeColors.AccentColor : neutralBorder;
         button.FlatAppearance.MouseOverBackColor = darkMode ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
         button.FlatAppearance.MouseDownBackColor = darkMode ? Color.FromArgb(48, 48, 53) : Color.FromArgb(220, 223, 226);
 
@@ -970,7 +970,7 @@ public sealed partial class MainForm : Form
 
                 if (selected)
                 {
-                    Color accentColor = AurorixThemeColors.Xbox360Green;
+                    Color accentColor = AurorixThemeColors.AccentColor;
                     using var accent = new Pen(accentColor, 2f);
                     g.DrawLine(accent, tabBounds.Left + 1, tabBounds.Bottom - 2, tabBounds.Right - 2, tabBounds.Bottom - 2);
                 }
