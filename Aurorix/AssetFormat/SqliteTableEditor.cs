@@ -16,6 +16,7 @@ public sealed class SqliteTableEditor : IDisposable
     private DataTable? _originalSnapshot;
 
     public string? LastBackupPath { get; private set; }
+    public string DatabasePath => _databasePath;
 
     public SqliteTableEditor(string databasePath)
     {
