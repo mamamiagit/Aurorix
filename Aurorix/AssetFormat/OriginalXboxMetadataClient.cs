@@ -68,7 +68,7 @@ public sealed class OriginalXboxMetadataClient : IDisposable
         if (!_http.DefaultRequestHeaders.UserAgent.Any())
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("Aurorix/1.0");
 
-        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string localAppData = Aurorix.AppSettings.LocalApplicationDataRoot;
         _cache = cacheDirectory ?? Path.Combine(localAppData, "Aurorix", "MetadataCache");
         Directory.CreateDirectory(_cache);
         if (cacheDirectory is null)
