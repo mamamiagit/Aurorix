@@ -68,7 +68,7 @@ internal static class SettingsManagementService
             foreach (string file in Directory.GetFiles(logs, "*", SearchOption.AllDirectories))
             {
                 string relative = Path.GetRelativePath(logs, file);
-                archive.CreateEntryFromFile(file, Path.Combine("Logs", relative).Replace('\\\\', '/'));
+                archive.CreateEntryFromFile(file, Path.Combine("Logs", relative).Replace('\\', '/'));
             }
         }
 
