@@ -206,4 +206,111 @@ public sealed class AppSettingsTests
                 Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void LoadFromFile_MigratesLegacyAuroraAssetToolSettingsAndLeavesOriginalUntouched()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string currentPath = Path.Combine(root, "Aurorix", "settings.json");
+        string legacyPath = Path.Combine(root, "AuroraAssetTool", "settings.json");
+        const string legacyJson =
+            """{"DarkMode":true,"AutoResizeCoverArt":false,"UseCompression":false,"ThemeAccentColor":"#2D7DD2","RememberWindowState":false,"WindowWidth":1280,"WindowHeight":800,"BackupRetentionCount":7,"IgdbClientId":"old-id","IgdbClientSecret":"legacy-plaintext-secret","ProtectedIgdbClientSecret":"obsolete-protected-value"}""";
+        Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
+        File.WriteAllText(legacyPath, legacyJson);
+
+        try
+        {
+            AppSettings settings = AppSettings.LoadFromFile(currentPath, legacyPath, out string? warning);
+
+            Assert.Null(warning);
+            Assert.True(settings.DarkMode);
+            Assert.False(settings.AutoResizeCoverArt);
+            Assert.False(settings.UseCompression);
+            Assert.Equal("#2D7DD2", settings.ThemeAccentColor);
+            Assert.False(settings.RememberWindowState);
+            Assert.Equal(1280, settings.WindowWidth);
+            Assert.Equal(800, settings.WindowHeight);
+            Assert.Equal(7, settings.BackupRetentionCount);
+            Assert.True(File.Exists(currentPath));
+            Assert.Equal(legacyJson, File.ReadAllText(legacyPath));
+
+            string migratedJson = File.ReadAllText(currentPath);
+            Assert.DoesNotContain("IgdbClientId", migratedJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("IgdbClientSecret", migratedJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("ProtectedIgdbClientSecret", migratedJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("legacy-plaintext-secret", migratedJson, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadFromFile_LegacySettingsMigrationWriteFailurePreservesOriginalAndReportsWarning()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string currentPath = Path.Combine(root, "Aurorix", "settings.json");
+        string legacyPath = Path.Combine(root, "AuroraAssetTool", "settings.json");
+        const string legacyJson = """{"DarkMode":true,"AutoResizeCoverArt":false,"UseCompression":false}""";
+        Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
+        File.WriteAllText(legacyPath, legacyJson);
+
+        try
+        {
+            int saveAttempts = 0;
+            AppSettings settings = AppSettings.LoadFromFile(
+                currentPath,
+                legacyPath,
+                out string? warning,
+                (_, targetPath) =>
+                {
+                    saveAttempts++;
+                    Assert.Equal(currentPath, targetPath);
+                    return (Saved: false, Error: "simulated migration write failure");
+                });
+
+            Assert.Equal(1, saveAttempts);
+            Assert.True(settings.DarkMode);
+            Assert.False(settings.AutoResizeCoverArt);
+            Assert.False(settings.UseCompression);
+            Assert.NotNull(warning);
+            Assert.Contains("could not migrate", warning, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("simulated migration write failure", warning, StringComparison.Ordinal);
+            Assert.False(File.Exists(currentPath));
+            Assert.Equal(legacyJson, File.ReadAllText(legacyPath));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadFromFile_CurrentSettingsTakePrecedenceOverLegacySettings()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aurorix-settings-{Guid.NewGuid():N}");
+        string currentPath = Path.Combine(root, "Aurorix", "settings.json");
+        string legacyPath = Path.Combine(root, "AuroraAssetTool", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(currentPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
+        File.WriteAllText(currentPath, """{"DarkMode":false,"AutoResizeCoverArt":true,"UseCompression":true}""");
+        File.WriteAllText(legacyPath, """{"DarkMode":true,"AutoResizeCoverArt":false,"UseCompression":false}""");
+
+        try
+        {
+            AppSettings settings = AppSettings.LoadFromFile(currentPath, legacyPath, out string? warning);
+
+            Assert.Null(warning);
+            Assert.False(settings.DarkMode);
+            Assert.True(settings.AutoResizeCoverArt);
+            Assert.True(settings.UseCompression);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
 }
