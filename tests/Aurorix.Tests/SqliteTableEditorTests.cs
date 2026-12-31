@@ -295,4 +295,41 @@ public sealed class SqliteTableEditorTests : IDisposable
         Assert.True(reader.IsDBNull(0));
     }
 
+
+    [Fact]
+    public void RestoreFromBackup_CreatesSafetyCopyAndRestoresVerifiedDatabase()
+    {
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE Games (Id INTEGER PRIMARY KEY, TitleName TEXT);
+                INSERT INTO Games (TitleName) VALUES ('Original title');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        string selectedBackup = ContentDbUpdater.BackupDatabase(_databasePath);
+        _backupFiles.Add(selectedBackup);
+
+        using (var connection = Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE Games SET TitleName = 'Changed title' WHERE Id = 1";
+            command.ExecuteNonQuery();
+        }
+
+        using var editor = new SqliteTableEditor(_databasePath);
+        var beforeRestore = editor.LoadTable("Games");
+        Assert.Equal("Changed title", beforeRestore.Rows[0]["TitleName"]);
+
+        string safetyBackup = editor.RestoreFromBackup(selectedBackup);
+        _backupFiles.Add(safetyBackup);
+        var restored = editor.LoadTable("Games");
+
+        Assert.Equal("Original title", restored.Rows[0]["TitleName"]);
+        Assert.True(File.Exists(safetyBackup));
+        Assert.True(File.Exists(selectedBackup));
+    }
+
 }
