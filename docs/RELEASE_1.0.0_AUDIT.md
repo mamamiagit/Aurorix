@@ -170,7 +170,7 @@ These are point-in-time provider checks. They do not guarantee future provider u
 
 The production clients reject malformed and oversized payloads, validate downloaded images before reporting success, constrain redirects to trusted HTTPS hosts, and preserve existing validated cache entries when refresh fails.
 
-The Original Xbox Title ID client uses the MobCat XboxIDs website endpoint only. It rejects HTML responses, including HTTP 200 error pages, applies the 64 MiB response limit, validates SQLite header/schema and `PRAGMA quick_check`, and retains a previously valid cache if refresh fails. It does not contact the separate MobCat GitHub repository mirror because that repository has no standard license file. Aurorix does not bundle, mirror, or redistribute the database.
+The Original Xbox Title ID client uses the MobCat XboxIDs website endpoint for runtime SQLite metadata. It rejects HTML responses, including HTTP 200 error pages, applies the 64 MiB response limit, validates SQLite header/schema and `PRAGMA quick_check`, and retains a previously valid cache if refresh fails. This runtime database is separate from the bundled MobCat CSV game-name fallback. Aurorix does not bundle the runtime SQLite database.
 
 XboxUnity redirects are followed explicitly. A legacy HTTP URL is upgraded only when the destination is already on the trusted provider/archive host; untrusted HTTP destinations are rejected. Other provider clients enforce their own trusted-host and HTTPS policies.
 
@@ -195,7 +195,7 @@ The application uses FluentIcons.WinForms 2.1.348-preview and transitive FluentI
 
 A separate GitHub CodeQL workflow now analyzes the C# source with the security-extended query suite. The PR CodeQL run [52146489521](https://github.com/mamamiagit/Aurorix/actions/runs/52146489521) completed successfully and uploaded SARIF. The repository alerts API returned 0 open alerts, including 0 high/critical and 0 moderate alerts. This is a point-in-time result, not a guarantee that future code changes will remain clean. The zero-advisory NuGet report is a separate dependency check.
 
-MobCat's repository does not publish a standard license file. Its README describes the database as downloadable for use in Xbox projects, but that is not a formal open-source license. The current application attributes the source and uses the website endpoint only. Obtain direct maintainer clarification before any future bundling, mirroring, or redistribution.
+The MobCat Original Xbox game-list repository describes its data as downloadable and intended for use in Xbox projects; no separate repository license file was found during review. Aurorix credits and uses the repository as a source for its bundled tab-delimited offline game-name fallback. The separate MobCat XboxIDs SQLite service remains a runtime metadata source and is downloaded/cached independently. x360db likewise describes itself as an open-source archive and is credited as the Xbox 360 fallback-list source. No specific license is asserted for either bundled dataset, and attribution does not establish ownership of underlying third-party material. The current project decision is to retain both attributed catalogs, monitor maintainer feedback, and remove or replace an affected dataset if its maintainer objects. See issue #262 and `AuroraAssetTool/Resources/SOURCES.md`.
 
 ## Supported Windows baseline
 
