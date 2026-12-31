@@ -3,10 +3,10 @@
 ## Current integration candidate status (2026-12-31)
 
 **Candidate branch:** `integration/pr-246-256-261`  
-**Latest branch head:** `441e15e80f2cd2dbc064e5b7b7406e1f90ce295c` (documentation-only commits follow the validated source)  
+**Documentation:** the current audit report includes documentation-only follow-ups after the validated source; no application code changed in those follow-ups.  
 **Validated application/test source:** `82f10e8b9a83927d9787a0e2b81f16d37e23ec5e`  
 **Production baseline:** `main` at `84c193bda3b494e3be05e1c3090e9fe1bada6850`  
-**Branch comparison:** 200 commits ahead of `main`, 0 behind; PR #264 contains 121 changed paths.
+**Branch comparison at the validated source commit:** 196 commits ahead of `main`, 0 behind; PR #264 contains 121 changed paths.
 
 ### Latest candidate validation
 
