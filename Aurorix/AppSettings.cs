@@ -106,6 +106,22 @@ public sealed class AppSettings
         if (!saved)
         {
             warning = $"Aurorix loaded previous AuroraAssetTool preferences but could not migrate them to the new settings folder. The original settings file was left untouched. Details: {error}";
+            return legacySettings;
+        }
+
+        using var legacyDocument = JsonDocument.Parse(legacyJson);
+        JsonElement legacyRoot = legacyDocument.RootElement;
+        bool hasObsoleteCredentials =
+            legacyRoot.TryGetProperty("IgdbClientId", out _) ||
+            legacyRoot.TryGetProperty("IgdbClientSecret", out _) ||
+            legacyRoot.TryGetProperty("ProtectedIgdbClientSecret", out _);
+        if (hasObsoleteCredentials)
+        {
+            (bool scrubbed, string? scrubError) = saveSettings(legacySettings, legacyPath);
+            if (!scrubbed)
+            {
+                warning = $"Aurorix migrated your preferences but could not remove obsolete IGDB credential fields from the previous settings file. Review or remove that legacy file. Details: {scrubError}";
+            }
         }
 
         return legacySettings;
