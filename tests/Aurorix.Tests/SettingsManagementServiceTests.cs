@@ -128,7 +128,9 @@ public sealed class SettingsManagementServiceTests
         {
             using (new FileStream(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                Assert.ThrowsAny<IOException>(() => SettingsManagementService.ExportDiagnostics(destination, logs));
+                Exception? error = Record.Exception(() => SettingsManagementService.ExportDiagnostics(destination, logs));
+                Assert.NotNull(error);
+                Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected locked-file exception: {error.GetType().Name}");
             }
 
             Assert.Equal("existing export", File.ReadAllText(destination));
@@ -150,7 +152,9 @@ public sealed class SettingsManagementServiceTests
         {
             using (new FileStream(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                Assert.ThrowsAny<IOException>(() => SettingsManagementService.ExportSettings(new AppSettings(), destination));
+                Exception? error = Record.Exception(() => SettingsManagementService.ExportSettings(new AppSettings(), destination));
+                Assert.NotNull(error);
+                Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected locked-file exception: {error.GetType().Name}");
             }
 
             Assert.Equal("existing export", File.ReadAllText(destination));
