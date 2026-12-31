@@ -3,12 +3,12 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
-using AuroraAssetTool;
-using AuroraAssetTool.AssetFormat;
-using AuroraAssetTool.Forms;
+using Aurorix;
+using Aurorix.AssetFormat;
+using Aurorix.Forms;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class MainFormTitleIdValidationTests
 {

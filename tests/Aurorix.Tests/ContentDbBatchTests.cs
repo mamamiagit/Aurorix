@@ -1,8 +1,8 @@
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 /// <summary>Tests for the "apply metadata to all games" code, run against a throwaway SQLite
 /// file that mimics the parts of Aurora's content.db this tool touches.</summary>

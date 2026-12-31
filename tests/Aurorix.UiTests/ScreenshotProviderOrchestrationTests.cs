@@ -8,9 +8,9 @@ using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
-using AuroraAssetTool;
-using AuroraAssetTool.AssetFormat;
-using AuroraAssetTool.Forms;
+using Aurorix;
+using Aurorix.AssetFormat;
+using Aurorix.Forms;
 using Xunit;
 
 namespace Aurorix.UiTests;

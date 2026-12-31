@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 internal static class CrashHarnessRunner
 {

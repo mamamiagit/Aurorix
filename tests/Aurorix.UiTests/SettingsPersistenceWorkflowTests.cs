@@ -40,7 +40,7 @@ public sealed class SettingsPersistenceWorkflowTests
 
         string root = Path.Combine(Path.GetTempPath(), "AurorixSettingsUiTest", Guid.NewGuid().ToString("N"));
         string appData = Path.Combine(root, "AppData");
-        string settingsFileAsDirectory = Path.Combine(appData, "AuroraAssetTool", "settings.json");
+        string settingsFileAsDirectory = Path.Combine(appData, "Aurorix", "settings.json");
         Directory.CreateDirectory(settingsFileAsDirectory);
 
         var startInfo = new ProcessStartInfo(executable)

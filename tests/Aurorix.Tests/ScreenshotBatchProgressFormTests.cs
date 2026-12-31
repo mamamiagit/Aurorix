@@ -1,10 +1,10 @@
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
-using AuroraAssetTool.Forms;
+using Aurorix.Forms;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class ScreenshotBatchProgressFormTests
 {

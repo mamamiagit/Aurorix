@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.ExceptionServices;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;

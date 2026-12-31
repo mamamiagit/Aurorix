@@ -3,11 +3,11 @@ using System.Net;
 using System.Reflection;
 using System.Security;
 using System.Text;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 using Microsoft.Data.Sqlite;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class OriginalXboxMetadataClientTests
 {

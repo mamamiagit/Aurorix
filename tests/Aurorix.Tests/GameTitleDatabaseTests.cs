@@ -1,9 +1,9 @@
 using System.Net;
 using System.Text;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class GameTitleDatabaseTests
 {

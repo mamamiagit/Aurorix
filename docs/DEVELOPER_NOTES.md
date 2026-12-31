@@ -67,8 +67,8 @@ should take over.
 Run these commands from the repository root:
 
 ```powershell
-dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
-dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release
+dotnet restore Aurorix/Aurorix.csproj
+dotnet build Aurorix/Aurorix.csproj -c Release
 dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release
 dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release
@@ -214,7 +214,7 @@ The provider combines two external datasets:
   Publisher from the workbook takes precedence, with MobCat's publisher as a fallback.
 
 Both files are cached for seven days under
-`%LocalAppData%\\AuroraAssetTool\\MetadataCache`. They are downloaded at runtime rather than
+`%LocalAppData%\\Aurorix\\MetadataCache`. They are downloaded at runtime rather than
 committed to this repository. The synopsis workbook is title-based rather than Title-ID-based, so the join uses normalized title
 matching after removing known region/revision suffixes. Matching rows across worksheets are merged
 field by field instead of stopping at the first regional match. If no synopsis row matches, the

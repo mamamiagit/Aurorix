@@ -1,8 +1,8 @@
 using System.Text;
-using AuroraAssetTool.Forms;
+using Aurorix.Forms;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class OfflineGameNameCatalogTests
 {

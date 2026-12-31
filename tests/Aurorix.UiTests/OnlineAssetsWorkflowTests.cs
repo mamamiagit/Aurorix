@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
@@ -352,7 +352,7 @@ public sealed class OnlineAssetsWorkflowTests
         string appData = Path.Combine(root, "AppData");
         string localAppData = Path.Combine(root, "LocalAppData");
         string networkLog = Path.Combine(
-            localAppData, "AuroraAssetTool", "Logs", "artwork-network.log");
+            localAppData, "Aurorix", "Logs", "artwork-network.log");
         string gameData = Path.Combine(root, "GameData");
         string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
         string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");

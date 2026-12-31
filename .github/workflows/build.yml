@@ -37,10 +37,10 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          [xml]$project = Get-Content -Raw AuroraAssetTool/AuroraAssetTool.csproj
+          [xml]$project = Get-Content -Raw Aurorix/Aurorix.csproj
           $versions = @($project.SelectNodes("/Project/PropertyGroup/Version") | ForEach-Object { $_.InnerText.Trim() } | Where-Object { $_ })
           if ($versions.Count -ne 1) {
-            throw "Expected exactly one Version property in AuroraAssetTool.csproj."
+            throw "Expected exactly one Version property in Aurorix.csproj."
           }
           $projectVersion = $versions[0].Trim()
           if ($projectVersion -notmatch '^\d+\.\d+\.\d+$') {
@@ -71,10 +71,10 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
+        run: dotnet restore Aurorix/Aurorix.csproj
 
       - name: Build
-        run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
+        run: dotnet build Aurorix/Aurorix.csproj -c Release --no-restore
 
       - name: Test
         run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
@@ -85,7 +85,7 @@ jobs:
           $reportDirectory = "dependency-audit"
           New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
           $projects = @(
-            @{ Name = "application"; Path = "AuroraAssetTool/AuroraAssetTool.csproj" },
+            @{ Name = "application"; Path = "Aurorix/Aurorix.csproj" },
             @{ Name = "unit-tests"; Path = "tests/Aurorix.Tests/Aurorix.Tests.csproj" },
             @{ Name = "ui-tests"; Path = "tests/Aurorix.UiTests/Aurorix.UiTests.csproj" },
             @{ Name = "integration-tests"; Path = "Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj" }
@@ -147,7 +147,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publish single-file Windows release
-        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
+        run: dotnet publish Aurorix/Aurorix.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
 
       - name: Stage standalone executable in a path containing spaces
         shell: pwsh
@@ -318,7 +318,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path TestResults -Force | Out-Null
-          $diagnosticPath = Join-Path $env:LOCALAPPDATA "AuroraAssetTool/Logs/artwork-network.log"
+          $diagnosticPath = Join-Path $env:LOCALAPPDATA "Aurorix/Logs/artwork-network.log"
           if (Test-Path -LiteralPath $diagnosticPath -PathType Leaf) {
             Copy-Item -LiteralPath $diagnosticPath -Destination (Join-Path $env:GITHUB_WORKSPACE "TestResults/artwork-network.log") -Force
             Write-Host "Collected artwork network diagnostics from $diagnosticPath"

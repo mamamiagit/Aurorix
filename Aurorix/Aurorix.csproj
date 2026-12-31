@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Aurorix</RootNamespace>
+    <AssemblyName>Aurorix</AssemblyName>
+    <Version>0.9.5</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="FluentIcons.WinForms" Version="2.1.348-preview" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\gamelistxbox.csv" LogicalName="Aurorix.Resources.gamelistxbox.csv" />
+    <EmbeddedResource Include="Resources\gamelistxbox360.csv" LogicalName="Aurorix.Resources.gamelistxbox360.csv" />
+  </ItemGroup>
+
+</Project>

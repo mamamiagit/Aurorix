@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.AutomationElements;

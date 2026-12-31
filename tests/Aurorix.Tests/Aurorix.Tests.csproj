@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\AuroraAssetTool\AuroraAssetTool.csproj" />
+    <ProjectReference Include="..\..\Aurorix\Aurorix.csproj" />
     <ProjectReference Include="..\..\Aurorix.IntegrationTests\Aurorix.IntegrationTests.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

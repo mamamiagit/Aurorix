@@ -1,8 +1,8 @@
 using System.Text.Json;
-using AuroraAssetTool;
+using Aurorix;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class AppSettingsTests
 {

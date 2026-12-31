@@ -46,7 +46,7 @@ The screenshot batch passes cancellation tokens through x360db metadata lookup a
 
 Each Search Covers operation (the UI action previously referred to as Get Art Covers) and Download All Artwork operation writes a structured JSON Lines record to:
 
-`%LOCALAPPDATA%\AuroraAssetTool\Logs\artwork-network.log`
+`%LOCALAPPDATA%\Aurorix\Logs\artwork-network.log`
 
 The log includes UTC timestamps and elapsed milliseconds for operation initialization, each provider request and response, status failures, response-body reads, image decoding, cache hits and misses, asset writes, preview display, retry triggers with the actual backoff delay and Retry-After value when supplied, cancellations, and final totals. Concurrent operation logs are serialized before append so overlapping searches and bulk downloads do not lose their records. The completion record includes a per-provider summary with request/response counts, transport and HTTP failures, retries, cancellation/timeouts, average request-queue wait, average response-header time, average body-download time, cache hits/misses, and byte totals. Requests routed through a shared client retain their actual provider identity, so Xbox Marketplace artwork and the Internet Archive fallback are not counted as x360db or XboxUnity API responses. Each request event includes its provider, sanitized endpoint, HTTP status when present, response size when reported, elapsed time, and failure details. URL query strings and user information are removed, and response bodies, request headers, credentials, and tokens are not logged. The log rotates to `artwork-network.log.1` at approximately 5 MiB.
 

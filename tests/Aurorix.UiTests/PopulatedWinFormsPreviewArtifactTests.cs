@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.AutomationElements;
@@ -62,7 +62,7 @@ public sealed class PopulatedWinFormsPreviewArtifactTests
             "TestResults", "Aurorix-preview");
 
         Directory.CreateDirectory(appData);
-        string settingsDirectory = Path.Combine(appData, "AuroraAssetTool");
+        string settingsDirectory = Path.Combine(appData, "Aurorix");
         Directory.CreateDirectory(settingsDirectory);
         File.WriteAllText(
             Path.Combine(settingsDirectory, "settings.json"),

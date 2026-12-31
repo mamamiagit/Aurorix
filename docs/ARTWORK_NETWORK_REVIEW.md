@@ -37,7 +37,7 @@ Slide navigation now cancels the previous preview request. Preview cancellation 
 
 The operation log is written to:
 
-`%LOCALAPPDATA%\AuroraAssetTool\Logs\artwork-network.log`
+`%LOCALAPPDATA%\Aurorix\Logs\artwork-network.log`
 
 Each record carries an operation ID, Title ID, UTC timestamp, and elapsed milliseconds. Provider summaries include request/response counts, transport and HTTP failures, retries, timeouts/cancellations, queue waits, response-header timing, body-download timing, response bytes, and cache activity. The log also records image processing and UI display events. Endpoint query strings and URL user information are removed. Response bodies, request headers, credentials, and tokens are not written.
 
@@ -81,4 +81,4 @@ These live timings come from one GitHub-hosted runner and will vary with provide
 
 ## Review outcome
 
-The concrete correctness issues found in thumbnail task tracking, stale preview cancellation, selected-game cancellation, and duplicate provider metadata have been fixed on this review branch. Provider retry-slot starvation was fixed and covered on the validation branch used as the review baseline. Code, unit tests, UI tests, live provider smoke tests, and CodeQL are now verified. The only remaining performance evidence is a same-PC run using a fresh `%LOCALAPPDATA%\AuroraAssetTool\Logs\artwork-network.log` from the user's Windows environment.
+The concrete correctness issues found in thumbnail task tracking, stale preview cancellation, selected-game cancellation, and duplicate provider metadata have been fixed on this review branch. Provider retry-slot starvation was fixed and covered on the validation branch used as the review baseline. Code, unit tests, UI tests, live provider smoke tests, and CodeQL are now verified. The only remaining performance evidence is a same-PC run using a fresh `%LOCALAPPDATA%\Aurorix\Logs\artwork-network.log` from the user's Windows environment.

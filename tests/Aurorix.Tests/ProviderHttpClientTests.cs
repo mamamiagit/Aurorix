@@ -1,10 +1,10 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class ProviderHttpClientTests
 {

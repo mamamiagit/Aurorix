@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\AuroraAssetTool\AuroraAssetTool.csproj" />
+    <ProjectReference Include="..\Aurorix\Aurorix.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
   </ItemGroup>
 </Project>

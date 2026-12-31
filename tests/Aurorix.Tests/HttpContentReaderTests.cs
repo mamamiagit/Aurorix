@@ -1,4 +1,4 @@
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 
 namespace Aurorix.Tests;

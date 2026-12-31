@@ -1,10 +1,10 @@
 using System.Drawing;
 using System.Net.Http;
-using AuroraAssetTool.AssetFormat;
-using AuroraAssetTool.Forms;
+using Aurorix.AssetFormat;
+using Aurorix.Forms;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class OnlineArtworkWorkflowTests
 {

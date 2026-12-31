@@ -89,8 +89,8 @@ Internet access is needed for online artwork and metadata lookups. Local asset e
 Clone the repository, then run these commands from its root:
 
 ```powershell
-dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
-dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release
+dotnet restore Aurorix/Aurorix.csproj
+dotnet build Aurorix/Aurorix.csproj -c Release
 dotnet build Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj -c Release
 dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
 ```
@@ -116,7 +116,7 @@ Aurorix can identify game names without Wi-Fi using imported, downloaded, or bun
 
 When internet access is available, Aurorix downloads the latest copies in the background and stores them under `%LocalAppData%\Aurorix\GameLists`. The last valid copies are retained if an update fails. **File → Update Offline Game Lists** refreshes them manually. Imported and downloaded lists take priority over the bundled fallback. These lists resolve names only. Artwork, screenshots, and online metadata still require their respective providers.
 
-Aurorix also includes bundled fallback catalogs sourced from [x360db](https://github.com/xenia-manager/x360db) for Xbox 360 and [MobCat's Original Xbox game list](https://github.com/MobCat/MobCats-original-xbox-game-list). x360db describes itself as an open-source archive and MobCat describes its list as intended for use in Xbox projects. No separate license file was found in either repository during review. Aurorix credits both sources; the catalogs remain tab-delimited embedded resources. This attribution does not assign a license or claim ownership of third-party material. See `THIRD-PARTY-NOTICES.md` and `AuroraAssetTool/Resources/SOURCES.md` for provenance and the current sourcing decision.
+Aurorix also includes bundled fallback catalogs sourced from [x360db](https://github.com/xenia-manager/x360db) for Xbox 360 and [MobCat's Original Xbox game list](https://github.com/MobCat/MobCats-original-xbox-game-list). x360db describes itself as an open-source archive and MobCat describes its list as intended for use in Xbox projects. No separate license file was found in either repository during review. Aurorix credits both sources; the catalogs remain tab-delimited embedded resources. This attribution does not assign a license or claim ownership of third-party material. See `THIRD-PARTY-NOTICES.md` and `Aurorix/Resources/SOURCES.md` for provenance and the current sourcing decision.
 
 ## Original Xbox metadata sources
 
@@ -130,7 +130,7 @@ The MobCat XboxIDs service is a separate runtime metadata source from the bundle
 Source data is downloaded when needed and cached locally for seven days under:
 
 ```
-%LocalAppData%\AuroraAssetTool\MetadataCache
+%LocalAppData%\Aurorix\MetadataCache
 ```
 
 ## Troubleshooting

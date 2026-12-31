@@ -1,6 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
-using AuroraAssetTool.Forms;
+using Aurorix.Forms;
 using Xunit;
 
 namespace Aurorix.UiTests;
