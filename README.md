@@ -150,7 +150,7 @@ Source data is downloaded when needed and cached locally for seven days under:
 Use **Browse** to select the folder manually. For a USB drive, check that it contains the expected Aurora folder structure and that Windows has mounted it.
 
 **An online search returns no results.**  
-Check the metadata-provider results shown on Aurorix's startup screen. A service-specific DNS, TLS, HTTP, or timeout error is more useful than a generic internet warning. Confirm that the selected game has the correct Title ID. Cached game names remain available offline, but online artwork and metadata do not.
+Check the message shown by the relevant Online Assets action. Provider-specific DNS, TLS, HTTP, and timeout errors identify which source failed. Confirm that the selected game has the correct Title ID. Aurorix starts without a network connection; cached game names and local editing remain available offline, while online artwork and metadata lookups require their providers.
 
 **Screenshots are unavailable.**  
 Aurorix retrieves screenshots only from the selected console's Title ID archive: Xbox 360 games use x360db's Marketplace gallery, and Original Xbox games use MobCat's screenshot archive. A title may have no archived in-game images; Aurorix reports an empty result rather than claiming images were loaded.
