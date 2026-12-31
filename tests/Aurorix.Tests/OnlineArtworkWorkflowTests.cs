@@ -411,6 +411,40 @@ public sealed class OnlineArtworkWorkflowTests
                 cancellation.Token));
     }
 
+    [Fact]
+    public async Task ScreenshotProviderService_DoesNotCountCallerCancelledGalleryRequestsAsCompleted()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var providers = new FakeProviders
+        {
+            Xbox360Lookup = (_, _) => Task.FromResult<X360DbGameInfo?>(
+                GameInfo("4D5307E6", "Halo 3", new[] { "screenshot-1" })),
+            Xbox360GalleryImage = async (_, token) =>
+            {
+                requestStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return null;
+            }
+        };
+        var service = new ScreenshotProviderService(providers);
+        var progress = new List<(int Processed, int Total)>();
+
+        Task<ScreenshotProviderDownloadResult> download = service.DownloadAsync(
+            "4D5307E6",
+            new ArtworkGameMatch(ArtworkPlatform.Xbox360, "Halo 3"),
+            null,
+            (_, _, processed, total, _) => progress.Add((processed, total)),
+            cancellation.Token);
+
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+        Assert.DoesNotContain(progress, update => update.Processed > 0);
+        Assert.Contains(progress, update => update.Total == 1 && update.Processed == 0);
+    }
+
     private static X360DbGameInfo GameInfo(string titleId, string title, IReadOnlyList<string>? gallery = null) =>
         new(titleId, title, null, null, null, null, null, null,
             new X360DbArtwork(null, null, null, null, gallery));
