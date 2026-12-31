@@ -549,6 +549,11 @@ internal sealed class SettingsForm : Form
         _working.UseCompression = true;
         _working.ThemeAccentColor = "#107C10";
         _working.RememberWindowState = true;
+        _working.WindowLeft = -1;
+        _working.WindowTop = -1;
+        _working.WindowWidth = 920;
+        _working.WindowHeight = 700;
+        _working.LastSelectedTabIndex = 0;
         _working.BackupRetentionCount = 10;
         _themeMode.SelectedIndex = 0;
         _bc3Compression.Checked = true;
