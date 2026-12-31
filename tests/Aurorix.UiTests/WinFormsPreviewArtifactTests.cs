@@ -148,7 +148,10 @@ public sealed class WinFormsPreviewArtifactTests
             var themeMode = settingsDialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.ComboBox))
                 ?? throw new InvalidOperationException("The theme mode selector was not found.");
             themeMode.Click();
-            Keyboard.Press(VirtualKeyShort.DOWN);
+            var darkOption = desktop.FindFirstDescendant(cf =>
+                cf.ByName("Dark").And(cf.ByControlType(ControlType.ListItem)))
+                ?? throw new InvalidOperationException("The Dark theme option was not found in the selector.");
+            darkOption.Click();
             var settingsOk = settingsDialog.FindFirstDescendant(cf =>
                 cf.ByName("OK").And(cf.ByControlType(ControlType.Button)))
                 ?? throw new InvalidOperationException("The Settings confirmation button was not found.");
