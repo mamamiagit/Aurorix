@@ -604,6 +604,9 @@ public sealed partial class MainForm : Form
 
     private void ShowSettingsDialog()
     {
+        if (!ConfirmDatabaseTableTransition())
+            return;
+
         using var dialog = new SettingsForm(_settings, _dbEditor, RefreshDatabaseAfterSettingsRestore);
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
