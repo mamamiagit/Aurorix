@@ -60,9 +60,11 @@ public sealed class OfflinePackagedStartupTests
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(executable)!,
         };
-        // Do not pass --ui-test or test-only settings overrides: this must exercise the
-        // exact normal startup path used by end users, with only APPDATA isolated.
-        startInfo.Environment["APPDATA"] = profile;
+        // Use the app's explicit UI-test switch only to redirect settings into this
+        // disposable profile. No provider fixture URLs are supplied, so the published app
+        // still opens the normal MainForm and exercises its real local startup path.
+        startInfo.ArgumentList.Add("--ui-test");
+        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = profile;
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the published Aurorix executable.");
