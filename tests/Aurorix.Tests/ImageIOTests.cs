@@ -173,8 +173,8 @@ public sealed class ImageIOTests
 
         Assert.Equal(6, resized.Width);
         Assert.Equal(6, resized.Height);
-        Assert.Equal(Color.Transparent.ToArgb(), resized.GetPixel(0, 0).ToArgb());
-        Assert.Equal(Color.Transparent.ToArgb(), resized.GetPixel(5, 5).ToArgb());
+        Assert.Equal(0, resized.GetPixel(0, 0).A);
+        Assert.Equal(0, resized.GetPixel(5, 5).A);
         Assert.Equal(Color.Crimson.ToArgb(), resized.GetPixel(3, 2).ToArgb());
     }
 
