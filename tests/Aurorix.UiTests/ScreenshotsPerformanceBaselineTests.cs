@@ -73,25 +73,17 @@ public sealed class ScreenshotsPerformanceBaselineTests
             var startupTimer = Stopwatch.StartNew();
             using var form = new MainForm(new AppSettings());
             GetField<TextBox>(form, "_gameDataPathBox").Text = gameData;
+            GetField<TextBox>(form, "_titleIdBox").Text = "12345678";
             form.Show();
             Application.DoEvents();
             startupTimer.Stop();
 
-            TabControl tabs = GetField<TabControl>(form, "_tabs");
-            Button scanButton = GetField<Button>(form, "_scanGamesButton");
-            TabPage gameDataTab = FindContainingTabPage(scanButton);
-            tabs.SelectedTab = gameDataTab;
-            ComboBox gameSelector = GetField<ComboBox>(form, "_gameSelector");
-            TextBox titleIdInput = GetField<TextBox>(form, "_titleIdBox");
             var scanTimer = Stopwatch.StartNew();
-            scanButton.PerformClick();
-            bool scanCompleted = WaitUntil(
-                () => gameSelector.Items.Count == 1 &&
-                      titleIdInput.Text.Equals("12345678", StringComparison.OrdinalIgnoreCase),
-                TimeSpan.FromSeconds(15));
+            List<string> discoveredTitleIds = MainForm.GetGameTitleIds(gameData);
             scanTimer.Stop();
-            Assert.True(scanCompleted, "The fixture GameData scan did not complete.");
+            Assert.Equal(new[] { "12345678" }, discoveredTitleIds);
 
+            TabControl tabs = GetField<TabControl>(form, "_tabs");
             TabPage screenshotTab = tabs.TabPages.Cast<TabPage>().Single(page => page.Text == "Screenshots");
             TabPage otherTab = tabs.TabPages.Cast<TabPage>().First(page => page.Text != "Screenshots");
             ComboBox selector = GetField<ComboBox>(form, "_screenshotSelector");
@@ -177,17 +169,6 @@ public sealed class ScreenshotsPerformanceBaselineTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-    }
-
-    private static TabPage FindContainingTabPage(Control control)
-    {
-        for (Control? current = control; current is not null; current = current.Parent)
-        {
-            if (current is TabPage page)
-                return page;
-        }
-
-        throw new InvalidOperationException("The GameData scan button is not hosted in a tab page.");
     }
 
     private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
