@@ -587,7 +587,17 @@ public sealed class AssetFile
         try
         {
             File.Copy(path, partialPath);
-            File.Move(partialPath, backupPath);
+            try
+            {
+                // The destination is intentionally no-overwrite: another writer may have
+                // completed the first backup while this writer was copying. In that case,
+                // the existing backup is the required result and this save can continue.
+                File.Move(partialPath, backupPath);
+            }
+            catch (IOException) when (File.Exists(backupPath))
+            {
+                // A concurrent writer won the first-backup race. Never replace its backup.
+            }
         }
         finally
         {
