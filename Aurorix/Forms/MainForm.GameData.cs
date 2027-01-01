@@ -1133,6 +1133,7 @@ public sealed partial class MainForm
 
         _loadedScreenshotsFile = null;
         _loadedScreenshotsPath = null;
+        _displayedScreenshotIndex = -1;
         SetPreviewImage(_screenshotPreview, null);
         _screenshotStatusLabel.Text = "Select a game to view its screenshots.";
     }
