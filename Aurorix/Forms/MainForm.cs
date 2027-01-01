@@ -216,13 +216,9 @@ public sealed partial class MainForm : Form
         RefreshIconImages();
         root.Controls.Add(_tabs, 0, 2);
 
-        // Dock=Fill content is added first, then the Dock=Top menu strip - this order is what
-        // makes the menu strip actually sit above the content instead of being squeezed out.
+        // The compact toolbar replaces the former File/Settings menu strip.
+        // Its actions remain available through toolbar controls and keyboard shortcuts.
         Controls.Add(root);
-
-        var menuStrip = BuildMenuStrip();
-        Controls.Add(menuStrip);
-        MainMenuStrip = menuStrip;
     }
 
     private ToolStrip BuildMainToolbar()
@@ -512,37 +508,6 @@ public sealed partial class MainForm : Form
         item.Image = image;
     }
 
-    private MenuStrip BuildMenuStrip()
-    {
-        var menuStrip = new MenuStrip { Dock = DockStyle.Top };
-
-        var fileMenu = new ToolStripMenuItem("File");
-        var uploadItem = new ToolStripMenuItem("Upload Image to Current Tab...", null,
-            (_, _) => UploadImageToCurrentTab())
-        {
-            ShortcutKeys = Keys.Control | Keys.O,
-        };
-        fileMenu.DropDownItems.Add(uploadItem);
-        fileMenu.DropDownItems.Add(new ToolStripSeparator());
-        fileMenu.DropDownItems.Add(new ToolStripMenuItem(
-            "Import Offline Game Lists...", null, (_, _) => ImportOfflineGameLists()));
-        fileMenu.DropDownItems.Add(new ToolStripMenuItem(
-            "Update Offline Game Lists", null, async (_, _) => await UpdateOfflineGameListsAsync(silent: false)));
-        fileMenu.DropDownItems.Add(new ToolStripSeparator());
-        fileMenu.DropDownItems.Add(new ToolStripMenuItem("Exit", null, (_, _) => Close()));
-        menuStrip.Items.Add(fileMenu);
-
-        var settingsMenu = new ToolStripMenuItem("Settings");
-        settingsMenu.DropDownItems.Add(new ToolStripMenuItem(
-            "Preferences...", null, (_, _) => ShowSettingsDialog())
-        {
-            ShortcutKeys = Keys.Control | Keys.Oemcomma,
-        });
-        menuStrip.Items.Add(settingsMenu);
-
-        return menuStrip;
-    }
-
     private Color GetIconForeground(bool selected = false) => selected
         ? AurorixThemeColors.SelectedIcon
         : AurorixThemeColors.DefaultIcon(_darkMode);
@@ -602,12 +567,30 @@ public sealed partial class MainForm : Form
 
     }
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.O))
+        {
+            UploadImageToCurrentTab();
+            return true;
+        }
+
+        if (keyData == (Keys.Control | Keys.Oemcomma))
+        {
+            ShowSettingsDialog();
+            return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     private void ShowSettingsDialog()
     {
         if (!ConfirmDatabaseTableTransition())
             return;
 
-        using var dialog = new SettingsForm(_settings, _dbEditor, RefreshDatabaseAfterSettingsRestore);
+        using var dialog = new SettingsForm(_settings, _dbEditor, RefreshDatabaseAfterSettingsRestore,
+            ImportOfflineGameLists, () => UpdateOfflineGameListsAsync(silent: false));
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
