@@ -9,10 +9,12 @@ namespace Aurorix;
 /// </summary>
 public sealed class AppSettings
 {
+    public const string DefaultAccentColorHex = "#92C83E";
+
     public bool DarkMode { get; set; }
     public bool AutoResizeCoverArt { get; set; } = true;
     public bool UseCompression { get; set; } = true;
-    public string ThemeAccentColor { get; set; } = "#107C10";
+    public string ThemeAccentColor { get; set; } = DefaultAccentColorHex;
     public bool RememberWindowState { get; set; } = true;
     public int WindowLeft { get; set; } = -1;
     public int WindowTop { get; set; } = -1;
@@ -24,15 +26,15 @@ public sealed class AppSettings
     public static Color ParseAccentColor(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
-            return Color.FromArgb(16, 124, 16);
+            return ColorTranslator.FromHtml(DefaultAccentColorHex);
         try
         {
             Color parsed = ColorTranslator.FromHtml(value);
-            return parsed.IsEmpty || parsed.A == 0 ? Color.FromArgb(16, 124, 16) : parsed;
+            return parsed.IsEmpty || parsed.A == 0 ? ColorTranslator.FromHtml(DefaultAccentColorHex) : parsed;
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {
-            return Color.FromArgb(16, 124, 16);
+            return ColorTranslator.FromHtml(DefaultAccentColorHex);
         }
     }
     internal static bool IsUiTestMode { get; set; }

@@ -44,7 +44,7 @@ public sealed class ThemeCustomizationTests
     [Fact]
     public void InvalidSavedAccentFallsBackToDefaultXboxGreen()
     {
-        Assert.Equal(Color.FromArgb(16, 124, 16), AppSettings.ParseAccentColor("not-a-color"));
-        Assert.Equal(Color.FromArgb(16, 124, 16), AppSettings.ParseAccentColor(null));
+        Assert.Equal(ColorTranslator.FromHtml(AppSettings.DefaultAccentColorHex), AppSettings.ParseAccentColor("not-a-color"));
+        Assert.Equal(ColorTranslator.FromHtml(AppSettings.DefaultAccentColorHex), AppSettings.ParseAccentColor(null));
     }
 }

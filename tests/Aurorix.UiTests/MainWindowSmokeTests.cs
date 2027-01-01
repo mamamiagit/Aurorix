@@ -122,16 +122,13 @@ public sealed class MainWindowSmokeTests
                 Assert.True(toolbarButton is not null, $"Missing accessible toolbar action: {toolbarAction}");
             }
 
-            var settingsMenu = window.FindFirstDescendant(cf => cf.ByName("Settings"));
-            Assert.NotNull(settingsMenu);
-            settingsMenu!.Click();
-            var preferences = window.FindFirstDescendant(cf => cf.ByName("Preferences..."));
-            Assert.NotNull(preferences);
-            preferences!.Click();
+            var settingsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings"));
+            Assert.NotNull(settingsButton);
+            settingsButton!.Click();
             var settingsDialog = automation.GetDesktop().FindFirstDescendant(cf =>
                 cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)));
             Assert.NotNull(settingsDialog);
-            Assert.NotNull(settingsDialog!.FindFirstDescendant(cf => cf.ByName("Theme")));
+            Assert.NotNull(settingsDialog!.FindFirstDescendant(cf => cf.ByName("Appearance")));
             var cancelSettings = settingsDialog.FindFirstDescendant(cf =>
                 cf.ByName("Cancel").And(cf.ByControlType(ControlType.Button)));
             Assert.NotNull(cancelSettings);
@@ -222,18 +219,22 @@ public sealed class MainWindowSmokeTests
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Browse")));
             Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Browse...")));
 
-            reportStep("checking File and Settings menus");
-            foreach (string menuName in new[] { "File", "Settings" })
-            {
-                var menu = window.FindFirstDescendant(cf => cf.ByName(menuName));
-                Assert.NotNull(menu);
-            }
-
-            var fileMenu = window.FindFirstDescendant(cf => cf.ByName("File"));
-            Assert.NotNull(fileMenu);
-            fileMenu!.Click();
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Import Offline Game Lists...")));
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Update Offline Game Lists")));
+            reportStep("checking toolbar shortcuts and Settings import actions");
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Open Aurorix GitHub repository")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Send feedback or report an issue")));
+            var settingsGear = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings"));
+            Assert.NotNull(settingsGear);
+            settingsGear!.Click();
+            var settingsDialogForImports = automation.GetDesktop().FindFirstDescendant(cf =>
+                cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)));
+            Assert.NotNull(settingsDialogForImports);
+            Assert.NotNull(settingsDialogForImports!.FindFirstDescendant(cf => cf.ByName("Import offline game lists...")));
+            Assert.NotNull(settingsDialogForImports.FindFirstDescendant(cf => cf.ByName("Update online game lists")));
+            var closeSettingsForImports = settingsDialogForImports.FindFirstDescendant(cf =>
+                cf.ByName("Cancel").And(cf.ByControlType(ControlType.Button)));
+            Assert.NotNull(closeSettingsForImports);
+            closeSettingsForImports!.Click();
 
             reportStep("moving focus across icon-bearing toolbar buttons");
             // Repeatedly move keyboard focus across icon-bearing WinForms buttons.

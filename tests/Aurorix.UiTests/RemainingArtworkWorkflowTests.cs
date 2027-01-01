@@ -47,6 +47,8 @@ public sealed class RemainingArtworkWorkflowTests
         string iconImage = Path.Combine(root, "icon.png");
         string bannerImage = Path.Combine(root, "banner.png");
         string screenshotImage = Path.Combine(root, "screenshot.png");
+        string secondScreenshotImage = Path.Combine(root, "screenshot-2.png");
+        string thirdScreenshotImage = Path.Combine(root, "screenshot-3.png");
         Directory.CreateDirectory(appData);
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
@@ -54,6 +56,8 @@ public sealed class RemainingArtworkWorkflowTests
         CreateFixtureImage(iconImage, Color.FromArgb(255, 220, 80, 40));
         CreateFixtureImage(bannerImage, Color.FromArgb(255, 40, 190, 90));
         CreateFixtureImage(screenshotImage, Color.FromArgb(255, 180, 60, 200));
+        CreateFixtureImage(secondScreenshotImage, Color.FromArgb(255, 70, 120, 210));
+        CreateFixtureImage(thirdScreenshotImage, Color.FromArgb(255, 230, 140, 50));
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -111,6 +115,26 @@ public sealed class RemainingArtworkWorkflowTests
             var screenshotSelector = window.FindFirstDescendant(cf => cf.ByAutomationId("ScreenshotSelector"));
             Assert.NotNull(screenshotSelector);
             ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", screenshotImage);
+            VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 5),
+                Color.FromArgb(255, 180, 60, 200));
+
+            // Select a second slot, leave the tab, and return. The selected slot must remain
+            // selected and its preview should be reused instead of decoding the first image again.
+            screenshotSelector!.Focus();
+            Keyboard.Press(VirtualKeyShort.HOME);
+            Keyboard.Press(VirtualKeyShort.DOWN);
+            ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", secondScreenshotImage);
+            VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 6),
+                Color.FromArgb(255, 70, 120, 210));
+
+            SelectTab(window, "Background");
+            SelectTab(window, "Screenshots");
+
+            // Replace again without touching the selector. If tab navigation reset the
+            // selection to the first populated slot, this image would overwrite slot 1.
+            ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", thirdScreenshotImage);
+            VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 6),
+                Color.FromArgb(255, 230, 140, 50));
             VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 5),
                 Color.FromArgb(255, 180, 60, 200));
         }

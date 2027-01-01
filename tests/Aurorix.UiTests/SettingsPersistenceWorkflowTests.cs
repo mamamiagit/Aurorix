@@ -78,22 +78,16 @@ public sealed class SettingsPersistenceWorkflowTests
             Assert.NotNull(loadOk);
             loadOk!.Click();
 
-            var settingsMenu = window!.FindFirstDescendant(cf => cf.ByName("Settings"));
-            Assert.NotNull(settingsMenu);
-            settingsMenu!.Click();
-
-            var preferencesOption = WaitFor(
-                () => window.FindFirstDescendant(cf => cf.ByName("Preferences...")),
-                TimeSpan.FromSeconds(5));
-            Assert.NotNull(preferencesOption);
-            preferencesOption!.Click();
+            var settingsButton = window!.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings"));
+            Assert.NotNull(settingsButton);
+            settingsButton!.Click();
 
             var settingsWindow = WaitFor(
                 () => desktop.FindFirstDescendant(cf =>
                     cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window))),
                 TimeSpan.FromSeconds(10));
             Assert.NotNull(settingsWindow);
-            var artworkTab = settingsWindow!.FindFirstDescendant(cf => cf.ByName("Artwork"));
+            var artworkTab = settingsWindow!.FindFirstDescendant(cf => cf.ByName("Processing"));
             Assert.NotNull(artworkTab);
             artworkTab!.Click();
             var compressionOption = WaitFor(
@@ -122,7 +116,7 @@ public sealed class SettingsPersistenceWorkflowTests
 
             using (var currentProcess = Process.GetProcessById(processId))
                 Assert.False(currentProcess.HasExited);
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Settings")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings")));
         }
         finally
         {

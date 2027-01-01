@@ -26,6 +26,7 @@ public sealed partial class MainForm
     private readonly Label _screenshotStatusLabel = new();
     private AssetFile? _loadedScreenshotsFile;
     private string? _loadedScreenshotsPath;
+    private int _displayedScreenshotIndex = -1;
 
     // ---------------- Screenshots tab ----------------
 
@@ -41,7 +42,7 @@ public sealed partial class MainForm
         var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var loadButton = new Button { Text = "Load Screenshots", AutoSize = true };
         SetCompactButtonIcon(loadButton, AurorixIcon.Folder);
-        loadButton.Click += (_, _) => LoadScreenshotsAsset();
+        loadButton.Click += (_, _) => LoadScreenshotsAsset(forceReload: true);
         loadRow.Controls.Add(loadButton);
 
         layout.Controls.Add(loadRow, 0, 0);
@@ -107,10 +108,12 @@ public sealed partial class MainForm
 
     private static int FindFirstPopulatedScreenshotIndex(AssetFile file)
     {
+        // HasImage checks the slot descriptor without decoding its pixel payload.
+        // Decoding all twenty slots just to find the first populated one made tab
+        // navigation needlessly expensive for large screenshot assets.
         for (int index = 0; index < 20; index++)
         {
-            using var image = file.GetImage(ScreenshotTypeForIndex(index));
-            if (image is not null)
+            if (file.HasImage(ScreenshotTypeForIndex(index)))
                 return index;
         }
         return -1;
@@ -288,24 +291,62 @@ public sealed partial class MainForm
         return new ScreenshotMergeResult(existingCount + addedCount, addedCount, duplicateCount);
     }
 
-    private void LoadScreenshotsAsset(bool createIfMissing = true)
+    private void LoadScreenshotsAsset(bool createIfMissing = true, bool forceReload = false)
     {
-        _loadedScreenshotsFile = null;
-        _loadedScreenshotsPath = null;
-        SetPreviewImage(_screenshotPreview, null);
-        _screenshotStatusLabel.Text = "Not loaded.";
         string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (folder is null)
+        {
+            _loadedScreenshotsFile = null;
+            _loadedScreenshotsPath = null;
+            SetPreviewImage(_screenshotPreview, null);
+            _screenshotStatusLabel.Text = "Not loaded.";
+            MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         string titleId = _titleIdBox.Text.Trim();
         string assetPath = Path.Combine(folder, $"SS{titleId}.asset");
+        bool assetExists = File.Exists(assetPath);
 
         _tooltips.SetToolTip(_screenshotStatusLabel, assetPath);
-        if (!createIfMissing && !File.Exists(assetPath))
+        if (!createIfMissing && !assetExists)
         {
+            _loadedScreenshotsFile = null;
+            _loadedScreenshotsPath = null;
+            SetPreviewImage(_screenshotPreview, null);
             _screenshotStatusLabel.Text = $"No screenshots for the selected game in {Path.GetFileName(folder)}.";
             return;
         }
+
+        // Reuse the loaded asset when navigating away from and back to Screenshots.
+        // Explicit Load Screenshots requests still force a disk refresh.
+        if (!forceReload && assetExists && _loadedScreenshotsFile is not null &&
+            string.Equals(_loadedScreenshotsPath, assetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            int cachedCount = CountPresentScreenshotSlots(_loadedScreenshotsFile);
+            int cachedFirst = FindFirstPopulatedScreenshotIndex(_loadedScreenshotsFile);
+            int selectedIndex = _screenshotSelector.SelectedIndex;
+            if (selectedIndex < 0 ||
+                !_loadedScreenshotsFile.HasImage(ScreenshotTypeForIndex(selectedIndex)))
+            {
+                selectedIndex = cachedFirst >= 0 ? cachedFirst : 0;
+            }
+
+            if (_screenshotSelector.SelectedIndex != selectedIndex)
+                _screenshotSelector.SelectedIndex = selectedIndex;
+            else if (_displayedScreenshotIndex != selectedIndex || _screenshotPreview.Image is null)
+                ShowSelectedScreenshot();
+            _screenshotStatusLabel.Text = cachedCount == 0
+                ? $"The screenshot asset in {Path.GetFileName(folder)} contains no valid screenshots."
+                : $"Loaded {cachedCount} screenshot(s) from {Path.GetFileName(folder)}.";
+            return;
+        }
+
+        _loadedScreenshotsFile = null;
+        _loadedScreenshotsPath = null;
+        _displayedScreenshotIndex = -1;
+        SetPreviewImage(_screenshotPreview, null);
+        _screenshotStatusLabel.Text = "Not loaded.";
 
         try
         {
@@ -336,10 +377,18 @@ public sealed partial class MainForm
 
     private void ShowSelectedScreenshot()
     {
-        if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0) return;
-        var type = ScreenshotTypeForIndex(_screenshotSelector.SelectedIndex);
-        SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
-        _screenshotStatusLabel.Text = _screenshotPreview.Image is null ? "Empty slot." : "Loaded.";
+        if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0)
+            return;
+
+        int selectedIndex = _screenshotSelector.SelectedIndex;
+        if (_displayedScreenshotIndex == selectedIndex && _screenshotPreview.Image is not null)
+            return;
+
+        var type = ScreenshotTypeForIndex(selectedIndex);
+        Image? image = _loadedScreenshotsFile.GetImage(type);
+        SetPreviewImage(_screenshotPreview, image);
+        _displayedScreenshotIndex = image is null ? -1 : selectedIndex;
+        _screenshotStatusLabel.Text = image is null ? "Empty slot." : "Loaded.";
     }
 
     private void ReplaceScreenshotFromFile()
@@ -351,10 +400,16 @@ public sealed partial class MainForm
 
     private void ApplyScreenshotFile(string path)
     {
-        // Always re-read from disk for the CURRENT Title ID (see ApplyIconOrBannerFile).
+        // Always re-read from disk for the CURRENT Title ID (see ApplyIconOrBannerFile),
+        // but preserve the slot the user selected before the reload.
+        int selectedIndex = _screenshotSelector.SelectedIndex;
         _loadedScreenshotsFile = null;
+        _loadedScreenshotsPath = null;
+        _displayedScreenshotIndex = -1;
         LoadScreenshotsAsset();
         if (_loadedScreenshotsFile is null) return; // LoadScreenshotsAsset already showed the error
+        if (selectedIndex >= 0 && _screenshotSelector.SelectedIndex != selectedIndex)
+            _screenshotSelector.SelectedIndex = selectedIndex;
         if (_screenshotSelector.SelectedIndex < 0)
             _screenshotSelector.SelectedIndex = 0;
 

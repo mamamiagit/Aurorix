@@ -197,11 +197,47 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     public void SetGameImage(string titleId, Bitmap image)
     {
         ArgumentNullException.ThrowIfNull(image);
-        if (_images.Remove(titleId, out Bitmap? previous))
+        if (_images.Remove(titleId, out Bitmap? previous) && !ReferenceEquals(previous, image))
             previous.Dispose();
 
         _images[titleId] = image;
         Invalidate();
+        _dropdownListWindow.InvalidateList();
+    }
+
+    /// <summary>
+    /// Replaces a group of decoded game icons with one repaint instead of queuing a UI
+    /// invalidation for every title in a large GameData library.
+    /// </summary>
+    public void SetGameImages(IEnumerable<KeyValuePair<string, Bitmap>> images)
+    {
+        ArgumentNullException.ThrowIfNull(images);
+        bool changed = false;
+
+        foreach (KeyValuePair<string, Bitmap> entry in images)
+        {
+            ArgumentNullException.ThrowIfNull(entry.Value);
+            if (string.IsNullOrWhiteSpace(entry.Key))
+            {
+                entry.Value.Dispose();
+                continue;
+            }
+
+            if (_images.Remove(entry.Key, out Bitmap? previous) &&
+                !ReferenceEquals(previous, entry.Value))
+            {
+                previous.Dispose();
+            }
+
+            _images[entry.Key] = entry.Value;
+            changed = true;
+        }
+
+        if (!changed)
+            return;
+
+        Invalidate();
+        _dropdownListWindow.InvalidateList();
     }
 
     public void ClearGameImages()
@@ -210,6 +246,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
             image.Dispose();
         _images.Clear();
         Invalidate();
+        _dropdownListWindow.InvalidateList();
     }
 
 
@@ -226,12 +263,23 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
 
             ReleaseHandle();
             AssignHandle(handle);
+
+            // The popup list is owner-drawn, but Windows still paints its non-client
+            // border with the active system accent (blue by default). Disable themed
+            // non-client rendering for this popup so it does not reintroduce a blue frame.
+            _ = SetWindowTheme(handle, string.Empty, string.Empty);
         }
 
         public void Release()
         {
             if (Handle != IntPtr.Zero)
                 ReleaseHandle();
+        }
+
+        public void InvalidateList()
+        {
+            if (Handle != IntPtr.Zero)
+                _ = InvalidateRect(Handle, IntPtr.Zero, erase: false);
         }
 
         protected override void WndProc(ref Message message)
@@ -274,6 +322,13 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetComboBoxInfo(IntPtr comboHandle, ref ComboBoxInfo info);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InvalidateRect(IntPtr hwnd, IntPtr rect, [MarshalAs(UnmanagedType.Bool)] bool erase);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
 
     private void DrawGameItem(object? sender, DrawItemEventArgs e)
     {
@@ -387,12 +442,8 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         if ((e.State & DrawItemState.Focus) != DrawItemState.Focus)
             return;
 
-        if (!DarkMode)
-        {
-            ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds, foreground, background);
-            return;
-        }
-
+        // Use the configured Aurorix accent in both themes instead of the native
+        // blue focus rectangle, while retaining a visible keyboard-focus indicator.
         Rectangle bounds = e.Bounds;
         bounds.Width = Math.Max(0, bounds.Width - 2);
         bounds.Height = Math.Max(0, bounds.Height - 2);

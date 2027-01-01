@@ -348,7 +348,7 @@ public sealed partial class MainForm
 
             _searchResults = covers;
             _onlineStatusLabel.Text = usedArchive
-                ? $"XboxUnity images are unavailable. Showing {covers.Count} archived cover(s) from the Internet Archive."
+                ? $"Showing {covers.Count} archived cover(s) from the Internet Archive."
                 : $"Found {covers.Count} cover(s). Browse with Prev/Next or the list on the right.";
 
             // Load and display the selected large preview first. If its direct image URL
@@ -442,10 +442,23 @@ public sealed partial class MainForm
                 BackColor = _darkMode ? Color.FromArgb(26, 26, 30) : Color.WhiteSmoke,
             };
             bool selected = index == _currentCoverIndex;
+            Color normalBorder = _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
+            Color accent = AurorixThemeColors.AccentColor;
             thumb.FlatAppearance.BorderSize = selected ? 2 : 1;
-            thumb.FlatAppearance.BorderColor = selected
-                ? SystemColors.Highlight
-                : _darkMode ? Color.FromArgb(80, 80, 88) : SystemColors.ControlDark;
+            thumb.FlatAppearance.BorderColor = selected ? accent : normalBorder;
+            thumb.FlatAppearance.MouseOverBackColor = _darkMode
+                ? Color.FromArgb(38, 38, 42)
+                : Color.FromArgb(235, 237, 239);
+            thumb.FlatAppearance.MouseDownBackColor = _darkMode
+                ? Color.FromArgb(48, 48, 54)
+                : Color.FromArgb(222, 226, 230);
+            thumb.MouseEnter += (_, _) => thumb.FlatAppearance.BorderColor = accent;
+            thumb.MouseLeave += (_, _) => thumb.FlatAppearance.BorderColor =
+                index == _currentCoverIndex ? accent : normalBorder;
+            thumb.GotFocus += (_, _) => thumb.FlatAppearance.BorderColor = accent;
+            thumb.LostFocus += (_, _) => thumb.FlatAppearance.BorderColor =
+                index == _currentCoverIndex ? accent : normalBorder;
+            thumb.MouseWheel += (_, e) => ScrollCoverSidebarFromThumbnail(e);
             var tip = new ToolTip();
             thumb.Disposed += (_, _) => tip.Dispose();
             tip.SetToolTip(thumb, cover.IsArchive ? "Internet Archive backup cover" :
@@ -584,6 +597,27 @@ public sealed partial class MainForm
 
         _sidebarThumbnails.Clear();
         _coverSidebar.Controls.Clear();
+    }
+
+    private void ScrollCoverSidebarFromThumbnail(MouseEventArgs e)
+    {
+        if (e.Delta == 0 || _coverSidebar.IsDisposed || !_coverSidebar.IsHandleCreated)
+            return;
+
+        int lines = SystemInformation.MouseWheelScrollLines;
+        int scrollAmount = lines <= 0
+            ? _coverSidebar.ClientSize.Height
+            : Math.Max(1, lines) * 32;
+        int currentOffset = Math.Max(0, -_coverSidebar.AutoScrollPosition.Y);
+        int maximumOffset = Math.Max(0,
+            _coverSidebar.VerticalScroll.Maximum - _coverSidebar.VerticalScroll.LargeChange + 1);
+        int nextOffset = Math.Clamp(
+            currentOffset - Math.Sign(e.Delta) * scrollAmount,
+            0,
+            maximumOffset);
+
+        _coverSidebar.AutoScrollPosition = new Point(0, nextOffset);
+        QueueVisibleSidebarThumbnailLoad();
     }
 
     private async Task<bool> LoadSidebarThumbnailAsync(
