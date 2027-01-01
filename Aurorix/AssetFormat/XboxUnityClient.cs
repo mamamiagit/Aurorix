@@ -241,6 +241,16 @@ public sealed class XboxUnityClient : IDisposable
             xboxUnityFailure = ex;
         }
 
+        ArtworkNetworkDiagnostics.Current?.Record("XboxUnityFallbackSelected", new
+        {
+            titleId,
+            reason = xboxUnityFailure is null
+                ? "NoMatchingTitleArtwork"
+                : "ProviderRequestOrImageProbeFailed",
+            failureType = xboxUnityFailure?.GetType().Name,
+            failureMessage = xboxUnityFailure?.Message,
+        });
+
         List<CoverInfo> archiveCovers;
         try
         {
