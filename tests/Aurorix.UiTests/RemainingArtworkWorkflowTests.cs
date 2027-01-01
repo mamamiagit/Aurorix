@@ -120,9 +120,9 @@ public sealed class RemainingArtworkWorkflowTests
 
             // Select a second slot, leave the tab, and return. The selected slot must remain
             // selected and its preview should be reused instead of decoding the first image again.
-            screenshotSelector!.Click();
+            screenshotSelector!.Focus();
+            Keyboard.Press(VirtualKeyShort.HOME);
             Keyboard.Press(VirtualKeyShort.DOWN);
-            Keyboard.Press(VirtualKeyShort.ENTER);
             ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", secondScreenshotImage);
             VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 6),
                 Color.FromArgb(255, 70, 120, 210));
