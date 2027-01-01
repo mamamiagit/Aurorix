@@ -111,6 +111,7 @@ public sealed class ScreenshotsPerformanceBaselineTests
             double[] ordered = cycleTimes.OrderBy(value => value).ToArray();
             var report = new
             {
+                commit = Environment.GetEnvironmentVariable("GITHUB_SHA"),
                 os = Environment.OSVersion.ToString(),
                 runtime = Environment.Version.ToString(),
                 installedRamMiB = TryGetInstalledMemoryMiB(),
@@ -132,7 +133,16 @@ public sealed class ScreenshotsPerformanceBaselineTests
                 userObjectsBefore = before.UserObjects,
                 userObjectsAfter = after.UserObjects
             };
-            Console.WriteLine("AURORIX_PERFORMANCE_BASELINE " + JsonSerializer.Serialize(report));
+            string json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+            Console.WriteLine("AURORIX_PERFORMANCE_BASELINE " + json);
+            string? resultsDirectory = Environment.GetEnvironmentVariable("AURORIX_TEST_RESULTS_DIR");
+            if (!string.IsNullOrWhiteSpace(resultsDirectory))
+            {
+                Directory.CreateDirectory(resultsDirectory);
+                File.WriteAllText(
+                    Path.Combine(resultsDirectory, "screenshot-performance-baseline.json"),
+                    json);
+            }
         }
         finally
         {
