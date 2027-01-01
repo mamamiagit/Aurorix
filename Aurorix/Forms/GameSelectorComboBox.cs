@@ -228,6 +228,11 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
 
             ReleaseHandle();
             AssignHandle(handle);
+
+            // The popup list is owner-drawn, but Windows still paints its non-client
+            // border with the active system accent (blue by default). Disable themed
+            // non-client rendering for this popup so it does not reintroduce a blue frame.
+            _ = SetWindowTheme(handle, string.Empty, string.Empty);
         }
 
         public void Release()
@@ -286,6 +291,9 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool InvalidateRect(IntPtr hwnd, IntPtr rect, [MarshalAs(UnmanagedType.Bool)] bool erase);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
 
     private void DrawGameItem(object? sender, DrawItemEventArgs e)
     {
