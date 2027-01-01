@@ -48,6 +48,7 @@ public sealed class RemainingArtworkWorkflowTests
         string bannerImage = Path.Combine(root, "banner.png");
         string screenshotImage = Path.Combine(root, "screenshot.png");
         string secondScreenshotImage = Path.Combine(root, "screenshot-2.png");
+        string thirdScreenshotImage = Path.Combine(root, "screenshot-3.png");
         Directory.CreateDirectory(appData);
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
@@ -56,6 +57,7 @@ public sealed class RemainingArtworkWorkflowTests
         CreateFixtureImage(bannerImage, Color.FromArgb(255, 40, 190, 90));
         CreateFixtureImage(screenshotImage, Color.FromArgb(255, 180, 60, 200));
         CreateFixtureImage(secondScreenshotImage, Color.FromArgb(255, 70, 120, 210));
+        CreateFixtureImage(thirdScreenshotImage, Color.FromArgb(255, 230, 140, 50));
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -130,7 +132,14 @@ public sealed class RemainingArtworkWorkflowTests
 
             SelectTab(window, "Background");
             SelectTab(window, "Screenshots");
-            Assert.Equal("Screenshot 2", SafeValue(screenshotSelector));
+
+            // Replace again without touching the selector. If tab navigation reset the
+            // selection to the first populated slot, this image would overwrite slot 1.
+            ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", thirdScreenshotImage);
+            VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 6),
+                Color.FromArgb(255, 230, 140, 50));
+            VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 5),
+                Color.FromArgb(255, 180, 60, 200));
         }
         finally
         {
