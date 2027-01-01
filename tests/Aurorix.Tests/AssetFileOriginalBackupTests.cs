@@ -71,4 +71,26 @@ public sealed class AssetFileOriginalBackupTests
             Directory.Delete(folder, recursive: true);
         }
     }
+    [Fact]
+    public void KeepOriginal_ConcurrentFirstCallsPreserveOneBackupWithoutFailing()
+    {
+        string folder = Directory.CreateTempSubdirectory("aurorix-backup-race-").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "GC12345678.asset");
+            string backupPath = path + ".original.bak";
+            byte[] original = Enumerable.Range(0, 4096).Select(value => (byte)(value % 251)).ToArray();
+            File.WriteAllBytes(path, original);
+
+            Parallel.For(0, 32, _ => AssetFile.KeepOriginal(path));
+
+            Assert.Equal(original, File.ReadAllBytes(backupPath));
+            Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
 }
