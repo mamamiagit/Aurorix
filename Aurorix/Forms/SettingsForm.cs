@@ -273,18 +273,6 @@ internal sealed class SettingsForm : Form
         panel.Controls.Add(hexRow, 1, 3);
 
         panel.Controls.Add(new Label { Text = "Custom color", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
-        foreach (var preset in AccentPresets)
-            _accentPreset.Items.Add(preset.Name);
-        int selected = Array.FindIndex(AccentPresets, item => item.Color.ToArgb() == _accent.ToArgb());
-        _accentPreset.SelectedIndex = selected;
-        _accentPreset.SelectedIndexChanged += (_, _) =>
-        {
-            if (_accentPreset.SelectedIndex >= 0)
-                SetAccent(AccentPresets[_accentPreset.SelectedIndex].Color);
-        };
-        panel.Controls.Add(_accentPreset, 1, 0);
-
-        panel.Controls.Add(new Label { Text = "Custom color", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
         _customAccent.Click += (_, _) =>
         {
             using var picker = new ColorDialog { Color = _accent, FullOpen = true, AnyColor = true };
