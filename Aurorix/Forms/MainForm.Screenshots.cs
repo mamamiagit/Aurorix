@@ -26,6 +26,7 @@ public sealed partial class MainForm
     private readonly Label _screenshotStatusLabel = new();
     private AssetFile? _loadedScreenshotsFile;
     private string? _loadedScreenshotsPath;
+    private int _displayedScreenshotIndex = -1;
 
     // ---------------- Screenshots tab ----------------
 
@@ -324,8 +325,17 @@ public sealed partial class MainForm
         {
             int cachedCount = CountPresentScreenshotSlots(_loadedScreenshotsFile);
             int cachedFirst = FindFirstPopulatedScreenshotIndex(_loadedScreenshotsFile);
-            _screenshotSelector.SelectedIndex = cachedFirst >= 0 ? cachedFirst : 0;
-            ShowSelectedScreenshot();
+            int selectedIndex = _screenshotSelector.SelectedIndex;
+            if (selectedIndex < 0 ||
+                !_loadedScreenshotsFile.HasImage(ScreenshotTypeForIndex(selectedIndex)))
+            {
+                selectedIndex = cachedFirst >= 0 ? cachedFirst : 0;
+            }
+
+            if (_screenshotSelector.SelectedIndex != selectedIndex)
+                _screenshotSelector.SelectedIndex = selectedIndex;
+            else if (_displayedScreenshotIndex != selectedIndex || _screenshotPreview.Image is null)
+                ShowSelectedScreenshot();
             _screenshotStatusLabel.Text = cachedCount == 0
                 ? $"The screenshot asset in {Path.GetFileName(folder)} contains no valid screenshots."
                 : $"Loaded {cachedCount} screenshot(s) from {Path.GetFileName(folder)}.";
@@ -334,6 +344,7 @@ public sealed partial class MainForm
 
         _loadedScreenshotsFile = null;
         _loadedScreenshotsPath = null;
+        _displayedScreenshotIndex = -1;
         SetPreviewImage(_screenshotPreview, null);
         _screenshotStatusLabel.Text = "Not loaded.";
 
@@ -366,10 +377,18 @@ public sealed partial class MainForm
 
     private void ShowSelectedScreenshot()
     {
-        if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0) return;
-        var type = ScreenshotTypeForIndex(_screenshotSelector.SelectedIndex);
-        SetPreviewImage(_screenshotPreview, _loadedScreenshotsFile.GetImage(type));
-        _screenshotStatusLabel.Text = _screenshotPreview.Image is null ? "Empty slot." : "Loaded.";
+        if (_loadedScreenshotsFile is null || _screenshotSelector.SelectedIndex < 0)
+            return;
+
+        int selectedIndex = _screenshotSelector.SelectedIndex;
+        if (_displayedScreenshotIndex == selectedIndex && _screenshotPreview.Image is not null)
+            return;
+
+        var type = ScreenshotTypeForIndex(selectedIndex);
+        Image? image = _loadedScreenshotsFile.GetImage(type);
+        SetPreviewImage(_screenshotPreview, image);
+        _displayedScreenshotIndex = image is null ? -1 : selectedIndex;
+        _screenshotStatusLabel.Text = image is null ? "Empty slot." : "Loaded.";
     }
 
     private void ReplaceScreenshotFromFile()
@@ -383,6 +402,7 @@ public sealed partial class MainForm
     {
         // Always re-read from disk for the CURRENT Title ID (see ApplyIconOrBannerFile).
         _loadedScreenshotsFile = null;
+        _displayedScreenshotIndex = -1;
         LoadScreenshotsAsset();
         if (_loadedScreenshotsFile is null) return; // LoadScreenshotsAsset already showed the error
         if (_screenshotSelector.SelectedIndex < 0)
