@@ -7,6 +7,14 @@ namespace Aurorix.Tests;
 public sealed class AppSettingsTests
 {
     [Fact]
+    public void NewSettingsUseExactOriginalXbox360Green()
+    {
+        Assert.Equal("#92C83E", AppSettings.DefaultAccentColorHex);
+        Assert.Equal("#92C83E", new AppSettings().ThemeAccentColor);
+        Assert.Equal(System.Drawing.Color.FromArgb(146, 200, 62), AppSettings.ParseAccentColor(null));
+    }
+
+    [Fact]
     public void Load_RemovesObsoleteIgdbCredentialsAndPreservesPreferences()
     {
         string root = Path.Combine(Path.GetTempPath(), "aurorix-settings-" + Guid.NewGuid().ToString("N"));
@@ -86,7 +94,7 @@ public sealed class AppSettingsTests
         Assert.False(root.GetProperty(nameof(AppSettings.AutoResizeCoverArt)).GetBoolean());
         Assert.False(root.GetProperty(nameof(AppSettings.UseCompression)).GetBoolean());
         Assert.Equal(11, root.EnumerateObject().Count());
-        Assert.Equal("#107C10", root.GetProperty(nameof(AppSettings.ThemeAccentColor)).GetString());
+        Assert.Equal(AppSettings.DefaultAccentColorHex, root.GetProperty(nameof(AppSettings.ThemeAccentColor)).GetString());
     }
 
     [Fact]
