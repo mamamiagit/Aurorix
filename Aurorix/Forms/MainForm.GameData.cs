@@ -367,13 +367,32 @@ public sealed partial class MainForm
 
     private void ShowReportDialog(string title, string text)
     {
+        bool dark = _darkMode;
+        Color back = dark ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
+        Color fore = dark ? Color.Gainsboro : SystemColors.ControlText;
+        Color inputBack = dark ? Color.FromArgb(26, 26, 30) : SystemColors.Window;
+
         using var dialog = new Form
         {
             Text = title,
             Width = 560,
             Height = 480,
             StartPosition = FormStartPosition.CenterParent,
+            AutoScaleMode = AutoScaleMode.Dpi,
+            BackColor = back,
+            ForeColor = fore,
+            Font = new Font("Segoe UI", 9F),
         };
+        dialog.HandleCreated += (_, _) =>
+        {
+            int enabled = dark ? 1 : 0;
+            const uint immersiveDarkModeWindows11 = 20;
+            const uint immersiveDarkModeWindows10 = 19;
+            int result = NativeMethods.DwmSetWindowAttribute(dialog.Handle, immersiveDarkModeWindows11, ref enabled, sizeof(int));
+            if (result < 0)
+                _ = NativeMethods.DwmSetWindowAttribute(dialog.Handle, immersiveDarkModeWindows10, ref enabled, sizeof(int));
+        };
+
         var textBox = new TextBox
         {
             Multiline = true,
@@ -382,8 +401,23 @@ public sealed partial class MainForm
             Dock = DockStyle.Fill,
             Text = text.Replace("\n", "\r\n"),
             Font = new Font("Consolas", 9),
+            BackColor = inputBack,
+            ForeColor = fore,
+            BorderStyle = BorderStyle.FixedSingle,
         };
-        var closeButton = new Button { Text = "Close", Dock = DockStyle.Bottom, Height = 32 };
+        var closeButton = new Button
+        {
+            Text = "Close",
+            Dock = DockStyle.Bottom,
+            Height = 32,
+            UseVisualStyleBackColor = false,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = inputBack,
+            ForeColor = fore,
+        };
+        closeButton.FlatAppearance.BorderSize = 1;
+        closeButton.FlatAppearance.BorderColor = AurorixThemeColors.AccentColor;
+        closeButton.FlatAppearance.MouseOverBackColor = dark ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
         closeButton.Click += (_, _) => dialog.Close();
         dialog.Controls.Add(textBox);
         dialog.Controls.Add(closeButton);
