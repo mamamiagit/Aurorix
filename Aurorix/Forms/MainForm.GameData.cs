@@ -466,9 +466,13 @@ public sealed partial class MainForm
                     .ThenByDescending(cover => cover.Rating)
                     .First();
                 byte[] bytes = await _xboxUnity.DownloadCoverAsync(best, "large", cancellationToken);
-                using var decoded = ImageIO.LoadBitmap(bytes);
+                using var decoded = await Task.Run(
+                    () => ImageIO.LoadBitmap(bytes),
+                    cancellationToken);
                 using Bitmap? resized = _autoResizeCoverArt
-                    ? ImageIO.ResizeToFit(decoded, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
+                    ? await Task.Run(
+                        () => ImageIO.ResizeToFit(decoded, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight),
+                        cancellationToken)
                     : null;
                 Bitmap image = resized ?? decoded;
                 var source = AssetFile.CreateNew();
