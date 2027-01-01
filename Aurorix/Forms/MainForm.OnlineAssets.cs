@@ -348,7 +348,7 @@ public sealed partial class MainForm
 
             _searchResults = covers;
             _onlineStatusLabel.Text = usedArchive
-                ? $"XboxUnity images are unavailable. Showing {covers.Count} archived cover(s) from the Internet Archive."
+                ? $"Showing {covers.Count} archived cover(s) from the Internet Archive."
                 : $"Found {covers.Count} cover(s). Browse with Prev/Next or the list on the right.";
 
             // Load and display the selected large preview first. If its direct image URL
