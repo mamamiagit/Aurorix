@@ -438,6 +438,8 @@ public sealed partial class MainForm
             return "GameData folder is no longer available.";
 
         var outcomes = new List<string>();
+        ArtworkGameMatch? resolvedMatch = null;
+        bool platformResolutionAttempted = false;
         foreach (AssetType type in item.MissingAssets)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -498,12 +500,17 @@ public sealed partial class MainForm
             }
             else
             {
-                ArtworkGameMatch? match = await ResolveArtworkGameAsync(
-                    item.TitleId,
-                    item.DisplayName,
-                    allowInteractivePlatformChoice: true,
-                    cancellationToken);
-                if (match is null)
+                if (!platformResolutionAttempted)
+                {
+                    resolvedMatch = await ResolveArtworkGameAsync(
+                        item.TitleId,
+                        item.DisplayName,
+                        allowInteractivePlatformChoice: true,
+                        cancellationToken);
+                    platformResolutionAttempted = true;
+                }
+
+                if (resolvedMatch is null)
                 {
                     outcomes.Add($"{MissingArtworkAssetLabel(type)}: platform/provider could not be resolved");
                     continue;
@@ -511,14 +518,14 @@ public sealed partial class MainForm
 
                 ArtworkSlotResult result = await _artworkSlotDownloader.DownloadAsync(
                     item.TitleId,
-                    match.ProviderTitleId ?? item.TitleId,
-                    match.Platform,
+                    resolvedMatch.ProviderTitleId ?? item.TitleId,
+                    resolvedMatch.Platform,
                     folders,
                     type,
                     _useCompression,
-                    match.DisplayName,
-                    match.AlternateNames,
-                    match.Xbox360Info,
+                    resolvedMatch.DisplayName,
+                    resolvedMatch.AlternateNames,
+                    resolvedMatch.Xbox360Info,
                     cancellationToken);
                 outcomes.Add(result.Error is null
                     ? $"{result.Label}: saved to {result.SavedFolders} folder(s), {result.SkippedFolders} already valid"
