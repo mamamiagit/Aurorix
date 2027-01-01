@@ -1,0 +1,174 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows.Forms;
+using Aurorix;
+using Aurorix.AssetFormat;
+using Aurorix.Forms;
+using Xunit;
+
+namespace Aurorix.UiTests;
+
+public sealed class ScreenshotsPerformanceBaselineTests
+{
+    [Fact]
+    public void Screenshot_tab_navigation_records_repeatable_resource_and_latency_metrics()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunBaseline(); }
+            catch (Exception ex) { failure = ex; }
+        })
+        {
+            IsBackground = true,
+            Name = "Aurorix screenshot performance baseline",
+        };
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "Screenshot performance baseline did not finish.");
+        if (failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void RunBaseline()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "AurorixScreenshotPerf", Guid.NewGuid().ToString("N"));
+        string gameData = Path.Combine(root, "GameData");
+        string gameFolder = Path.Combine(gameData, "12345678_ABCDEF12");
+        Directory.CreateDirectory(gameFolder);
+
+        bool previousUiTestMode = AppSettings.IsUiTestMode;
+        string? previousSkipMetadata = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA");
+        AppSettings.IsUiTestMode = true;
+        Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", "1");
+
+        try
+        {
+            var asset = AssetFile.CreateNew();
+            for (int index = 0; index < 20; index++)
+            {
+                using var bitmap = new Bitmap(320, 180);
+                using (Graphics graphics = Graphics.FromImage(bitmap))
+                {
+                    graphics.Clear(Color.FromArgb(255, (index * 31) % 255, (index * 67) % 255, (index * 97) % 255));
+                    using var brush = new SolidBrush(Color.FromArgb(255, 255 - (index * 7) % 255, 255 - (index * 11) % 255, 255 - (index * 13) % 255));
+                    graphics.FillRectangle(brush, index * 7, index * 3, 80, 60);
+                }
+                asset.ReplaceImage((AssetType)(1u << (5 + index)), bitmap, useCompression: true);
+            }
+
+            string assetPath = Path.Combine(gameFolder, "SS12345678.asset");
+            asset.Save(assetPath);
+
+            using var form = new MainForm(new AppSettings());
+            GetField<TextBox>(form, "_gameDataPathBox").Text = gameData;
+            GetField<TextBox>(form, "_titleIdBox").Text = "12345678";
+            form.Show();
+            Application.DoEvents();
+
+            TabControl tabs = GetField<TabControl>(form, "_tabs");
+            TabPage screenshotTab = tabs.TabPages.Cast<TabPage>().Single(page => page.Text == "Screenshots");
+            TabPage otherTab = tabs.TabPages.Cast<TabPage>().First(page => page.Text != "Screenshots");
+            ComboBox selector = GetField<ComboBox>(form, "_screenshotSelector");
+            MethodInfo load = typeof(MainForm).GetMethod("LoadScreenshotsAsset", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("LoadScreenshotsAsset was not found.");
+
+            tabs.SelectedTab = screenshotTab;
+            var coldTimer = Stopwatch.StartNew();
+            load.Invoke(form, new object[] { false, true });
+            coldTimer.Stop();
+            Application.DoEvents();
+
+            Assert.NotNull(GetField<PictureBox>(form, "_screenshotPreview").Image);
+            selector.SelectedIndex = 7;
+            Application.DoEvents();
+
+            using Process process = Process.GetCurrentProcess();
+            ResourceSnapshot before = Capture(process);
+            var cycleTimes = new List<double>(30);
+            for (int cycle = 0; cycle < 30; cycle++)
+            {
+                tabs.SelectedTab = otherTab;
+                tabs.SelectedTab = screenshotTab;
+                var timer = Stopwatch.StartNew();
+                load.Invoke(form, new object[] { false, false });
+                timer.Stop();
+                cycleTimes.Add(timer.Elapsed.TotalMilliseconds);
+                Application.DoEvents();
+            }
+            ResourceSnapshot after = Capture(process);
+
+            double[] ordered = cycleTimes.OrderBy(value => value).ToArray();
+            var report = new
+            {
+                os = Environment.OSVersion.ToString(),
+                runtime = Environment.Version.ToString(),
+                installedRamMiB = TryGetInstalledMemoryMiB(),
+                scenario = "20 BC3 screenshots at 320x180; 30 cached tab navigation cycles; selected slot 8",
+                assetBytes = new FileInfo(assetPath).Length,
+                coldLoadMilliseconds = Math.Round(coldTimer.Elapsed.TotalMilliseconds, 2),
+                cachedNavigationMedianMilliseconds = Math.Round(ordered[ordered.Length / 2], 2),
+                cachedNavigationP95Milliseconds = Math.Round(ordered[(int)Math.Ceiling(ordered.Length * 0.95) - 1], 2),
+                cycles = cycleTimes.Count,
+                selectedScreenshotIndexAfterCycles = selector.SelectedIndex,
+                workingSetBeforeMiB = Math.Round(before.WorkingSetBytes / 1048576d, 2),
+                workingSetAfterMiB = Math.Round(after.WorkingSetBytes / 1048576d, 2),
+                privateBytesBeforeMiB = Math.Round(before.PrivateBytes / 1048576d, 2),
+                privateBytesAfterMiB = Math.Round(after.PrivateBytes / 1048576d, 2),
+                managedHeapBeforeMiB = Math.Round(before.ManagedHeapBytes / 1048576d, 2),
+                managedHeapAfterMiB = Math.Round(after.ManagedHeapBytes / 1048576d, 2),
+                gdiObjectsBefore = before.GdiObjects,
+                gdiObjectsAfter = after.GdiObjects,
+                userObjectsBefore = before.UserObjects,
+                userObjectsAfter = after.UserObjects
+            };
+            Console.WriteLine("AURORIX_PERFORMANCE_BASELINE " + JsonSerializer.Serialize(report));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", previousSkipMetadata);
+            AppSettings.IsUiTestMode = previousUiTestMode;
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static ResourceSnapshot Capture(Process process)
+    {
+        process.Refresh();
+        return new ResourceSnapshot(
+            process.WorkingSet64,
+            process.PrivateMemorySize64,
+            GC.GetTotalMemory(forceFullCollection: false),
+            GetGuiResources(process.Handle, 0),
+            GetGuiResources(process.Handle, 1));
+    }
+
+    private static long? TryGetInstalledMemoryMiB() =>
+        GetPhysicallyInstalledSystemMemory(out ulong memoryKiB)
+            ? (long)(memoryKiB / 1024)
+            : null;
+
+    private static T GetField<T>(object instance, string name) where T : class =>
+        (T)(instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(instance) ?? throw new InvalidOperationException($"Field '{name}' was not found."));
+
+    private sealed record ResourceSnapshot(
+        long WorkingSetBytes,
+        long PrivateBytes,
+        long ManagedHeapBytes,
+        uint GdiObjects,
+        uint UserObjects);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint GetGuiResources(IntPtr process, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetPhysicallyInstalledSystemMemory(out ulong totalMemoryInKilobytes);
+}
