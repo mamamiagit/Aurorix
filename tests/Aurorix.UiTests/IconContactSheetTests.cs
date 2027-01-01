@@ -30,7 +30,7 @@ public sealed class IconContactSheetTests
     {
         Assert.Equal(Color.White, AurorixThemeColors.DefaultIcon(darkMode: true));
         Assert.Equal(Color.Black, AurorixThemeColors.DefaultIcon(darkMode: false));
-        Assert.Equal(Color.FromArgb(16, 124, 16), AurorixThemeColors.SelectedIcon);
+        Assert.Equal(ColorTranslator.FromHtml(AppSettings.DefaultAccentColorHex), AurorixThemeColors.SelectedIcon);
     }
 
     [Fact]
