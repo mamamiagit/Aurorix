@@ -118,7 +118,9 @@ public sealed class RemainingArtworkWorkflowTests
 
             // Select a second slot, leave the tab, and return. The selected slot must remain
             // selected and its preview should be reused instead of decoding the first image again.
-            screenshotSelector!.Patterns.Value.Pattern.SetValue("Screenshot 2");
+            screenshotSelector!.Click();
+            Keyboard.Press(VirtualKeyShort.DOWN);
+            Keyboard.Press(VirtualKeyShort.ENTER);
             Assert.True(WaitUntil(() => string.Equals(
                 SafeValue(screenshotSelector), "Screenshot 2", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(5)), "Screenshot 2 could not be selected.");
