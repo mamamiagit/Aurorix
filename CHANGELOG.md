@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased (1.0.0 candidate)
+## Unreleased (0.9.x)
 
 ### Improved
+- Add a dedicated Preferences window with organized General, Appearance, Theme, Artwork, GameData & Database, Online Services, and Advanced sections.
+- Support independent Light/Dark appearance and configurable preset/custom accent colors, plus JSON settings import/export and restore-defaults behavior.
+- Add optional window size/position/last-tab persistence, database backup browsing/creation/restore/retention, and diagnostics log-folder/ZIP export.
+- Bundle tab-delimited Original Xbox and Xbox 360 title catalogs as embedded offline fallbacks. Imported and downloaded game lists take precedence over bundled names and platform classifications.
 - Reuse pooled provider HTTP connections with bounded lifetimes, idle timeouts, connection limits, DNS refresh, and decompression.
 - Cap each provider client's in-flight requests at eight, including when HTTP/2 multiplexing is negotiated.
 - Run independent cover artwork slots and Xbox platform-index lookups concurrently, reuse the x360db metadata result, and cache repeated XboxUnity image downloads in memory.
@@ -14,15 +18,21 @@
 - Parse Archive.org's current absolute directory links safely, probe variants in bounded groups of four, return on the first valid result, and stop the fallback phase after 20 seconds rather than waiting through a long serial list of broken covers.
 - Add an actual live fallback smoke test that forces the primary XboxUnity endpoint to fail and verifies an image fetched from Archive.org.
 - Run Original Xbox LaunchBox title-alias lookups concurrently with a three-request provider limit and deterministic result selection.
-- Resolve GameData dropdown names from imported or downloaded ISO2GOD caches before attempting online providers. No game list is bundled.
+- Resolve GameData dropdown names from imported or downloaded ISO2GOD caches first, then use the bundled x360db and MobCat catalogs only as offline fallbacks before attempting online providers.
 - Add manual CSV import and background refresh for the ISO2GOD game lists, retaining the last valid local copy when an update fails.
-- Replace the startup's generic website probes with provider-specific checks for x360db, XboxUnity, MobCat, and the Internet Archive. Show individual provider results and always allow offline use.
-- Restore the previous Fluent-inspired desktop icon style using original vector-style WinForms drawings, without adding an icon-font or icon-package dependency.
-- Continue a screenshot lookup with the configured IGDB fallback when the primary archive fails, while retaining valid primary images if IGDB is unavailable or returns malformed data.
-- Report primary-provider and IGDB failure details when no verified screenshots can be saved.
+- Keep normal startup immediate; refresh offline game-list CSVs silently in the background while using cached lists immediately, and defer artwork/metadata provider requests until the user starts those workflows.
+- Restore the Fluent-inspired desktop icon set using the existing pinned FluentIcons.WinForms package, with icons rasterized at the sizes required by WinForms controls.
+- Retrieve screenshots only from the selected console's Title ID archive: x360db / Xbox Marketplace for Xbox 360 and MobCat for Original Xbox.
+- Report archive-provider failures clearly when no verified screenshots can be saved.
 - Suppress duplicate screenshots across provider results and existing screenshot slots using decoded image content.
 
 ### Fixed
+- Migrate supported preferences from the previous `AuroraAssetTool` AppData folder on first launch, preserve the old file if migration fails, and remove obsolete IGDB credential fields after a successful migration.
+- Migrate the cached Original Xbox Title ID database and synopsis workbook from the previous `AuroraAssetTool` LocalAppData folder so existing offline metadata remains available after the app rename.
+- Write settings and diagnostics exports through same-directory temporary files and promote them atomically; preserve existing exports when the destination is locked and avoid including a diagnostics archive in its own log bundle.
+- Quote Explorer folder arguments when opening settings, cache, and backup directories whose paths contain spaces.
+- Report unreadable settings files and failed preference saves with actionable warnings instead of silently swallowing them; retain the active in-memory preference for the current session.
+- Remove the IGDB screenshot provider, Twitch credential UI, and active IGDB client. Older settings files are migrated to remove obsolete IGDB credential keys while preserving supported preferences; failed migration writes are reported without discarding the loaded preferences.
 - Guard button icon refreshes against disposed buttons and empty ImageLists, and dispose child controls before their ImageLists to prevent a LostFocus `ArgumentOutOfRangeException` during shutdown.
 - Preserve per-host x360db HTTP, transport, timeout, and metadata-parse failures instead of silently returning an unresolved Title ID. Follow metadata redirects only on approved provider hosts.
 - Preserve caller-requested cancellation instead of treating it as a provider failure or starting another fallback request.
@@ -31,11 +41,14 @@
 - Initialize screenshot source reporting on every provider path so fallback-only results compile and report consistently.
 
 ### Testing
+- Add migration tests for legacy settings and Original Xbox metadata caches, including the packaged offline startup/replacement check.
+- Add atomic export tests for settings and diagnostics, locked destinations, and diagnostics archives saved inside the log directory.
+- Add Windows UI automation for settings navigation, theme changes, settings persistence failure feedback, and the dedicated Preferences dialog.
 - Add coverage for ISO2GOD tab/comma-delimited imports, CSV header detection, cached offline lookup, refresh validation, and preservation of the last good lists.
 - Add x360db diagnostics and metadata redirect tests, including HTTP failures and rejection of untrusted redirect targets.
-- Test bounded HTTP retries, Retry-After, preservation of IGDB POST bodies, cancellation, sanitized network logging, x360db metadata reuse, concurrent cover-list coalescing, archive probe concurrency, first-working-image selection, and per-provider timing summaries.
+- Test bounded HTTP retries, Retry-After, cancellation, sanitized network logging, x360db metadata reuse, concurrent cover-list coalescing, archive probe concurrency, first-working-image selection, and per-provider timing summaries.
 - Add regression coverage for duplicate screenshot merging and existing-slot preservation.
-- Exercise screenshot-provider orchestration with deterministic fixtures, including primary archive failure followed by IGDB fallback, malformed IGDB responses, duplicate images across providers and existing slots, partial download failures, and caller cancellation.
+- Exercise screenshot-provider orchestration with deterministic fixtures, including archive failures, duplicate images across provider results and existing slots, partial download failures, provider-local timeouts, and caller cancellation.
 - Exercise the published executable's metadata preview and selected-field batch update workflow with local provider fixtures.
 - Exercise database navigation with cancel, discard, and save decisions, plus recovery when a previously selected GameData path becomes unavailable.
 - Add write-recovery tests for missing and malformed database sources, temporary-file cleanup, interrupted asset promotion, and SQLite batch-write rollback with a verified restorable backup.

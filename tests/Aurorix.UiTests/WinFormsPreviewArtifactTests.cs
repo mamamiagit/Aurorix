@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.AutomationElements;
@@ -80,6 +80,7 @@ public sealed class WinFormsPreviewArtifactTests
         {
             using var application = Application.Attach(process);
             using var automation = new UIA3Automation();
+            var desktop = automation.GetDesktop();
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30))
                 ?? throw new InvalidOperationException("Aurorix main window did not appear.");
 
@@ -131,13 +132,31 @@ public sealed class WinFormsPreviewArtifactTests
                 "Use this cover must remain inside the right edge of the cover workspace.");
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "15-online-assets-light.png"));
 
-            var themeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode"))
-                ?? throw new InvalidOperationException("The Light-to-Dark toolbar toggle was not found.");
-            themeToggle.Click();
+            var settingsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings"))
+                ?? throw new InvalidOperationException("The Settings toolbar button was not found.");
+            settingsButton.Click();
+            var settingsDialog = desktop.FindFirstDescendant(cf =>
+                cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)))
+                ?? throw new InvalidOperationException("The Settings dialog was not found.");
+            var appearanceTab = settingsDialog.FindFirstDescendant(cf =>
+                cf.ByName("Appearance").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("The Appearance settings tab was not found.");
+            appearanceTab.Click();
+            var themeMode = settingsDialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.ComboBox))
+                ?? throw new InvalidOperationException("The theme mode selector was not found.");
+            themeMode.Click();
+            var darkOption = desktop.FindFirstDescendant(cf =>
+                cf.ByName("Dark").And(cf.ByControlType(ControlType.ListItem)))
+                ?? throw new InvalidOperationException("The Dark theme option was not found in the selector.");
+            darkOption.Click();
+            var settingsOk = settingsDialog.FindFirstDescendant(cf =>
+                cf.ByName("OK").And(cf.ByControlType(ControlType.Button)))
+                ?? throw new InvalidOperationException("The Settings confirmation button was not found.");
+            settingsOk.Click();
             Assert.True(WaitUntil(
-                () => window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode")) is not null,
+                () => desktop.FindFirstDescendant(cf => cf.ByName("Aurorix Settings")) is null,
                 TimeSpan.FromSeconds(5)),
-                "The theme toggle icon and accessible action did not update after switching to Dark Mode.");
+                "The Settings dialog did not close after applying Dark Mode.");
             Thread.Sleep(300);
 
             // Capture the main artwork workspace in dark mode, then the Advanced section
@@ -170,13 +189,31 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(250);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-metadata-dark.png"));
 
-            var lightModeToggle = window.FindFirstDescendant(cf => cf.ByName("Switch to Light Mode"))
-                ?? throw new InvalidOperationException("The Dark-to-Light toolbar toggle was not found.");
-            lightModeToggle.Click();
+            var settingsButtonForLight = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings"))
+                ?? throw new InvalidOperationException("The Settings toolbar button was not found while returning to Light Mode.");
+            settingsButtonForLight.Click();
+            var lightSettingsDialog = desktop.FindFirstDescendant(cf =>
+                cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)))
+                ?? throw new InvalidOperationException("The Settings dialog was not found.");
+            var lightAppearanceTab = lightSettingsDialog.FindFirstDescendant(cf =>
+                cf.ByName("Appearance").And(cf.ByControlType(ControlType.TabItem)))
+                ?? throw new InvalidOperationException("The Appearance settings tab was not found.");
+            lightAppearanceTab.Click();
+            var lightThemeMode = lightSettingsDialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.ComboBox))
+                ?? throw new InvalidOperationException("The theme mode selector was not found.");
+            lightThemeMode.Click();
+            var lightOption = desktop.FindFirstDescendant(cf =>
+                cf.ByName("Light").And(cf.ByControlType(ControlType.ListItem)))
+                ?? throw new InvalidOperationException("The Light theme option was not found in the selector.");
+            lightOption.Click();
+            var lightSettingsOk = lightSettingsDialog.FindFirstDescendant(cf =>
+                cf.ByName("OK").And(cf.ByControlType(ControlType.Button)))
+                ?? throw new InvalidOperationException("The Settings confirmation button was not found.");
+            lightSettingsOk.Click();
             Assert.True(WaitUntil(
-                () => window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode")) is not null,
+                () => desktop.FindFirstDescendant(cf => cf.ByName("Aurorix Settings")) is null,
                 TimeSpan.FromSeconds(5)),
-                "The toolbar theme toggle did not return to Light Mode.");
+                "The Settings dialog did not close after applying Light Mode.");
             Thread.Sleep(300);
 
             // Return to the primary artwork tab so both game-selector captures show the
@@ -382,7 +419,7 @@ public sealed class WinFormsPreviewArtifactTests
             Assert.True(missingScanTimer.Elapsed < TimeSpan.FromSeconds(2),
                 $"Starting the missing-art scan blocked the UI thread for {missingScanTimer.Elapsed}.");
 
-            var desktop = automation.GetDesktop();
+
             bool reportFound = WaitUntil(() =>
                 desktop.FindFirstDescendant(cf => cf.ByName("Missing Artwork Report").And(cf.ByControlType(ControlType.Window))) is not null,
                 TimeSpan.FromSeconds(30));
@@ -453,7 +490,7 @@ public sealed class WinFormsPreviewArtifactTests
 
             Assert.Equal("Aurorix", window.Name);
             Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("MainToolbar")));
-            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Switch to Dark Mode")));
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings")));
             Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("SplashStatus")));
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value),
                 Path.Combine(output, "14-direct-startup.png"));

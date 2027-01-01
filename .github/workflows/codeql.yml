@@ -5,11 +5,13 @@ on:
     branches:
       - main
       - "ui/**"
+      - "integration/**"
   pull_request:
     branches:
       - main
       - "ui/**"
       - "release/**"
+      - "integration/**"
   workflow_dispatch:
 
 permissions:
@@ -39,11 +41,25 @@ jobs:
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: csharp
-          build-mode: autobuild
+          build-mode: manual
           queries: security-extended
 
-      - name: Build with CodeQL
-        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      - name: Build all C# projects with CodeQL
+        shell: pwsh
+        run: |
+          $projects = @(
+            "Aurorix/Aurorix.csproj",
+            "tests/Aurorix.Tests/Aurorix.Tests.csproj",
+            "tests/Aurorix.UiTests/Aurorix.UiTests.csproj",
+            "Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj"
+          )
+          foreach ($project in $projects) {
+            Write-Host "Building $project for CodeQL source capture."
+            dotnet build $project -c Release
+            if ($LASTEXITCODE -ne 0) {
+              throw "CodeQL build failed for $project with exit code $LASTEXITCODE."
+            }
+          }
 
       - name: Analyze and upload SARIF
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4

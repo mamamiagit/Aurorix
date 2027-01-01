@@ -2,8 +2,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Reflection;
 using System.Threading;
-using AuroraAssetTool.AssetFormat;
-using AuroraAssetTool.Forms;
+using Aurorix.AssetFormat;
+using Aurorix.Forms;
 using Xunit;
 
 namespace Aurorix.UiTests;

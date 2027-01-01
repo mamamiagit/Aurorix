@@ -1,5 +1,5 @@
 using Microsoft.Data.Sqlite;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 
 namespace Aurorix.Tests;

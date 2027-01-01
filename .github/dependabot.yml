@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: nuget
-    directory: /AuroraAssetTool
+    directory: /Aurorix
     schedule:
       interval: weekly
       day: monday
@@ -41,17 +41,6 @@ updates:
     open-pull-requests-limit: 10
     groups:
       nuget-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: cargo
-    directory: /rust
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 10
-    groups:
-      rust-dependencies:
         patterns:
           - "*"
 

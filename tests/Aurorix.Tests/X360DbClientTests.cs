@@ -2,10 +2,10 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Net;
 using System.Net.Http.Headers;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class X360DbClientTests
 {

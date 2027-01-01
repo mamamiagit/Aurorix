@@ -8,9 +8,9 @@ using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
-using AuroraAssetTool;
-using AuroraAssetTool.AssetFormat;
-using AuroraAssetTool.Forms;
+using Aurorix;
+using Aurorix.AssetFormat;
+using Aurorix.Forms;
 using Xunit;
 
 namespace Aurorix.UiTests;
@@ -18,225 +18,88 @@ namespace Aurorix.UiTests;
 public sealed class ScreenshotProviderOrchestrationTests
 {
     private const string TitleId = "4D5307E6";
-    private const string PrimaryImageUrl = "https://download.xbox.com/fixture/primary.jpg";
-    private const string IgdbImageId = "fixture-igdb-shot";
+    private const string FirstImageUrl = "https://download.xbox.com/fixture/first.jpg";
+    private const string SecondImageUrl = "https://download.xbox.com/fixture/second.jpg";
 
     [Fact]
-    public void PrimaryGalleryFailure_UsesIgdbFallbackAndSavesTheReturnedScreenshot()
+    public void PrimaryGalleryFailure_ReportsUnavailableWithoutCredentialFallbackOrWriting()
     {
-        byte[] igdbImage = CreateJpeg(Color.MediumSeaGreen);
-        var result = RunScenario(
-            (request, _) =>
-            {
-                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
-                    return Task.FromResult(JsonResponse(CreateInfoJson(PrimaryImageUrl)));
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-            },
-            CreateIgdbResponder(igdbImage));
+        var result = RunScenario((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(CreateInfoJson(FirstImageUrl)));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        });
 
-        Assert.True(result.AssetExists);
-        Assert.Equal(1, result.ScreenshotCount);
-        Assert.Contains("IGDB supplied 1 supplemental image(s)", result.Status);
-        Assert.Contains("1 screenshot download or validation failure(s)", result.Status);
-        Assert.Equal("Complete", result.Progress.Last().Stage);
-        Assert.Contains(result.Requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
+        Assert.False(result.AssetExists);
+        Assert.Equal(0, result.ScreenshotCount);
+        Assert.Contains("No usable screenshots were found", result.Status);
+        Assert.Contains("1 image download(s) failed validation", result.Status);
+        Assert.Equal("Failed", result.Progress.Last().Stage);
+        Assert.DoesNotContain(result.Requests, request =>
+            request.Contains("twitch.tv", StringComparison.OrdinalIgnoreCase) ||
+            request.Contains("igdb.com", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public void MalformedIgdbResponse_KeepsAndSavesValidPrimaryScreenshots()
-    {
-        byte[] primaryImage = CreateJpeg(Color.CornflowerBlue);
-        var result = RunScenario(
-            (request, _) =>
-            {
-                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
-                    return Task.FromResult(JsonResponse(CreateInfoJson(PrimaryImageUrl)));
-                return Task.FromResult(ImageResponse(primaryImage));
-            },
-            (request, _) =>
-            {
-                if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(JsonResponse("""{"access_token":"fixture-token","expires_in":3600}"""));
-                if (request.RequestUri!.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(JsonResponse("{ malformed IGDB response"));
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-            });
-
-        Assert.True(result.AssetExists);
-        Assert.Equal(1, result.ScreenshotCount);
-        Color actualPixel = result.FirstPixel!.Value;
-        Assert.InRange(Math.Abs(actualPixel.R - Color.CornflowerBlue.R), 0, 16);
-        Assert.InRange(Math.Abs(actualPixel.G - Color.CornflowerBlue.G), 0, 16);
-        Assert.InRange(Math.Abs(actualPixel.B - Color.CornflowerBlue.B), 0, 16);
-        Assert.Contains("IGDB supplemental lookup failed", result.Status);
-        Assert.Equal("Complete", result.Progress.Last().Stage);
-    }
-
-    [Fact]
-    public void DuplicateScreenshotsAcrossProvidersAndExistingAsset_AreStoredOnlyOnce()
+    public void DuplicateGalleryImagesAndExistingScreenshot_AreStoredOnlyOnce()
     {
         byte[] duplicateImage = CreateJpeg(Color.DarkOrange);
         var result = RunScenario(
             (request, _) =>
             {
                 if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
-                    return Task.FromResult(JsonResponse(CreateInfoJson(PrimaryImageUrl)));
+                    return Task.FromResult(JsonResponse(CreateInfoJson(FirstImageUrl, SecondImageUrl)));
                 return Task.FromResult(ImageResponse(duplicateImage));
             },
-            CreateIgdbResponder(duplicateImage),
             existingImage: duplicateImage);
 
         Assert.True(result.AssetExists);
         Assert.Equal(1, result.ScreenshotCount);
         Assert.Contains("skipped 2 duplicate image(s)", result.Status);
         Assert.Equal("Complete", result.Progress.Last().Stage);
+        Assert.DoesNotContain(result.Requests, request =>
+            request.Contains("twitch.tv", StringComparison.OrdinalIgnoreCase) ||
+            request.Contains("igdb.com", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public void MixedProviderFailures_SaveValidImagesAndReportExactFailureCount()
+    public void MixedGalleryFailures_SaveValidScreenshotsAndReportExactFailureCount()
     {
-        byte[] primaryImage = CreateJpeg(Color.SteelBlue);
-        byte[] igdbImage = CreateJpeg(Color.MediumVioletRed);
+        byte[] validImage = CreateJpeg(Color.SteelBlue);
         string invalidUrl = "https://download.xbox.com/fixture/invalid.jpg";
         string failedUrl = "https://download.xbox.com/fixture/unavailable.jpg";
-        string[] gallery = { PrimaryImageUrl, invalidUrl, failedUrl };
 
-        var result = RunScenario(
-            (request, _) =>
-            {
-                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
-                    return Task.FromResult(JsonResponse(CreateInfoJson(gallery)));
-                if (request.RequestUri!.AbsolutePath.EndsWith("/primary.jpg", StringComparison.Ordinal))
-                    return Task.FromResult(ImageResponse(primaryImage));
-                if (request.RequestUri!.AbsolutePath.EndsWith("/invalid.jpg", StringComparison.Ordinal))
-                    return Task.FromResult(ImageResponse(Encoding.UTF8.GetBytes("not an image")));
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
-            },
-            CreateIgdbResponder(igdbImage));
-
-        Assert.True(result.AssetExists);
-        Assert.Equal(2, result.ScreenshotCount);
-        Assert.Contains("2 screenshot download or validation failure(s)", result.Status);
-        Assert.Contains("IGDB supplied 1 supplemental image(s)", result.Status);
-        Assert.Equal("Complete", result.Progress.Last().Stage);
-    }
-
-    [Fact]
-    public async Task CancellationDuringPrimaryLookup_StopsBeforeIgdbFallback()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task cancelAfterPrimaryRequest = Task.Run(async () =>
+        var result = RunScenario((request, _) =>
         {
-            await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            await Task.Delay(50);
-            cancellation.Cancel();
+            if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(CreateInfoJson(FirstImageUrl, invalidUrl, failedUrl)));
+            if (request.RequestUri.AbsolutePath.EndsWith("/first.jpg", StringComparison.Ordinal))
+                return Task.FromResult(ImageResponse(validImage));
+            if (request.RequestUri.AbsolutePath.EndsWith("/invalid.jpg", StringComparison.Ordinal))
+                return Task.FromResult(ImageResponse(Encoding.UTF8.GetBytes("not an image")));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
         });
 
-        var result = RunScenario(
-            async (request, requestToken) =>
-            {
-                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
-                {
-                    requestStarted.TrySetResult();
-                    await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
-                }
-                return new HttpResponseMessage(HttpStatusCode.NotFound);
-            },
-            CreateIgdbResponder(CreateJpeg(Color.Gold)),
-            cancellation: cancellation);
-        await cancelAfterPrimaryRequest;
-
-        Assert.False(result.AssetExists);
-        Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(result.Requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("Cancelled", result.Progress.Last().Stage);
-    }
-
-    [Fact]
-    public void CancellationDuringPrimaryImageDownload_StopsBeforeIgdbFallback()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var result = RunScenario(
-            (request, _) =>
-            {
-                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
-                    return Task.FromResult(JsonResponse(CreateInfoJson(PrimaryImageUrl)));
-                if (request.RequestUri!.Host.Equals("download.xbox.com", StringComparison.OrdinalIgnoreCase) || request.RequestUri.Host.Equals("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase))
-                {
-                    cancellation.Cancel();
-                    throw new OperationCanceledException(cancellation.Token);
-                }
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-            },
-            CreateIgdbResponder(CreateJpeg(Color.Gold)),
-            cancellation: cancellation);
-
-        Assert.False(result.AssetExists);
-        Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(result.Requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("Cancelled", result.Progress.Last().Stage);
-    }
-
-    [Fact]
-    public void CancellationDuringIgdbFallback_StopsBeforeImageDownloadAndDoesNotSave()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var result = RunScenario(
-            (request, _) => Task.FromResult(JsonResponse(CreateInfoJson())),
-            (request, _) =>
-            {
-                if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
-                {
-                    cancellation.Cancel();
-                    throw new OperationCanceledException(cancellation.Token);
-                }
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-            },
-            cancellation: cancellation);
-
-        Assert.False(result.AssetExists);
-        Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(result.Requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(result.Requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("Cancelled", result.Progress.Last().Stage);
-    }
-
-    [Fact]
-    public void CancellationDuringIgdbImageDownload_StopsBeforeSavingTheScreenshot()
-    {
-        using var cancellation = new CancellationTokenSource();
-        byte[] primaryImage = CreateJpeg(Color.CadetBlue);
-        var result = RunScenario(
-            (request, _) =>
-            {
-                if (request.RequestUri!.AbsolutePath.EndsWith("/info.json", StringComparison.Ordinal))
-                    return Task.FromResult(JsonResponse(CreateInfoJson(PrimaryImageUrl)));
-                return Task.FromResult(ImageResponse(primaryImage));
-            },
-            CreateIgdbResponder(CreateJpeg(Color.Gold), () =>
-            {
-                cancellation.Cancel();
-                throw new OperationCanceledException(cancellation.Token);
-            }),
-            cancellation: cancellation);
-
-        Assert.False(result.AssetExists);
-        Assert.Contains(result.Requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(result.Requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains("cancelled", result.Status, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("Cancelled", result.Progress.Last().Stage);
+        Assert.True(result.AssetExists);
+        Assert.Equal(1, result.ScreenshotCount);
+        Assert.Contains("Added and verified 1 new screenshot slot(s)", result.Status);
+        Assert.Contains("2 screenshot download or validation failure(s)", result.Status);
+        Assert.Equal("Complete", result.Progress.Last().Stage);
+        Assert.DoesNotContain(result.Requests, request =>
+            request.Contains("twitch.tv", StringComparison.OrdinalIgnoreCase) ||
+            request.Contains("igdb.com", StringComparison.OrdinalIgnoreCase));
     }
 
     private static ScenarioResult RunScenario(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> x360Responder,
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> igdbResponder,
         byte[]? existingImage = null,
         CancellationTokenSource? cancellation = null)
     {
         string root = Path.Combine(
             Path.GetTempPath(), "AurorixScreenshotProviderOrchestration", Guid.NewGuid().ToString("N"));
-        string folder = Path.Combine(root, "GameData", "fixture-game");
+        string gameData = Path.Combine(root, "GameData");
+        string folder = Path.Combine(gameData, "fixture-game");
         string assetPath = Path.Combine(folder, $"SS{TitleId}.asset");
         Directory.CreateDirectory(folder);
 
@@ -264,20 +127,13 @@ public sealed class ScreenshotProviderOrchestrationTests
             try
             {
                 var x360Handler = new RecordingHandler(x360Responder, requests);
-                var igdbHandler = new RecordingHandler(igdbResponder, requests);
                 var originalHandler = new RecordingHandler(
                     (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)),
                     requests);
-
                 var x360 = new X360DbClient(
                     primaryBaseUri: new Uri("http://127.0.0.1:43129/"),
                     fallbackBaseUri: new Uri("http://127.0.0.1:43129/"),
                     handler: x360Handler,
-                    timeout: TimeSpan.FromSeconds(8));
-                var igdb = new IgdbClient(
-                    "fixture-client-id",
-                    "fixture-client-secret",
-                    handler: igdbHandler,
                     timeout: TimeSpan.FromSeconds(8));
                 var original = new OriginalXboxMetadataClient(
                     new HttpClient(originalHandler),
@@ -286,11 +142,10 @@ public sealed class ScreenshotProviderOrchestrationTests
                 using var form = new MainForm(
                     new AppSettings(),
                     x360DbClient: x360,
-                    originalXboxMetadataClient: original,
-                    igdbClient: igdb);
+                    originalXboxMetadataClient: original);
 
                 GetPrivateField<TextBox>(form, "_titleIdBox").Text = TitleId;
-                GetPrivateField<TextBox>(form, "_gameDataPathBox").Text = Path.Combine(root, "GameData");
+                GetPrivateField<TextBox>(form, "_gameDataPathBox").Text = gameData;
 
                 form.Shown += async (_, _) =>
                 {
@@ -360,16 +215,16 @@ public sealed class ScreenshotProviderOrchestrationTests
         });
 
         thread.IsBackground = true;
-        thread.Name = "Aurorix screenshot provider UI scenario";
+        thread.Name = "Aurorix screenshot archive UI scenario";
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         try
         {
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)),
-                "The screenshot provider workflow did not finish within two minutes.");
+                "The screenshot archive workflow did not finish within two minutes.");
             if (failure is not null)
                 ExceptionDispatchInfo.Capture(failure).Throw();
-            return result ?? throw new InvalidOperationException("The screenshot provider workflow produced no result.");
+            return result ?? throw new InvalidOperationException("The screenshot archive workflow produced no result.");
         }
         finally
         {
@@ -388,31 +243,6 @@ public sealed class ScreenshotProviderOrchestrationTests
     private static T GetPrivateField<T>(object instance, string name) where T : class =>
         (T)(instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(instance)
             ?? throw new InvalidOperationException($"Field '{name}' was not found."));
-
-    private static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> CreateIgdbResponder(
-        byte[] image,
-        Action? beforeImageDownload = null) =>
-        (request, _) =>
-        {
-            if (request.RequestUri!.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
-                return Task.FromResult(JsonResponse("""{"access_token":"fixture-token","expires_in":3600}"""));
-            if (request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
-                return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new[]
-                {
-                    new
-                    {
-                        name = "Fixture Xbox 360 Game",
-                        platforms = new[] { new { id = 12 } },
-                        screenshots = new[] { new { image_id = IgdbImageId } },
-                    },
-                })));
-            if (request.RequestUri.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
-            {
-                beforeImageDownload?.Invoke();
-                return Task.FromResult(ImageResponse(image));
-            }
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-        };
 
     private static string CreateInfoJson(params string[] gallery) =>
         JsonSerializer.Serialize(new

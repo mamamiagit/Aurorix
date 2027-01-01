@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, upstream-desktop-upgrades, feature/original-xbox-metadata, rust-rewrite, "ui/**"]
+    branches: [main, upstream-desktop-upgrades, feature/original-xbox-metadata, rust-rewrite, "ui/**", "integration/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
 
 # Keep only the latest build for a given branch or pull request.
 concurrency:
-  group: aurorix-build-${{ github.workflow }}-${{ github.ref }}
+  group: aurorix-build-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Build and pull-request jobs must never receive repository write access.
@@ -37,10 +37,10 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          [xml]$project = Get-Content -Raw AuroraAssetTool/AuroraAssetTool.csproj
+          [xml]$project = Get-Content -Raw Aurorix/Aurorix.csproj
           $versions = @($project.SelectNodes("/Project/PropertyGroup/Version") | ForEach-Object { $_.InnerText.Trim() } | Where-Object { $_ })
           if ($versions.Count -ne 1) {
-            throw "Expected exactly one Version property in AuroraAssetTool.csproj."
+            throw "Expected exactly one Version property in Aurorix.csproj."
           }
           $projectVersion = $versions[0].Trim()
           if ($projectVersion -notmatch '^\d+\.\d+\.\d+$') {
@@ -71,10 +71,10 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore AuroraAssetTool/AuroraAssetTool.csproj
+        run: dotnet restore Aurorix/Aurorix.csproj
 
       - name: Build
-        run: dotnet build AuroraAssetTool/AuroraAssetTool.csproj -c Release --no-restore
+        run: dotnet build Aurorix/Aurorix.csproj -c Release --no-restore
 
       - name: Test
         run: dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release
@@ -85,7 +85,7 @@ jobs:
           $reportDirectory = "dependency-audit"
           New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
           $projects = @(
-            @{ Name = "application"; Path = "AuroraAssetTool/AuroraAssetTool.csproj" },
+            @{ Name = "application"; Path = "Aurorix/Aurorix.csproj" },
             @{ Name = "unit-tests"; Path = "tests/Aurorix.Tests/Aurorix.Tests.csproj" },
             @{ Name = "ui-tests"; Path = "tests/Aurorix.UiTests/Aurorix.UiTests.csproj" },
             @{ Name = "integration-tests"; Path = "Aurorix.IntegrationTests/Aurorix.IntegrationTests.csproj" }
@@ -147,7 +147,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publish single-file Windows release
-        run: dotnet publish AuroraAssetTool/AuroraAssetTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
+        run: dotnet publish Aurorix/Aurorix.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish-single-file
 
       - name: Stage standalone executable in a path containing spaces
         shell: pwsh
@@ -168,6 +168,31 @@ jobs:
           Write-Host "Staged standalone executable: $destination"
           Write-Host "SHA-256: $stagedHash"
 
+      - name: Verify the published executable with outbound network blocked
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          AURORIX_UI_TEST_EXE: ${{ runner.temp }}/Aurorix standalone smoke test/Aurorix.exe
+        run: |
+          $ErrorActionPreference = "Stop"
+          $executable = (Resolve-Path -LiteralPath $env:AURORIX_UI_TEST_EXE).Path
+          $ruleName = "Aurorix offline packaged smoke $env:GITHUB_RUN_ID"
+          try {
+            New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Program $executable -Action Block -Profile Any -Enabled True | Out-Null
+            $rule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop
+            if ($rule.Action -ne "Block" -or $rule.Direction -ne "Outbound") {
+              throw "The outbound block rule was not installed as requested."
+            }
+
+            dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --filter "FullyQualifiedName~OfflinePackagedStartupTests" --logger "console;verbosity=normal"
+            if ($LASTEXITCODE -ne 0) {
+              throw "The published executable failed its offline startup/profile persistence test (exit code $LASTEXITCODE)."
+            }
+          }
+          finally {
+            Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+          }
+
       - name: Run Windows UI automation tests
         timeout-minutes: 10
         shell: pwsh
@@ -178,9 +203,85 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path TestResults -Force | Out-Null
           Write-Host "Running the standalone Windows UI test suite."
-          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --logger "console;verbosity=normal" --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
+          dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --filter "FullyQualifiedName!~OfflinePackagedStartupTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=windows-ui-tests.trx" --results-directory TestResults
           if ($LASTEXITCODE -ne 0) {
             throw "Windows UI automation tests failed with exit code $LASTEXITCODE. Console output and any TRX report are retained as workflow artifacts."
+          }
+
+      - name: Run local unit and UI workflows with Internet access blocked
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          AURORIX_UI_TEST_EXE: ${{ runner.temp }}/Aurorix standalone smoke test/Aurorix.exe
+          AURORIX_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rulePrefix = "Aurorix offline test process $env:GITHUB_RUN_ID"
+          $ruleNames = [System.Collections.Generic.List[string]]::new()
+          try {
+            # Restrict public Internet only for the application/test-host executables.
+            # Do not firewall the whole hosted runner: its GitHub Actions agent must
+            # remain connected so the job can report status and upload test artifacts.
+            $programs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $dotnetCommand = Get-Command dotnet -ErrorAction Stop
+            if (-not $dotnetCommand.Source -or -not (Test-Path -LiteralPath $dotnetCommand.Source -PathType Leaf)) {
+              throw "Could not resolve the dotnet executable for offline test isolation."
+            }
+            [void]$programs.Add((Resolve-Path -LiteralPath $dotnetCommand.Source).Path)
+
+            $publishedApp = Join-Path $env:GITHUB_WORKSPACE "publish-single-file/Aurorix.exe"
+            if (Test-Path -LiteralPath $publishedApp -PathType Leaf) {
+              [void]$programs.Add((Resolve-Path -LiteralPath $publishedApp).Path)
+            }
+
+            $testHostRoots = @(
+              (Join-Path $env:DOTNET_ROOT "sdk"),
+              (Join-Path $env:USERPROFILE ".nuget/packages/microsoft.testplatform.testhost"),
+              (Join-Path $env:GITHUB_WORKSPACE "tests")
+            )
+            foreach ($root in $testHostRoots) {
+              if (Test-Path -LiteralPath $root -PathType Container) {
+                Get-ChildItem -LiteralPath $root -Filter "testhost.exe" -File -Recurse -ErrorAction SilentlyContinue |
+                  ForEach-Object { [void]$programs.Add($_.FullName) }
+              }
+            }
+
+            if ($programs.Count -eq 0) {
+              throw "No application or test-host executable was found for offline isolation."
+            }
+            Write-Host "Offline firewall targets:"
+            $programs | Sort-Object | ForEach-Object { Write-Host "  $_" }
+
+            $index = 0
+            foreach ($program in $programs) {
+              $index++
+              $displayName = "$rulePrefix $index"
+              New-NetFirewallRule -DisplayName $displayName -Program $program -Direction Outbound -RemoteAddress Internet -Action Block -Profile Any -Enabled True | Out-Null
+              [void]$ruleNames.Add($displayName)
+            }
+
+            foreach ($displayName in $ruleNames) {
+              $rule = Get-NetFirewallRule -DisplayName $displayName -ErrorAction Stop
+              if ($rule.Action -ne "Block" -or $rule.Direction -ne "Outbound") {
+                throw "The Internet-blocking rule '$displayName' was not installed as requested."
+              }
+            }
+
+            Write-Host "Public Internet blocked for $($programs.Count) application/test-host executable(s); runner connectivity and loopback fixtures remain available."
+            dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release --no-build --no-restore --logger "console;verbosity=normal"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Unit tests failed with public Internet access blocked (exit code $LASTEXITCODE)."
+            }
+
+            dotnet test tests/Aurorix.UiTests/Aurorix.UiTests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName!~OfflinePackagedStartupTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=offline-windows-ui-tests.trx" --results-directory TestResults
+            if ($LASTEXITCODE -ne 0) {
+              throw "Windows UI tests failed with public Internet access blocked (exit code $LASTEXITCODE)."
+            }
+          }
+          finally {
+            foreach ($displayName in $ruleNames) {
+              Get-NetFirewallRule -DisplayName $displayName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+            }
           }
 
       - name: Upload Windows UI test results
@@ -318,7 +419,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path TestResults -Force | Out-Null
-          $diagnosticPath = Join-Path $env:LOCALAPPDATA "AuroraAssetTool/Logs/artwork-network.log"
+          $diagnosticPath = Join-Path $env:LOCALAPPDATA "Aurorix/Logs/artwork-network.log"
           if (Test-Path -LiteralPath $diagnosticPath -PathType Leaf) {
             Copy-Item -LiteralPath $diagnosticPath -Destination (Join-Path $env:GITHUB_WORKSPACE "TestResults/artwork-network.log") -Force
             Write-Host "Collected artwork network diagnostics from $diagnosticPath"
@@ -374,7 +475,7 @@ jobs:
           name: Aurorix-win-x64-single-file
 
       - name: Release
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}

@@ -31,8 +31,14 @@ No color shifts, visible compression artifacts, transparency defects, or load fa
 
 This validation confirms the six supplied test images from the C# production build on the hardware and software configuration listed above. It does not validate Rust-generated BC3 output or claim exhaustive testing of every possible image size, texture descriptor, or Aurora installation.
 
-The test kit and desktop reference images remain in `tools/bc3-hardware-kit/`.
+The six PNG files used for this validation are not committed in the repository; the filenames above document the prior local test set. Keep local copies if repeating the BC3 test. For the separate A8R8G8B8 test, use an image with distinct red and blue regions and transparent areas.
 
 ## Related issue
 
 Issue [#28](https://github.com/mamamiagit/Aurorix/issues/28) is complete.
+
+## Separate uncompressed-artwork verification
+
+This document covers BC3-compressed output only. It does not verify the uncompressed A8R8G8B8 channel order, endian mode, or swizzle.
+
+Uncompressed output remains a separate physical-console gate under [issue #234](https://github.com/mamamiagit/Aurorix/issues/234) and [PR #257](https://github.com/mamamiagit/Aurorix/pull/257). Do not treat the BC3 pass above as evidence for the uncompressed path. The required console check uses BC3 disabled and an image with clearly distinct red and blue regions plus transparency; verify the colors and alpha in Aurora on the Xbox 360.

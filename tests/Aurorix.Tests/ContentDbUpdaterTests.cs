@@ -1,5 +1,5 @@
 using System.Collections;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -428,7 +428,7 @@ public sealed class ContentDbUpdaterTests
         string path = CreateDatabase(includeContentItems: true, includeDvdCache: true);
         try
         {
-            int exitCode = AuroraAssetTool.Tests.CrashHarnessRunner.Run("--crash-db-batch", path);
+            int exitCode = Aurorix.Tests.CrashHarnessRunner.Run("--crash-db-batch", path);
             Assert.NotEqual(0, exitCode);
 
             string[] expected = { "Old A", "Old B", "Old C" };

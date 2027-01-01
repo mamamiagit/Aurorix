@@ -46,7 +46,6 @@ public sealed class GameDataAvailabilityWorkflowTests
         };
         startInfo.ArgumentList.Add("--ui-test");
         startInfo.Environment["APPDATA"] = appData;
-
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Aurorix.");
 
@@ -58,8 +57,10 @@ public sealed class GameDataAvailabilityWorkflowTests
             Assert.NotNull(window);
 
             var pathInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
+            var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
             var scanButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ScanForGames"));
             Assert.NotNull(pathInput);
+            Assert.NotNull(titleIdInput);
             Assert.NotNull(scanButton);
 
             pathInput!.Patterns.Value.Pattern.SetValue(gameData);
@@ -68,6 +69,7 @@ public sealed class GameDataAvailabilityWorkflowTests
                 () => GetVisibleText(window).Contains("1 game(s) loaded", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(15)),
                 $"The valid fixture GameData folder was not scanned. Visible text: {GetVisibleText(window)}");
+            Assert.Equal("12345678", titleIdInput!.Patterns.Value.Pattern.Value);
 
             // Simulate a removable USB drive being disconnected after the initial scan.
             Directory.Delete(Path.Combine(gameData, "12345678_ABCDEF12"), recursive: true);
@@ -78,6 +80,7 @@ public sealed class GameDataAvailabilityWorkflowTests
                 () => GetVisibleText(window).Contains("GameData folder not found", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(15)),
                 $"A disconnected GameData path was not reported. Visible text: {GetVisibleText(window)}");
+            Assert.Equal(string.Empty, titleIdInput!.Patterns.Value.Pattern.Value);
         }
         finally
         {

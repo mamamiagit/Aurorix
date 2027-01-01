@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.ExceptionServices;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
@@ -70,10 +70,17 @@ public sealed class ArtworkWorkflowTests
 
             var gameDataInput = window!.FindFirstDescendant(cf => cf.ByAutomationId("GameDataPath"));
             var titleIdInput = window.FindFirstDescendant(cf => cf.ByAutomationId("TitleId"));
+            var scanButton = window.FindFirstDescendant(cf => cf.ByAutomationId("ScanForGames"));
             Assert.NotNull(gameDataInput);
             Assert.NotNull(titleIdInput);
+            Assert.NotNull(scanButton);
             gameDataInput!.Patterns.Value.Pattern.SetValue(gameData);
-            titleIdInput!.Patterns.Value.Pattern.SetValue("12345678");
+            scanButton!.Click();
+
+            Assert.True(WaitUntil(
+                () => string.Equals(SafeValue(titleIdInput!), "12345678", StringComparison.OrdinalIgnoreCase),
+                TimeSpan.FromSeconds(15)),
+                $"Scanning the fixture GameData folder did not select Title ID 12345678. Current value: '{SafeValue(titleIdInput!)}'.");
 
             var coverTab = window.FindFirstDescendant(cf =>
                 cf.ByName("Boxart/Cover").And(cf.ByControlType(ControlType.TabItem)));

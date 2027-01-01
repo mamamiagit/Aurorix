@@ -8,7 +8,7 @@
 
 The production HTTP clients share a pooled `SocketsHttpHandler` policy. Automatic redirects are disabled and validated by each provider client. Requests are bounded to eight concurrent operations per provider client, use an eight-second connection timeout, recycle pooled connections, preserve system proxy settings, and enforce response-size limits while reading bodies.
 
-Transient GET/HEAD failures receive one retry. Retry-After is honored up to the configured 30-second ceiling. Longer Retry-After values are not shortened into an early retry. Credential-bearing IGDB POST requests are not retried. A provider request slot is now released during retry backoff and reacquired before the next attempt, so a provider whose requests all receive transient failures cannot occupy every slot while doing no work. The regression test `RetryBackoffDoesNotOccupyProviderConcurrencySlots` verifies that an unrelated request can complete while eight other requests are backing off.
+Transient GET/HEAD failures receive one retry. Retry-After is honored up to the configured 30-second ceiling. Longer Retry-After values are not shortened into an early retry. Non-idempotent requests are sent once. A provider request slot is now released during retry backoff and reacquired before the next attempt, so a provider whose requests all receive transient failures cannot occupy every slot while doing no work. The regression test `RetryBackoffDoesNotOccupyProviderConcurrencySlots` verifies that an unrelated request can complete while eight other requests are backing off.
 
 The XboxUnity path probes the first large cover before returning results, allowing the main preview to reuse the cached response. The Internet Archive fallback validates directory entries, limits probes to four concurrent requests, stops after the first verified image, and has a 20-second total fallback budget. The historical 60-second timeout and serial archive-probe regression is documented in `ARTWORK-PROVIDERS.md`; the current XboxUnity timeout is 15 seconds.
 
@@ -37,7 +37,7 @@ Slide navigation now cancels the previous preview request. Preview cancellation 
 
 The operation log is written to:
 
-`%LOCALAPPDATA%\AuroraAssetTool\Logs\artwork-network.log`
+`%LOCALAPPDATA%\Aurorix\Logs\artwork-network.log`
 
 Each record carries an operation ID, Title ID, UTC timestamp, and elapsed milliseconds. Provider summaries include request/response counts, transport and HTTP failures, retries, timeouts/cancellations, queue waits, response-header timing, body-download timing, response bytes, and cache activity. The log also records image processing and UI display events. Endpoint query strings and URL user information are removed. Response bodies, request headers, credentials, and tokens are not written.
 
@@ -81,4 +81,4 @@ These live timings come from one GitHub-hosted runner and will vary with provide
 
 ## Review outcome
 
-The concrete correctness issues found in thumbnail task tracking, stale preview cancellation, selected-game cancellation, and duplicate provider metadata have been fixed on this review branch. Provider retry-slot starvation was fixed and covered on the validation branch used as the review baseline. Code, unit tests, UI tests, live provider smoke tests, and CodeQL are now verified. The only remaining performance evidence is a same-PC run using a fresh `%LOCALAPPDATA%\AuroraAssetTool\Logs\artwork-network.log` from the user's Windows environment.
+The concrete correctness issues found in thumbnail task tracking, stale preview cancellation, selected-game cancellation, and duplicate provider metadata have been fixed on this review branch. Provider retry-slot starvation was fixed and covered on the validation branch used as the review baseline. Code, unit tests, UI tests, live provider smoke tests, and CodeQL are now verified. The only remaining performance evidence is a same-PC run using a fresh `%LOCALAPPDATA%\Aurorix\Logs\artwork-network.log` from the user's Windows environment.

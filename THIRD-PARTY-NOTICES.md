@@ -2,6 +2,18 @@
 
 Aurorix uses FluentIcons.WinForms 2.1.348-preview and its transitive FluentIcons.Common 2.1.348 package to render Microsoft Fluent UI System Icons in the WinForms interface. The wrapper and upstream icon set are MIT-licensed and their license texts are included below. The GitHub toolbar mark is a separate CC0 icon.
 
+## Offline game-name catalogs
+
+Aurorix bundles tab-delimited Original Xbox and Xbox 360 game-name catalogs as offline fallback data.
+
+- Xbox 360 data source: [x360db](https://github.com/xenia-manager/x360db)
+- Original Xbox data source: [MobCat's Original Xbox game ID list](https://github.com/MobCat/MobCats-original-xbox-game-list)
+- Source details: `Aurorix/Resources/SOURCES.md`
+
+The x360db project describes itself as an open-source archive and publishes data and usage documentation for other projects. MobCat describes its Original Xbox list as downloadable and intended for use in Xbox projects. No separate license file was found in either repository during review.
+
+Aurorix credits and uses both projects as sources for its bundled tab-delimited offline game-name catalogs. This attribution does not assign a license or claim ownership of underlying third-party material. The catalogs remain included under the project's current sourcing decision; if either maintainer objects, Aurorix will review the request and remove or replace the affected dataset as appropriate. See `Aurorix/Resources/SOURCES.md` and issue #262 for provenance and follow-up.
+
 ## GitHub toolbar mark
 
 The monochrome GitHub mark used by the repository-link toolbar action is sourced from the GitHub icon path in Simple Icons.

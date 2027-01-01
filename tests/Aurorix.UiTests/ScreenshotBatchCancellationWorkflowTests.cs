@@ -6,9 +6,9 @@ using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Windows.Forms;
-using AuroraAssetTool;
-using AuroraAssetTool.AssetFormat;
-using AuroraAssetTool.Forms;
+using Aurorix;
+using Aurorix.AssetFormat;
+using Aurorix.Forms;
 using FlaUI.Core;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
@@ -21,8 +21,6 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
     [Theory]
     [InlineData("primary-lookup")]
     [InlineData("primary-image")]
-    [InlineData("igdb-search")]
-    [InlineData("igdb-image")]
     public void Multi_game_batch_cancel_button_stops_the_active_provider_stage(
         string cancellationStage)
     {
@@ -95,42 +93,10 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
 
-        var igdbHandler = new DelegateHandler(async (request, requestToken) =>
-        {
-            string uri = request.RequestUri!.ToString();
-            requests.Enqueue(uri);
-            if (request.RequestUri.Host.Equals("id.twitch.tv", StringComparison.OrdinalIgnoreCase))
-                return JsonResponse("""{"access_token":"fixture-token","expires_in":3600}""");
-
-            if (request.RequestUri.Host.Equals("api.igdb.com", StringComparison.OrdinalIgnoreCase))
-            {
-                if (cancellationStage == "igdb-search")
-                {
-                    requestStarted.TrySetResult();
-                    await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
-                }
-
-                if (cancellationStage == "igdb-image")
-                {
-                    return JsonResponse("""[{"name":"Fixture Xbox 360 Game","platforms":[{"id":12}],"screenshots":[{"image_id":"fixture-igdb-image"}]}]""");
-                }
-            }
-
-            if (cancellationStage == "igdb-image" &&
-                request.RequestUri.Host.Equals("images.igdb.com", StringComparison.OrdinalIgnoreCase))
-            {
-                requestStarted.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, requestToken);
-            }
-
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
-        });
-
         var x360Db = new X360DbClient(
             primaryBaseUri: new Uri("https://x360db.fixture/Resources/Lib/"),
             fallbackBaseUri: new Uri("https://x360db.fixture/Resources/Lib/"),
             handler: x360Handler);
-        var igdb = new IgdbClient("fixture-client-id", "fixture-client-secret", handler: igdbHandler);
         var originalMetadata = new OriginalXboxMetadataClient(
             new HttpClient(new DelegateHandler((_, _) =>
                 Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)))),
@@ -153,8 +119,7 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
                     new AppSettings(),
                     x360DbClient: x360Db,
                     originalXboxMetadataClient: originalMetadata,
-                    originalXboxArtworkClient: originalArtwork,
-                    igdbClient: igdb);
+                    originalXboxArtworkClient: originalArtwork);
                 formInstance.Text = "Aurorix Screenshot Batch Cancellation Fixture";
                 formInstance.Shown += (_, _) =>
                     GetPrivateField<TextBox>(formInstance, "_gameDataPathBox").Text = gameData;
@@ -267,23 +232,12 @@ public sealed class ScreenshotBatchCancellationWorkflowTests
             if (cancellationStage == "primary-lookup")
             {
                 Assert.DoesNotContain(requests, request => request.Contains("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase));
-                Assert.DoesNotContain(requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
             }
             else if (cancellationStage == "primary-image")
             {
                 Assert.Contains(requests, request => request.Contains("download-ssl.xbox.com", StringComparison.OrdinalIgnoreCase));
-                Assert.DoesNotContain(requests, request => request.Contains("id.twitch.tv", StringComparison.OrdinalIgnoreCase));
             }
-            else if (cancellationStage == "igdb-search")
-            {
-                Assert.Contains(requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
-                Assert.DoesNotContain(requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
-            }
-            else
-            {
-                Assert.Contains(requests, request => request.Contains("api.igdb.com", StringComparison.OrdinalIgnoreCase));
-                Assert.Contains(requests, request => request.Contains("images.igdb.com", StringComparison.OrdinalIgnoreCase));
-            }
+
         }
         finally
         {

@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Microsoft.Data.Sqlite;
 
 if (args.Length >= 2 && args[0].Equals("--crash-asset-write", StringComparison.OrdinalIgnoreCase))

@@ -3,11 +3,11 @@ using System.Net;
 using System.Reflection;
 using System.Security;
 using System.Text;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 using Microsoft.Data.Sqlite;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class OriginalXboxMetadataClientTests
 {
@@ -1484,4 +1484,56 @@ public sealed class OriginalXboxMetadataClientTests
             result = (char)('A' + (index - 1) % 26) + result;
         return result;
     }
+
+    [Fact]
+    public void MigrateLegacyCache_CopiesKnownOfflineMetadataFilesAndPreservesLegacyFiles()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string legacy = Path.Combine(root, "AuroraAssetTool", "MetadataCache");
+        string current = Path.Combine(root, "Aurorix", "MetadataCache");
+        Directory.CreateDirectory(legacy);
+        File.WriteAllText(Path.Combine(legacy, "MobCatsOGXboxTitleIDs-v2.db"), "legacy sqlite cache");
+        File.WriteAllText(Path.Combine(legacy, "XboxWorldwideGameInfo.xlsx"), "legacy workbook cache");
+        File.WriteAllText(Path.Combine(legacy, "unrelated.txt"), "not a supported cache file");
+
+        try
+        {
+            OriginalXboxMetadataClient.MigrateLegacyCache(legacy, current);
+
+            Assert.Equal("legacy sqlite cache", File.ReadAllText(Path.Combine(current, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.Equal("legacy workbook cache", File.ReadAllText(Path.Combine(current, "XboxWorldwideGameInfo.xlsx")));
+            Assert.True(File.Exists(Path.Combine(legacy, "MobCatsOGXboxTitleIDs-v2.db")));
+            Assert.True(File.Exists(Path.Combine(legacy, "XboxWorldwideGameInfo.xlsx")));
+            Assert.False(File.Exists(Path.Combine(current, "unrelated.txt")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MigrateLegacyCache_DoesNotOverwriteCurrentCacheAndIgnoresMissingLegacyDirectory()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string legacy = Path.Combine(root, "AuroraAssetTool", "MetadataCache");
+        string current = Path.Combine(root, "Aurorix", "MetadataCache");
+        Directory.CreateDirectory(legacy);
+        Directory.CreateDirectory(current);
+        File.WriteAllText(Path.Combine(legacy, "MobCatsOGXboxTitleIDs-v2.db"), "legacy cache");
+        File.WriteAllText(Path.Combine(current, "MobCatsOGXboxTitleIDs-v2.db"), "current cache");
+
+        try
+        {
+            OriginalXboxMetadataClient.MigrateLegacyCache(legacy, current);
+            OriginalXboxMetadataClient.MigrateLegacyCache(Path.Combine(root, "missing"), current);
+
+            Assert.Equal("current cache", File.ReadAllText(Path.Combine(current, "MobCatsOGXboxTitleIDs-v2.db")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
 }

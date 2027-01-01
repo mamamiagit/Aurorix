@@ -1,8 +1,8 @@
 using System.Drawing;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using Xunit;
 
-namespace AuroraAssetTool.Tests;
+namespace Aurorix.Tests;
 
 public sealed class AssetFileRepairWorkflowTests : IDisposable
 {
@@ -113,4 +113,67 @@ public sealed class AssetFileRepairWorkflowTests : IDisposable
         Assert.Equal(originalBytes, File.ReadAllBytes(path));
         Assert.Empty(Directory.GetFiles(folder, "*.bak"));
     }
+    [Fact]
+    public void SaveImagesToFolders_WhenMultipleInstallsNeedRepair_BackupsEveryOriginalBeforeSavingAllCopies()
+    {
+        string firstFolder = Path.Combine(_root, "FirstGameData");
+        string secondFolder = Path.Combine(_root, "SecondGameData");
+        Directory.CreateDirectory(firstFolder);
+        Directory.CreateDirectory(secondFolder);
+        string firstPath = Path.Combine(firstFolder, "GC12345678.asset");
+        string secondPath = Path.Combine(secondFolder, "GC12345678.asset");
+
+        static byte[] CreateDamagedAsset(string path, Color color)
+        {
+            var asset = AssetFile.CreateNew();
+            using (var image = new Bitmap(8, 8))
+            {
+                using Graphics graphics = Graphics.FromImage(image);
+                graphics.Clear(color);
+                asset.ReplaceImage(AssetType.Banner, image, useCompression: false);
+            }
+
+            asset.Save(path);
+            using (var truncate = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None))
+                truncate.SetLength(2048);
+            return File.ReadAllBytes(path);
+        }
+
+        byte[] firstOriginal = CreateDamagedAsset(firstPath, Color.DarkOrange);
+        byte[] secondOriginal = CreateDamagedAsset(secondPath, Color.MediumPurple);
+
+        var replacement = AssetFile.CreateNew();
+        using (var image = new Bitmap(4, 4))
+        {
+            using Graphics graphics = Graphics.FromImage(image);
+            graphics.Clear(Color.DodgerBlue);
+            replacement.ReplaceImage(AssetType.Boxart, image, useCompression: false);
+        }
+
+        AssetFileRepairResult result = AssetFileRepairWorkflow.SaveImagesToFolders(
+            replacement,
+            "GC12345678.asset",
+            new[] { firstFolder, secondFolder },
+            new[] { AssetType.Boxart },
+            _ => true);
+
+        Assert.False(result.Cancelled);
+        Assert.Equal(2, result.SavedCount);
+        Assert.Equal(2, result.RepairedCount);
+        Assert.Equal(2, result.BackupPaths.Count);
+        byte[][] backups = result.BackupPaths.Select(File.ReadAllBytes).ToArray();
+        Assert.Contains(backups, backup => backup.SequenceEqual(firstOriginal));
+        Assert.Contains(backups, backup => backup.SequenceEqual(secondOriginal));
+
+        foreach (string destination in new[] { firstPath, secondPath })
+        {
+            var reopened = AssetFile.Load(destination);
+            Assert.False(reopened.HadDamage);
+            Assert.True(reopened.HasImage(AssetType.Boxart));
+            using var savedImage = reopened.GetImage(AssetType.Boxart);
+            Assert.NotNull(savedImage);
+            Assert.Equal(Color.DodgerBlue.ToArgb(), savedImage!.GetPixel(2, 2).ToArgb());
+        }
+    }
+
 }

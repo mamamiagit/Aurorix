@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
-using AuroraAssetTool.AssetFormat;
+using Aurorix.AssetFormat;
 using FlaUI.Core;
 using Application = FlaUI.Core.Application;
 using FlaUI.Core.Definitions;
@@ -352,7 +352,7 @@ public sealed class OnlineAssetsWorkflowTests
         string appData = Path.Combine(root, "AppData");
         string localAppData = Path.Combine(root, "LocalAppData");
         string networkLog = Path.Combine(
-            localAppData, "AuroraAssetTool", "Logs", "artwork-network.log");
+            localAppData, "Aurorix", "Logs", "artwork-network.log");
         string gameData = Path.Combine(root, "GameData");
         string firstFolder = Path.Combine(gameData, "12345678_ABCDEF12");
         string secondFolder = Path.Combine(gameData, "12345678_ABCDEF13");
@@ -740,124 +740,6 @@ public sealed class OnlineAssetsWorkflowTests
             Thread.Sleep(200);
         }
         return condition();
-    }
-
-    [Fact]
-    public void Igdb_credentials_dialog_saves_client_id_and_protects_secret()
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { RunIgdbCredentialSaveWorkflow(); }
-            catch (Exception ex) { failure = ex; }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "IGDB credential save UI workflow did not finish within two minutes.");
-        if (failure is not null)
-            ExceptionDispatchInfo.Capture(failure).Throw();
-    }
-
-    private static void RunIgdbCredentialSaveWorkflow()
-    {
-        string executable = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_EXE")
-            ?? throw new InvalidOperationException("AURORIX_UI_TEST_EXE must point to the built Aurorix.exe.");
-        string root = Path.Combine(Path.GetTempPath(), "AurorixIgdbCredentialSaveUiTest", Guid.NewGuid().ToString("N"));
-        string appData = Path.Combine(root, "AppData");
-        Directory.CreateDirectory(appData);
-
-        const string clientId = "fixture-client-id";
-        const string clientSecret = "fixture-client-secret-never-store-plaintext";
-        var startInfo = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(executable)!,
-        };
-        startInfo.ArgumentList.Add("--ui-test");
-        startInfo.Environment["APPDATA"] = appData;
-        startInfo.Environment["AURORIX_UI_TEST_SETTINGS_DIRECTORY"] = appData;
-
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to start Aurorix.");
-
-        try
-        {
-            using var application = Application.Attach(process);
-            using var automation = new UIA3Automation();
-            var desktop = automation.GetDesktop();
-            // Scope the main window to the process started by this test. Searching the
-            // global desktop can accidentally attach to a leftover window from another test.
-            var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
-            Assert.NotNull(window);
-
-            var settingsMenu = WaitForElement(window!,
-                cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.MenuItem)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(settingsMenu);
-            settingsMenu!.Click();
-
-            var credentialsItem = WaitForElement(desktop,
-                cf => cf.ByName("IGDB API Credentials..."),
-                TimeSpan.FromSeconds(5));
-            Assert.NotNull(credentialsItem);
-            credentialsItem!.Click();
-
-            var dialog = WaitForElement(desktop,
-                cf => cf.ByName("IGDB API Credentials").And(cf.ByControlType(ControlType.Window)),
-                TimeSpan.FromSeconds(10));
-            Assert.NotNull(dialog);
-
-            var clientIdBox = WaitForElement(dialog!,
-                cf => cf.ByAutomationId("IgdbClientId"),
-                TimeSpan.FromSeconds(5));
-            var clientSecretBox = WaitForElement(dialog!,
-                cf => cf.ByAutomationId("IgdbClientSecret"),
-                TimeSpan.FromSeconds(5));
-            var saveButton = WaitForElement(dialog!,
-                cf => cf.ByAutomationId("SaveIgdbCredentials"),
-                TimeSpan.FromSeconds(5));
-            Assert.NotNull(clientIdBox);
-            Assert.NotNull(clientSecretBox);
-            Assert.NotNull(saveButton);
-
-            clientIdBox!.Patterns.Value.Pattern.SetValue(clientId);
-            clientSecretBox!.Patterns.Value.Pattern.SetValue(clientSecret);
-            saveButton!.Patterns.Invoke.Pattern.Invoke();
-            Assert.True(WaitUntil(() => desktop.FindFirstDescendant(
-                cf => cf.ByName("IGDB API Credentials").And(cf.ByControlType(ControlType.Window))) is null,
-                TimeSpan.FromSeconds(5)), "The Save button did not close the IGDB credentials dialog.");
-
-            string settingsPath = Path.Combine(appData, "AuroraAssetTool", "settings.json");
-            Assert.True(WaitUntil(() => File.Exists(settingsPath), TimeSpan.FromSeconds(5)),
-                $"Saving IGDB credentials did not create settings.json");
-            string json = File.ReadAllText(settingsPath);
-            using var document = JsonDocument.Parse(json);
-            var settings = document.RootElement;
-            Assert.Equal(clientId, settings.GetProperty("IgdbClientId").GetString());
-            Assert.True(settings.TryGetProperty("ProtectedIgdbClientSecret", out var protectedSecret));
-            Assert.False(string.IsNullOrWhiteSpace(protectedSecret.GetString()));
-            Assert.DoesNotContain(clientSecret, json, StringComparison.Ordinal);
-            Assert.False(settings.TryGetProperty("IgdbClientSecret", out _),
-                "The legacy plaintext secret property must not be serialized.");
-        }
-        finally
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.CloseMainWindow();
-                    if (!process.WaitForExit(5000))
-                        process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (InvalidOperationException) { }
-
-            try { Directory.Delete(root, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
     }
 
     internal sealed class XboxUnityFixtureServer : IDisposable
