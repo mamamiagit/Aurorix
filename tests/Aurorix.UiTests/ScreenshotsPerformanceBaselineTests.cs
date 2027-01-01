@@ -43,6 +43,12 @@ public sealed class ScreenshotsPerformanceBaselineTests
 
         bool previousUiTestMode = AppSettings.IsUiTestMode;
         string? previousSkipMetadata = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA");
+        string? previousAppData = Environment.GetEnvironmentVariable("APPDATA");
+        string? previousLocalAppData = Environment.GetEnvironmentVariable("AURORIX_UI_TEST_LOCAL_APP_DATA_DIRECTORY");
+        Directory.CreateDirectory(Path.Combine(root, "AppData"));
+        Directory.CreateDirectory(Path.Combine(root, "LocalAppData"));
+        Environment.SetEnvironmentVariable("APPDATA", Path.Combine(root, "AppData"));
+        Environment.SetEnvironmentVariable("AURORIX_UI_TEST_LOCAL_APP_DATA_DIRECTORY", Path.Combine(root, "LocalAppData"));
         AppSettings.IsUiTestMode = true;
         Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", "1");
 
@@ -131,6 +137,8 @@ public sealed class ScreenshotsPerformanceBaselineTests
         finally
         {
             Environment.SetEnvironmentVariable("AURORIX_UI_TEST_SKIP_ORIGINAL_XBOX_METADATA", previousSkipMetadata);
+            Environment.SetEnvironmentVariable("APPDATA", previousAppData);
+            Environment.SetEnvironmentVariable("AURORIX_UI_TEST_LOCAL_APP_DATA_DIRECTORY", previousLocalAppData);
             AppSettings.IsUiTestMode = previousUiTestMode;
             try { Directory.Delete(root, recursive: true); }
             catch (IOException) { }
