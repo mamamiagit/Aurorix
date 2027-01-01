@@ -95,17 +95,21 @@ public sealed class ScreenshotsPerformanceBaselineTests
             TabPage screenshotTab = tabs.TabPages.Cast<TabPage>().Single(page => page.Text == "Screenshots");
             TabPage otherTab = tabs.TabPages.Cast<TabPage>().First(page => page.Text != "Screenshots");
             ComboBox selector = GetField<ComboBox>(form, "_screenshotSelector");
-            MethodInfo load = typeof(MainForm).GetMethod("LoadScreenshotsAsset", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("LoadScreenshotsAsset was not found.");
-
-            tabs.SelectedTab = screenshotTab;
             var coldTimer = Stopwatch.StartNew();
-            object?[] coldLoadArguments = load.GetParameters().Length == 2
-                ? new object?[] { true, true }
-                : new object?[] { true };
-            load.Invoke(form, coldLoadArguments);
-            coldTimer.Stop();
+            tabs.SelectedTab = screenshotTab;
             Application.DoEvents();
+            if (typeof(MainForm).GetField("_loadedScreenshotsFile", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?.GetValue(form) is not AssetFile)
+            {
+                MethodInfo load = typeof(MainForm).GetMethod("LoadScreenshotsAsset", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("LoadScreenshotsAsset was not found.");
+                object?[] coldLoadArguments = load.GetParameters().Length == 2
+                    ? new object?[] { true, false }
+                    : new object?[] { true };
+                load.Invoke(form, coldLoadArguments);
+            }
+            Application.DoEvents();
+            coldTimer.Stop();
 
             Assert.NotNull(GetField<PictureBox>(form, "_screenshotPreview").Image);
             selector.SelectedIndex = 7;
@@ -119,10 +123,6 @@ public sealed class ScreenshotsPerformanceBaselineTests
                 tabs.SelectedTab = otherTab;
                 var timer = Stopwatch.StartNew();
                 tabs.SelectedTab = screenshotTab;
-                object?[] cachedLoadArguments = load.GetParameters().Length == 2
-                    ? new object?[] { false, false }
-                    : new object?[] { false };
-                load.Invoke(form, cachedLoadArguments);
                 Application.DoEvents();
                 timer.Stop();
                 cycleTimes.Add(timer.Elapsed.TotalMilliseconds);
