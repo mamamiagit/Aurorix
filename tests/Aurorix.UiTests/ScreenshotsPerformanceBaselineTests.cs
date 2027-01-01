@@ -70,13 +70,28 @@ public sealed class ScreenshotsPerformanceBaselineTests
             string assetPath = Path.Combine(gameFolder, "SS12345678.asset");
             asset.Save(assetPath);
 
+            var startupTimer = Stopwatch.StartNew();
             using var form = new MainForm(new AppSettings());
             GetField<TextBox>(form, "_gameDataPathBox").Text = gameData;
-            GetField<TextBox>(form, "_titleIdBox").Text = "12345678";
             form.Show();
             Application.DoEvents();
+            startupTimer.Stop();
 
             TabControl tabs = GetField<TabControl>(form, "_tabs");
+            Button scanButton = GetField<Button>(form, "_scanGamesButton");
+            TabPage gameDataTab = FindContainingTabPage(scanButton);
+            tabs.SelectedTab = gameDataTab;
+            ComboBox gameSelector = GetField<ComboBox>(form, "_gameSelector");
+            TextBox titleIdInput = GetField<TextBox>(form, "_titleIdBox");
+            var scanTimer = Stopwatch.StartNew();
+            scanButton.PerformClick();
+            bool scanCompleted = WaitUntil(
+                () => gameSelector.Items.Count == 1 &&
+                      titleIdInput.Text.Equals("12345678", StringComparison.OrdinalIgnoreCase),
+                TimeSpan.FromSeconds(15));
+            scanTimer.Stop();
+            Assert.True(scanCompleted, "The fixture GameData scan did not complete.");
+
             TabPage screenshotTab = tabs.TabPages.Cast<TabPage>().Single(page => page.Text == "Screenshots");
             TabPage otherTab = tabs.TabPages.Cast<TabPage>().First(page => page.Text != "Screenshots");
             ComboBox selector = GetField<ComboBox>(form, "_screenshotSelector");
@@ -121,7 +136,9 @@ public sealed class ScreenshotsPerformanceBaselineTests
                 os = Environment.OSVersion.ToString(),
                 runtime = Environment.Version.ToString(),
                 installedRamMiB = TryGetInstalledMemoryMiB(),
-                scenario = "20 BC3 screenshots at 320x180; 30 cached tab navigation cycles; selected slot 8",
+                scenario = "1 GameData title; 20 BC3 screenshots at 320x180; 30 cached tab navigation cycles; selected slot 8",
+                startupMilliseconds = Math.Round(startupTimer.Elapsed.TotalMilliseconds, 2),
+                gameDataScanMilliseconds = Math.Round(scanTimer.Elapsed.TotalMilliseconds, 2),
                 assetBytes = new FileInfo(assetPath).Length,
                 coldLoadMilliseconds = Math.Round(coldTimer.Elapsed.TotalMilliseconds, 2),
                 cachedNavigationMedianMilliseconds = Math.Round(ordered[ordered.Length / 2], 2),
@@ -160,6 +177,32 @@ public sealed class ScreenshotsPerformanceBaselineTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static TabPage FindContainingTabPage(Control control)
+    {
+        for (Control? current = control; current is not null; current = current.Parent)
+        {
+            if (current is TabPage page)
+                return page;
+        }
+
+        throw new InvalidOperationException("The GameData scan button is not hosted in a tab page.");
+    }
+
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            Application.DoEvents();
+            if (condition())
+                return true;
+            Thread.Sleep(10);
+        }
+
+        Application.DoEvents();
+        return condition();
     }
 
     private static ResourceSnapshot Capture(Process process)
