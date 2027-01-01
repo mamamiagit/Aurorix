@@ -41,7 +41,7 @@ public sealed partial class MainForm
         var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var loadButton = new Button { Text = "Load Screenshots", AutoSize = true };
         SetCompactButtonIcon(loadButton, AurorixIcon.Folder);
-        loadButton.Click += (_, _) => LoadScreenshotsAsset();
+        loadButton.Click += (_, _) => LoadScreenshotsAsset(forceReload: true);
         loadRow.Controls.Add(loadButton);
 
         layout.Controls.Add(loadRow, 0, 0);
@@ -290,24 +290,52 @@ public sealed partial class MainForm
         return new ScreenshotMergeResult(existingCount + addedCount, addedCount, duplicateCount);
     }
 
-    private void LoadScreenshotsAsset(bool createIfMissing = true)
+    private void LoadScreenshotsAsset(bool createIfMissing = true, bool forceReload = false)
     {
+        string? folder = FindGameFolder(out string error);
+        if (folder is null)
+        {
+            _loadedScreenshotsFile = null;
+            _loadedScreenshotsPath = null;
+            SetPreviewImage(_screenshotPreview, null);
+            _screenshotStatusLabel.Text = "Not loaded.";
+            MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        string titleId = _titleIdBox.Text.Trim();
+        string assetPath = Path.Combine(folder, $"SS{titleId}.asset");
+        bool assetExists = File.Exists(assetPath);
+
+        _tooltips.SetToolTip(_screenshotStatusLabel, assetPath);
+        if (!createIfMissing && !assetExists)
+        {
+            _loadedScreenshotsFile = null;
+            _loadedScreenshotsPath = null;
+            SetPreviewImage(_screenshotPreview, null);
+            _screenshotStatusLabel.Text = $"No screenshots for the selected game in {Path.GetFileName(folder)}.";
+            return;
+        }
+
+        // Reuse the loaded asset when navigating away from and back to Screenshots.
+        // Explicit Load Screenshots requests still force a disk refresh.
+        if (!forceReload && assetExists && _loadedScreenshotsFile is not null &&
+            string.Equals(_loadedScreenshotsPath, assetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            int cachedCount = CountPresentScreenshotSlots(_loadedScreenshotsFile);
+            int cachedFirst = FindFirstPopulatedScreenshotIndex(_loadedScreenshotsFile);
+            _screenshotSelector.SelectedIndex = cachedFirst >= 0 ? cachedFirst : 0;
+            ShowSelectedScreenshot();
+            _screenshotStatusLabel.Text = cachedCount == 0
+                ? $"The screenshot asset in {Path.GetFileName(folder)} contains no valid screenshots."
+                : $"Loaded {cachedCount} screenshot(s) from {Path.GetFileName(folder)}.";
+            return;
+        }
+
         _loadedScreenshotsFile = null;
         _loadedScreenshotsPath = null;
         SetPreviewImage(_screenshotPreview, null);
         _screenshotStatusLabel.Text = "Not loaded.";
-        string? folder = FindGameFolder(out string error);
-        if (folder is null) { MessageBox.Show(this, error, "Can't load", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-
-        string titleId = _titleIdBox.Text.Trim();
-        string assetPath = Path.Combine(folder, $"SS{titleId}.asset");
-
-        _tooltips.SetToolTip(_screenshotStatusLabel, assetPath);
-        if (!createIfMissing && !File.Exists(assetPath))
-        {
-            _screenshotStatusLabel.Text = $"No screenshots for the selected game in {Path.GetFileName(folder)}.";
-            return;
-        }
 
         try
         {
