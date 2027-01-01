@@ -102,15 +102,15 @@ public sealed class ScreenshotsPerformanceBaselineTests
             for (int cycle = 0; cycle < 30; cycle++)
             {
                 tabs.SelectedTab = otherTab;
-                tabs.SelectedTab = screenshotTab;
                 var timer = Stopwatch.StartNew();
+                tabs.SelectedTab = screenshotTab;
                 object?[] cachedLoadArguments = load.GetParameters().Length == 2
                     ? new object?[] { false, false }
                     : new object?[] { false };
                 load.Invoke(form, cachedLoadArguments);
+                Application.DoEvents();
                 timer.Stop();
                 cycleTimes.Add(timer.Elapsed.TotalMilliseconds);
-                Application.DoEvents();
             }
             ResourceSnapshot after = Capture(process);
 
