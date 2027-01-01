@@ -132,12 +132,9 @@ public sealed class WinFormsPreviewArtifactTests
                 "Use this cover must remain inside the right edge of the cover workspace.");
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "15-online-assets-light.png"));
 
-            var settingsMenu = window.FindFirstDescendant(cf => cf.ByName("Settings"))
-                ?? throw new InvalidOperationException("The Settings menu was not found.");
-            settingsMenu.Click();
-            var preferences = window.FindFirstDescendant(cf => cf.ByName("Preferences..."))
-                ?? throw new InvalidOperationException("The Settings preferences command was not found.");
-            preferences.Click();
+            var settingsButton = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings"))
+                ?? throw new InvalidOperationException("The Settings toolbar button was not found.");
+            settingsButton.Click();
             var settingsDialog = desktop.FindFirstDescendant(cf =>
                 cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)))
                 ?? throw new InvalidOperationException("The Settings dialog was not found.");
@@ -192,12 +189,9 @@ public sealed class WinFormsPreviewArtifactTests
             Thread.Sleep(250);
             CaptureWindow(new IntPtr(window.Properties.NativeWindowHandle.Value), Path.Combine(output, "06-metadata-dark.png"));
 
-            var settingsMenuForLight = window.FindFirstDescendant(cf => cf.ByName("Settings"))
-                ?? throw new InvalidOperationException("The Settings menu was not found while returning to Light Mode.");
-            settingsMenuForLight.Click();
-            var preferencesForLight = window.FindFirstDescendant(cf => cf.ByName("Preferences..."))
-                ?? throw new InvalidOperationException("The Settings preferences command was not found.");
-            preferencesForLight.Click();
+            var settingsButtonForLight = window.FindFirstDescendant(cf => cf.ByName("Open Aurorix settings"))
+                ?? throw new InvalidOperationException("The Settings toolbar button was not found while returning to Light Mode.");
+            settingsButtonForLight.Click();
             var lightSettingsDialog = desktop.FindFirstDescendant(cf =>
                 cf.ByName("Aurorix Settings").And(cf.ByControlType(ControlType.Window)))
                 ?? throw new InvalidOperationException("The Settings dialog was not found.");
