@@ -871,6 +871,10 @@ public sealed partial class MainForm
             return; // The built-in fallback icon remains available for every game.
         }
 
+        // Decode off the UI thread, then publish the completed set in one UI message.
+        // Previously each title queued a separate BeginInvoke and invalidated the native
+        // dropdown independently, creating thousands of redundant UI messages on large libraries.
+        var loadedImages = new ConcurrentDictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
         using var throttle = new SemaphoreSlim(4);
         var loads = entries.Select(async entry =>
         {
@@ -880,25 +884,11 @@ public sealed partial class MainForm
                 Bitmap? image = iconPaths.TryGetValue(entry.TitleId, out string? iconPath)
                     ? await Task.Run(() => LoadLocalGameIcon(iconPath))
                     : null;
-                if (image is null) return;
-
-                if (IsDisposed || !IsHandleCreated || generation != _gameArtworkLoadGeneration)
-                {
-                    image.Dispose();
+                if (image is null)
                     return;
-                }
 
-                try
-                {
-                    BeginInvoke((MethodInvoker)(() =>
-                    {
-                        if (IsDisposed || generation != _gameArtworkLoadGeneration)
-                            image.Dispose();
-                        else
-                            _gameSelector.SetGameImage(entry.TitleId, image);
-                    }));
-                }
-                catch (InvalidOperationException)
+                if (IsDisposed || !IsHandleCreated || generation != _gameArtworkLoadGeneration ||
+                    !loadedImages.TryAdd(entry.TitleId, image))
                 {
                     image.Dispose();
                 }
@@ -914,6 +904,40 @@ public sealed partial class MainForm
         });
 
         await Task.WhenAll(loads);
+        if (loadedImages.IsEmpty)
+            return;
+
+        void ApplyLoadedImages()
+        {
+            if (IsDisposed || Disposing || generation != _gameArtworkLoadGeneration)
+            {
+                foreach (Bitmap image in loadedImages.Values)
+                    image.Dispose();
+                loadedImages.Clear();
+                return;
+            }
+
+            _gameSelector.SetGameImages(loadedImages);
+        }
+
+        try
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated)
+            {
+                foreach (Bitmap image in loadedImages.Values)
+                    image.Dispose();
+                loadedImages.Clear();
+                return;
+            }
+
+            BeginInvoke((MethodInvoker)ApplyLoadedImages);
+        }
+        catch (InvalidOperationException)
+        {
+            foreach (Bitmap image in loadedImages.Values)
+                image.Dispose();
+            loadedImages.Clear();
+        }
     }
 
     private static Bitmap? LoadLocalGameIcon(string iconPath)
