@@ -400,11 +400,16 @@ public sealed partial class MainForm
 
     private void ApplyScreenshotFile(string path)
     {
-        // Always re-read from disk for the CURRENT Title ID (see ApplyIconOrBannerFile).
+        // Always re-read from disk for the CURRENT Title ID (see ApplyIconOrBannerFile),
+        // but preserve the slot the user selected before the reload.
+        int selectedIndex = _screenshotSelector.SelectedIndex;
         _loadedScreenshotsFile = null;
+        _loadedScreenshotsPath = null;
         _displayedScreenshotIndex = -1;
         LoadScreenshotsAsset();
         if (_loadedScreenshotsFile is null) return; // LoadScreenshotsAsset already showed the error
+        if (selectedIndex >= 0 && _screenshotSelector.SelectedIndex != selectedIndex)
+            _screenshotSelector.SelectedIndex = selectedIndex;
         if (_screenshotSelector.SelectedIndex < 0)
             _screenshotSelector.SelectedIndex = 0;
 
