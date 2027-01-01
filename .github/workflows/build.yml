@@ -216,16 +216,56 @@ jobs:
           AURORIX_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults
         run: |
           $ErrorActionPreference = "Stop"
-          $ruleName = "Aurorix full offline workflow validation $env:GITHUB_RUN_ID"
+          $rulePrefix = "Aurorix offline test process $env:GITHUB_RUN_ID"
+          $ruleNames = [System.Collections.Generic.List[string]]::new()
           try {
-            # Block public Internet traffic for the whole runner process during the
-            # deterministic local workflow suites. Loopback fixture servers remain local.
-            New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -RemoteAddress Internet -Action Block -Profile Any -Enabled True | Out-Null
-            $rule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop
-            if ($rule.Action -ne "Block" -or $rule.Direction -ne "Outbound") {
-              throw "The Internet-blocking firewall rule was not installed as requested."
+            # Restrict public Internet only for the application/test-host executables.
+            # Do not firewall the whole hosted runner: its GitHub Actions agent must
+            # remain connected so the job can report status and upload test artifacts.
+            $programs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $dotnetCommand = Get-Command dotnet -ErrorAction Stop
+            if (-not $dotnetCommand.Source -or -not (Test-Path -LiteralPath $dotnetCommand.Source -PathType Leaf)) {
+              throw "Could not resolve the dotnet executable for offline test isolation."
+            }
+            [void]$programs.Add((Resolve-Path -LiteralPath $dotnetCommand.Source).Path)
+
+            $publishedApp = Join-Path $env:GITHUB_WORKSPACE "publish-single-file/Aurorix.exe"
+            if (Test-Path -LiteralPath $publishedApp -PathType Leaf) {
+              [void]$programs.Add((Resolve-Path -LiteralPath $publishedApp).Path)
             }
 
+            $testHostRoots = @(
+              (Join-Path $env:DOTNET_ROOT "sdk"),
+              (Join-Path $env:USERPROFILE ".nuget/packages/microsoft.testplatform.testhost"),
+              (Join-Path $env:GITHUB_WORKSPACE "tests")
+            )
+            foreach ($root in $testHostRoots) {
+              if (Test-Path -LiteralPath $root -PathType Container) {
+                Get-ChildItem -LiteralPath $root -Filter "testhost.exe" -File -Recurse -ErrorAction SilentlyContinue |
+                  ForEach-Object { [void]$programs.Add($_.FullName) }
+              }
+            }
+
+            if ($programs.Count -eq 0) {
+              throw "No application or test-host executable was found for offline isolation."
+            }
+
+            $index = 0
+            foreach ($program in $programs) {
+              $index++
+              $displayName = "$rulePrefix $index"
+              New-NetFirewallRule -DisplayName $displayName -Program $program -Direction Outbound -RemoteAddress Internet -Action Block -Profile Any -Enabled True | Out-Null
+              [void]$ruleNames.Add($displayName)
+            }
+
+            foreach ($displayName in $ruleNames) {
+              $rule = Get-NetFirewallRule -DisplayName $displayName -ErrorAction Stop
+              if ($rule.Action -ne "Block" -or $rule.Direction -ne "Outbound") {
+                throw "The Internet-blocking rule '$displayName' was not installed as requested."
+              }
+            }
+
+            Write-Host "Public Internet blocked for $($programs.Count) application/test-host executable(s); runner connectivity and loopback fixtures remain available."
             dotnet test tests/Aurorix.Tests/Aurorix.Tests.csproj -c Release --no-build --no-restore --logger "console;verbosity=normal"
             if ($LASTEXITCODE -ne 0) {
               throw "Unit tests failed with public Internet access blocked (exit code $LASTEXITCODE)."
@@ -237,7 +277,9 @@ jobs:
             }
           }
           finally {
-            Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+            foreach ($displayName in $ruleNames) {
+              Get-NetFirewallRule -DisplayName $displayName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+            }
           }
 
       - name: Upload Windows UI test results
