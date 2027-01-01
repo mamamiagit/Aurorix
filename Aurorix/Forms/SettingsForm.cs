@@ -10,10 +10,14 @@ internal sealed class SettingsForm : Form
 {
     private readonly AppSettings _working;
     private readonly AppSettings _target;
+    private readonly Action? _importOfflineGameLists;
+    private readonly Func<Task>? _updateOfflineGameLists;
     private readonly TabControl _sections = new() { Dock = DockStyle.Fill, Multiline = true };
     private readonly ComboBox _themeMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
     private readonly ComboBox _accentPreset = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
     private readonly Button _customAccent = new() { Text = "Choose custom color...", AutoSize = true };
+    private readonly TextBox _accentHex = new() { Width = 110, MaxLength = 7 };
+    private readonly Button _restoreXboxGreen = new() { Text = "Restore Xbox 360 green", AutoSize = true };
     private readonly Panel _accentPreview = new() { Width = 42, Height = 26, BorderStyle = BorderStyle.FixedSingle };
     private readonly CheckBox _bc3Compression = new() { Text = "Use BC3 (DXT5) compression for saved artwork", AutoSize = true };
     private readonly CheckBox _resizeCover = new() { Text = "Automatically resize cover artwork to 900 × 600", AutoSize = true };
@@ -27,7 +31,7 @@ internal sealed class SettingsForm : Form
     private Color _accent;
     private static readonly (string Name, Color Color)[] AccentPresets =
     {
-        ("Xbox Velocity Green", Color.FromArgb(16, 124, 16)),
+        ("Xbox 360 Classic", ColorTranslator.FromHtml(AppSettings.DefaultAccentColorHex)),
         ("Aurorix Cobalt Circuit", Color.FromArgb(45, 125, 210)),
         ("Nebula Amethyst", Color.FromArgb(142, 88, 190)),
         ("Molten Copper", Color.FromArgb(225, 125, 45)),
@@ -35,12 +39,15 @@ internal sealed class SettingsForm : Form
         ("Arctic Teal", Color.FromArgb(35, 155, 145)),
     };
 
-    public SettingsForm(AppSettings settings, SqliteTableEditor? databaseEditor = null, Action? databaseRestored = null)
+    public SettingsForm(AppSettings settings, SqliteTableEditor? databaseEditor = null, Action? databaseRestored = null,
+        Action? importOfflineGameLists = null, Func<Task>? updateOfflineGameLists = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         _target = settings;
         _databaseEditor = databaseEditor;
         _databaseRestored = databaseRestored;
+        _importOfflineGameLists = importOfflineGameLists;
+        _updateOfflineGameLists = updateOfflineGameLists;
         _databasePath = databaseEditor?.DatabasePath;
         _working = new AppSettings
         {
@@ -81,11 +88,10 @@ internal sealed class SettingsForm : Form
     {
         AddSection("General", BuildGeneralPage());
         AddSection("Appearance", BuildAppearancePage());
-        AddSection("Theme", BuildThemePage());
-        AddSection("Artwork", BuildArtworkPage());
+        AddSection("Processing", BuildArtworkPage());
         AddSection("GameData & Database", BuildDatabasePage());
         AddSection("Online Services", BuildOnlinePage());
-        AddSection("Advanced", BuildAdvancedPage());
+        AddSection("About", BuildAdvancedPage());
         Controls.Add(_sections);
     }
 
@@ -134,6 +140,18 @@ internal sealed class SettingsForm : Form
         import.Click += (_, _) => ImportSettings();
         panel.Controls.Add(export);
         panel.Controls.Add(import);
+        if (_importOfflineGameLists is not null)
+        {
+            var importLists = new Button { Text = "Import offline game lists...", AutoSize = true };
+            importLists.Click += (_, _) => _importOfflineGameLists();
+            panel.Controls.Add(importLists);
+        }
+        if (_updateOfflineGameLists is not null)
+        {
+            var updateLists = new Button { Text = "Update online game lists", AutoSize = true };
+            updateLists.Click += async (_, _) => await _updateOfflineGameLists();
+            panel.Controls.Add(updateLists);
+        }
         return panel;
     }
 
@@ -212,7 +230,7 @@ internal sealed class SettingsForm : Form
 
     private Control BuildAppearancePage()
     {
-        var panel = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, RowCount = 3, Padding = new Padding(8) };
+        var panel = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, RowCount = 7, Padding = new Padding(8) };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         panel.Controls.Add(new Label { Text = "Color mode", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
@@ -232,15 +250,29 @@ internal sealed class SettingsForm : Form
             AutoSize = true,
             MaximumSize = new Size(470, 0),
         }, 1, 1);
-        return panel;
-    }
+        panel.Controls.Add(new Label { Text = "Accent preset", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        foreach (var preset in AccentPresets)
+            _accentPreset.Items.Add(preset.Name);
+        int selected = Array.FindIndex(AccentPresets, item => item.Color.ToArgb() == _accent.ToArgb());
+        _accentPreset.SelectedIndex = selected;
+        _accentPreset.SelectedIndexChanged += (_, _) =>
+        {
+            if (_accentPreset.SelectedIndex >= 0)
+                SetAccent(AccentPresets[_accentPreset.SelectedIndex].Color);
+        };
+        panel.Controls.Add(_accentPreset, 1, 2);
 
-    private Control BuildThemePage()
-    {
-        var panel = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, RowCount = 4, Padding = new Padding(8) };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.Controls.Add(new Label { Text = "Accent color", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        panel.Controls.Add(new Label { Text = "Custom HEX", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+        var hexRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        _accentHex.Text = ToHex(_accent);
+        var applyHex = new Button { Text = "Apply", AutoSize = true };
+        applyHex.Click += (_, _) => ApplyAccentHex();
+        _accentHex.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { ApplyAccentHex(); e.SuppressKeyPress = true; } };
+        hexRow.Controls.Add(_accentHex);
+        hexRow.Controls.Add(applyHex);
+        panel.Controls.Add(hexRow, 1, 3);
+
+        panel.Controls.Add(new Label { Text = "Custom color", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
         foreach (var preset in AccentPresets)
             _accentPreset.Items.Add(preset.Name);
         int selected = Array.FindIndex(AccentPresets, item => item.Color.ToArgb() == _accent.ToArgb());
@@ -262,8 +294,14 @@ internal sealed class SettingsForm : Form
                 SetAccent(picker.Color);
             }
         };
-        panel.Controls.Add(_customAccent, 1, 1);
-        panel.Controls.Add(new Label { Text = "Preview", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        panel.Controls.Add(_customAccent, 1, 4);
+        _restoreXboxGreen.Click += (_, _) =>
+        {
+            _accentPreset.SelectedIndex = 0;
+            SetAccent(ColorTranslator.FromHtml(AppSettings.DefaultAccentColorHex));
+        };
+        panel.Controls.Add(_restoreXboxGreen, 1, 5);
+        panel.Controls.Add(new Label { Text = "Preview", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 6);
         var previewRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         previewRow.Controls.Add(_accentPreview);
         previewRow.Controls.Add(new Label
@@ -272,7 +310,7 @@ internal sealed class SettingsForm : Form
             AutoSize = true,
             Margin = new Padding(8, 6, 0, 0),
         });
-        panel.Controls.Add(previewRow, 1, 2);
+        panel.Controls.Add(previewRow, 1, 6);
         SetAccent(_accent);
         return panel;
     }
@@ -547,7 +585,7 @@ internal sealed class SettingsForm : Form
         _working.DarkMode = false;
         _working.AutoResizeCoverArt = true;
         _working.UseCompression = true;
-        _working.ThemeAccentColor = "#107C10";
+        _working.ThemeAccentColor = AppSettings.DefaultAccentColorHex;
         _working.RememberWindowState = true;
         _working.WindowLeft = -1;
         _working.WindowTop = -1;
@@ -561,7 +599,7 @@ internal sealed class SettingsForm : Form
         _rememberWindowState.Checked = true;
         _backupRetention.Value = 10;
         _accentPreset.SelectedIndex = 0;
-        SetAccent(AccentPresets[0].Color);
+        SetAccent(ColorTranslator.FromHtml(AppSettings.DefaultAccentColorHex));
     }
 
     private Control BuildFooter()
@@ -612,15 +650,63 @@ internal sealed class SettingsForm : Form
         base.OnFormClosing(e);
     }
 
+    private static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+
+    private void ApplyAccentHex()
+    {
+        string value = _accentHex.Text.Trim();
+        if (!value.StartsWith('#'))
+            value = "#" + value;
+        if (value.Length != 7 || !int.TryParse(value.AsSpan(1), System.Globalization.NumberStyles.HexNumber,
+            System.Globalization.CultureInfo.InvariantCulture, out _))
+        {
+            MessageBox.Show(this, "Enter a six-digit HEX color, such as #92C83E.", "Invalid accent color",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _accentHex.Focus();
+            return;
+        }
+
+        _accentPreset.SelectedIndex = Array.FindIndex(AccentPresets, item =>
+            string.Equals(ToHex(item.Color), value, StringComparison.OrdinalIgnoreCase));
+        SetAccent(ColorTranslator.FromHtml(value));
+    }
+
     private void SetAccent(Color color)
     {
         _accent = color;
+        _accentHex.Text = ToHex(color);
         _accentPreview.BackColor = color;
         _customAccent.BackColor = _working.DarkMode ? Color.FromArgb(38, 38, 42) : SystemColors.Control;
         _customAccent.ForeColor = _working.DarkMode ? Color.Gainsboro : SystemColors.ControlText;
         _customAccent.FlatStyle = FlatStyle.Flat;
         _customAccent.FlatAppearance.BorderSize = 2;
         _customAccent.FlatAppearance.BorderColor = color;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyTitleBarTheme();
+    }
+
+    private void ApplyTitleBarTheme()
+    {
+        if (!IsHandleCreated)
+            return;
+
+        int enabled = _working.DarkMode ? 1 : 0;
+        const uint immersiveDarkModeWindows11 = 20;
+        const uint immersiveDarkModeWindows10 = 19;
+        int result = NativeMethods.DwmSetWindowAttribute(Handle, immersiveDarkModeWindows11, ref enabled, sizeof(int));
+        if (result < 0)
+            _ = NativeMethods.DwmSetWindowAttribute(Handle, immersiveDarkModeWindows10, ref enabled, sizeof(int));
+    }
+
+    private static class NativeMethods
+    {
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig = true)]
+        internal static extern int DwmSetWindowAttribute(
+            IntPtr hwnd, uint attribute, ref int attributeValue, int attributeSize);
     }
 
     private void ApplyDialogTheme()
@@ -631,6 +717,7 @@ internal sealed class SettingsForm : Form
         BackColor = back;
         ForeColor = fore;
         ApplyColors(this, back, fore, dark);
+        ApplyTitleBarTheme();
     }
 
     private static void ApplyColors(Control parent, Color back, Color fore, bool dark)
