@@ -104,7 +104,8 @@ public sealed class MissingArtworkReportWorkflowTests
                     {
                         GetField<Button>(form, "_fetchAllButton").PerformClick();
                         bool finished = await WaitUntilAsync(
-                            () => GetField<Label>(form, "_status").Text.StartsWith("Fetch finished", StringComparison.Ordinal),
+                            () => GetField<Label>(form, "_status").Text.StartsWith("Fetch finished", StringComparison.Ordinal) &&
+                                  GetField<Button>(form, "_fetchSelectedButton").Enabled,
                             TimeSpan.FromSeconds(5));
                         Assert.True(finished, "The fetch-all operation did not finish.");
                         Assert.Equal(new[] { "12345678", "87654321" }, fetched);
