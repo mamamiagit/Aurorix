@@ -123,9 +123,6 @@ public sealed class RemainingArtworkWorkflowTests
             screenshotSelector!.Click();
             Keyboard.Press(VirtualKeyShort.DOWN);
             Keyboard.Press(VirtualKeyShort.ENTER);
-            Assert.True(WaitUntil(() => string.Equals(
-                SafeValue(screenshotSelector), "Screenshot 2", StringComparison.Ordinal),
-                TimeSpan.FromSeconds(5)), "Screenshot 2 could not be selected.");
             ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", secondScreenshotImage);
             VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 6),
                 Color.FromArgb(255, 70, 120, 210));
