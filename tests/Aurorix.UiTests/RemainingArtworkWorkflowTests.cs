@@ -47,6 +47,7 @@ public sealed class RemainingArtworkWorkflowTests
         string iconImage = Path.Combine(root, "icon.png");
         string bannerImage = Path.Combine(root, "banner.png");
         string screenshotImage = Path.Combine(root, "screenshot.png");
+        string secondScreenshotImage = Path.Combine(root, "screenshot-2.png");
         Directory.CreateDirectory(appData);
         Directory.CreateDirectory(firstFolder);
         Directory.CreateDirectory(secondFolder);
@@ -54,6 +55,7 @@ public sealed class RemainingArtworkWorkflowTests
         CreateFixtureImage(iconImage, Color.FromArgb(255, 220, 80, 40));
         CreateFixtureImage(bannerImage, Color.FromArgb(255, 40, 190, 90));
         CreateFixtureImage(screenshotImage, Color.FromArgb(255, 180, 60, 200));
+        CreateFixtureImage(secondScreenshotImage, Color.FromArgb(255, 70, 120, 210));
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -113,6 +115,20 @@ public sealed class RemainingArtworkWorkflowTests
             ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", screenshotImage);
             VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 5),
                 Color.FromArgb(255, 180, 60, 200));
+
+            // Select a second slot, leave the tab, and return. The selected slot must remain
+            // selected and its preview should be reused instead of decoding the first image again.
+            screenshotSelector!.Patterns.Value.Pattern.SetValue("Screenshot 2");
+            Assert.True(WaitUntil(() => string.Equals(
+                SafeValue(screenshotSelector), "Screenshot 2", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5)), "Screenshot 2 could not be selected.");
+            ImportThroughFilePicker(desktop, window, "ReplaceSelectedScreenshot", secondScreenshotImage);
+            VerifySavedAsset(firstFolder, secondFolder, "SS12345678.asset", (AssetType)(1u << 6),
+                Color.FromArgb(255, 70, 120, 210));
+
+            SelectTab(window, "Background");
+            SelectTab(window, "Screenshots");
+            Assert.Equal("Screenshot 2", SafeValue(screenshotSelector));
         }
         finally
         {
