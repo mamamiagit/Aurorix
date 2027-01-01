@@ -43,3 +43,25 @@ The updated run measured lower startup, cold-load, and cached-navigation times i
 The directly verified behavior change is that the selected screenshot slot remains at index 7 after repeated tab navigation; the baseline returned to index 0. GDI object counts did not grow during the 30-cycle scenario in either run. Absolute memory snapshots differ between the two processes and should not be interpreted as a memory reduction or increase caused by the code change.
 
 The hosted runner had 16 GB RAM. The target 8 GB Windows 10 machine has not been measured here; repeat this benchmark on that hardware before making a target-device performance claim.
+
+## Merged integration candidate sample
+
+The merged integration candidate was measured again in [Windows Build run 53205258168](https://github.com/mamamiagit/Aurorix/actions/runs/53205258168), commit `c61be256c0457e7aaa18cf908fe7ab239f8397ed`. The runner and scenario were the same as above: Windows `10.0.26100.0`, .NET `10.0.16`, 16,384 MiB RAM, one title, 20 BC3 screenshots, and 30 cached navigation cycles.
+
+| Metric | Earlier updated sample | Merged integration sample |
+|---|---:|---:|
+| MainForm startup | 764.16 ms | 582.44 ms |
+| GameData title-ID folder enumeration | 0.33 ms | 0.70 ms |
+| Cold screenshot load | 29.10 ms | 25.93 ms |
+| Cached screenshot-tab navigation median | 21.37 ms | 18.47 ms |
+| Cached screenshot-tab navigation P95 | 25.23 ms | 26.52 ms |
+| Selected screenshot index after 30 cycles | 7 | 7 |
+| GDI objects before → after | 267 → 267 | 259 → 259 |
+| USER objects before → after | 74 → 73 | 73 → 72 |
+| Working set before → after | 227.95 → 229.99 MiB | 225.89 → 227.86 MiB |
+| Private bytes before → after | 131.61 → 133.22 MiB | 130.93 → 132.48 MiB |
+| Managed heap before → after | 14.68 → 17.95 MiB | 13.20 → 16.47 MiB |
+
+This is another single-run directional sample, not a statistically controlled comparison. It confirms that the selected screenshot slot remains at index 7 and that GDI/USER object counts did not grow during this 30-cycle scenario. It does not establish target 8 GB device performance.
+
+The run's normal unit suite passed 346/346, the normal Windows UI suite passed 36/36, and the public-Internet-blocked unit and UI suites also passed 346/346 and 36/36. The workflow was subsequently cancelled during cleanup before its final executable artifact staging/upload steps; a fresh full workflow is required for the final candidate artifact.
