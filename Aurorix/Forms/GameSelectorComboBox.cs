@@ -202,6 +202,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
 
         _images[titleId] = image;
         Invalidate();
+        _dropdownListWindow.InvalidateList();
     }
 
     public void ClearGameImages()
@@ -210,6 +211,7 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
             image.Dispose();
         _images.Clear();
         Invalidate();
+        _dropdownListWindow.InvalidateList();
     }
 
 
@@ -232,6 +234,12 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         {
             if (Handle != IntPtr.Zero)
                 ReleaseHandle();
+        }
+
+        public void InvalidateList()
+        {
+            if (Handle != IntPtr.Zero)
+                _ = InvalidateRect(Handle, IntPtr.Zero, erase: false);
         }
 
         protected override void WndProc(ref Message message)
@@ -274,6 +282,10 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetComboBoxInfo(IntPtr comboHandle, ref ComboBoxInfo info);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InvalidateRect(IntPtr hwnd, IntPtr rect, [MarshalAs(UnmanagedType.Bool)] bool erase);
 
     private void DrawGameItem(object? sender, DrawItemEventArgs e)
     {
