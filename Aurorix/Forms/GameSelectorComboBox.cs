@@ -399,12 +399,8 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
         if ((e.State & DrawItemState.Focus) != DrawItemState.Focus)
             return;
 
-        if (!DarkMode)
-        {
-            ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds, foreground, background);
-            return;
-        }
-
+        // Use the configured Aurorix accent in both themes instead of the native
+        // blue focus rectangle, while retaining a visible keyboard-focus indicator.
         Rectangle bounds = e.Bounds;
         bounds.Width = Math.Max(0, bounds.Width - 2);
         bounds.Height = Math.Max(0, bounds.Height - 2);
