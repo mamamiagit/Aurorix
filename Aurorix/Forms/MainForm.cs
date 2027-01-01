@@ -918,7 +918,14 @@ public sealed partial class MainForm : Form
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
 
-        e.DrawFocusRectangle();
+        if ((e.State & DrawItemState.Focus) == DrawItemState.Focus)
+        {
+            Rectangle focusBounds = e.Bounds;
+            focusBounds.Width = Math.Max(0, focusBounds.Width - 2);
+            focusBounds.Height = Math.Max(0, focusBounds.Height - 2);
+            using var focusPen = new Pen(AurorixThemeColors.AccentColor) { DashStyle = DashStyle.Dot };
+            e.Graphics.DrawRectangle(focusPen, focusBounds);
+        }
     }
 
     /// <summary>Owner-draw handler for the tab strip - the native tab strip otherwise stays a
