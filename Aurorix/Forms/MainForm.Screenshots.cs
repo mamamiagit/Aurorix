@@ -107,10 +107,12 @@ public sealed partial class MainForm
 
     private static int FindFirstPopulatedScreenshotIndex(AssetFile file)
     {
+        // HasImage checks the slot descriptor without decoding its pixel payload.
+        // Decoding all twenty slots just to find the first populated one made tab
+        // navigation needlessly expensive for large screenshot assets.
         for (int index = 0; index < 20; index++)
         {
-            using var image = file.GetImage(ScreenshotTypeForIndex(index));
-            if (image is not null)
+            if (file.HasImage(ScreenshotTypeForIndex(index)))
                 return index;
         }
         return -1;
