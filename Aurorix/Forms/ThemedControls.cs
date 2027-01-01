@@ -5,7 +5,7 @@ namespace Aurorix.Forms;
 
 public static class AurorixThemeColors
 {
-    private static Color _accentColor = Color.FromArgb(16, 124, 16);
+    private static Color _accentColor = ColorTranslator.FromHtml(AppSettings.DefaultAccentColorHex);
     public static Color AccentColor
     {
         get => _accentColor;
