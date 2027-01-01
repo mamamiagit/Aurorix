@@ -270,12 +270,36 @@ public sealed partial class MainForm
                 return;
             }
 
-            string summary = result.GamesWithGaps == 0
-                ? $"All {result.TotalGames} game(s) have Boxart, Background, and Icon set."
-                : $"{result.GamesWithGaps} of {result.TotalGames} game(s) are missing artwork:\r\n\r\n{result.Report}";
+            if (result.GamesWithGaps == 0)
+            {
+                _toolsStatusLabel.Text = $"Artwork check complete: all {result.TotalGames} game folder(s) have the required artwork.";
+                MessageBox.Show(this,
+                    $"All {result.TotalGames} game folder(s) have Boxart, Background, and Icon set.",
+                    "Missing Artwork Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
-            _toolsStatusLabel.Text = $"Artwork check complete: {result.GamesWithGaps} game(s) with missing artwork.";
-            ShowReportDialog("Missing Artwork Report", summary);
+            var knownNames = _gameSelector.Items.Cast<object>()
+                .OfType<GameEntry>()
+                .GroupBy(entry => entry.TitleId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().DisplayName,
+                    StringComparer.OrdinalIgnoreCase);
+            MissingArtworkReportItem[] reportItems = result.Items
+                .Select(item => item with
+                {
+                    DisplayName = knownNames.TryGetValue(item.TitleId, out string? name)
+                        ? name
+                        : $"Title ID {item.TitleId}"
+                })
+                .ToArray();
+
+            _toolsStatusLabel.Text = $"Artwork check complete: {result.GamesWithGaps} title ID(s) with missing artwork.";
+            using var dialog = new MissingArtworkReportForm(
+                reportItems,
+                _darkMode,
+                AurorixThemeColors.AccentColor,
+                FetchMissingArtworkAsync);
+            dialog.ShowDialog(this);
         }
         catch (Exception ex)
         {
@@ -304,24 +328,28 @@ public sealed partial class MainForm
             .Where(name => name != null && name.Length > 9 && name[8] == '_' && IsHex8(name[..8]))
             .ToList();
 
-        var report = new System.Text.StringBuilder();
-        int gamesWithGaps = 0;
-
+        var missingByTitleId = new Dictionary<string, HashSet<AssetType>>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < folders.Count; i++)
         {
             string folderName = folders[i]!;
             string titleId = folderName[..8];
             string folderPath = Path.Combine(gameData, folderName);
-            var missing = new List<string>();
+            var missing = new List<AssetType>();
 
-            CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, "Boxart/Cover", missing);
-            CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, "Background", missing);
-            CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, "Icon", missing);
+            CheckSlot(folderPath, $"GC{titleId}.asset", AssetType.Boxart, missing);
+            CheckSlot(folderPath, $"BK{titleId}.asset", AssetType.Background, missing);
+            CheckSlot(folderPath, $"GL{titleId}.asset", AssetType.Icon, missing);
 
             if (missing.Count > 0)
             {
-                gamesWithGaps++;
-                report.AppendLine($"{titleId}: missing {string.Join(", ", missing)}");
+                if (!missingByTitleId.TryGetValue(titleId, out HashSet<AssetType>? titleMissing))
+                {
+                    titleMissing = new HashSet<AssetType>();
+                    missingByTitleId.Add(titleId, titleMissing);
+                }
+
+                foreach (AssetType type in missing)
+                    titleMissing.Add(type);
             }
 
             int completed = i + 1;
@@ -329,31 +357,58 @@ public sealed partial class MainForm
                 progress?.Report($"Checking missing artwork... {completed}/{folders.Count} folders");
         }
 
-        return new MissingArtworkScanResult(folders.Count, gamesWithGaps, report.ToString());
+        MissingArtworkReportItem[] items = missingByTitleId
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair => new MissingArtworkReportItem(
+                pair.Key,
+                $"Title ID {pair.Key}",
+                pair.Value.OrderBy(type => type).ToArray()))
+            .ToArray();
+        string report = string.Join(Environment.NewLine, items.Select(item =>
+            $"{item.TitleId}: missing {string.Join(", ", item.MissingAssets.Select(MissingArtworkAssetLabel))}"));
+
+        return new MissingArtworkScanResult(folders.Count, items.Length, report, items);
     }
 
-    private sealed record MissingArtworkScanResult(int TotalGames, int GamesWithGaps, string Report);
+    private static string MissingArtworkAssetLabel(AssetType type) => type switch
+    {
+        AssetType.Boxart => "Boxart/Cover",
+        AssetType.Background => "Background",
+        AssetType.Icon => "Icon",
+        _ => type.ToString()
+    };
 
-    private static void CheckSlot(string folderPath, string fileName, AssetType type, string label, List<string> missing)
+    private sealed record MissingArtworkScanResult(
+        int TotalGames,
+        int GamesWithGaps,
+        string Report,
+        IReadOnlyList<MissingArtworkReportItem> Items);
+
+    private static void CheckSlot(
+        string folderPath,
+        string fileName,
+        AssetType type,
+        List<AssetType> missing)
     {
         string path = Path.Combine(folderPath, fileName);
         try
         {
             _ = File.GetAttributes(path);
             var file = AssetFile.Load(path);
-            if (!file.HasImage(type)) missing.Add(label);
+            if (!file.HasImage(type))
+                missing.Add(type);
         }
         catch (FileNotFoundException)
         {
-            missing.Add(label);
+            missing.Add(type);
         }
         catch (EndOfStreamException)
         {
-            missing.Add($"{label} (unreadable)");
+            missing.Add(type);
         }
         catch (InvalidDataException)
         {
-            missing.Add($"{label} (unreadable)");
+            missing.Add(type);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -361,69 +416,131 @@ public sealed partial class MainForm
         }
         catch
         {
-            missing.Add($"{label} (unreadable)");
+            missing.Add(type);
         }
     }
 
-    private void ShowReportDialog(string title, string text)
+    private async Task<string> FetchMissingArtworkAsync(
+        MissingArtworkReportItem item,
+        CancellationToken cancellationToken)
     {
-        bool dark = _darkMode;
-        Color back = dark ? Color.FromArgb(16, 16, 18) : SystemColors.Control;
-        Color fore = dark ? Color.Gainsboro : SystemColors.ControlText;
-        Color inputBack = dark ? Color.FromArgb(26, 26, 30) : SystemColors.Window;
+        string gameData = _gameDataPathBox.Text.Trim();
+        string[] folders = Directory.GetDirectories(gameData, $"{item.TitleId}_*")
+            .Where(path =>
+            {
+                string name = Path.GetFileName(path);
+                return name.Length > 9 && name[8] == '_' &&
+                    name[..8].Equals(item.TitleId, StringComparison.OrdinalIgnoreCase);
+            })
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (folders.Length == 0)
+            return "GameData folder is no longer available.";
 
-        using var dialog = new Form
+        var outcomes = new List<string>();
+        foreach (AssetType type in item.MissingAssets)
         {
-            Text = title,
-            Width = 560,
-            Height = 480,
-            StartPosition = FormStartPosition.CenterParent,
-            AutoScaleMode = AutoScaleMode.Dpi,
-            BackColor = back,
-            ForeColor = fore,
-            Font = new Font("Segoe UI", 9F),
-        };
-        dialog.HandleCreated += (_, _) =>
-        {
-            int enabled = dark ? 1 : 0;
-            const uint immersiveDarkModeWindows11 = 20;
-            const uint immersiveDarkModeWindows10 = 19;
-            int result = NativeMethods.DwmSetWindowAttribute(dialog.Handle, immersiveDarkModeWindows11, ref enabled, sizeof(int));
-            if (result < 0)
-                _ = NativeMethods.DwmSetWindowAttribute(dialog.Handle, immersiveDarkModeWindows10, ref enabled, sizeof(int));
-        };
+            cancellationToken.ThrowIfCancellationRequested();
+            if (type == AssetType.Boxart)
+            {
+                string fileName = $"GC{item.TitleId}.asset";
+                string[] missingFolders = folders
+                    .Where(folder => !HasValidArtworkSlot(Path.Combine(folder, fileName), AssetType.Boxart))
+                    .ToArray();
+                if (missingFolders.Length == 0)
+                {
+                    outcomes.Add("Cover already valid");
+                    continue;
+                }
 
-        var textBox = new TextBox
-        {
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Dock = DockStyle.Fill,
-            Text = text.Replace("\n", "\r\n"),
-            Font = new Font("Consolas", 9),
-            BackColor = inputBack,
-            ForeColor = fore,
-            BorderStyle = BorderStyle.FixedSingle,
-        };
-        var closeButton = new Button
-        {
-            Text = "Close",
-            Dock = DockStyle.Bottom,
-            Height = 32,
-            UseVisualStyleBackColor = false,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = inputBack,
-            ForeColor = fore,
-        };
-        closeButton.FlatAppearance.BorderSize = 1;
-        closeButton.FlatAppearance.BorderColor = AurorixThemeColors.AccentColor;
-        closeButton.FlatAppearance.MouseOverBackColor = dark ? Color.FromArgb(38, 38, 42) : Color.FromArgb(235, 237, 239);
-        closeButton.Click += (_, _) => dialog.Close();
-        dialog.Controls.Add(textBox);
-        dialog.Controls.Add(closeButton);
-        dialog.ShowDialog(this);
+                var (covers, usedArchive) = await _xboxUnity.GetCoversWithFallbackAsync(
+                    item.TitleId, cancellationToken);
+                if (covers.Count == 0)
+                {
+                    outcomes.Add("Cover: no XboxUnity or Internet Archive result");
+                    continue;
+                }
+
+                CoverInfo best = covers
+                    .OrderByDescending(cover => cover.Official)
+                    .ThenByDescending(cover => cover.Rating)
+                    .First();
+                byte[] bytes = await _xboxUnity.DownloadCoverAsync(best, "large", cancellationToken);
+                using var decoded = ImageIO.LoadBitmap(bytes);
+                using Bitmap? resized = _autoResizeCoverArt
+                    ? ImageIO.ResizeToFit(decoded, ImageIO.AuroraCoverWidth, ImageIO.AuroraCoverHeight)
+                    : null;
+                Bitmap image = resized ?? decoded;
+                var source = AssetFile.CreateNew();
+                source.ReplaceImage(AssetType.Boxart, image, _useCompression);
+                AssetFileRepairResult save = AssetFileRepairWorkflow.SaveImagesToFolders(
+                    source,
+                    fileName,
+                    missingFolders,
+                    new[] { AssetType.Boxart },
+                    damagedPaths => MessageBox.Show(
+                        this,
+                        "The following cover asset file(s) are damaged and cannot be preserved completely:" +
+                        Environment.NewLine + Environment.NewLine +
+                        string.Join(Environment.NewLine, damagedPaths.Select(Path.GetFileName)) +
+                        Environment.NewLine + Environment.NewLine +
+                        "Create a .bak recovery copy and replace the damaged files?",
+                        "Confirm damaged artwork repair",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning) == DialogResult.Yes);
+                outcomes.Add(save.Cancelled
+                    ? "Cover repair cancelled"
+                    : $"Cover: saved to {save.SavedCount} folder(s){(usedArchive ? " via Internet Archive" : " via XboxUnity")}");
+            }
+            else
+            {
+                ArtworkGameMatch? match = await ResolveArtworkGameAsync(
+                    item.TitleId,
+                    item.DisplayName,
+                    allowInteractivePlatformChoice: true,
+                    cancellationToken);
+                if (match is null)
+                {
+                    outcomes.Add($"{MissingArtworkAssetLabel(type)}: platform/provider could not be resolved");
+                    continue;
+                }
+
+                ArtworkSlotResult result = await _artworkSlotDownloader.DownloadAsync(
+                    item.TitleId,
+                    match.ProviderTitleId ?? item.TitleId,
+                    match.Platform,
+                    folders,
+                    type,
+                    _useCompression,
+                    match.DisplayName,
+                    match.AlternateNames,
+                    match.Xbox360Info,
+                    cancellationToken);
+                outcomes.Add(result.Error is null
+                    ? $"{result.Label}: saved to {result.SavedFolders} folder(s), {result.SkippedFolders} already valid"
+                    : $"{result.Label}: {result.Error}");
+            }
+        }
+
+        return string.Join("; ", outcomes);
     }
 
+    private static bool HasValidArtworkSlot(string path, AssetType type)
+    {
+        if (!File.Exists(path))
+            return false;
+
+        try
+        {
+            AssetFile asset = AssetFile.LoadOrCreatePreservingExisting(path);
+            using Bitmap? image = asset.GetImage(type);
+            return image is not null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Fetches cover + icon for every detected game from XboxUnity, throttled to avoid hammering it.</summary>
     private async Task BatchDownloadAllArtworkAsync()
