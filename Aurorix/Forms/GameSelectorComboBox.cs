@@ -197,10 +197,45 @@ internal sealed class GameSelectorComboBox : ThemedComboBox
     public void SetGameImage(string titleId, Bitmap image)
     {
         ArgumentNullException.ThrowIfNull(image);
-        if (_images.Remove(titleId, out Bitmap? previous))
+        if (_images.Remove(titleId, out Bitmap? previous) && !ReferenceEquals(previous, image))
             previous.Dispose();
 
         _images[titleId] = image;
+        Invalidate();
+        _dropdownListWindow.InvalidateList();
+    }
+
+    /// <summary>
+    /// Replaces a group of decoded game icons with one repaint instead of queuing a UI
+    /// invalidation for every title in a large GameData library.
+    /// </summary>
+    public void SetGameImages(IEnumerable<KeyValuePair<string, Bitmap>> images)
+    {
+        ArgumentNullException.ThrowIfNull(images);
+        bool changed = false;
+
+        foreach (KeyValuePair<string, Bitmap> entry in images)
+        {
+            ArgumentNullException.ThrowIfNull(entry.Value);
+            if (string.IsNullOrWhiteSpace(entry.Key))
+            {
+                entry.Value.Dispose();
+                continue;
+            }
+
+            if (_images.Remove(entry.Key, out Bitmap? previous) &&
+                !ReferenceEquals(previous, entry.Value))
+            {
+                previous.Dispose();
+            }
+
+            _images[entry.Key] = entry.Value;
+            changed = true;
+        }
+
+        if (!changed)
+            return;
+
         Invalidate();
         _dropdownListWindow.InvalidateList();
     }
