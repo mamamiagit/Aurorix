@@ -7,8 +7,11 @@ namespace Aurorix.Forms;
 /// <summary>Displays project and dependency credits without inventing contributor attribution.</summary>
 internal sealed class CreditsForm : Form
 {
+    private readonly bool _darkMode;
+
     public CreditsForm(bool darkMode)
     {
+        _darkMode = darkMode;
         Text = "About Aurorix";
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -69,6 +72,9 @@ internal sealed class CreditsForm : Form
                 "SkiaSharp 4.159.0\r\n" +
                 "Microsoft.Data.Sqlite 11.0.1\r\n" +
                 "The MIT-licensed dependencies are listed in THIRD-PARTY-NOTICES.md.\r\n\r\n" +
+                "Artwork and game-data sources\r\n" +
+                "XboxUnity, Internet Archive (XboxUnity cover archive), x360db, MobCat Original Xbox game data and artwork, " +
+                "and LaunchBox Games Database. Provider availability and per-title coverage can vary.\r\n\r\n" +
                 "GitHub toolbar mark\r\n" +
                 "The monochrome GitHub link mark is sourced from Simple Icons and is distributed under CC0 1.0. " +
                 "It is used only to open the Aurorix repository. GitHub retains its trademarks and brand rights.",
@@ -108,21 +114,51 @@ internal sealed class CreditsForm : Form
         AcceptButton = close;
         CancelButton = close;
 
-        if (darkMode)
+        foreach (Button button in new[] { close, notices })
         {
-            foreach (Button button in new[] { close, notices })
-            {
-                button.FlatStyle = FlatStyle.Flat;
-                button.FlatAppearance.BorderColor = Color.FromArgb(60, 60, 66);
-                button.BackColor = Color.FromArgb(28, 28, 32);
-                button.ForeColor = fore;
-            }
+            button.UseVisualStyleBackColor = false;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = button == notices
+                ? AurorixThemeColors.AccentColor
+                : darkMode ? Color.FromArgb(60, 60, 66) : Color.FromArgb(194, 199, 205);
+            button.FlatAppearance.MouseOverBackColor = darkMode
+                ? Color.FromArgb(38, 38, 42)
+                : Color.FromArgb(235, 237, 239);
+            button.BackColor = inputBack;
+            button.ForeColor = fore;
         }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyTitleBarTheme();
+    }
+
+    private void ApplyTitleBarTheme()
+    {
+        if (!IsHandleCreated)
+            return;
+
+        int enabled = _darkMode ? 1 : 0;
+        const uint immersiveDarkModeWindows11 = 20;
+        const uint immersiveDarkModeWindows10 = 19;
+        int result = NativeMethods.DwmSetWindowAttribute(Handle, immersiveDarkModeWindows11, ref enabled, sizeof(int));
+        if (result < 0)
+            _ = NativeMethods.DwmSetWindowAttribute(Handle, immersiveDarkModeWindows10, ref enabled, sizeof(int));
+    }
+
+    private static class NativeMethods
+    {
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig = true)]
+        internal static extern int DwmSetWindowAttribute(
+            IntPtr hwnd, uint attribute, ref int attributeValue, int attributeSize);
     }
 
     private static void OpenNotices()
     {
-        const string url = "https://github.com/mamamiagit/Aurorix/blob/ui/215-winforms-refinement/THIRD-PARTY-NOTICES.md";
+        const string url = "https://github.com/mamamiagit/Aurorix/blob/main/THIRD-PARTY-NOTICES.md";
         try
         {
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
