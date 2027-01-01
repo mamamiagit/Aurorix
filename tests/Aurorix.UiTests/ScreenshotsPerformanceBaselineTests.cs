@@ -85,7 +85,10 @@ public sealed class ScreenshotsPerformanceBaselineTests
 
             tabs.SelectedTab = screenshotTab;
             var coldTimer = Stopwatch.StartNew();
-            load.Invoke(form, new object[] { true });
+            object?[] coldLoadArguments = load.GetParameters().Length == 2
+                ? new object?[] { true, true }
+                : new object?[] { true };
+            load.Invoke(form, coldLoadArguments);
             coldTimer.Stop();
             Application.DoEvents();
 
@@ -101,7 +104,10 @@ public sealed class ScreenshotsPerformanceBaselineTests
                 tabs.SelectedTab = otherTab;
                 tabs.SelectedTab = screenshotTab;
                 var timer = Stopwatch.StartNew();
-                load.Invoke(form, new object[] { false });
+                object?[] cachedLoadArguments = load.GetParameters().Length == 2
+                    ? new object?[] { false, false }
+                    : new object?[] { false };
+                load.Invoke(form, cachedLoadArguments);
                 timer.Stop();
                 cycleTimes.Add(timer.Elapsed.TotalMilliseconds);
                 Application.DoEvents();
