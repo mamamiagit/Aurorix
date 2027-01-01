@@ -249,6 +249,8 @@ jobs:
             if ($programs.Count -eq 0) {
               throw "No application or test-host executable was found for offline isolation."
             }
+            Write-Host "Offline firewall targets:"
+            $programs | Sort-Object | ForEach-Object { Write-Host "  $_" }
 
             $index = 0
             foreach ($program in $programs) {
